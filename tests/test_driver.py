@@ -1,6 +1,5 @@
 import json
 import time
-from types import SimpleNamespace
 
 import pytest
 
@@ -272,45 +271,3 @@ def test_native_virtual_endpoints_are_not_discovered_as_physical_devices():
     driver = MidiDriver(rtmidi_module=rtmidi)
 
     assert [item.name for item in driver.available_devices()] == ["Keyboard"]
-
-
-def test_native_backend_replaces_rtmidi_virtual_ports():
-    class FakeNativeBackend:
-        def __init__(self):
-            self.status = SimpleNamespace(
-                backend="test native",
-                initialized=True,
-                running=False,
-                input_available=True,
-                output_available=True,
-                errors=[],
-                limitations=[],
-            )
-            self.sent = []
-
-        def start(self):
-            self.status.running = True
-
-        def stop(self):
-            self.status.running = False
-
-        def send(self, message):
-            self.sent.append(message)
-
-        def receive(self):
-            return []
-
-    backend = FakeNativeBackend()
-    native_module = SimpleNamespace(create_backend=lambda: backend)
-    rtmidi = FakeRtMidi()
-    driver = MidiDriver(rtmidi_module=rtmidi, native_midi_module=native_module)
-
-    driver.start()
-    try:
-        driver._send_virtual_message([0x90, 60, 100])
-        assert backend.sent == [bytes([0x90, 60, 100])]
-        assert rtmidi.outputs == []
-        assert driver.virtual_input_available
-        assert driver.virtual_output_available
-    finally:
-        driver.stop()

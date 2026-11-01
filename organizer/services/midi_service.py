@@ -12,7 +12,6 @@ from midi.exceptions import (
     InvalidChannelAssignment,
     MissingDeviceError,
     RoutingError,
-    VirtualMidiPortError,
 )
 from organizer.models import OrganState
 from organizer.services.organ_service import OrganService
@@ -324,18 +323,13 @@ class MidiService(QObject):
                 logger.warning("%s", exc)
 
         if not self.driver.running:
-            try:
-                self.driver.start()
-            except VirtualMidiPortError as exc:
-                logger.exception("Could not start MIDI driver")
-                self.error_occurred.emit(str(exc))
-            else:
-                if self.driver.virtual_midi_error:
-                    logger.error(
-                        "Virtual MIDI endpoints are unavailable: %s",
-                        self.driver.virtual_midi_error,
-                    )
-                    self.error_occurred.emit(self.driver.virtual_midi_error)
+            self.driver.start()
+            if self.driver.virtual_midi_error:
+                logger.error(
+                    "Virtual MIDI endpoints are unavailable: %s",
+                    self.driver.virtual_midi_error,
+                )
+                self.error_occurred.emit(self.driver.virtual_midi_error)
 
         self._register_assigned_devices(infos)
         self._apply_couplers(self.organ_service.state)

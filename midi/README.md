@@ -2,10 +2,11 @@
 
 The `midi` package provides physical MIDI I/O, a 16-channel virtual driver,
 device-based routing, octave coupling, and JSON configuration persistence.
-Physical ports use `python-rtmidi`. When installed, the `organizer_midi_native`
-extension provides the application's virtual endpoints. On Linux and macOS,
-RtMidi virtual ports are a compatibility path when the extension is absent.
-Windows does not fall back to WinMM virtual ports.
+Physical ports use `python-rtmidi`. When the active RtMidi backend supports
+virtual ports, the driver creates a lightweight in-process virtual MIDI pair for
+application-level routing and testing. On platforms without virtual-port support,
+`driver.start()` records a `virtual_midi_error` but continues to start the
+physical device layer.
 
 ```python
 from midi import MidiDevice, MidiDriver
@@ -40,12 +41,8 @@ Port names are used to rediscover physical devices because RtMidi does not
 expose a portable hardware identifier. Supply a stable `device_id` to preserve
 settings when names change. If a backend lacks virtual-port support,
 `start()` records an explicit `virtual_midi_error`, but physical MIDI startup
-continues. Native virtual endpoint status is available from
-`driver.virtual_midi_status`.
+continues. Virtual endpoint status is available from `driver.virtual_midi_status`.
 Physical devices that are unavailable at startup are logged and can be
 registered/reconnected later.
 If a custom mapping strategy was saved previously, provide that strategy again
 when constructing the driver.
-
-See [`native/midi/README.md`](../native/midi/README.md) for native extension
-installation and platform support.

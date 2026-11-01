@@ -1,7 +1,5 @@
-import importlib
 import logging
 import queue
-import sys
 import threading
 import time
 from collections import defaultdict, deque
@@ -79,7 +77,6 @@ class MidiDriver:
         octave_interval: int = DEFAULT_OCTAVE_INTERVAL,
         channel_mapping_strategy: ChannelMappingStrategy | None = None,
         rtmidi_module: Any = None,
-        native_midi_module: Any = None,
     ) -> None:
         if (
             not isinstance(octave_interval, int)
@@ -92,23 +89,7 @@ class MidiDriver:
         self._octave_interval = octave_interval
         self._default_octave_interval = octave_interval
         self._rtmidi = rtmidi_module or rtmidi
-        self._allow_rtmidi_virtual_fallback = (
-            rtmidi_module is not None or sys.platform != "win32"
-        )
-        self._native_midi = native_midi_module
-        self._native_midi_import_error: str | None = None
-        if self._native_midi is None and rtmidi_module is None:
-            try:
-                self._native_midi = importlib.import_module("organizer_midi_native")
-            except ModuleNotFoundError as exc:
-                if exc.name != "organizer_midi_native":
-                    self._native_midi_import_error = str(exc)
-                    logger.warning(
-                        "Could not load the native MIDI backend: %s", exc
-                    )
-            except (ImportError, OSError) as exc:
-                self._native_midi_import_error = str(exc)
-                logger.warning("Could not load the native MIDI backend: %s", exc)
+        self._allow_rtmidi_virtual_fallback = rtmidi_module is not None
         self.channel_mapping_strategy = (
             channel_mapping_strategy
             if channel_mapping_strategy is not None
@@ -127,8 +108,7 @@ class MidiDriver:
         )
         self._virtual_input: Any = None
         self._virtual_output: Any = None
-        self._native_backend: Any = None
-        self._virtual_midi_error: str | None = self._native_midi_import_error
+        self._virtual_midi_error: str | None = None
         self._virtual_input_available = False
         self._virtual_output_available = False
         self._virtual_backend_name: str | None = None
@@ -211,18 +191,6 @@ class MidiDriver:
 
     @property
     def virtual_midi_status(self) -> dict[str, Any]:
-        backend = self._native_backend
-        if backend is not None:
-            status = backend.status
-            return {
-                "backend": status.backend,
-                "initialized": status.initialized,
-                "running": status.running,
-                "input_available": status.input_available,
-                "output_available": status.output_available,
-                "errors": list(status.errors),
-                "limitations": list(status.limitations),
-            }
         return {
             "backend": self._virtual_backend_name,
             "initialized": (
@@ -519,19 +487,15 @@ class MidiDriver:
         with self._lock:
             if self.running:
                 return
-            self._virtual_midi_error = self._native_midi_import_error
+            self._virtual_midi_error = None
             self._virtual_input_available = False
             self._virtual_output_available = False
             self._virtual_backend_name = None
-            if self._native_midi is not None:
-                self._start_native_backend()
-            elif self._allow_rtmidi_virtual_fallback:
+            if self._allow_rtmidi_virtual_fallback:
                 self._start_rtmidi_virtual_ports()
             else:
                 self._virtual_midi_error = (
-                    self._native_midi_import_error
-                    or "The native MIDI extension is required for virtual MIDI on "
-                    "Windows; no WinMM virtual-port fallback is available."
+                    "This RtMidi build does not support virtual MIDI ports."
                 )
                 logger.warning("%s", self._virtual_midi_error)
 
@@ -556,20 +520,8 @@ class MidiDriver:
             return
         self._stop_event.set()
         worker.join()
-        native_backend = self._native_backend
-        if native_backend is not None:
-            try:
-                native_backend.stop()
-            except Exception as exc:
-                self._virtual_midi_error = (
-                    f"{self._virtual_midi_error}; {exc}"
-                    if self._virtual_midi_error
-                    else str(exc)
-                )
-                logger.exception("Could not stop the native MIDI backend")
         with self._lock:
             self._worker = None
-            self._native_backend = None
             MidiDevice._close_port(self._virtual_input, cancel_callback=True)
             MidiDevice._close_port(self._virtual_output)
             self._virtual_input = None
@@ -655,43 +607,8 @@ class MidiDriver:
                     logger.exception("Could not send external MIDI message")
                 except Exception:
                     logger.exception("Unexpected error processing external MIDI input")
-            if self._native_backend is not None:
-                try:
-                    for message, _timestamp in self._native_backend.receive():
-                        self.process_external_message(message)
-                        processed = True
-                except Exception:
-                    logger.exception("Could not receive MIDI from native backend")
             if not processed:
                 time.sleep(0.005)
-
-    def _start_native_backend(self) -> None:
-        self._virtual_backend_name = "Windows MIDI Services / native MIDI"
-        try:
-            self._native_backend = self._native_midi.create_backend()
-            self._native_backend.start()
-            status = self._native_backend.status
-            self._virtual_backend_name = status.backend
-            self._virtual_input_available = status.input_available
-            self._virtual_output_available = status.output_available
-            if status.errors:
-                self._virtual_midi_error = "; ".join(status.errors)
-            if not (status.input_available or status.output_available):
-                if self._virtual_midi_error is None:
-                    self._virtual_midi_error = (
-                        "The native MIDI backend did not create either virtual "
-                        "endpoint."
-                    )
-        except Exception as exc:
-            self._virtual_midi_error = str(exc)
-            if self._native_backend is not None:
-                status = self._native_backend.status
-                self._virtual_backend_name = status.backend
-                self._virtual_input_available = status.input_available
-                self._virtual_output_available = status.output_available
-                if status.errors:
-                    self._virtual_midi_error = "; ".join(status.errors)
-            logger.warning("Native virtual MIDI endpoints are unavailable: %s", exc)
 
     def _start_rtmidi_virtual_ports(self) -> None:
         virtual_input = None
@@ -846,10 +763,7 @@ class MidiDriver:
             self._save_configuration()
 
     def _send_virtual_message(self, message: list[int]) -> None:
-        if self._native_backend is not None:
-            if self._virtual_output_available:
-                self._native_backend.send(bytes(message))
-        elif self._virtual_output is not None:
+        if self._virtual_output is not None:
             self._virtual_output.send_message(message)
 
     def _save_configuration(self) -> None:
