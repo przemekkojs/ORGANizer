@@ -1,0 +1,895 @@
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QDesktopServices
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QDialog,
+    QFileDialog,
+    QFormLayout,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QSlider,
+    QSpinBox,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+    QInputDialog,
+)
+
+from midi.exceptions import MidiException
+from organizer.models import (
+    ControllerObject,
+    Coupler,
+    GeneralSwellObject,
+    OrganKeyboard,
+    Voice,
+)
+from organizer.services.midi_service import MidiService
+from organizer.services.organ_service import OrganService
+from organizer.ui.dialogs.add_controller_dialog import AddControllerDialog
+from organizer.ui.dialogs.add_keyboard_dialog import AddKeyboardDialog
+from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
+from organizer.ui.dialogs.voice_dialog import VoiceDialog
+from organizer.ui.widgets.device_combo import DeviceComboBox
+
+
+class MainWindow(QMainWindow):
+    def __init__(
+        self,
+        organ_service: OrganService | None = None,
+        midi_service: MidiService | None = None,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self.organ_service = organ_service or OrganService()
+        self.midi_service = midi_service or MidiService(self.organ_service)
+        self.setWindowTitle("ORGANizer")
+        self.resize(1180, 820)
+        self.setMinimumSize(780, 560)
+        self._controller_views: dict[str, tuple[QSlider, QLabel]] = {}
+        self._add_buttons: dict[str, QPushButton] = {}
+        self._build_ui()
+        self._build_menu()
+        self._connect_services()
+        self._render_all()
+        self._message_timer = QTimer(self)
+        self._message_timer.setInterval(30)
+        self._message_timer.timeout.connect(self.midi_service.poll_messages)
+        self._message_timer.start()
+        QTimer.singleShot(0, self.midi_service.start)
+
+    def _build_ui(self) -> None:
+        central = QWidget()
+        outer_layout = QVBoxLayout(central)
+        self.master_section, self.master_body = self._make_section(
+            "Master Controls"
+        )
+        self.rescan_button = QPushButton("Rescan MIDI")
+        self.scan_status = QLabel("Idle")
+        self.connection_status = QLabel("No scan yet")
+        self.application_status = QLabel("Ready")
+        self.through_button = QCheckBox("MIDI Through")
+        self.through_button.setChecked(self.midi_service.driver.router.midi_through)
+
+        master_layout = QHBoxLayout()
+        master_layout.addWidget(self.rescan_button)
+        master_layout.addWidget(QLabel("MIDI:"))
+        master_layout.addWidget(self.connection_status, 1)
+        master_layout.addWidget(QLabel("Application:"))
+        master_layout.addWidget(self.application_status, 1)
+        master_layout.addWidget(self.through_button)
+        master_layout.addWidget(self.scan_status)
+        self.master_body.addLayout(master_layout)
+        outer_layout.addWidget(self.master_section)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        content = QWidget()
+        grid = QGridLayout(content)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+
+        self.keyboard_section, self.keyboard_body = self._make_section(
+            "Organ Keyboards", self._add_keyboard
+        )
+        self.coupler_section, self.coupler_body = self._make_section("Couplers")
+        self.combinations_section, self.combinations_body = self._make_section(
+            "Combinations", lambda: self._add_controller("Combinations")
+        )
+        self.crescendo_section, self.crescendo_body = self._make_section(
+            "Crescendo", lambda: self._add_controller("Crescendo")
+        )
+        self.swell_section, self.swell_body = self._make_section(
+            "Swell", lambda: self._add_controller("Swell")
+        )
+        self.general_swell_section, self.general_swell_body = self._make_section(
+            "General Swell", self._add_general_swell
+        )
+        self.voices_section, self.voices_body = self._make_section("Voices")
+
+        grid.addWidget(self.keyboard_section, 0, 0, 1, 2)
+        grid.addWidget(self.coupler_section, 1, 0)
+        grid.addWidget(self.voices_section, 1, 1)
+        grid.addWidget(self.combinations_section, 2, 0)
+        grid.addWidget(self.crescendo_section, 2, 1)
+        grid.addWidget(self.swell_section, 3, 0)
+        grid.addWidget(self.general_swell_section, 3, 1)
+        grid.setRowStretch(4, 1)
+        scroll.setWidget(content)
+        outer_layout.addWidget(scroll, 1)
+
+        self.setCentralWidget(central)
+        self.statusBar().showMessage("Ready")
+        self.setStyleSheet(
+            """
+            QGroupBox { font-weight: 600; margin-top: 8px; }
+            QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; }
+            QPushButton, QToolButton { padding: 5px 9px; }
+            QToolButton:checked, QCheckBox:checked { color: #155724; font-weight: 600; }
+            QLabel[role="status"] { padding: 2px 6px; border-radius: 3px; }
+            """
+        )
+
+    def _build_menu(self) -> None:
+        file_menu = self.menuBar().addMenu("&File")
+        save_action = QAction("Save configuration", self)
+        save_action.triggered.connect(self._save_configuration)
+        export_action = QAction("Export configuration...", self)
+        export_action.triggered.connect(self._export_configuration)
+        import_action = QAction("Import configuration...", self)
+        import_action.triggered.connect(self._import_configuration)
+        folder_action = QAction("Open configuration folder", self)
+        folder_action.triggered.connect(self._open_configuration_folder)
+        quit_action = QAction("Quit", self)
+        quit_action.triggered.connect(self.close)
+        for action in (save_action, export_action, import_action, folder_action):
+            file_menu.addAction(action)
+        file_menu.addSeparator()
+        file_menu.addAction(quit_action)
+
+        midi_menu = self.menuBar().addMenu("&MIDI")
+        rescan_action = QAction("Rescan MIDI devices", self)
+        rescan_action.triggered.connect(self.midi_service.rescan)
+        midi_menu.addAction(rescan_action)
+
+    def _connect_services(self) -> None:
+        self.rescan_button.clicked.connect(self.midi_service.rescan)
+        self.through_button.toggled.connect(self.midi_service.set_midi_through)
+        self.midi_service.scan_state_changed.connect(self._scan_state_changed)
+        self.midi_service.devices_changed.connect(self._devices_changed)
+        self.midi_service.status_changed.connect(self._application_status_changed)
+        self.midi_service.error_occurred.connect(self._show_service_error)
+        self.midi_service.message_received.connect(self._midi_message_received)
+
+    def _make_section(self, title: str, add_callback=None):
+        section = QGroupBox()
+        layout = QVBoxLayout(section)
+        header = QHBoxLayout()
+        label = QLabel(title)
+        label.setStyleSheet("font-size: 15px; font-weight: 600;")
+        header.addWidget(label)
+        header.addStretch(1)
+        add_button = None
+        if add_callback is not None:
+            add_button = QPushButton(f"Add {title.rstrip('s')}")
+            add_button.clicked.connect(add_callback)
+            header.addWidget(add_button)
+            self._add_buttons[title] = add_button
+        layout.addLayout(header)
+        body = QVBoxLayout()
+        body.setContentsMargins(6, 2, 6, 6)
+        layout.addLayout(body)
+        return section, body
+
+    def _render_all(self) -> None:
+        self._clear_layout(self.keyboard_body)
+        self._clear_layout(self.coupler_body)
+        self._clear_layout(self.combinations_body)
+        self._clear_layout(self.crescendo_body)
+        self._clear_layout(self.swell_body)
+        self._clear_layout(self.general_swell_body)
+        self._clear_layout(self.voices_body)
+        self._controller_views.clear()
+        self._render_keyboards()
+        self._render_couplers()
+        self._render_controllers()
+        self._render_voices()
+        self._update_connection_status()
+
+    def _render_keyboards(self) -> None:
+        if not self.organ_service.state.keyboards:
+            self.keyboard_body.addWidget(QLabel("No keyboards configured."))
+            return
+        for keyboard in self.organ_service.state.keyboards:
+            card = QGroupBox(keyboard.name)
+            layout = QVBoxLayout(card)
+            top = QHBoxLayout()
+            top.addWidget(
+                QLabel(
+                    f"{keyboard.keyboard_type}  |  Logical channel {keyboard.channel}"
+                )
+            )
+            top.addStretch(1)
+            status = QLabel(self.midi_service.device_status(keyboard.device_id))
+            top.addWidget(status)
+            rename = QPushButton("Rename")
+            rename.clicked.connect(
+                lambda checked=False, item=keyboard: self._rename_keyboard(item)
+            )
+            remove = QPushButton("Remove")
+            remove.clicked.connect(
+                lambda checked=False, item=keyboard: self._remove_keyboard(item)
+            )
+            top.addWidget(rename)
+            top.addWidget(remove)
+            layout.addLayout(top)
+
+            form = QFormLayout()
+            device_combo = DeviceComboBox()
+            device_combo.set_devices(
+                self.midi_service.device_infos,
+                self.midi_service.device_status,
+                keyboard.device_id,
+            )
+            channel = QSpinBox()
+            channel.setRange(1, 16)
+            channel.setValue(keyboard.channel)
+            form.addRow("Assigned MIDI device", device_combo)
+            form.addRow("Logical MIDI channel", channel)
+            layout.addLayout(form)
+            device_combo.currentIndexChanged.connect(
+                lambda _index, item=keyboard, combo=device_combo, spin=channel:
+                    self._change_keyboard_device(item, combo.selected_device_id, spin)
+            )
+            channel.valueChanged.connect(
+                lambda value, item=keyboard, combo=device_combo:
+                    self._assign_keyboard(item, combo.selected_device_id, value)
+            )
+            self.keyboard_body.addWidget(card)
+
+    def _render_couplers(self) -> None:
+        state = self.organ_service.state
+        if not state.keyboards:
+            self.coupler_body.addWidget(QLabel("Add a keyboard to create couplers."))
+            return
+        for destination in state.keyboards:
+            group = QGroupBox(f"Destination: {destination.name}")
+            layout = QVBoxLayout(group)
+            couplers = [
+                item
+                for item in state.couplers
+                if item.destination_id == destination.object_id
+            ]
+            for source in state.keyboards:
+                row = QHBoxLayout()
+                row.addWidget(QLabel(source.name))
+                for shift in (0, -12, 12):
+                    coupler = next(
+                        item
+                        for item in couplers
+                        if item.source_id == source.object_id
+                        and item.octave_shift == shift
+                    )
+                    button = QToolButton()
+                    button.setText(_coupler_label(source, destination, shift))
+                    button.setCheckable(True)
+                    button.setChecked(coupler.enabled)
+                    button.toggled.connect(
+                        lambda enabled, item=coupler:
+                            self._toggle_coupler(item, enabled)
+                    )
+                    row.addWidget(button)
+                row.addStretch(1)
+                layout.addLayout(row)
+            self.coupler_body.addWidget(group)
+
+    def _render_controllers(self) -> None:
+        state = self.organ_service.state
+        self._render_single_controller(
+            "Combinations",
+            state.combinations,
+            self.combinations_body,
+            with_slider=False,
+        )
+        self._render_single_controller(
+            "Crescendo", state.crescendo, self.crescendo_body, with_slider=True
+        )
+        if not state.swells:
+            self.swell_body.addWidget(QLabel("No Swell objects configured."))
+        for controller in state.swells:
+            self.swell_body.addWidget(
+                self._controller_card("Swell", controller, with_slider=True)
+            )
+        if not state.general_swells:
+            self.general_swell_body.addWidget(
+                QLabel("No General Swell objects configured.")
+            )
+        for controller in state.general_swells:
+            self.general_swell_body.addWidget(
+                self._controller_card(
+                    "General Swell", controller, with_slider=True
+                )
+            )
+        combinations_add = self._add_buttons.get("Combinations")
+        if combinations_add is not None:
+            combinations_add.setEnabled(state.combinations is None)
+        crescendo_add = self._add_buttons.get("Crescendo")
+        if crescendo_add is not None:
+            crescendo_add.setEnabled(state.crescendo is None)
+
+    def _render_single_controller(
+        self, kind: str, controller, body: QVBoxLayout, *, with_slider: bool
+    ) -> None:
+        if controller is None:
+            body.addWidget(QLabel(f"No {kind} object configured."))
+        else:
+            body.addWidget(
+                self._controller_card(kind, controller, with_slider=with_slider)
+            )
+
+    def _controller_card(
+        self,
+        kind: str,
+        controller: ControllerObject,
+        *,
+        with_slider: bool,
+    ) -> QGroupBox:
+        card = QGroupBox(controller.name)
+        layout = QVBoxLayout(card)
+        heading = QHBoxLayout()
+        heading.addWidget(QLabel(self.midi_service.device_status(controller.device_id)))
+        heading.addStretch(1)
+        rename = QPushButton("Rename")
+        rename.clicked.connect(
+            lambda checked=False, item=controller, item_kind=kind:
+                self._rename_controller(item_kind, item)
+        )
+        remove = QPushButton("Remove")
+        remove.clicked.connect(
+            lambda checked=False, item=controller, item_kind=kind:
+                self._remove_controller(item_kind, item)
+        )
+        heading.addWidget(rename)
+        heading.addWidget(remove)
+        layout.addLayout(heading)
+
+        form = QFormLayout()
+        device_combo = DeviceComboBox()
+        device_combo.set_devices(
+            self.midi_service.device_infos,
+            self.midi_service.device_status,
+            controller.device_id,
+        )
+        device_combo.currentIndexChanged.connect(
+            lambda _index, item=controller, item_kind=kind, combo=device_combo:
+                self._update_controller(
+                    item_kind, item, device_id=combo.selected_device_id
+                )
+        )
+        form.addRow("MIDI device", device_combo)
+        cc_input = QSpinBox()
+        cc_input.setRange(0, 127)
+        cc_input.setValue(controller.cc)
+        cc_input.valueChanged.connect(
+            lambda cc, item=controller, item_kind=kind:
+                self._update_controller(item_kind, item, cc=cc)
+        )
+        form.addRow("MIDI CC", cc_input)
+        layout.addLayout(form)
+
+        if with_slider:
+            value_row = QHBoxLayout()
+            value_label = QLabel(f"Value: {controller.value}")
+            value_row.addWidget(value_label)
+            value_row.addStretch(1)
+            slider = QSlider(Qt.Orientation.Horizontal)
+            slider.setRange(0, 127)
+            slider.setValue(controller.value)
+            slider.valueChanged.connect(
+                lambda value, item=controller, item_kind=kind:
+                    self._set_controller_value(item_kind, item, value)
+            )
+            layout.addLayout(value_row)
+            layout.addWidget(slider)
+            self._controller_views[controller.object_id] = (slider, value_label)
+
+        if isinstance(controller, GeneralSwellObject):
+            assigned = set(controller.swell_ids)
+            for swell in self.organ_service.state.swells:
+                checkbox = QCheckBox(swell.name)
+                checkbox.setChecked(swell.object_id in assigned)
+                checkbox.toggled.connect(
+                    lambda enabled, item=controller, swell_item=swell:
+                        self._assign_swell(item, swell_item, enabled)
+                )
+                layout.addWidget(checkbox)
+        return card
+
+    def _render_voices(self) -> None:
+        if not self.organ_service.state.keyboards:
+            self.voices_body.addWidget(QLabel("Add a keyboard to configure voices."))
+            return
+        for keyboard in self.organ_service.state.keyboards:
+            group = QGroupBox(keyboard.name)
+            layout = QVBoxLayout(group)
+            if keyboard.voices is None:
+                add = QPushButton("Add Voices")
+                add.clicked.connect(
+                    lambda checked=False, item=keyboard:
+                        self._enable_voices(item)
+                )
+                layout.addWidget(add)
+            else:
+                header = QHBoxLayout()
+                header.addWidget(QLabel(f"{len(keyboard.voices)} voices"))
+                header.addStretch(1)
+                add_voice = QPushButton("Add Voice")
+                add_voice.clicked.connect(
+                    lambda checked=False, item=keyboard: self._add_voice(item)
+                )
+                remove_voices = QPushButton("Remove Voices")
+                remove_voices.clicked.connect(
+                    lambda checked=False, item=keyboard:
+                        self._remove_voices(item)
+                )
+                header.addWidget(add_voice)
+                header.addWidget(remove_voices)
+                layout.addLayout(header)
+                if not keyboard.voices:
+                    layout.addWidget(QLabel("No voices configured."))
+                for voice in keyboard.voices:
+                    layout.addWidget(self._voice_row(keyboard, voice))
+            self.voices_body.addWidget(group)
+
+    def _voice_row(self, keyboard: OrganKeyboard, voice: Voice) -> QWidget:
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        toggle = QToolButton()
+        toggle.setText(voice.name)
+        toggle.setCheckable(True)
+        toggle.setChecked(voice.enabled)
+        toggle.toggled.connect(
+            lambda enabled, keyboard_item=keyboard, voice_item=voice:
+                self._update_voice(
+                    keyboard_item,
+                    voice_item,
+                    enabled=enabled,
+                )
+        )
+        message = QLabel(" ".join(f"{value:02X}" for value in voice.midi_message))
+        edit = QPushButton("Edit")
+        edit.clicked.connect(
+            lambda checked=False, keyboard_item=keyboard, voice_item=voice:
+                self._edit_voice(keyboard_item, voice_item)
+        )
+        remove = QPushButton("Remove")
+        remove.clicked.connect(
+            lambda checked=False, keyboard_item=keyboard, voice_item=voice:
+                self._remove_voice(keyboard_item, voice_item)
+        )
+        layout.addWidget(toggle, 1)
+        layout.addWidget(message)
+        layout.addWidget(edit)
+        layout.addWidget(remove)
+        return row
+
+    def _add_keyboard(self) -> None:
+        dialog = AddKeyboardDialog(
+            self.midi_service, self.midi_service.device_infos, self
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        if not dialog.device_id:
+            self._show_error("Select a MIDI device before adding a keyboard.")
+            return
+        if not self._perform(
+            lambda: self.organ_service.add_keyboard(
+                dialog.keyboard_name,
+                dialog.keyboard_type,
+                dialog.device_id,
+                self.midi_service.suggested_channel(dialog.device_id),
+            )
+        ):
+            return
+        self._render_all()
+        self.midi_service.ensure_assigned_devices()
+        self.midi_service.sync_couplers()
+
+    def _add_controller(self, kind: str) -> None:
+        dialog = AddControllerDialog(
+            kind,
+            self.midi_service,
+            self.midi_service.device_infos,
+            default_name=kind,
+            parent=self,
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        if not dialog.device_id:
+            self._show_error("Select a MIDI device before adding this object.")
+            return
+        self._perform(
+            lambda: self.organ_service.add_controller(
+                kind, dialog.object_name, dialog.device_id, dialog.cc
+            )
+        )
+        self._render_all()
+        self.midi_service.ensure_assigned_devices()
+
+    def _add_general_swell(self) -> None:
+        dialog = AddControllerDialog(
+            "General Swell",
+            self.midi_service,
+            self.midi_service.device_infos,
+            default_name="General Swell",
+            parent=self,
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        if not dialog.device_id:
+            self._show_error("Select a MIDI device before adding this object.")
+            return
+        self._perform(
+            lambda: self.organ_service.add_general_swell(
+                dialog.object_name, dialog.device_id, dialog.cc
+            )
+        )
+        self._render_all()
+        self.midi_service.ensure_assigned_devices()
+
+    def _rename_keyboard(self, keyboard: OrganKeyboard) -> None:
+        name, accepted = QInputDialog.getText(
+            self, "Rename Keyboard", "Keyboard name:", text=keyboard.name
+        )
+        if accepted:
+            if self._perform(
+                lambda: self.organ_service.rename_keyboard(keyboard.object_id, name)
+            ):
+                self._render_all()
+
+    def _remove_keyboard(self, keyboard: OrganKeyboard) -> None:
+        if not confirm_delete(self, keyboard.name, "keyboard"):
+            return
+        if self._perform(lambda: self.organ_service.remove_keyboard(keyboard.object_id)):
+            self._render_all()
+            self.midi_service.sync_couplers()
+
+    def _assign_keyboard(
+        self, keyboard: OrganKeyboard, device_id: str, channel: int
+    ) -> None:
+        if not device_id:
+            return
+        old_device = keyboard.device_id
+        old_channel = keyboard.channel
+        try:
+            self.midi_service.validate_channel_assignment(device_id, channel)
+        except ValueError as exc:
+            self._show_error(str(exc))
+            self._render_all()
+            return
+        if not self._perform(
+            lambda: self.organ_service.assign_keyboard(
+                keyboard.object_id, device_id, channel
+            )
+        ):
+            self._render_all()
+            return
+        if old_device == device_id and channel != old_channel:
+            self.midi_service.assign_channel(device_id, channel)
+        else:
+            self.midi_service.ensure_assigned_devices()
+        self._render_all()
+
+    def _change_keyboard_device(
+        self, keyboard: OrganKeyboard, device_id: str, channel: QSpinBox
+    ) -> None:
+        if not device_id:
+            return
+        try:
+            suggested = self.midi_service.suggested_channel(
+                device_id, keyboard.object_id
+            )
+        except ValueError as exc:
+            self._show_error(str(exc))
+            self._render_all()
+            return
+        channel.blockSignals(True)
+        channel.setValue(suggested)
+        channel.blockSignals(False)
+        self._assign_keyboard(keyboard, device_id, suggested)
+
+    def _toggle_coupler(self, coupler: Coupler, enabled: bool) -> None:
+        if self._perform(
+            lambda: self.organ_service.set_coupler(
+                coupler.source_id,
+                coupler.destination_id,
+                coupler.octave_shift,
+                enabled,
+            )
+        ):
+            self.midi_service.sync_couplers()
+
+    def _rename_controller(
+        self, kind: str, controller: ControllerObject
+    ) -> None:
+        name, accepted = QInputDialog.getText(
+            self, f"Rename {kind}", "Object name:", text=controller.name
+        )
+        if accepted and self._perform(
+            lambda: self.organ_service.update_controller(
+                kind, controller.object_id, name=name
+            )
+        ):
+            self._render_all()
+
+    def _remove_controller(self, kind: str, controller: ControllerObject) -> None:
+        if not confirm_delete(self, controller.name, kind):
+            return
+        if self._perform(
+            lambda: self.organ_service.remove_controller(kind, controller.object_id)
+        ):
+            self._render_all()
+
+    def _update_controller(
+        self,
+        kind: str,
+        controller: ControllerObject,
+        *,
+        device_id: str | None = None,
+        cc: int | None = None,
+    ) -> None:
+        if device_id == "":
+            return
+        if not self._perform(
+            lambda: self.organ_service.update_controller(
+                kind,
+                controller.object_id,
+                device_id=device_id,
+                cc=cc,
+            )
+        ):
+            self._render_all()
+            return
+        if device_id is not None:
+            self.midi_service.ensure_assigned_devices()
+
+    def _set_controller_value(
+        self, kind: str, controller: ControllerObject, value: int
+    ) -> None:
+        if controller.value == value:
+            return
+        changed = self.organ_service.set_value(kind, controller.object_id, value)
+        self._sync_controller_values(changed)
+        if kind in {"Crescendo", "Swell"}:
+            self.midi_service.send_cc(controller.device_id, controller.cc, value)
+        elif kind == "General Swell":
+            for swell in changed[1:]:
+                self.midi_service.send_cc(swell.device_id, swell.cc, swell.value)
+
+    def _sync_controller_values(
+        self, controllers: list[ControllerObject] | None = None
+    ) -> None:
+        items = controllers or [
+            item
+            for item in (
+                self.organ_service.state.crescendo,
+                *self.organ_service.state.swells,
+                *self.organ_service.state.general_swells,
+            )
+            if item is not None
+        ]
+        for item in items:
+            controls = self._controller_views.get(item.object_id)
+            if controls is None:
+                continue
+            slider, label = controls
+            slider.blockSignals(True)
+            slider.setValue(item.value)
+            slider.blockSignals(False)
+            label.setText(f"Value: {item.value}")
+
+    def _assign_swell(
+        self,
+        general: GeneralSwellObject,
+        swell: ControllerObject,
+        assigned: bool,
+    ) -> None:
+        self._perform(
+            lambda: self.organ_service.assign_general_swell(
+                general.object_id, swell.object_id, assigned
+            )
+        )
+
+    def _enable_voices(self, keyboard: OrganKeyboard) -> None:
+        if self._perform(
+            lambda: self.organ_service.enable_voices(keyboard.object_id)
+        ):
+            self._render_all()
+
+    def _add_voice(self, keyboard: OrganKeyboard) -> None:
+        dialog = VoiceDialog(parent=self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        try:
+            name, message = dialog.get_values()
+        except ValueError as exc:
+            QMessageBox.warning(self, "Invalid voice", str(exc))
+            return
+        if self._perform(
+            lambda: self.organ_service.add_voice(keyboard.object_id, name)
+        ):
+            voice = keyboard.voices[-1] if keyboard.voices else None
+            if voice is not None:
+                self._perform(
+                    lambda: self.organ_service.update_voice(
+                        keyboard.object_id,
+                        voice.object_id,
+                        midi_message=message,
+                    )
+                )
+            self._render_all()
+
+    def _edit_voice(self, keyboard: OrganKeyboard, voice: Voice) -> None:
+        dialog = VoiceDialog(voice, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        try:
+            name, message = dialog.get_values()
+        except ValueError as exc:
+            QMessageBox.warning(self, "Invalid voice", str(exc))
+            return
+        if self._perform(
+            lambda: self.organ_service.update_voice(
+                keyboard.object_id,
+                voice.object_id,
+                name=name,
+                midi_message=message,
+            )
+        ):
+            self._render_all()
+
+    def _update_voice(
+        self,
+        keyboard: OrganKeyboard,
+        voice: Voice,
+        *,
+        enabled: bool,
+    ) -> None:
+        if self._perform(
+            lambda: self.organ_service.update_voice(
+                keyboard.object_id, voice.object_id, enabled=enabled
+            )
+        ):
+            self._render_all()
+
+    def _remove_voice(self, keyboard: OrganKeyboard, voice: Voice) -> None:
+        if not confirm_delete(self, voice.name, "voice"):
+            return
+        if self._perform(
+            lambda: self.organ_service.remove_voice(
+                keyboard.object_id, voice.object_id
+            )
+        ):
+            self._render_all()
+
+    def _remove_voices(self, keyboard: OrganKeyboard) -> None:
+        if not confirm_delete(self, f"Voices for {keyboard.name}", "Voices object"):
+            return
+        if self._perform(
+            lambda: self.organ_service.remove_voices(keyboard.object_id)
+        ):
+            self._render_all()
+
+    def _midi_message_received(self, device_id: str, message: list[int]) -> None:
+        changed = self.organ_service.update_from_midi(device_id, message)
+        if changed:
+            self._sync_controller_values(changed)
+
+    def _devices_changed(self) -> None:
+        self._render_all()
+        self._update_connection_status()
+
+    def _update_connection_status(self) -> None:
+        available = sum(
+            self.midi_service.is_available(item.device_id)
+            for item in self.midi_service.device_infos
+        )
+        connected = sum(
+            self.midi_service.is_connected(item.device_id)
+            for item in self.midi_service.device_infos
+        )
+        self.connection_status.setText(
+            f"{connected} connected; {available} available"
+        )
+
+    def _scan_state_changed(self, active: bool, kind: str) -> None:
+        self.rescan_button.setEnabled(not active)
+        self.scan_status.setText(kind.capitalize() if active else "Idle")
+
+    def _application_status_changed(self, status: str) -> None:
+        self.application_status.setText(status)
+        self.statusBar().showMessage(status, 5000)
+
+    def _show_service_error(self, message: str) -> None:
+        self.application_status.setText(message)
+        self.statusBar().showMessage(message, 10000)
+
+    def _show_error(self, message: str) -> None:
+        QMessageBox.warning(self, "ORGANizer", message)
+
+    def _perform(self, action) -> bool:
+        try:
+            action()
+        except (MidiException, ValueError, OSError, StopIteration) as exc:
+            self._show_error(str(exc))
+            return False
+        return True
+
+    def _save_configuration(self) -> None:
+        if self._perform(self.organ_service.save):
+            self._application_status_changed("Configuration saved")
+
+    def _export_configuration(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export configuration",
+            "organizer.json",
+            "JSON files (*.json)",
+        )
+        if path and self._perform(
+            lambda: self.organ_service.export_configuration(path)
+        ):
+            self._application_status_changed("Configuration exported")
+
+    def _import_configuration(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import configuration",
+            "",
+            "JSON files (*.json)",
+        )
+        if not path:
+            return
+        if self._perform(lambda: self.midi_service.import_configuration(path)):
+            self._render_all()
+
+    def _open_configuration_folder(self) -> None:
+        path = self.organ_service.config_path
+        if path is not None:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
+
+    def closeEvent(self, event) -> None:
+        self._message_timer.stop()
+        self.midi_service.shutdown()
+        super().closeEvent(event)
+
+    @staticmethod
+    def _clear_layout(layout: QVBoxLayout) -> None:
+        while layout.count():
+            item = layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+
+
+def _coupler_label(
+    source: OrganKeyboard, destination: OrganKeyboard, octave_shift: int
+) -> str:
+    if source.object_id == destination.object_id:
+        if octave_shift == -12:
+            return f"{source.name}-Sub"
+        if octave_shift == 12:
+            return f"{source.name}-Super"
+        return f"{source.name}/{destination.name}"
+    label = f"{source.name}/{destination.name}"
+    if octave_shift == -12:
+        label += "-Sub"
+    elif octave_shift == 12:
+        label += "-Super"
+    return label

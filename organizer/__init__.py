@@ -1,0 +1,1 @@
+"""ORGANizer desktop application."""
