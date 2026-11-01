@@ -3,7 +3,7 @@ import queue
 import threading
 import time
 from collections import defaultdict, deque
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -116,6 +116,8 @@ class MidiDriver:
         self._virtual_output_available = False
         self._virtual_backend_name: str | None = None
         self._external_messages: queue.Queue[list[int]] = queue.Queue()
+        self._external_message_listeners: list[Callable[[list[int]], None]] = []
+        self._external_listener_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._worker: threading.Thread | None = None
         self.connection_errors: dict[str, DeviceConnectionError] = {}
@@ -602,6 +604,26 @@ class MidiDriver:
                     self._map_to_physical(device_id, packet, logical_channel - 1)
                 )
 
+    def add_external_message_listener(
+        self, listener: Callable[[list[int]], None]
+    ) -> Callable[[], None]:
+        with self._external_listener_lock:
+            self._external_message_listeners.append(listener)
+
+        def remove_listener() -> None:
+            with self._external_listener_lock:
+                if listener in self._external_message_listeners:
+                    self._external_message_listeners.remove(listener)
+
+        return remove_listener
+
+    def send_virtual_message(self, message: Iterable[int]) -> None:
+        packet = self._normalize_message(message)
+        if not packet:
+            return
+        with self._lock:
+            self._send_virtual_message(packet)
+
     def _process_messages(self) -> None:
         while not self._stop_event.is_set():
             processed = False
@@ -625,6 +647,13 @@ class MidiDriver:
                     break
                 processed = True
                 try:
+                    with self._external_listener_lock:
+                        listeners = tuple(self._external_message_listeners)
+                    for listener in listeners:
+                        try:
+                            listener(message.copy())
+                        except Exception:
+                            logger.exception("External MIDI message listener failed")
                     self.process_external_message(message)
                 except DeviceConnectionError:
                     logger.exception("Could not send external MIDI message")

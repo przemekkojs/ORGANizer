@@ -19,6 +19,9 @@ class ControllerObject:
     device_id: str
     cc: int = 11
     value: int = 0
+    active: bool = True
+    inverted: bool = False
+    note: int = 60
 
 
 @dataclass
@@ -80,7 +83,9 @@ class OrganState:
                 }
                 for item in self.keyboards
             ],
-            "combinations": _controller_to_dict(self.combinations),
+            "combinations": _controller_to_dict(
+                self.combinations, combination=True
+            ),
             "crescendo": _controller_to_dict(self.crescendo),
             "swells": [_controller_to_dict(item) for item in self.swells],
             "general_swells": [
@@ -130,7 +135,9 @@ class OrganState:
                 )
             )
 
-        combinations = _read_controller(data.get("combinations"))
+        combinations = _read_controller(
+            data.get("combinations"), combination=True
+        )
         crescendo = _read_controller(data.get("crescendo"))
         swells = [
             _read_controller(item)
@@ -148,6 +155,8 @@ class OrganState:
                     device_id=general.device_id,
                     cc=general.cc,
                     value=general.value,
+                    active=general.active,
+                    inverted=general.inverted,
                     swell_ids=_string_list(item.get("swell_ids", []), "swell_ids"),
                 )
             )
@@ -173,29 +182,54 @@ class OrganState:
         )
 
 
-def _controller_to_dict(item: ControllerObject | None) -> dict[str, Any] | None:
+def _controller_to_dict(
+    item: ControllerObject | None, *, combination: bool = False
+) -> dict[str, Any] | None:
     if item is None:
         return None
-    return {
+    result = {
         "id": item.object_id,
         "name": item.name,
         "device_id": item.device_id,
-        "cc": item.cc,
         "value": item.value,
+        "active": item.active,
+        "inverted": item.inverted,
     }
+    if combination:
+        result["note"] = item.note
+    else:
+        result["cc"] = item.cc
+    return result
 
 
-def _read_controller(data: Any) -> ControllerObject | None:
+def _read_controller(
+    data: Any, *, combination: bool = False
+) -> ControllerObject | None:
     if data is None:
         return None
     if not isinstance(data, dict):
         raise ValueError("Invalid MIDI controller object")
+    note_data = data.get("note", data.get("cc", 60))
+    if (
+        not isinstance(note_data, int)
+        or isinstance(note_data, bool)
+        or not 0 <= note_data <= 127
+    ):
+        raise ValueError("Invalid note value")
+    cc = (
+        11
+        if combination and "cc" not in data
+        else _integer(data, "cc", minimum=0, maximum=127)
+    )
     return ControllerObject(
         object_id=_required_string(data, "id"),
         name=_required_string(data, "name"),
         device_id=_required_string(data, "device_id"),
-        cc=_integer(data, "cc", minimum=0, maximum=127),
+        cc=cc,
         value=_integer(data, "value", minimum=0, maximum=127),
+        active=_boolean(data, "active", True),
+        inverted=_boolean(data, "inverted", False),
+        note=note_data if combination else 60,
     )
 
 

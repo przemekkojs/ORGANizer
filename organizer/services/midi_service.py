@@ -1,7 +1,6 @@
 import logging
 import queue
 import threading
-import time
 from collections.abc import Callable
 from typing import Any
 
@@ -52,6 +51,7 @@ class MidiService(QObject):
     devices_changed = Signal()
     device_detected = Signal(object)
     message_received = Signal(str, object)
+    scan_result = Signal(str, object, object)
     error_occurred = Signal(str)
     virtual_midi_unavailable = Signal(str)
     status_changed = Signal(str)
@@ -66,6 +66,9 @@ class MidiService(QObject):
             if organ_service.config_path is not None
             else None,
             rtmidi_module=rtmidi_module,
+        )
+        self._remove_external_listener = (
+            self.driver.add_external_message_listener(self._host_message_received)
         )
         self._pool = QThreadPool.globalInstance()
         self._busy_kind: str | None = None
@@ -138,12 +141,22 @@ class MidiService(QObject):
             return
         self._run_job("rescan", self._rescan)
 
-    def scan_automatically(self) -> None:
+    def scan_automatically(self) -> bool:
         if not self._begin_job("automatic scan"):
-            return
+            return False
         cancel_event = threading.Event()
         self._auto_scan_cancel = cancel_event
-        self._run_job("automatic scan", lambda: self._wait_for_message(cancel_event))
+        self._run_job(
+            "automatic scan",
+            lambda: self._wait_for_message(cancel_event, message_kind="any"),
+        )
+        return True
+
+    def scan_for_cc(self) -> bool:
+        return self._scan_for_message("CC scan")
+
+    def scan_for_note(self) -> bool:
+        return self._scan_for_message("note scan")
 
     def cancel_automatic_scan(self) -> None:
         if self._auto_scan_cancel is not None:
@@ -211,6 +224,7 @@ class MidiService(QObject):
 
     def shutdown(self) -> None:
         self.cancel_automatic_scan()
+        self._remove_external_listener()
         self._send_queue.put(None)
         self._pool.waitForDone(2000)
         self._send_thread.join(timeout=2)
@@ -258,11 +272,11 @@ class MidiService(QObject):
     def _job_completed(self, kind: str, result: Any, error: Any) -> None:
         self._busy_kind = None
         self._auto_scan_cancel = None
-        self.scan_state_changed.emit(False, kind)
         if error is not None:
             self._set_status(f"{kind.capitalize()} failed")
             self.error_occurred.emit(str(error))
             self.devices_changed.emit()
+            self.scan_state_changed.emit(False, kind)
             return
         if kind == "rescan":
             self.organ_service.set_device_infos(list(self._infos.values()))
@@ -272,16 +286,19 @@ class MidiService(QObject):
                 f"MIDI scan complete — {online} connected, "
                 f"{len(self._devices) - online} offline"
             )
-        elif kind == "automatic scan":
+        elif kind in {"automatic scan", "CC scan", "note scan"}:
             if result is None:
-                self._set_status("Automatic scan cancelled")
+                self._set_status(f"{kind.capitalize()} cancelled")
             else:
-                self._infos[result.device_id] = result
-                self._available_ids.add(result.device_id)
+                info, message = result
+                self._infos[info.device_id] = info
+                self._available_ids.add(info.device_id)
                 self.organ_service.set_device_infos(list(self._infos.values()))
                 self.devices_changed.emit()
-                self.device_detected.emit(result)
-                self._set_status(f"Detected {result.name}")
+                self.device_detected.emit(info)
+                self.scan_result.emit(kind, info, message)
+                self._set_status(f"Detected {info.name}")
+        self.scan_state_changed.emit(False, kind)
 
     @Slot(str, object, object)
     def _auxiliary_completed(self, kind: str, result: Any, error: Any) -> None:
@@ -389,27 +406,45 @@ class MidiService(QObject):
         self.driver.set_channel_couplers(channel_couplers)
         self.driver.set_midi_through(self._manual_midi_through)
 
-    def _wait_for_message(self, cancel_event: threading.Event) -> MidiDeviceInfo | None:
+    def _wait_for_message(
+        self, cancel_event: threading.Event, *, message_kind: str
+    ) -> tuple[MidiDeviceInfo, list[int]] | None:
         infos = self.driver.available_devices()
-        detected: queue.Queue[MidiDeviceInfo] = queue.Queue(maxsize=1)
+        detected: queue.Queue[tuple[MidiDeviceInfo, list[int]]] = queue.Queue(
+            maxsize=1
+        )
         ports: list[Any] = []
         remove_listeners: list[Callable[[], None]] = []
 
         with self._lock:
             registered_devices = self._devices.copy()
 
-        def record_message(endpoint: MidiDeviceInfo) -> None:
-            if cancel_event.is_set():
+        def record_message(endpoint: MidiDeviceInfo, message: list[int]) -> None:
+            if cancel_event.is_set() or not _matches_scan(message, message_kind):
                 return
 
             try:
-                detected.put_nowait(endpoint)
+                detected.put_nowait((endpoint, message.copy()))
             except queue.Full:
                 pass
 
-        def on_message(event: Any, timestamp: float = 0.0, *, endpoint: MidiDeviceInfo) -> None:
-            del event, timestamp
-            record_message(endpoint)
+        def on_message(
+            event: Any, timestamp: float = 0.0, *, endpoint: MidiDeviceInfo
+        ) -> None:
+            del timestamp
+            message = event
+            if (
+                isinstance(event, tuple)
+                and len(event) == 2
+                and isinstance(event[0], (list, tuple, bytes, bytearray))
+            ):
+                message = event[0]
+            try:
+                packet = [int(value) for value in message]
+            except (TypeError, ValueError):
+                logger.warning("Ignoring malformed MIDI scan message")
+                return
+            record_message(endpoint, packet)
 
         try:
             for info in infos:
@@ -423,10 +458,17 @@ class MidiService(QObject):
 
                 if (registered_device is not None and registered_device.connected and registered_device.input_enabled):
                     try:
-                        remove_listener = registered_device.add_message_listener(lambda _message, endpoint=info: record_message(endpoint))
+                        remove_listener = registered_device.add_message_listener(
+                            lambda message, endpoint=info: record_message(
+                                endpoint, message
+                            )
+                        )
                         remove_listeners.append(remove_listener)
                     except Exception:
-                        self.logger.exception("Could not register MIDI listener for %s", info.input_name)
+                        logger.exception(
+                            "Could not register MIDI listener for %s",
+                            info.input_name,
+                        )
                     continue
 
                 midi_in = None
@@ -443,7 +485,11 @@ class MidiService(QObject):
 
                     midi_in.open_port(info.input_port)
                     ports.append(midi_in)
-                    midi_in.set_callback(lambda event, timestamp=0.0, endpoint=info: on_message(event, timestamp, endpoint=endpoint))
+                    midi_in.set_callback(
+                        lambda event, timestamp=0.0, endpoint=info: on_message(
+                            event, timestamp, endpoint=endpoint
+                        )
+                    )
 
                 except Exception:
                     logger.exception(
@@ -469,26 +515,57 @@ class MidiService(QObject):
                 try:
                     remove_listener()
                 except Exception:
-                    self.logger.exception("Could not remove MIDI message listener")
+                    logger.exception("Could not remove MIDI message listener")
 
             for midi_in in ports:
                 try:
                     MidiDevice._close_port(midi_in, cancel_callback=True)
                 except Exception:
-                    self.logger.exception("Could not close MIDI input port")
+                    logger.exception("Could not close MIDI input port")
 
 
     def _send_cc(self, device_id: str, cc: int, value: int) -> None:
         with self._lock:
             device = self._devices.get(device_id)
-            if device is None or not device.connected:
-                raise DeviceConnectionError(f"MIDI device '{device_id}' is offline")
             channel = self.driver.assignments.get(device_id)
             if channel is None:
                 raise MissingDeviceError(
                     f"MIDI device '{device_id}' has no logical channel assignment"
                 )
-            self.driver.process_external_message([0xB0 | (channel - 1), cc, value])
+            message = [0xB0 | (channel - 1), cc, value]
+        self.driver.send_virtual_message(message)
+        if device is None or not device.connected:
+            raise DeviceConnectionError(f"MIDI device '{device_id}' is offline")
+        self.driver.process_external_message(message)
+
+    def _scan_for_message(self, kind: str) -> bool:
+        if not self._begin_job(kind):
+            return False
+        cancel_event = threading.Event()
+        self._auto_scan_cancel = cancel_event
+        message_kind = "cc" if kind == "CC scan" else "note"
+        self._run_job(
+            kind,
+            lambda: self._wait_for_message(
+                cancel_event, message_kind=message_kind
+            ),
+        )
+        return True
+
+    def _host_message_received(self, message: list[int]) -> None:
+        if len(message) < 3 or not 0x80 <= message[0] < 0xF0:
+            return
+        logical_channel = (message[0] & 0x0F) + 1
+        device_id = next(
+            (
+                device_id
+                for device_id, channel in self.driver.assignments.items()
+                if channel == logical_channel
+            ),
+            None,
+        )
+        if device_id is not None:
+            self.message_received.emit(device_id, message.copy())
 
     def _with_lock(self, operation: Callable[[], Any]) -> Any:
         with self._lock:
@@ -544,3 +621,16 @@ def _make_device(info: MidiDeviceInfo) -> MidiDevice:
         input_enabled=info.input_name is not None,
         output_enabled=info.output_name is not None,
     )
+
+
+def _matches_scan(message: list[int], message_kind: str) -> bool:
+    if message_kind == "any":
+        return bool(message)
+    if len(message) < 3:
+        return False
+    status = message[0] & 0xF0
+    if message_kind == "cc":
+        return status == 0xB0
+    if message_kind == "note":
+        return status in {0x80, 0x90}
+    return False

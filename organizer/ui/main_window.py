@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
 )
 
+from midi.device import MidiDeviceInfo
 from midi.exceptions import MidiException
 from organizer.models import (
     ControllerObject,
@@ -53,6 +54,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(780, 560)
         self._controller_views: dict[str, tuple[QSlider, QLabel]] = {}
         self._add_buttons: dict[str, QPushButton] = {}
+        self._pending_scan_target: tuple[str, object] | None = None
         self._build_ui()
         self._build_menu()
         self._connect_services()
@@ -168,6 +170,8 @@ class MainWindow(QMainWindow):
             self._show_virtual_midi_unavailable
         )
         self.midi_service.message_received.connect(self._midi_message_received)
+        self.midi_service.device_detected.connect(self._device_detected)
+        self.midi_service.scan_result.connect(self._scan_result)
 
     def _make_section(self, title: str, add_callback=None):
         section = QGroupBox()
@@ -220,6 +224,10 @@ class MainWindow(QMainWindow):
             top.addStretch(1)
             status = QLabel(self.midi_service.device_status(keyboard.device_id))
             top.addWidget(status)
+            scan = QPushButton("Scan")
+            scan.clicked.connect(
+                lambda checked=False, item=keyboard: self._scan_keyboard(item)
+            )
             rename = QPushButton("Rename")
             rename.clicked.connect(
                 lambda checked=False, item=keyboard: self._rename_keyboard(item)
@@ -228,6 +236,7 @@ class MainWindow(QMainWindow):
             remove.clicked.connect(
                 lambda checked=False, item=keyboard: self._remove_keyboard(item)
             )
+            top.addWidget(scan)
             top.addWidget(rename)
             top.addWidget(remove)
             layout.addLayout(top)
@@ -347,6 +356,11 @@ class MainWindow(QMainWindow):
         heading = QHBoxLayout()
         heading.addWidget(QLabel(self.midi_service.device_status(controller.device_id)))
         heading.addStretch(1)
+        scan = QPushButton("Scan")
+        scan.clicked.connect(
+            lambda checked=False, item=controller, item_kind=kind:
+                self._scan_controller(item_kind, item)
+        )
         rename = QPushButton("Rename")
         rename.clicked.connect(
             lambda checked=False, item=controller, item_kind=kind:
@@ -357,6 +371,7 @@ class MainWindow(QMainWindow):
             lambda checked=False, item=controller, item_kind=kind:
                 self._remove_controller(item_kind, item)
         )
+        heading.addWidget(scan)
         heading.addWidget(rename)
         heading.addWidget(remove)
         layout.addLayout(heading)
@@ -375,14 +390,38 @@ class MainWindow(QMainWindow):
                 )
         )
         form.addRow("MIDI device", device_combo)
-        cc_input = QSpinBox()
-        cc_input.setRange(0, 127)
-        cc_input.setValue(controller.cc)
-        cc_input.valueChanged.connect(
-            lambda cc, item=controller, item_kind=kind:
-                self._update_controller(item_kind, item, cc=cc)
-        )
-        form.addRow("MIDI CC", cc_input)
+        if kind == "Combinations":
+            note_input = QSpinBox()
+            note_input.setRange(0, 127)
+            note_input.setValue(controller.note)
+            note_input.valueChanged.connect(
+                lambda note, item=controller, item_kind=kind:
+                    self._update_controller(item_kind, item, note=note)
+            )
+            form.addRow("MIDI note", note_input)
+        else:
+            cc_input = QSpinBox()
+            cc_input.setRange(0, 127)
+            cc_input.setValue(controller.cc)
+            cc_input.valueChanged.connect(
+                lambda cc, item=controller, item_kind=kind:
+                    self._update_controller(item_kind, item, cc=cc)
+            )
+            form.addRow("MIDI CC", cc_input)
+            active = QCheckBox("Active")
+            active.setChecked(controller.active)
+            active.toggled.connect(
+                lambda enabled, item=controller, item_kind=kind:
+                    self._update_controller(item_kind, item, active=enabled)
+            )
+            form.addRow("Output", active)
+            inverted = QCheckBox("Invert MIDI value")
+            inverted.setChecked(controller.inverted)
+            inverted.toggled.connect(
+                lambda enabled, item=controller, item_kind=kind:
+                    self._update_controller(item_kind, item, inverted=enabled)
+            )
+            form.addRow("Value", inverted)
         layout.addLayout(form)
 
         if with_slider:
@@ -504,6 +543,78 @@ class MainWindow(QMainWindow):
         self.midi_service.ensure_assigned_devices()
         self.midi_service.sync_couplers()
 
+    def _scan_keyboard(self, keyboard: OrganKeyboard) -> None:
+        if self.midi_service.scanning:
+            return
+        self._pending_scan_target = ("keyboard", keyboard)
+        if not self.midi_service.scan_automatically():
+            self._pending_scan_target = None
+
+    def _scan_controller(
+        self, kind: str, controller: ControllerObject
+    ) -> None:
+        if self.midi_service.scanning:
+            return
+        self._pending_scan_target = ("controller", controller)
+        started = (
+            self.midi_service.scan_for_note()
+            if kind == "Combinations"
+            else self.midi_service.scan_for_cc()
+        )
+        if not started:
+            self._pending_scan_target = None
+
+    def _device_detected(self, info: MidiDeviceInfo) -> None:
+        target = self._pending_scan_target
+        if target is None or target[0] != "keyboard":
+            return
+        keyboard = target[1]
+        if not isinstance(keyboard, OrganKeyboard):
+            return
+        self._pending_scan_target = None
+        try:
+            channel = self.midi_service.suggested_channel(
+                info.device_id, keyboard.object_id
+            )
+        except ValueError as exc:
+            self._show_error(str(exc))
+            return
+        self._assign_keyboard(keyboard, info.device_id, channel)
+
+    def _scan_result(
+        self, scan_kind: str, info: MidiDeviceInfo, message: list[int]
+    ) -> None:
+        target = self._pending_scan_target
+        if target is None or target[0] != "controller":
+            return
+        controller = target[1]
+        if not isinstance(controller, ControllerObject):
+            return
+        is_combination = (
+            self.organ_service.state.combinations is not None
+            and self.organ_service.state.combinations.object_id
+            == controller.object_id
+        )
+        expected_kind = "note scan" if is_combination else "CC scan"
+        if scan_kind != expected_kind:
+            return
+        self._pending_scan_target = None
+        self._update_controller(
+            "Combinations" if is_combination else self._controller_kind(controller),
+            controller,
+            device_id=info.device_id,
+            note=message[1] if is_combination else None,
+            cc=message[1] if not is_combination else None,
+        )
+        self._render_all()
+
+    def _controller_kind(self, controller: ControllerObject) -> str:
+        if self.organ_service.state.crescendo is controller:
+            return "Crescendo"
+        if isinstance(controller, GeneralSwellObject):
+            return "General Swell"
+        return "Swell"
+
     def _add_controller(self, kind: str) -> None:
         dialog = AddControllerDialog(
             kind,
@@ -519,7 +630,11 @@ class MainWindow(QMainWindow):
             return
         self._perform(
             lambda: self.organ_service.add_controller(
-                kind, dialog.object_name, dialog.device_id, dialog.cc
+                kind,
+                dialog.object_name,
+                dialog.device_id,
+                dialog.cc,
+                note=dialog.note,
             )
         )
         self._render_all()
@@ -646,6 +761,9 @@ class MainWindow(QMainWindow):
         *,
         device_id: str | None = None,
         cc: int | None = None,
+        active: bool | None = None,
+        inverted: bool | None = None,
+        note: int | None = None,
     ) -> None:
         if device_id == "":
             return
@@ -655,6 +773,9 @@ class MainWindow(QMainWindow):
                 controller.object_id,
                 device_id=device_id,
                 cc=cc,
+                active=active,
+                inverted=inverted,
+                note=note,
             )
         ):
             self._render_all()
@@ -670,10 +791,21 @@ class MainWindow(QMainWindow):
         changed = self.organ_service.set_value(kind, controller.object_id, value)
         self._sync_controller_values(changed)
         if kind in {"Crescendo", "Swell"}:
-            self.midi_service.send_cc(controller.device_id, controller.cc, value)
+            if controller.active:
+                midi_value = 127 - value if controller.inverted else value
+                self.midi_service.send_cc(
+                    controller.device_id, controller.cc, midi_value
+                )
         elif kind == "General Swell":
-            for swell in changed[1:]:
-                self.midi_service.send_cc(swell.device_id, swell.cc, swell.value)
+            if controller.active:
+                for swell in changed[1:]:
+                    if swell.active:
+                        midi_value = (
+                            127 - swell.value if swell.inverted else swell.value
+                        )
+                        self.midi_service.send_cc(
+                            swell.device_id, swell.cc, midi_value
+                        )
 
     def _sync_controller_values(
         self, controllers: list[ControllerObject] | None = None
@@ -814,6 +946,8 @@ class MainWindow(QMainWindow):
     def _scan_state_changed(self, active: bool, kind: str) -> None:
         self.rescan_button.setEnabled(not active)
         self.scan_status.setText(kind.capitalize() if active else "Idle")
+        if not active:
+            self._pending_scan_target = None
 
     def _application_status_changed(self, status: str) -> None:
         self.application_status.setText(status)

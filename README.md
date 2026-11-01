@@ -25,7 +25,15 @@ keyboard scan listens on each currently enumerated physical input and selects
 the endpoint whose callback received the first message. RtMidi does not expose
 a portable hardware serial identifier; endpoint IDs are derived from port
 names and duplicate-name occurrence, so identical devices may need manual
-selection after their enumeration order changes.
+selection after their enumeration order changes. Controller scans wait for the
+first Control Change from any physical input; combination scans wait for a
+NoteOn or NoteOff. These scans update both the selected device and the detected
+CC or note number.
+
+Controller values can be inverted or disabled for output while still receiving
+MIDI updates. Host MIDI arriving through the ORGANizer virtual input updates
+the matching controller, and changes made in the UI are sent to both the
+assigned device and the virtual output.
 
 Organ couplers route MIDI events to the virtual port on the receiving
 keyboard's logical channel. An A/B coupler is directional: playing B sends

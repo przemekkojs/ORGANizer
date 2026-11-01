@@ -131,15 +131,25 @@ class OrganService:
         self.save()
 
     def add_controller(
-        self, kind: str, name: str, device_id: str, cc: int = 11
+        self,
+        kind: str,
+        name: str,
+        device_id: str,
+        cc: int = 11,
+        *,
+        note: int = 60,
     ) -> ControllerObject:
         name = _required_name(name)
-        if not 0 <= cc <= 127:
+        if kind != "Combinations" and not 0 <= cc <= 127:
             raise ValueError("MIDI CC must be between 0 and 127")
+        if kind == "Combinations" and not 0 <= note <= 127:
+            raise ValueError("MIDI note must be between 0 and 127")
         if kind == "Combinations":
             if self.state.combinations is not None:
                 raise ValueError("Only one Combinations object can exist")
-            controller = ControllerObject(_new_id(), name, device_id, cc)
+            controller = ControllerObject(
+                _new_id(), name, device_id, cc, note=note
+            )
             self.state.combinations = controller
         elif kind == "Crescendo":
             if self.state.crescendo is not None:
@@ -199,7 +209,12 @@ class OrganService:
         device_id: str | None = None,
         cc: int | None = None,
         value: int | None = None,
+        active: bool | None = None,
+        inverted: bool | None = None,
+        note: int | None = None,
     ) -> None:
+        if kind == "Combinations" and cc is not None:
+            raise ValueError("Combinations use MIDI notes, not CCs")
         controller = self._controller(kind, object_id)
         if name is not None:
             controller.name = _required_name(name)
@@ -213,6 +228,14 @@ class OrganService:
             if not 0 <= value <= 127:
                 raise ValueError("MIDI value must be between 0 and 127")
             controller.value = value
+        if active is not None:
+            controller.active = bool(active)
+        if inverted is not None:
+            controller.inverted = bool(inverted)
+        if note is not None:
+            if not 0 <= note <= 127:
+                raise ValueError("MIDI note must be between 0 and 127")
+            controller.note = note
         self.save()
 
     def assign_general_swell(
@@ -302,22 +325,36 @@ class OrganService:
         return changed
 
     def update_from_midi(self, device_id: str, message: list[int]) -> list[ControllerObject]:
-        if len(message) < 3 or message[0] & 0xF0 != 0xB0:
+        if len(message) < 3:
             return []
-        cc, value = message[1], message[2]
-        matches = [
-            (kind, item)
-            for kind, items in (
-                ("Crescendo", [self.state.crescendo] if self.state.crescendo else []),
-                ("Swell", self.state.swells),
-            )
-            for item in items
-            if item.device_id == device_id and item.cc == cc and item.value != value
-        ]
-        changed = []
-        for kind, item in matches:
-            changed.extend(self.set_value(kind, item.object_id, value))
-        return changed
+        status = message[0] & 0xF0
+        if status == 0xB0:
+            cc, midi_value = message[1], message[2]
+            matches = [
+                (kind, item)
+                for kind, items in (
+                    ("Crescendo", [self.state.crescendo] if self.state.crescendo else []),
+                    ("Swell", self.state.swells),
+                    ("General Swell", self.state.general_swells),
+                )
+                for item in items
+                if item.device_id == device_id and item.cc == cc
+            ]
+            changed = []
+            for kind, item in matches:
+                value = 127 - midi_value if item.inverted else midi_value
+                if item.value != value:
+                    changed.extend(self.set_value(kind, item.object_id, value))
+            return changed
+
+        if status in {0x80, 0x90} and self.state.combinations is not None:
+            combination = self.state.combinations
+            if (
+                combination.device_id == device_id
+                and combination.note == message[1]
+            ):
+                return [combination]
+        return []
 
     def set_device_infos(self, device_infos: list[MidiDeviceInfo]) -> None:
         self.device_infos = {item.device_id: item for item in device_infos}
