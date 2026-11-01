@@ -27,7 +27,10 @@ a portable hardware serial identifier; endpoint IDs are derived from port
 names and duplicate-name occurrence, so identical devices may need manual
 selection after their enumeration order changes.
 
-Cross-keyboard unison couplers use `MidiRouter` routes; octave couplers use its
-octave-shift route metadata. Self-octave couplers use the existing driver's
-octave coupling. Voices currently provide persistent UI state only and do not
-send registration messages.
+Organ couplers route MIDI events to the virtual port on the receiving
+keyboard's logical channel. An A/B coupler is directional: playing B sends
+events on B and A, while playing A does not trigger B. Octave couplers keep the
+played keyboard's event and add the shifted event on the coupled channel.
+Same-manual A/A couplers act as keyboard switches; without A/A enabled, that
+keyboard's own input does not emit its channel. Voices currently provide
+persistent UI state only and do not send registration messages.

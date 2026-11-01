@@ -2,11 +2,11 @@
 
 The `midi` package provides physical MIDI I/O, a 16-channel virtual driver,
 device-based routing, octave coupling, and JSON configuration persistence.
-Physical ports use `python-rtmidi`. When the active RtMidi backend supports
-virtual ports, the driver creates a lightweight in-process virtual MIDI pair for
-application-level routing and testing. On platforms without virtual-port support,
-`driver.start()` records a `virtual_midi_error` but continues to start the
-physical device layer.
+Physical ports use `python-rtmidi`. The driver connects its shared MIDI input
+and output to an existing loopMIDI port named `ORGANizer` for application-level
+MIDI communication. Create that port in loopMIDI before starting the
+application. If either endpoint is unavailable, `driver.start()` records a
+`virtual_midi_error` but continues to start the physical device layer.
 
 ```python
 from midi import MidiDevice, MidiDriver
@@ -36,12 +36,18 @@ If `config_path` is omitted, the driver uses `midi_config.json` in the current
 working directory; pass `None` to disable persistence.
 Use `driver.set_octave_interval()` to change and persist the coupling interval,
 and `driver.router.enable_route()` / `disable_route()` to persist route changes.
+Organ-level couplers use `driver.set_channel_couplers()` with
+`(output_device_id, input_device_id, octave_shift)` tuples. They emit virtual
+MIDI messages on the output device's assigned logical channel; unlike
+`MidiRouter` routes, they do not forward messages to physical device outputs.
+For example, `("manual-a", "manual-b", 0)` emits B input on both B and A
+channels, and does not route A input to B.
 
 Port names are used to rediscover physical devices because RtMidi does not
 expose a portable hardware identifier. Supply a stable `device_id` to preserve
-settings when names change. If a backend lacks virtual-port support,
-`start()` records an explicit `virtual_midi_error`, but physical MIDI startup
-continues. Virtual endpoint status is available from `driver.virtual_midi_status`.
+settings when names change. If the loopMIDI port is unavailable, `start()`
+records an explicit `virtual_midi_error`, but physical MIDI startup continues.
+Virtual endpoint status is available from `driver.virtual_midi_status`.
 Physical devices that are unavailable at startup are logged and can be
 registered/reconnected later.
 If a custom mapping strategy was saved previously, provide that strategy again

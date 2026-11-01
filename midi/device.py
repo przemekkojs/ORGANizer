@@ -141,18 +141,14 @@ class MidiDevice:
                 midi_in = self._rtmidi.MidiIn()
                 ignore_types = getattr(midi_in, "ignore_types", None)
                 if ignore_types is not None:
-                    ignore_types(sysex=False, timing=False, sensing=False)
-                input_index = self._find_port(
-                    midi_in.get_ports(), self.input_name, self._input_port_hint
-                )
+                    ignore_types(sysex=False, timing=False)
+                input_index = self._find_port(midi_in.get_ports(), self.input_name, self._input_port_hint)
                 midi_in.open_port(input_index)
                 midi_in.set_callback(self._handle_callback)
 
             if self.output_enabled:
                 midi_out = self._rtmidi.MidiOut()
-                output_index = self._find_port(
-                    midi_out.get_ports(), self.output_name, self._output_port_hint
-                )
+                output_index = self._find_port(midi_out.get_ports(), self.output_name, self._output_port_hint)
                 midi_out.open_port(output_index)
         except Exception as exc:
             self._close_port(midi_in, cancel_callback=True)

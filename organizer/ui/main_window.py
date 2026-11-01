@@ -164,6 +164,9 @@ class MainWindow(QMainWindow):
         self.midi_service.devices_changed.connect(self._devices_changed)
         self.midi_service.status_changed.connect(self._application_status_changed)
         self.midi_service.error_occurred.connect(self._show_service_error)
+        self.midi_service.virtual_midi_unavailable.connect(
+            self._show_virtual_midi_unavailable
+        )
         self.midi_service.message_received.connect(self._midi_message_received)
 
     def _make_section(self, title: str, add_callback=None):
@@ -819,6 +822,16 @@ class MainWindow(QMainWindow):
     def _show_service_error(self, message: str) -> None:
         self.application_status.setText(message)
         self.statusBar().showMessage(message, 10000)
+
+    def _show_virtual_midi_unavailable(self, detail: str) -> None:
+        QMessageBox.warning(
+            self,
+            "ORGANizer Virtual MIDI port unavailable",
+            "The ORGANizer Virtual MIDI port is missing or unavailable.\n\n"
+            "Create a loopMIDI port named 'ORGANizer' and restart ORGANizer "
+            "to enable virtual MIDI communication.\n\n"
+            f"Details: {detail}",
+        )
 
     def _show_error(self, message: str) -> None:
         QMessageBox.warning(self, "ORGANizer", message)

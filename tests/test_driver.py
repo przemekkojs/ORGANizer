@@ -21,6 +21,15 @@ def make_devices(rtmidi, config_path=None):
     return driver, device_a, device_b
 
 
+def make_loopmidi_rtmidi(input_ports=(), output_ports=None):
+    input_names = [*input_ports, "ORGANizer"]
+    output_names = [
+        *(input_ports if output_ports is None else output_ports),
+        "ORGANizer",
+    ]
+    return FakeRtMidi(input_names, output_names)
+
+
 def test_register_assign_and_swap_channels_atomically(tmp_path):
     rtmidi = FakeRtMidi(["A", "B"])
     driver, device_a, device_b = make_devices(rtmidi, tmp_path / "midi.json")
@@ -75,7 +84,7 @@ def test_assignments_routes_and_settings_restore_after_reconnect(tmp_path):
     driver.router.add_route(device_a, device_b)
     driver.set_midi_through(True)
 
-    reconnected_rtmidi = FakeRtMidi(
+    reconnected_rtmidi = make_loopmidi_rtmidi(
         input_ports=["B", "A"],
         output_ports=["B", "A"],
     )
@@ -124,7 +133,7 @@ def test_route_enablement_change_is_persisted(tmp_path):
 
 
 def test_midi_through_forwards_original_without_octave_coupling_leaking(tmp_path):
-    rtmidi = FakeRtMidi(["A", "B"])
+    rtmidi = make_loopmidi_rtmidi(["A", "B"])
     driver, device_a, device_b = make_devices(rtmidi, tmp_path / "midi.json")
     driver.router.add_route(device_a, device_b)
     driver.set_midi_through(True)
@@ -150,7 +159,7 @@ def test_midi_through_forwards_original_without_octave_coupling_leaking(tmp_path
 def test_note_off_uses_notes_generated_at_note_on_and_zero_velocity_is_note_off(
     tmp_path,
 ):
-    rtmidi = FakeRtMidi(["A"])
+    rtmidi = make_loopmidi_rtmidi(["A"])
     driver = MidiDriver(config_path=tmp_path / "midi.json", rtmidi_module=rtmidi)
     device = MidiDevice("A", "a", rtmidi_module=rtmidi)
     driver.register_device(device, channel=1)
@@ -172,7 +181,7 @@ def test_note_off_uses_notes_generated_at_note_on_and_zero_velocity_is_note_off(
 
 
 def test_explicit_note_off_pairs_octave_note_and_preserves_velocity(tmp_path):
-    rtmidi = FakeRtMidi(["A"])
+    rtmidi = make_loopmidi_rtmidi(["A"])
     driver = MidiDriver(config_path=tmp_path / "midi.json", rtmidi_module=rtmidi)
     device = MidiDevice("A", "a", rtmidi_module=rtmidi)
     driver.register_device(device, channel=1)
@@ -196,7 +205,7 @@ def test_explicit_note_off_pairs_octave_note_and_preserves_velocity(tmp_path):
 
 
 def test_coupling_respects_note_range_and_keeps_other_messages_unchanged(tmp_path):
-    rtmidi = FakeRtMidi(["A"])
+    rtmidi = make_loopmidi_rtmidi(["A"])
     driver = MidiDriver(config_path=tmp_path / "midi.json", rtmidi_module=rtmidi)
     device = MidiDevice("A", "a", rtmidi_module=rtmidi)
     driver.register_device(device, channel=1)
@@ -217,7 +226,7 @@ def test_coupling_respects_note_range_and_keeps_other_messages_unchanged(tmp_pat
 
 
 def test_channel_mapping_restores_last_physical_channel(tmp_path):
-    rtmidi = FakeRtMidi(["A"])
+    rtmidi = make_loopmidi_rtmidi(["A"])
     driver = MidiDriver(config_path=tmp_path / "midi.json", rtmidi_module=rtmidi)
     device = MidiDevice("A", "a", rtmidi_module=rtmidi)
     driver.register_device(device, channel=3)
@@ -233,7 +242,7 @@ def test_channel_mapping_restores_last_physical_channel(tmp_path):
 
 
 def test_driver_callback_processing_does_not_block_and_preserves_messages(tmp_path):
-    rtmidi = FakeRtMidi(["A"])
+    rtmidi = make_loopmidi_rtmidi(["A"])
     driver = MidiDriver(config_path=tmp_path / "midi.json", rtmidi_module=rtmidi)
     device = MidiDevice("A", "a", rtmidi_module=rtmidi)
     driver.register_device(device, channel=1)
@@ -250,24 +259,137 @@ def test_driver_callback_processing_does_not_block_and_preserves_messages(tmp_pa
         driver.stop()
 
 
-def test_virtual_port_failure_does_not_prevent_driver_startup():
-    driver = MidiDriver(rtmidi_module=FakeRtMidi(virtual_supported=False))
+def test_missing_loopmidi_port_does_not_prevent_driver_startup():
+    driver = MidiDriver(rtmidi_module=FakeRtMidi())
 
     driver.start()
     try:
         assert driver.running
         assert driver.virtual_midi_error is not None
+        assert "ORGANizer" in driver.virtual_midi_error
         assert not driver.virtual_input_available
         assert not driver.virtual_output_available
     finally:
         driver.stop()
 
 
-def test_native_virtual_endpoints_are_not_discovered_as_physical_devices():
+def test_loopmidi_and_legacy_virtual_endpoints_are_not_discovered_as_devices():
     rtmidi = FakeRtMidi(
-        input_ports=["ORGANizer: ORGANizer Input", "Keyboard"],
-        output_ports=["ORGANizer: ORGANizer Output", "Keyboard"],
+        input_ports=[
+            "ORGANizer",
+            "ORGANizer: ORGANizer Input",
+            "Keyboard",
+        ],
+        output_ports=[
+            "ORGANizer",
+            "ORGANizer: ORGANizer Output",
+            "Keyboard",
+        ],
     )
     driver = MidiDriver(rtmidi_module=rtmidi)
 
     assert [item.name for item in driver.available_devices()] == ["Keyboard"]
+
+
+def test_loopmidi_port_is_used_for_input_and_output(tmp_path):
+    rtmidi = make_loopmidi_rtmidi(["Keyboard"])
+    driver = MidiDriver(config_path=tmp_path / "midi.json", rtmidi_module=rtmidi)
+    device = MidiDevice("Keyboard", "keyboard", rtmidi_module=rtmidi)
+    driver.register_device(device, channel=1)
+
+    driver.start()
+    try:
+        loopmidi_input = rtmidi.inputs[0]
+        loopmidi_output = rtmidi.outputs[0]
+        assert loopmidi_input.opened_port == 1
+        assert loopmidi_output.opened_port == 1
+        assert driver.virtual_midi_status["backend"] == "loopMIDI"
+
+        driver.process_device_message(device, [0x90, 60, 90])
+        assert loopmidi_output.sent == [[0x90, 60, 90]]
+
+        loopmidi_input.fire([0x90, 61, 80])
+        deadline = time.monotonic() + 1
+        while not rtmidi.outputs[1].sent and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert rtmidi.outputs[1].sent == [[0x90, 61, 80]]
+    finally:
+        driver.stop()
+
+
+def test_channel_coupler_routes_only_from_destination_to_source(tmp_path):
+    rtmidi = make_loopmidi_rtmidi(["A", "B"])
+    driver, device_a, device_b = make_devices(rtmidi, tmp_path / "midi.json")
+    driver.set_channel_couplers([("a", "b", 0)])
+    driver.start()
+    try:
+        driver.process_device_message(device_b, [0x91, 60, 100])
+        driver.process_device_message(device_a, [0x90, 62, 100])
+
+        assert rtmidi.outputs[0].sent == [
+            [0x91, 60, 100],
+            [0x90, 60, 100],
+        ]
+
+        rtmidi.outputs[0].sent.clear()
+        driver.process_device_message(device_b, [0xB1, 7, 90])
+        assert rtmidi.outputs[0].sent == [
+            [0xB1, 7, 90],
+            [0xB0, 7, 90],
+        ]
+
+        rtmidi.outputs[0].sent.clear()
+        driver.set_channel_couplers([("b", "a", 0)])
+        driver.process_device_message(device_a, [0x90, 64, 100])
+        driver.process_device_message(device_b, [0x91, 65, 100])
+        assert rtmidi.outputs[0].sent == [
+            [0x90, 64, 100],
+            [0x91, 64, 100],
+        ]
+    finally:
+        driver.stop()
+
+
+def test_octave_coupler_routes_on_both_channels_and_pairs_note_off(tmp_path):
+    rtmidi = make_loopmidi_rtmidi(["A", "B"])
+    driver, _, device_b = make_devices(rtmidi, tmp_path / "midi.json")
+    driver.set_channel_couplers([("a", "b", 12)])
+    driver.start()
+    try:
+        driver.process_device_message(device_b, [0x91, 60, 100])
+        driver.set_channel_couplers([])
+        driver.process_device_message(device_b, [0x81, 60, 45])
+
+        assert rtmidi.outputs[0].sent == [
+            [0x91, 60, 100],
+            [0x90, 72, 100],
+            [0x81, 60, 45],
+            [0x80, 72, 45],
+        ]
+    finally:
+        driver.stop()
+
+
+def test_same_manual_coupler_gates_keyboard_and_octave_couplers(tmp_path):
+    rtmidi = make_loopmidi_rtmidi(["A"])
+    driver = MidiDriver(config_path=tmp_path / "midi.json", rtmidi_module=rtmidi)
+    device = MidiDevice("A", "a", rtmidi_module=rtmidi)
+    driver.register_device(device, channel=1)
+    driver.set_channel_couplers([])
+    driver.start()
+    try:
+        driver.process_device_message(device, [0x90, 60, 100])
+        assert rtmidi.outputs[0].sent == []
+
+        driver.set_channel_couplers([("a", "a", 0)])
+        driver.process_device_message(device, [0x90, 60, 100])
+        driver.set_channel_couplers([("a", "a", 12)])
+        driver.process_device_message(device, [0x90, 64, 100])
+
+        assert rtmidi.outputs[0].sent == [
+            [0x90, 60, 100],
+            [0x90, 64, 100],
+            [0x90, 76, 100],
+        ]
+    finally:
+        driver.stop()

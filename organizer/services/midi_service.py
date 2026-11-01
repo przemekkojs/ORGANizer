@@ -11,7 +11,6 @@ from midi import DeviceConnectionError, MidiDevice, MidiDeviceInfo, MidiDriver
 from midi.exceptions import (
     InvalidChannelAssignment,
     MissingDeviceError,
-    RoutingError,
 )
 from organizer.models import OrganState
 from organizer.services.organ_service import OrganService
@@ -54,6 +53,7 @@ class MidiService(QObject):
     device_detected = Signal(object)
     message_received = Signal(str, object)
     error_occurred = Signal(str)
+    virtual_midi_unavailable = Signal(str)
     status_changed = Signal(str)
 
     def __init__(
@@ -165,11 +165,6 @@ class MidiService(QObject):
             "set MIDI through",
             lambda: self.driver.set_midi_through(
                 self._manual_midi_through
-                or any(
-                    item.enabled
-                    and item.source_id != item.destination_id
-                    for item in self.organ_service.state.couplers
-                )
             ),
         )
 
@@ -330,6 +325,7 @@ class MidiService(QObject):
                     self.driver.virtual_midi_error,
                 )
                 self.error_occurred.emit(self.driver.virtual_midi_error)
+                self.virtual_midi_unavailable.emit(self.driver.virtual_midi_error)
 
         self._register_assigned_devices(infos)
         self._apply_couplers(self.organ_service.state)
@@ -363,135 +359,124 @@ class MidiService(QObject):
 
     def _apply_couplers(self, state: OrganState) -> None:
         keyboards = {item.object_id: item for item in state.keyboards}
-        desired: set[tuple[str, str, int]] = set()
-        self_coupling: dict[str, tuple[bool, bool]] = {}
-        for keyboard in state.keyboards:
-            lower = any(
-                item.enabled
-                and item.source_id == keyboard.object_id
-                and item.destination_id == keyboard.object_id
-                and item.octave_shift == -12
-                for item in state.couplers
-            )
-            higher = any(
-                item.enabled
-                and item.source_id == keyboard.object_id
-                and item.destination_id == keyboard.object_id
-                and item.octave_shift == 12
-                for item in state.couplers
-            )
-            self_coupling[keyboard.device_id] = (
-                self_coupling.get(keyboard.device_id, (False, False))[0] or lower,
-                self_coupling.get(keyboard.device_id, (False, False))[1] or higher,
-            )
         registered_ids = {item.device_id for item in self.driver.devices}
+        channel_couplers: list[tuple[str, str, int]] = []
+        legacy_routes: set[tuple[str, str, int]] = set()
         for coupler in state.couplers:
-            if not coupler.enabled:
-                continue
             source = keyboards.get(coupler.source_id)
             destination = keyboards.get(coupler.destination_id)
             if source is None or destination is None:
                 continue
-            if source.device_id == destination.device_id:
+            if (
+                source.device_id not in registered_ids
+                or destination.device_id not in registered_ids
+            ):
                 continue
-            if source.device_id in registered_ids and destination.device_id in registered_ids:
-                desired.add(
+            if source.device_id != destination.device_id:
+                legacy_routes.add(
+                    (source.device_id, destination.device_id, coupler.octave_shift)
+                )
+            if coupler.enabled:
+                channel_couplers.append(
                     (source.device_id, destination.device_id, coupler.octave_shift)
                 )
 
-        routes = list(self.driver.router.routes)
-        for route in routes:
+        for route in list(self.driver.router.routes):
             identity = (route.source_id, route.destination_id, route.octave_shift)
-            if identity in self._managed_routes and identity not in desired:
+            if identity in self._managed_routes or identity in legacy_routes:
                 self.driver.router.remove_route(route)
-        current = {
-            (route.source_id, route.destination_id, route.octave_shift)
-            for route in self.driver.router.routes
-        }
-        for source_id, destination_id, shift in desired - current:
-            try:
-                self.driver.router.add_route(
-                    source_id, destination_id, octave_shift=shift
-                )
-            except RoutingError as exc:
-                logger.warning("Could not add organ coupler route: %s", exc)
-        self._managed_routes = desired
+        self._managed_routes.clear()
+        self.driver.set_channel_couplers(channel_couplers)
+        self.driver.set_midi_through(self._manual_midi_through)
 
-        for device_id in registered_ids:
-            lower, higher = self_coupling.get(device_id, (False, False))
-            try:
-                self.driver.set_couple_down(device_id, lower)
-                self.driver.set_couple_up(device_id, higher)
-            except MissingDeviceError:
-                logger.warning("Coupler endpoint disappeared: %s", device_id)
-        self.driver.set_midi_through(bool(desired) or self._manual_midi_through)
-
-    def _wait_for_message(
-        self, cancel_event: threading.Event
-    ) -> MidiDeviceInfo | None:
+    def _wait_for_message(self, cancel_event: threading.Event) -> MidiDeviceInfo | None:
         infos = self.driver.available_devices()
         detected: queue.Queue[MidiDeviceInfo] = queue.Queue(maxsize=1)
         ports: list[Any] = []
         remove_listeners: list[Callable[[], None]] = []
+
         with self._lock:
             registered_devices = self._devices.copy()
 
         def record_message(endpoint: MidiDeviceInfo) -> None:
-            if not detected.full():
-                try:
-                    detected.put_nowait(endpoint)
-                except queue.Full:
-                    pass
+            if cancel_event.is_set():
+                return
+
+            try:
+                detected.put_nowait(endpoint)
+            except queue.Full:
+                pass
+
+        def on_message(event: Any, timestamp: float = 0.0, *, endpoint: MidiDeviceInfo) -> None:
+            del event, timestamp
+            record_message(endpoint)
 
         try:
             for info in infos:
+                if cancel_event.is_set():
+                    return None
+
                 if info.input_port is None:
                     continue
+
                 registered_device = registered_devices.get(info.device_id)
-                if (
-                    registered_device is not None
-                    and registered_device.connected
-                    and registered_device.input_enabled
-                ):
-                    remove_listeners.append(
-                        registered_device.add_message_listener(
-                            lambda _message, endpoint=info: record_message(endpoint)
-                        )
+
+                if (registered_device is not None and registered_device.connected and registered_device.input_enabled):
+                    try:
+                        remove_listener = registered_device.add_message_listener(lambda _message, endpoint=info: record_message(endpoint))
+                        remove_listeners.append(remove_listener)
+                    except Exception:
+                        self.logger.exception("Could not register MIDI listener for %s", info.input_name)
+                    continue
+
+                midi_in = None
+
+                try:
+                    midi_in = self.driver._rtmidi.MidiIn()
+                    names = midi_in.get_ports()
+
+                    if (info.input_port >= len(names) or names[info.input_port] != info.input_name):
+                        continue
+
+                    if cancel_event.is_set():
+                        return None
+
+                    midi_in.open_port(info.input_port)
+                    ports.append(midi_in)
+                    midi_in.set_callback(lambda event, timestamp=0.0, endpoint=info: on_message(event, timestamp, endpoint=endpoint))
+
+                except Exception:
+                    logger.exception(
+                        "Could not open MIDI input port '%s' (device_id=%s, port=%s)",
+                        info.input_name,
+                        info.device_id,
+                        info.input_port,
                     )
-                    continue
-                midi_in = self.driver._rtmidi.MidiIn()
-                names = midi_in.get_ports()
-                if (
-                    info.input_port >= len(names)
-                    or names[info.input_port] != info.input_name
-                ):
-                    MidiDevice._close_port(midi_in, cancel_callback=True)
-                    continue
-                midi_in.open_port(info.input_port)
 
-                def on_message(
-                    event: Any,
-                    timestamp: float = 0.0,
-                    *,
-                    endpoint: MidiDeviceInfo = info,
-                ) -> None:
-                    del event
-                    del timestamp
-                    record_message(endpoint)
+                    if midi_in is not None and midi_in not in ports:
+                        MidiDevice._close_port(midi_in, cancel_callback=True)
 
-                midi_in.set_callback(on_message)
-                ports.append(midi_in)
             while not cancel_event.is_set():
                 try:
                     return detected.get(timeout=0.1)
                 except queue.Empty:
                     continue
+
             return None
+
         finally:
             for remove_listener in remove_listeners:
-                remove_listener()
+                try:
+                    remove_listener()
+                except Exception:
+                    self.logger.exception("Could not remove MIDI message listener")
+
             for midi_in in ports:
-                MidiDevice._close_port(midi_in, cancel_callback=True)
+                try:
+                    MidiDevice._close_port(midi_in, cancel_callback=True)
+                except Exception:
+                    self.logger.exception("Could not close MIDI input port")
+
 
     def _send_cc(self, device_id: str, cc: int, value: int) -> None:
         with self._lock:
