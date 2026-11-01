@@ -91,3 +91,65 @@ def test_host_midi_updates_controller_and_ui_output_reaches_host(tmp_path):
         assert rtmidi.outputs[1].sent[-1] == [0xB0, 11, 45]
     finally:
         service.shutdown()
+
+
+def test_voice_messages_use_reserved_channels_and_host_events_sync_state(tmp_path):
+    app = QCoreApplication.instance() or QCoreApplication([])
+    service = MidiService(
+        OrganService(tmp_path / "organizer.json"),
+        rtmidi_module=FakeRtMidi(["ORGANizer"]),
+    )
+    received = []
+    received_event = threading.Event()
+
+    def on_voice_state(voice_id, enabled):
+        received.append((voice_id, enabled))
+        received_event.set()
+
+    service.voice_state_received.connect(on_voice_state)
+    try:
+        service.driver.start()
+        service._send_voice_state(0, True)
+        service._send_voice_state(128, True)
+        service._send_voice_state(255, False)
+
+        assert service.driver._virtual_output.sent == [
+            [0x9D, 0, 100],
+            [0x9E, 0, 100],
+            [0x8E, 127, 0],
+        ]
+
+        service.driver._virtual_input.fire([0x9D, 5, 0])
+        deadline = time.monotonic() + 1
+        while not received_event.is_set() and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(0.005)
+
+        assert received == [(5, False)]
+        assert service.driver._virtual_output.sent == [
+            [0x9D, 0, 100],
+            [0x9E, 0, 100],
+            [0x8E, 127, 0],
+        ]
+    finally:
+        service.shutdown()
+
+
+def test_combination_endpoint_uses_its_reserved_virtual_channel(tmp_path):
+    organ_service = OrganService(tmp_path / "organizer.json")
+    organ_service.add_controller(
+        "Combinations", "Combinations", "combination-device", note=64
+    )
+    service = MidiService(
+        organ_service, rtmidi_module=FakeRtMidi(["Device"])
+    )
+    try:
+        assert service._preferred_channel("combination-device") == 13
+        try:
+            service.validate_channel_assignment("other-device", 13)
+        except ValueError as exc:
+            assert "reserved" in str(exc)
+        else:
+            raise AssertionError("Expected combination channel to be reserved")
+    finally:
+        service.shutdown()

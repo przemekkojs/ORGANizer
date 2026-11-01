@@ -1,7 +1,7 @@
 # ORGANizer
 
 ORGANizer is a Qt Widgets desktop console for managing organ keyboards,
-couplers, MIDI controllers, and per-keyboard voices. It uses the repository's
+couplers, MIDI controllers, and section-assigned voices. It uses the repository's
 `midi` package for MIDI I/O, channel assignments, routing, and message
 processing.
 
@@ -40,5 +40,13 @@ keyboard's logical channel. An A/B coupler is directional: playing B sends
 events on B and A, while playing A does not trigger B. Octave couplers keep the
 played keyboard's event and add the shifted event on the coupled channel.
 Same-manual A/A couplers act as keyboard switches; without A/A enabled, that
-keyboard's own input does not emit its channel. Voices currently provide
-persistent UI state only and do not send registration messages.
+keyboard's own input does not emit its channel.
+
+Logical MIDI channels are one-based in ORGANizer. Channels 13, 14, and 15 are
+reserved on the virtual port for combinations and voices; ordinary devices can
+use channels 1–12 and 16. Voices share a global registry of up to 256 stable
+IDs. Each voice's enable toggle sends Note On/Off on logical channel 14 or 15,
+with its note derived from its ID. Incoming host messages on those channels
+update the matching toggle. Legacy voices are migrated from their former
+per-keyboard records, preserving names, enabled state, section assignments,
+and raw bytes as unused migration metadata.

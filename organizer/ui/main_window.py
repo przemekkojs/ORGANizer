@@ -53,6 +53,7 @@ class MainWindow(QMainWindow):
         self.resize(1180, 820)
         self.setMinimumSize(780, 560)
         self._controller_views: dict[str, tuple[QSlider, QLabel]] = {}
+        self._voice_toggles: dict[int, list[QCheckBox]] = {}
         self._add_buttons: dict[str, QPushButton] = {}
         self._pending_scan_target: tuple[str, object] | None = None
         self._build_ui()
@@ -170,6 +171,7 @@ class MainWindow(QMainWindow):
             self._show_virtual_midi_unavailable
         )
         self.midi_service.message_received.connect(self._midi_message_received)
+        self.midi_service.voice_state_received.connect(self._voice_state_received)
         self.midi_service.device_detected.connect(self._device_detected)
         self.midi_service.scan_result.connect(self._scan_result)
 
@@ -202,6 +204,7 @@ class MainWindow(QMainWindow):
         self._clear_layout(self.general_swell_body)
         self._clear_layout(self.voices_body)
         self._controller_views.clear()
+        self._voice_toggles.clear()
         self._render_keyboards()
         self._render_couplers()
         self._render_controllers()
@@ -253,6 +256,14 @@ class MainWindow(QMainWindow):
             channel.setValue(keyboard.channel)
             form.addRow("Assigned MIDI device", device_combo)
             form.addRow("Logical MIDI channel", channel)
+            if keyboard.channel in {13, 14, 15}:
+                form.addRow(
+                    "Channel warning",
+                    QLabel(
+                        f"Saved channel {keyboard.channel} is reserved; "
+                        "select an available channel."
+                    ),
+                )
             layout.addLayout(form)
             device_combo.currentIndexChanged.connect(
                 lambda _index, item=keyboard, combo=device_combo, spin=channel:
@@ -456,59 +467,60 @@ class MainWindow(QMainWindow):
         if not self.organ_service.state.keyboards:
             self.voices_body.addWidget(QLabel("Add a keyboard to configure voices."))
             return
+        voice_limit_reached = len(self.organ_service.state.voices) >= 256
         for keyboard in self.organ_service.state.keyboards:
             group = QGroupBox(keyboard.name)
             layout = QVBoxLayout(group)
-            if keyboard.voices is None:
-                add = QPushButton("Add Voices")
-                add.clicked.connect(
-                    lambda checked=False, item=keyboard:
-                        self._enable_voices(item)
+            voices = self.organ_service.voices_for_keyboard(keyboard.object_id)
+            header = QHBoxLayout()
+            header.addWidget(
+                QLabel(
+                    f"{len(voices)} assigned · "
+                    f"{len(self.organ_service.state.voices)} / 256 total"
                 )
-                layout.addWidget(add)
-            else:
-                header = QHBoxLayout()
-                header.addWidget(QLabel(f"{len(keyboard.voices)} voices"))
-                header.addStretch(1)
-                add_voice = QPushButton("Add Voice")
-                add_voice.clicked.connect(
-                    lambda checked=False, item=keyboard: self._add_voice(item)
-                )
-                remove_voices = QPushButton("Remove Voices")
-                remove_voices.clicked.connect(
-                    lambda checked=False, item=keyboard:
-                        self._remove_voices(item)
-                )
-                header.addWidget(add_voice)
-                header.addWidget(remove_voices)
-                layout.addLayout(header)
-                if not keyboard.voices:
-                    layout.addWidget(QLabel("No voices configured."))
-                for voice in keyboard.voices:
-                    layout.addWidget(self._voice_row(keyboard, voice))
+            )
+            header.addStretch(1)
+            assigned_ids = set(keyboard.voice_ids or [])
+            assignable_voices = [
+                voice
+                for voice_id, voice in self.organ_service.state.voices.items()
+                if voice_id not in assigned_ids
+            ]
+            assign_existing = QPushButton("Assign Existing")
+            assign_existing.setEnabled(bool(assignable_voices))
+            assign_existing.clicked.connect(
+                lambda checked=False, item=keyboard:
+                    self._assign_existing_voice(item)
+            )
+            add_voice = QPushButton("Add Voice")
+            add_voice.setEnabled(not voice_limit_reached)
+            add_voice.clicked.connect(
+                lambda checked=False, item=keyboard: self._add_voice(item)
+            )
+            header.addWidget(assign_existing)
+            header.addWidget(add_voice)
+            layout.addLayout(header)
+            if not voices:
+                layout.addWidget(QLabel("No voices assigned to this section."))
+            for voice in voices:
+                layout.addWidget(self._voice_row(keyboard, voice))
             self.voices_body.addWidget(group)
 
     def _voice_row(self, keyboard: OrganKeyboard, voice: Voice) -> QWidget:
         row = QWidget()
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
-        toggle = QToolButton()
-        toggle.setText(voice.name)
-        toggle.setCheckable(True)
+        toggle = QCheckBox(voice.name)
         toggle.setChecked(voice.enabled)
         toggle.toggled.connect(
-            lambda enabled, keyboard_item=keyboard, voice_item=voice:
-                self._update_voice(
-                    keyboard_item,
-                    voice_item,
-                    enabled=enabled,
-                )
+            lambda enabled, voice_item=voice:
+                self._update_voice(voice_item, enabled=enabled)
         )
-        message = QLabel(" ".join(f"{value:02X}" for value in voice.midi_message))
+        self._voice_toggles.setdefault(voice.voice_id, []).append(toggle)
         edit = QPushButton("Edit")
         edit.clicked.connect(
-            lambda checked=False, keyboard_item=keyboard, voice_item=voice:
-                self._edit_voice(keyboard_item, voice_item)
+            lambda checked=False, voice_item=voice:
+                self._edit_voice(voice_item)
         )
         remove = QPushButton("Remove")
         remove.clicked.connect(
@@ -516,7 +528,6 @@ class MainWindow(QMainWindow):
                 self._remove_voice(keyboard_item, voice_item)
         )
         layout.addWidget(toggle, 1)
-        layout.addWidget(message)
         layout.addWidget(edit)
         layout.addWidget(remove)
         return row
@@ -671,11 +682,55 @@ class MainWindow(QMainWindow):
             ):
                 self._render_all()
 
+    def _assign_existing_voice(self, keyboard: OrganKeyboard) -> None:
+            assigned_ids = set(keyboard.voice_ids or [])
+            candidates = [
+                voice
+                for voice_id, voice in self.organ_service.state.voices.items()
+                if voice_id not in assigned_ids
+            ]
+            if not candidates:
+                return
+            labels: list[str] = []
+            voice_by_label: dict[str, Voice] = {}
+            for voice in candidates:
+                sections = [
+                    item.name
+                    for item in self.organ_service.state.keyboards
+                    if voice.voice_id in (item.voice_ids or [])
+                ]
+                base_label = f"{voice.name} — {', '.join(sections) or 'unassigned'}"
+                label = base_label
+                duplicate = 1
+                while label in voice_by_label:
+                    duplicate += 1
+                    label = f"{base_label} ({duplicate})"
+                labels.append(label)
+                voice_by_label[label] = voice
+            selected, accepted = QInputDialog.getItem(
+                self, "Assign Existing Voice", "Voice:", labels, 0, False
+            )
+            if accepted and selected in voice_by_label and self._perform(
+                lambda: self.organ_service.assign_voice(
+                    keyboard.object_id, voice_by_label[selected].voice_id
+                )
+            ):
+                self._render_all()
+
     def _remove_keyboard(self, keyboard: OrganKeyboard) -> None:
         if not confirm_delete(self, keyboard.name, "keyboard"):
             return
+        for voice in self.organ_service.voices_for_keyboard(keyboard.object_id):
+            references = sum(
+                voice.voice_id in (item.voice_ids or [])
+                for item in self.organ_service.state.keyboards
+                if item.object_id != keyboard.object_id
+            )
+            if voice.enabled and not references:
+                self.midi_service.send_voice_state(voice.voice_id, False)
         if self._perform(lambda: self.organ_service.remove_keyboard(keyboard.object_id)):
             self._render_all()
+            self.midi_service.ensure_assigned_devices()
             self.midi_service.sync_couplers()
 
     def _assign_keyboard(
@@ -753,6 +808,7 @@ class MainWindow(QMainWindow):
             lambda: self.organ_service.remove_controller(kind, controller.object_id)
         ):
             self._render_all()
+            self.midi_service.ensure_assigned_devices()
 
     def _update_controller(
         self,
@@ -852,63 +908,59 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         try:
-            name, message = dialog.get_values()
+            name = dialog.get_values()
         except ValueError as exc:
             QMessageBox.warning(self, "Invalid voice", str(exc))
             return
         if self._perform(
             lambda: self.organ_service.add_voice(keyboard.object_id, name)
         ):
-            voice = keyboard.voices[-1] if keyboard.voices else None
-            if voice is not None:
-                self._perform(
-                    lambda: self.organ_service.update_voice(
-                        keyboard.object_id,
-                        voice.object_id,
-                        midi_message=message,
-                    )
-                )
             self._render_all()
 
-    def _edit_voice(self, keyboard: OrganKeyboard, voice: Voice) -> None:
+    def _edit_voice(self, voice: Voice) -> None:
         dialog = VoiceDialog(voice, self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         try:
-            name, message = dialog.get_values()
+            name = dialog.get_values()
         except ValueError as exc:
             QMessageBox.warning(self, "Invalid voice", str(exc))
             return
         if self._perform(
             lambda: self.organ_service.update_voice(
-                keyboard.object_id,
-                voice.object_id,
+                voice.voice_id,
                 name=name,
-                midi_message=message,
             )
         ):
             self._render_all()
 
     def _update_voice(
         self,
-        keyboard: OrganKeyboard,
         voice: Voice,
         *,
         enabled: bool,
     ) -> None:
+        if voice.enabled == enabled:
+            return
         if self._perform(
-            lambda: self.organ_service.update_voice(
-                keyboard.object_id, voice.object_id, enabled=enabled
-            )
+            lambda: self.organ_service.set_voice_enabled(voice.voice_id, enabled)
         ):
-            self._render_all()
+            self.midi_service.send_voice_state(voice.voice_id, enabled)
+            self._sync_voice_toggles(voice.voice_id)
 
     def _remove_voice(self, keyboard: OrganKeyboard, voice: Voice) -> None:
         if not confirm_delete(self, voice.name, "voice"):
             return
+        other_references = sum(
+            voice.voice_id in (item.voice_ids or [])
+            for item in self.organ_service.state.keyboards
+            if item.object_id != keyboard.object_id
+        )
+        if voice.enabled and not other_references:
+            self.midi_service.send_voice_state(voice.voice_id, False)
         if self._perform(
             lambda: self.organ_service.remove_voice(
-                keyboard.object_id, voice.object_id
+                keyboard.object_id, voice.voice_id
             )
         ):
             self._render_all()
@@ -916,10 +968,36 @@ class MainWindow(QMainWindow):
     def _remove_voices(self, keyboard: OrganKeyboard) -> None:
         if not confirm_delete(self, f"Voices for {keyboard.name}", "Voices object"):
             return
+        for voice in self.organ_service.voices_for_keyboard(keyboard.object_id):
+            references = sum(
+                voice.voice_id in (item.voice_ids or [])
+                for item in self.organ_service.state.keyboards
+                if item.object_id != keyboard.object_id
+            )
+            if voice.enabled and not references:
+                self.midi_service.send_voice_state(voice.voice_id, False)
         if self._perform(
             lambda: self.organ_service.remove_voices(keyboard.object_id)
         ):
             self._render_all()
+
+    def _sync_voice_toggles(self, voice_id: int) -> None:
+        voice = self.organ_service.state.voices.get(voice_id)
+        if voice is None:
+            return
+        for toggle in self._voice_toggles.get(voice_id, []):
+            toggle.blockSignals(True)
+            toggle.setChecked(voice.enabled)
+            toggle.blockSignals(False)
+
+    def _voice_state_received(self, voice_id: int, enabled: bool) -> None:
+        voice = self.organ_service.state.voices.get(voice_id)
+        if voice is None or voice.enabled == enabled:
+            return
+        if self._perform(
+            lambda: self.organ_service.set_voice_enabled(voice_id, enabled)
+        ):
+            self._sync_voice_toggles(voice_id)
 
     def _midi_message_received(self, device_id: str, message: list[int]) -> None:
         changed = self.organ_service.update_from_midi(device_id, message)

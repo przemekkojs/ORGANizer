@@ -1,8 +1,10 @@
+import threading
 import uuid
 from pathlib import Path
 from typing import Any
 
 from midi.config import ConfigStore
+from midi.constants import DEVICE_LOGICAL_CHANNELS, RESERVED_LOGICAL_CHANNELS
 from midi.device import MidiDeviceInfo
 from organizer.models import (
     ControllerObject,
@@ -24,6 +26,7 @@ class OrganService:
         if not isinstance(state, dict):
             raise ValueError("Organizer configuration must be a JSON object")
         self.state = OrganState.from_dict(state) if state else OrganState()
+        self._voice_lock = threading.RLock()
         self.device_infos = self._read_device_infos(data.get("midi_devices", []))
 
         if not self.state.couplers:
@@ -49,8 +52,16 @@ class OrganService:
             raise ValueError("Only one Pedal keyboard can exist")
         if channel is None:
             channel = self.suggested_channel(device_id)
-        if not 1 <= channel <= 16:
-            raise ValueError("Logical channel must be between 1 and 16")
+        if (
+            not isinstance(channel, int)
+            or isinstance(channel, bool)
+            or channel not in DEVICE_LOGICAL_CHANNELS
+        ):
+            raise ValueError(
+                f"Logical channels {', '.join(map(str, sorted(RESERVED_LOGICAL_CHANNELS)))} "
+                "are reserved"
+            )
+        self._validate_non_combination_device(device_id)
         self._validate_channel_assignment(device_id, channel)
         keyboard = OrganKeyboard(
             object_id=_new_id(),
@@ -65,9 +76,9 @@ class OrganService:
         return keyboard
 
     def remove_keyboard(self, object_id: str) -> None:
-        self.state.keyboards = [
-            item for item in self.state.keyboards if item.object_id != object_id
-        ]
+        keyboard = self._keyboard(object_id)
+        self.state.keyboards.remove(keyboard)
+        self._remove_unreferenced_voices(keyboard.voice_ids or [])
         self.state.couplers = [
             item
             for item in self.state.couplers
@@ -83,8 +94,16 @@ class OrganService:
     def assign_keyboard(
         self, object_id: str, device_id: str, channel: int
     ) -> None:
-        if not 1 <= channel <= 16:
-            raise ValueError("Logical channel must be between 1 and 16")
+        if (
+            not isinstance(channel, int)
+            or isinstance(channel, bool)
+            or channel not in DEVICE_LOGICAL_CHANNELS
+        ):
+            raise ValueError(
+                f"Logical channels {', '.join(map(str, sorted(RESERVED_LOGICAL_CHANNELS)))} "
+                "are reserved"
+            )
+        self._validate_non_combination_device(device_id)
         self._validate_channel_assignment(device_id, channel, object_id)
         keyboard = self._keyboard(object_id)
         keyboard.device_id = device_id
@@ -110,9 +129,17 @@ class OrganService:
             for item in self.state.keyboards
             if item.object_id != excluding_keyboard_id
         }
-        return next(
-            (channel for channel in range(1, 17) if channel not in occupied), 1
+        available = next(
+            (
+                channel
+                for channel in DEVICE_LOGICAL_CHANNELS
+                if channel not in occupied
+            ),
+            None,
         )
+        if available is None:
+            raise ValueError("All non-reserved logical MIDI channels are assigned")
+        return available
 
     def set_coupler(
         self, source_id: str, destination_id: str, octave_shift: int, enabled: bool
@@ -145,6 +172,7 @@ class OrganService:
         if kind == "Combinations" and not 0 <= note <= 127:
             raise ValueError("MIDI note must be between 0 and 127")
         if kind == "Combinations":
+            self._validate_combinations_device(device_id)
             if self.state.combinations is not None:
                 raise ValueError("Only one Combinations object can exist")
             controller = ControllerObject(
@@ -152,11 +180,13 @@ class OrganService:
             )
             self.state.combinations = controller
         elif kind == "Crescendo":
+            self._validate_non_combination_device(device_id)
             if self.state.crescendo is not None:
                 raise ValueError("Only one Crescendo object can exist")
             controller = ControllerObject(_new_id(), name, device_id, cc)
             self.state.crescendo = controller
         elif kind == "Swell":
+            self._validate_non_combination_device(device_id)
             controller = ControllerObject(_new_id(), name, device_id, cc)
             self.state.swells.append(controller)
         else:
@@ -170,6 +200,7 @@ class OrganService:
         name = _required_name(name)
         if not 0 <= cc <= 127:
             raise ValueError("MIDI CC must be between 0 and 127")
+        self._validate_non_combination_device(device_id)
         item = GeneralSwellObject(_new_id(), name, device_id, cc)
         self.state.general_swells.append(item)
         self.save()
@@ -216,6 +247,11 @@ class OrganService:
         if kind == "Combinations" and cc is not None:
             raise ValueError("Combinations use MIDI notes, not CCs")
         controller = self._controller(kind, object_id)
+        if device_id is not None:
+            if kind == "Combinations":
+                self._validate_combinations_device(device_id)
+            else:
+                self._validate_non_combination_device(device_id)
         if name is not None:
             controller.name = _required_name(name)
         if device_id is not None:
@@ -255,54 +291,79 @@ class OrganService:
         self.save()
 
     def add_voice(self, keyboard_id: str, name: str) -> Voice:
-        keyboard = self._keyboard(keyboard_id)
-        if keyboard.voices is None:
-            keyboard.voices = []
-        voice = Voice(_new_id(), _required_name(name))
-        keyboard.voices.append(voice)
-        self.save()
-        return voice
+        with self._voice_lock:
+            keyboard = self._keyboard(keyboard_id)
+            voice_id = next(
+                (value for value in range(256) if value not in self.state.voices),
+                None,
+            )
+            if voice_id is None:
+                raise ValueError("All 256 voice IDs are in use")
+            voice = Voice(voice_id, _required_name(name))
+            self.state.voices[voice_id] = voice
+            if keyboard.voice_ids is None:
+                keyboard.voice_ids = []
+            keyboard.voice_ids.append(voice_id)
+            self.save()
+            return voice
 
     def enable_voices(self, keyboard_id: str) -> None:
         keyboard = self._keyboard(keyboard_id)
-        if keyboard.voices is None:
-            keyboard.voices = []
+        if keyboard.voice_ids is None:
+            keyboard.voice_ids = []
             self.save()
 
-    def remove_voice(self, keyboard_id: str, voice_id: str) -> None:
+    def voices_for_keyboard(self, keyboard_id: str) -> list[Voice]:
         keyboard = self._keyboard(keyboard_id)
-        if keyboard.voices is not None:
-            keyboard.voices = [
-                item for item in keyboard.voices if item.object_id != voice_id
-            ]
-        self.save()
+        return [
+            self.state.voices[voice_id]
+            for voice_id in keyboard.voice_ids or []
+            if voice_id in self.state.voices
+        ]
+
+    def assign_voice(self, keyboard_id: str, voice_id: int) -> None:
+        keyboard = self._keyboard(keyboard_id)
+        if voice_id not in self.state.voices:
+            raise ValueError(f"Voice ID {voice_id} was not found")
+        if keyboard.voice_ids is None:
+            keyboard.voice_ids = []
+        if voice_id not in keyboard.voice_ids:
+            keyboard.voice_ids.append(voice_id)
+            self.save()
+
+    def remove_voice(self, keyboard_id: str, voice_id: int) -> None:
+        keyboard = self._keyboard(keyboard_id)
+        if keyboard.voice_ids is not None and voice_id in keyboard.voice_ids:
+            keyboard.voice_ids.remove(voice_id)
+            self._remove_unreferenced_voices([voice_id])
+            self.save()
 
     def remove_voices(self, keyboard_id: str) -> None:
-        self._keyboard(keyboard_id).voices = None
+        keyboard = self._keyboard(keyboard_id)
+        removed = keyboard.voice_ids or []
+        keyboard.voice_ids = None
+        self._remove_unreferenced_voices(removed)
         self.save()
 
     def update_voice(
         self,
-        keyboard_id: str,
-        voice_id: str,
+        voice_id: int,
         *,
         name: str | None = None,
-        enabled: bool | None = None,
-        midi_message: list[int] | None = None,
     ) -> None:
-        keyboard = self._keyboard(keyboard_id)
-        voice = next(
-            item for item in (keyboard.voices or []) if item.object_id == voice_id
-        )
+        voice = self._voice(voice_id)
         if name is not None:
             voice.name = _required_name(name)
-        if enabled is not None:
-            voice.enabled = enabled
-        if midi_message is not None:
-            if not midi_message or any(not 0 <= item <= 255 for item in midi_message):
-                raise ValueError("MIDI message bytes must be between 0 and 255")
-            voice.midi_message = midi_message
         self.save()
+
+    def set_voice_enabled(self, voice_id: int, enabled: bool) -> bool:
+        voice = self._voice(voice_id)
+        enabled = bool(enabled)
+        if voice.enabled == enabled:
+            return False
+        voice.enabled = enabled
+        self.save()
+        return True
 
     def set_value(self, kind: str, object_id: str, value: int) -> list[ControllerObject]:
         if not 0 <= value <= 127:
@@ -430,6 +491,43 @@ class OrganService:
         return next(
             item for item in self.state.keyboards if item.object_id == object_id
         )
+
+    def _voice(self, voice_id: int) -> Voice:
+        try:
+            return self.state.voices[voice_id]
+        except KeyError as exc:
+            raise ValueError(f"Voice ID {voice_id} was not found") from exc
+
+    def _remove_unreferenced_voices(self, voice_ids: list[int]) -> None:
+        referenced = {
+            voice_id
+            for keyboard in self.state.keyboards
+            for voice_id in keyboard.voice_ids or []
+        }
+        for voice_id in voice_ids:
+            if voice_id not in referenced:
+                self.state.voices.pop(voice_id, None)
+
+    def _validate_non_combination_device(self, device_id: str) -> None:
+        combination = self.state.combinations
+        if combination is not None and combination.device_id == device_id:
+            raise ValueError(
+                "The Combinations device must use its reserved logical channel 13"
+            )
+
+    def _validate_combinations_device(self, device_id: str) -> None:
+        assigned_devices = {
+            keyboard.device_id for keyboard in self.state.keyboards
+        }
+        assigned_devices.update(item.device_id for item in self.state.swells)
+        assigned_devices.update(item.device_id for item in self.state.general_swells)
+        if self.state.crescendo is not None:
+            assigned_devices.add(self.state.crescendo.device_id)
+        if device_id in assigned_devices:
+            raise ValueError(
+                "The Combinations device cannot share a MIDI endpoint with "
+                "keyboards or other controllers"
+            )
 
     def _validate_channel_assignment(
         self,

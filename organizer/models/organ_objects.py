@@ -1,5 +1,8 @@
+import logging
 from dataclasses import dataclass, field
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -9,7 +12,7 @@ class OrganKeyboard:
     keyboard_type: str
     device_id: str
     channel: int
-    voices: list["Voice"] | None = None
+    voice_ids: list[int] | None = None
 
 
 @dataclass
@@ -31,10 +34,18 @@ class GeneralSwellObject(ControllerObject):
 
 @dataclass
 class Voice:
-    object_id: str
+    voice_id: int
     name: str
     enabled: bool = False
-    midi_message: list[int] = field(default_factory=lambda: [0x90, 60, 100])
+    legacy_midi_message: object | None = None
+
+    @property
+    def midi_channel(self) -> int:
+        return 14 + self.voice_id // 128
+
+    @property
+    def midi_note(self) -> int:
+        return self.voice_id % 128
 
 
 @dataclass
@@ -52,6 +63,7 @@ class Coupler:
 @dataclass
 class OrganState:
     keyboards: list[OrganKeyboard] = field(default_factory=list)
+    voices: dict[int, Voice] = field(default_factory=dict)
     combinations: ControllerObject | None = None
     crescendo: ControllerObject | None = None
     swells: list[ControllerObject] = field(default_factory=list)
@@ -67,21 +79,22 @@ class OrganState:
                     "type": item.keyboard_type,
                     "device_id": item.device_id,
                     "channel": item.channel,
-                    "voices": (
+                    "voice_ids": (
                         None
-                        if item.voices is None
-                        else [
-                            {
-                                "id": voice.object_id,
-                                "name": voice.name,
-                                "enabled": voice.enabled,
-                                "midi_message": voice.midi_message,
-                            }
-                            for voice in item.voices
-                        ]
+                        if item.voice_ids is None
+                        else item.voice_ids
                     ),
                 }
                 for item in self.keyboards
+            ],
+            "voices": [
+                {
+                    "id": voice.voice_id,
+                    "name": voice.name,
+                    "enabled": voice.enabled,
+                    "legacy_midi_message": voice.legacy_midi_message,
+                }
+                for voice in self.voices.values()
             ],
             "combinations": _controller_to_dict(
                 self.combinations, combination=True
@@ -108,22 +121,64 @@ class OrganState:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "OrganState":
+        voice_registry: dict[int, Voice] = {}
         keyboards = []
-        for item in _list_of_dicts(data.get("keyboards", []), "keyboards"):
-            voices_data = item.get("voices")
-            voices = (
-                None
-                if voices_data is None
-                else [
-                    Voice(
-                        object_id=_required_string(voice, "id"),
-                        name=_required_string(voice, "name"),
-                        enabled=_boolean(voice, "enabled", False),
-                        midi_message=_midi_message(voice.get("midi_message")),
-                    )
-                    for voice in _list_of_dicts(voices_data, "voices")
-                ]
-            )
+        raw_keyboards = _list_of_dicts(data.get("keyboards", []), "keyboards")
+        global_voices_data = data.get("voices")
+        if global_voices_data is not None:
+            for item in _list_of_dicts(global_voices_data, "voices"):
+                voice_id = _integer(item, "id", minimum=0, maximum=255)
+                if voice_id in voice_registry:
+                    raise ValueError(f"Duplicate voice ID: {voice_id}")
+                voice_registry[voice_id] = Voice(
+                    voice_id=voice_id,
+                    name=_required_string(item, "name"),
+                    enabled=_boolean(item, "enabled", False),
+                    legacy_midi_message=_preserve_legacy_midi_message(
+                        item.get("legacy_midi_message")
+                    ),
+                )
+
+        used_legacy_ids: set[str] = set()
+        legacy_migrated = False
+        for item in raw_keyboards:
+            if "voice_ids" in item:
+                voice_ids_data = item.get("voice_ids")
+                voice_ids = (
+                    None
+                    if voice_ids_data is None
+                    else _voice_id_list(voice_ids_data)
+                )
+            elif "voices" in item:
+                legacy_migrated = True
+                legacy_voices = item.get("voices")
+                voice_ids = None if legacy_voices is None else []
+                if legacy_voices is not None:
+                    for legacy_voice in _list_of_dicts(legacy_voices, "voices"):
+                        legacy_id = _required_string(legacy_voice, "id")
+                        if legacy_id in used_legacy_ids:
+                            logger.warning(
+                                "Duplicate legacy voice identifier %r; migrating "
+                                "each section entry as a distinct voice",
+                                legacy_id,
+                            )
+                        used_legacy_ids.add(legacy_id)
+                        voice_id = _lowest_available_voice_id(voice_registry)
+                        if voice_id is None:
+                            raise ValueError(
+                                "Legacy configuration contains more than 256 voices"
+                            )
+                        raw_message = legacy_voice.get("midi_message")
+                        message = _preserve_legacy_midi_message(raw_message)
+                        voice_registry[voice_id] = Voice(
+                            voice_id=voice_id,
+                            name=_required_string(legacy_voice, "name"),
+                            enabled=_boolean(legacy_voice, "enabled", False),
+                            legacy_midi_message=message,
+                        )
+                        voice_ids.append(voice_id)
+            else:
+                voice_ids = None
             keyboards.append(
                 OrganKeyboard(
                     object_id=_required_string(item, "id"),
@@ -131,8 +186,21 @@ class OrganState:
                     keyboard_type=_required_string(item, "type"),
                     device_id=_required_string(item, "device_id"),
                     channel=_integer(item, "channel", minimum=1, maximum=16),
-                    voices=voices,
+                    voice_ids=voice_ids,
                 )
+            )
+
+        for keyboard in keyboards:
+            if keyboard.voice_ids is not None:
+                for voice_id in keyboard.voice_ids:
+                    if voice_id not in voice_registry:
+                        raise ValueError(
+                            f"Keyboard references unknown voice ID: {voice_id}"
+                        )
+        if legacy_migrated:
+            logger.info(
+                "Migrated legacy per-keyboard voices to the global voice registry; "
+                "legacy MIDI bytes are retained as metadata and are no longer used."
             )
 
         combinations = _read_controller(
@@ -174,6 +242,7 @@ class OrganState:
         ]
         return cls(
             keyboards=keyboards,
+            voices=voice_registry,
             combinations=combinations,
             crescendo=crescendo,
             swells=[item for item in swells if item is not None],
@@ -281,6 +350,34 @@ def _midi_message(value: Any) -> list[int]:
     ):
         raise ValueError("Invalid voice MIDI message")
     return value
+
+
+def _preserve_legacy_midi_message(value: Any) -> Any:
+    if value is None:
+        return None
+    try:
+        _midi_message(value)
+    except ValueError:
+        logger.warning(
+            "Preserving invalid legacy MIDI bytes as unused migration metadata"
+        )
+    return value
+
+
+def _voice_id_list(value: Any) -> list[int]:
+    if not isinstance(value, list):
+        raise ValueError("Invalid voice_ids configuration")
+    voice_ids = [
+        _integer({"id": item}, "id", minimum=0, maximum=255)
+        for item in value
+    ]
+    if len(voice_ids) != len(set(voice_ids)):
+        raise ValueError("Duplicate voice reference in keyboard configuration")
+    return voice_ids
+
+
+def _lowest_available_voice_id(voices: dict[int, Voice]) -> int | None:
+    return next((voice_id for voice_id in range(256) if voice_id not in voices), None)
 
 
 def _string_list(value: Any, label: str) -> list[str]:
