@@ -5,6 +5,7 @@ from organizer.models.organ_objects import (
     Coupler,
     COUPLER_NOTES_PER_DESTINATION,
     GeneralSwellObject,
+    MidiControlAssignment,
     MAX_CRESCENDO_STAGES,
     MAX_COMBINATIONS,
     MAX_ORGAN_KEYBOARDS,
@@ -13,6 +14,7 @@ from organizer.models.organ_objects import (
     RegisterGeneral,
     Voice,
     coupler_midi_note,
+    midi_control_id,
 )
 
 __all__ = [
@@ -22,6 +24,7 @@ __all__ = [
     "Coupler",
     "COUPLER_NOTES_PER_DESTINATION",
     "GeneralSwellObject",
+    "MidiControlAssignment",
     "MAX_CRESCENDO_STAGES",
     "MAX_COMBINATIONS",
     "MAX_ORGAN_KEYBOARDS",
@@ -30,4 +33,5 @@ __all__ = [
     "RegisterGeneral",
     "Voice",
     "coupler_midi_note",
+    "midi_control_id",
 ]

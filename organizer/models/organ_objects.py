@@ -1,4 +1,5 @@
 import logging
+import json
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -30,6 +31,20 @@ class ControllerObject:
     value: int = 0
     active: bool = True
     inverted: bool = False
+
+
+@dataclass
+class MidiControlAssignment:
+    channel: int
+    note: int
+    device_ids: list[str] | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "channel": self.channel,
+            "note": self.note,
+            "device_ids": self.device_ids,
+        }
 
 
 @dataclass
@@ -126,9 +141,14 @@ class OrganState:
     combination_presets: dict[int, CombinationPreset] = field(default_factory=dict)
     selected_combination: int = 0
     generals: list[RegisterGeneral] = field(default_factory=list)
+    midi_assignments: dict[str, MidiControlAssignment] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "midi_assignments": {
+                control_id: assignment.to_dict()
+                for control_id, assignment in self.midi_assignments.items()
+            },
             "keyboards": [
                 {
                     "id": item.object_id,
@@ -423,6 +443,9 @@ class OrganState:
             set(voice_registry),
             coupler_keys,
         )
+        midi_assignments = _read_midi_assignments(
+            data.get("midi_assignments", {})
+        )
         return cls(
             keyboards=keyboards,
             voices=voice_registry,
@@ -435,6 +458,7 @@ class OrganState:
             combination_presets=combination_presets,
             selected_combination=selected_combination,
             generals=generals,
+            midi_assignments=midi_assignments,
         )
 
 
@@ -642,6 +666,40 @@ def coupler_midi_note(
         + source_slot * len(_COUPLER_SHIFT_NOTE_OFFSETS)
         + shift_offset
     )
+
+
+def midi_control_id(kind: str, *parts: object) -> str:
+    if not kind or ":" in kind:
+        raise ValueError("MIDI control type must be a non-empty identifier")
+    return f"{kind}:{json.dumps(parts, separators=(',', ':'), ensure_ascii=True)}"
+
+
+def _read_midi_assignments(
+    value: Any,
+) -> dict[str, MidiControlAssignment]:
+    if not isinstance(value, dict):
+        raise ValueError("Invalid MIDI control assignments")
+    assignments: dict[str, MidiControlAssignment] = {}
+    for control_id, item in value.items():
+        if not isinstance(control_id, str) or not control_id or not isinstance(
+            item, dict
+        ):
+            raise ValueError("Invalid MIDI control assignment")
+        channel = _integer(item, "channel", minimum=1, maximum=16)
+        note = _integer(item, "note", minimum=0, maximum=127)
+        device_ids_value = item.get("device_ids")
+        if device_ids_value is None:
+            device_ids = None
+        else:
+            device_ids = _string_list(
+                device_ids_value, "MIDI assignment device identifiers"
+            )
+            if not device_ids or len(device_ids) != len(set(device_ids)):
+                raise ValueError("Invalid MIDI assignment device identifiers")
+        assignments[control_id] = MidiControlAssignment(
+            channel, note, device_ids
+        )
+    return assignments
 
 
 def _list_of_dicts(value: Any, label: str) -> list[dict[str, Any]]:

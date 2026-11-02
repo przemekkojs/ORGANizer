@@ -31,6 +31,7 @@ from organizer.models import (
     GeneralSwellObject,
     OrganKeyboard,
     Voice,
+    midi_control_id,
 )
 from organizer.services.midi_service import MidiService
 from organizer.services.organ_service import OrganService
@@ -38,6 +39,7 @@ from organizer.ui.dialogs.add_controller_dialog import AddControllerDialog
 from organizer.ui.dialogs.add_keyboard_dialog import AddKeyboardDialog
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
 from organizer.ui.dialogs.midi_devices_dialog import MidiDevicesDialog
+from organizer.ui.dialogs.midi_assignment_dialog import MidiAssignmentDialog
 from organizer.ui.dialogs.voice_dialog import VoiceDialog
 from organizer.ui.widgets.device_combo import DeviceComboBox
 from organizer.ui.widgets.crescendo_matrix import CrescendoMatrix
@@ -271,6 +273,9 @@ class MainWindow(QMainWindow):
             self._show_virtual_midi_unavailable
         )
         self.midi_service.message_received.connect(self._midi_message_received)
+        self.midi_service.assignment_message_received.connect(
+            self._assignment_message_received
+        )
         self.midi_service.coupler_state_received.connect(
             self._coupler_state_received
         )
@@ -424,6 +429,11 @@ class MainWindow(QMainWindow):
                         _coupler_label(source, destination, shift)
                     )
                     user_toggle.setChecked(coupler.enabled)
+                    self._make_midi_assignable(
+                        user_toggle,
+                        midi_control_id("coupler", *coupler.key),
+                        _coupler_label(source, destination, shift),
+                    )
                     self._coupler_toggles.setdefault(
                         coupler.key, []
                     ).append(user_toggle)
@@ -538,6 +548,7 @@ class MainWindow(QMainWindow):
 
         matrix = GeneralsMatrix(self.generals_section)
         matrix.trigger_requested.connect(self._trigger_general)
+        matrix.assignment_requested.connect(self._open_midi_assignment)
         matrix.delete_requested.connect(self._delete_general)
         matrix.name_changed.connect(self._rename_general)
         matrix.route_state_changed.connect(self._set_general_route_state)
@@ -602,16 +613,14 @@ class MainWindow(QMainWindow):
         if not self._perform(operation):
             self._render_all()
 
-    def _trigger_general(self, general_id: str) -> None:
-        previous = self.organ_service.effective_state_snapshot()
+    def _trigger_general(self, general_id: str, enabled: bool) -> None:
+        previous = self._crescendo_state_snapshot()
         if not self._perform(
-            lambda: self.organ_service.trigger_general(general_id)
+            lambda: self.organ_service.set_general_active(general_id, enabled)
         ):
             self._render_all()
             return
-        self._perform(
-            lambda: self.midi_service.sync_effective_state(previous)
-        )
+        self._sync_crescendo_outputs(previous)
         self._render_all()
 
     def _delete_general(self, general_id: str) -> None:
@@ -1297,6 +1306,13 @@ class MainWindow(QMainWindow):
             form.addRow("MIDI CC", cc_input)
             active = QCheckBox("Active")
             active.setChecked(controller.active)
+            self._make_midi_assignable(
+                active,
+                midi_control_id(
+                    "controller-active", kind, controller.object_id
+                ),
+                f"{kind}: {controller.name} output",
+            )
             active.toggled.connect(
                 lambda enabled, item=controller, item_kind=kind:
                     self._update_controller(item_kind, item, active=enabled)
@@ -1388,6 +1404,11 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         user_toggle = QCheckBox(voice.name)
         user_toggle.setChecked(voice.enabled)
+        self._make_midi_assignable(
+            user_toggle,
+            midi_control_id("voice", voice.voice_id),
+            voice.name,
+        )
         user_toggle.toggled.connect(
             lambda enabled, voice_item=voice:
                 self._update_voice(voice_item, enabled=enabled)
@@ -1918,6 +1939,60 @@ class MainWindow(QMainWindow):
             self._sync_controller_values(changed)
             if crescendo_before is not None:
                 self._sync_crescendo_outputs(crescendo_before)
+
+    def _assignment_message_received(
+        self,
+        device_id: str,
+        message: list[int],
+        enabled: bool,
+        control_ids: list[str],
+    ) -> None:
+        before = self._crescendo_state_snapshot()
+        changed = False
+        for control_id in control_ids:
+            result: list[bool] = []
+            if self._perform(
+                lambda identifier=control_id:
+                    result.append(
+                        self.organ_service.set_midi_control_state(
+                            identifier, enabled
+                        )
+                    )
+            ) and result:
+                changed = result[0] or changed
+        if not changed:
+            return
+        self._sync_crescendo_outputs(before)
+        self._render_all()
+        self.midi_service.mirror_input_message(device_id, message)
+
+    def _make_midi_assignable(
+        self, widget: QWidget, control_id: str, control_name: str
+    ) -> None:
+        widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        widget.customContextMenuRequested.connect(
+            lambda _position, identifier=control_id, name=control_name:
+                self._open_midi_assignment(identifier, name)
+        )
+
+    def _open_midi_assignment(
+        self, control_id: str, control_name: str
+    ) -> None:
+        dialog = MidiAssignmentDialog(
+            control_id,
+            control_name,
+            self.organ_service.state.midi_assignments.get(control_id),
+            self.midi_service,
+            self,
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        if self._perform(
+            lambda: self.organ_service.set_midi_assignment(
+                control_id, dialog.assignment()
+            )
+        ):
+            self.midi_service.ensure_assigned_devices()
 
     def _crescendo_state_snapshot(
         self,

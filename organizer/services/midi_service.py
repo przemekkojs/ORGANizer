@@ -32,7 +32,7 @@ from midi.exceptions import (
     InvalidChannelAssignment,
     MissingDeviceError,
 )
-from organizer.models import OrganState
+from organizer.models import MidiControlAssignment, OrganState
 from organizer.services.organ_service import OrganService
 
 logger = logging.getLogger(__name__)
@@ -79,6 +79,8 @@ class MidiService(QObject):
     devices_changed = Signal()
     device_detected = Signal(object)
     message_received = Signal(str, object)
+    assignment_message_received = Signal(str, object, bool, object)
+    assignment_scan_result = Signal(str, object, object)
     coupler_state_received = Signal(int, bool)
     voice_state_received = Signal(int, bool)
     scan_result = Signal(str, object, object)
@@ -118,6 +120,7 @@ class MidiService(QObject):
         self._available_ids: set[str] = set()
         self._reported_output_failures: set[str] = set()
         self._managed_routes: set[tuple[str, str, int]] = set()
+        self._assignment_scan_control_id: str | None = None
         self._send_queue: queue.Queue[
             tuple[str, int, int] | tuple[int, bool] | _SynchronousSend | None
         ] = queue.Queue()
@@ -306,6 +309,19 @@ class MidiService(QObject):
         )
         return True
 
+    def scan_for_control_assignment(self, control_id: str) -> bool:
+        kind = "control assignment scan"
+        if not self._begin_job(kind):
+            return False
+        cancel_event = threading.Event()
+        self._auto_scan_cancel = cancel_event
+        self._assignment_scan_control_id = control_id
+        self._run_job(
+            kind,
+            lambda: self._wait_for_message(cancel_event, message_kind="note"),
+        )
+        return True
+
     def cancel_automatic_scan(self) -> None:
         if self._auto_scan_cancel is not None:
             self._auto_scan_cancel.set()
@@ -481,7 +497,32 @@ class MidiService(QObject):
     def poll_messages(self) -> None:
         for device in tuple(self._devices.values()):
             for message in device.get_messages():
+                self._emit_assignment_message(device.device_id, message)
                 self.message_received.emit(device.device_id, message)
+
+    def mirror_input_message(self, device_id: str, message: list[int]) -> bool:
+        with self._lock:
+            device = self._devices.get(device_id)
+        if device is None:
+            self.error_occurred.emit(
+                f"Cannot mirror MIDI input: device '{device_id}' is not registered."
+            )
+            return False
+        if not device.output_connected:
+            self.error_occurred.emit(
+                f"Cannot mirror MIDI input to '{device.name}': its MIDI output "
+                "is not connected."
+            )
+            return False
+        try:
+            device.send_message(message)
+        except Exception as exc:
+            logger.exception("Could not mirror MIDI input to %s", device_id)
+            self.error_occurred.emit(
+                f"Could not mirror MIDI input to '{device.name}': {exc}"
+            )
+            return False
+        return True
 
     def import_configuration(self, path: str) -> None:
         self.organ_service.import_configuration(path)
@@ -526,6 +567,8 @@ class MidiService(QObject):
         self._busy_kind = None
         self._auto_scan_cancel = None
         if error is not None:
+            if kind == "control assignment scan":
+                self._assignment_scan_control_id = None
             self._set_status(f"{kind.capitalize()} failed")
             self.error_occurred.emit(str(error))
             self.devices_changed.emit()
@@ -551,6 +594,20 @@ class MidiService(QObject):
                 self.device_detected.emit(info)
                 self.scan_result.emit(kind, info, message)
                 self._set_status(f"Detected {info.name}")
+        elif kind == "control assignment scan":
+            control_id = self._assignment_scan_control_id
+            self._assignment_scan_control_id = None
+            if result is None:
+                self._set_status("Control assignment scan cancelled")
+            elif control_id is not None:
+                info, message = result
+                with self._lock:
+                    self._infos.setdefault(info.device_id, info)
+                    saved_infos = list(self._infos.values())
+                self._available_ids.add(info.device_id)
+                self.organ_service.set_device_infos(saved_infos)
+                self.assignment_scan_result.emit(control_id, info, message)
+                self._set_status(f"Detected MIDI note from {info.name}")
         self.scan_state_changed.emit(False, kind)
 
     @Slot(str, object, object)
@@ -1015,6 +1072,38 @@ class MidiService(QObject):
                     logger.exception("Could not close MIDI input port")
 
 
+    def _emit_assignment_message(
+        self, device_id: str, message: list[int]
+    ) -> None:
+        if len(message) < 3 or not 0x80 <= message[0] < 0xF0:
+            return
+        command = message[0] & 0xF0
+        if command not in {NOTE_ON, NOTE_OFF}:
+            return
+        channel = (message[0] & 0x0F) + 1
+        note, velocity = message[1], message[2]
+        if not 0 <= note <= 127 or not 0 <= velocity <= 127:
+            return
+        matching = [
+            control_id
+            for control_id, assignment
+            in self.organ_service.state.midi_assignments.items()
+            if self.organ_service.has_midi_control(control_id)
+            and assignment.channel == channel
+            and assignment.note == note
+            and (
+                assignment.device_ids is None
+                or device_id in assignment.device_ids
+            )
+        ]
+        if matching:
+            self.assignment_message_received.emit(
+                device_id,
+                message.copy(),
+                command == NOTE_ON and velocity > 0,
+                matching,
+            )
+
     def _send_cc(self, device_id: str, cc: int, value: int) -> None:
         with self._lock:
             device = self._devices.get(device_id)
@@ -1082,6 +1171,7 @@ class MidiService(QObject):
             None,
         )
         if device_id is not None:
+            self._emit_assignment_message(device_id, message)
             self.message_received.emit(device_id, message.copy())
 
     def _with_lock(self, operation: Callable[[], Any]) -> Any:
@@ -1150,6 +1240,15 @@ class MidiService(QObject):
             assigned.add(state.combinations.device_id)
         if state.crescendo is not None:
             assigned.add(state.crescendo.device_id)
+        for assignment in state.midi_assignments.values():
+            if assignment.device_ids is None:
+                assigned.update(
+                    info.device_id
+                    for info in self._infos.values()
+                    if info.input_name is not None
+                )
+            else:
+                assigned.update(assignment.device_ids)
         return assigned
 
     def _clear_reserved_channel_reservations(self) -> None:
@@ -1369,4 +1468,11 @@ def _matches_scan(message: list[int], message_kind: str) -> bool:
     status = message[0] & 0xF0
     if message_kind == "cc":
         return status == 0xB0
+    if message_kind == "note":
+        return (
+            status in {NOTE_ON, NOTE_OFF}
+            and 0 <= message[0] & 0x0F <= 15
+            and 0 <= message[1] <= 127
+            and 0 <= message[2] <= 127
+        )
     return False

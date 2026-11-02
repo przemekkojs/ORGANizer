@@ -14,11 +14,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from organizer.models import Coupler, RegisterGeneral, Voice
+from organizer.models import Coupler, RegisterGeneral, Voice, midi_control_id
 
 
 class GeneralsMatrix(QWidget):
-    trigger_requested = Signal(str)
+    trigger_requested = Signal(str, bool)
+    assignment_requested = Signal(str, str)
     delete_requested = Signal(str)
     name_changed = Signal(str, str)
     route_state_changed = Signal(str, str, object, bool)
@@ -130,16 +131,24 @@ class GeneralsMatrix(QWidget):
 
                 actions = QHBoxLayout()
                 actions.setContentsMargins(0, 0, 0, 0)
-                trigger = QPushButton("Active" if active else "Trigger")
-                trigger.setCheckable(True)
+                trigger = QCheckBox("Active")
                 trigger.setChecked(active)
                 trigger.setToolTip(
                     "Deactivate this General and restore manual control"
                     if active
                     else "Activate this General"
                 )
-                trigger.clicked.connect(
+                trigger.toggled.connect(
                     self._trigger_callback(general.general_id)
+                )
+                trigger.setContextMenuPolicy(
+                    Qt.ContextMenuPolicy.CustomContextMenu
+                )
+                trigger.customContextMenuRequested.connect(
+                    lambda _position, general_id=general.general_id,
+                    name=general.name: self.assignment_requested.emit(
+                        midi_control_id("general", general_id), name
+                    )
                 )
                 delete = QPushButton("Delete")
                 delete.setToolTip(f'Delete General "{general.name}"')
@@ -221,9 +230,11 @@ class GeneralsMatrix(QWidget):
 
         return update_name
 
-    def _trigger_callback(self, general_id: str) -> Callable[[], None]:
-        def trigger() -> None:
-            self.trigger_requested.emit(general_id)
+    def _trigger_callback(
+        self, general_id: str
+    ) -> Callable[[bool], None]:
+        def trigger(enabled: bool) -> None:
+            self.trigger_requested.emit(general_id, enabled)
 
         return trigger
 
