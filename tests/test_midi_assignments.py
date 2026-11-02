@@ -228,7 +228,9 @@ def _perform_without_dialog(operation):
     return True
 
 
-def _controller_setup(tmp_path, names=("a", "b", "c"), with_output=True):
+def _controller_setup(
+    tmp_path, names=("a", "b", "c"), with_output=True, harness=True
+):
     """OrganService + MidiService with fake controllers a/b/c connected."""
     app = _qt_app()
     organ_service = OrganService(tmp_path / "organizer.json")
@@ -268,9 +270,10 @@ def _controller_setup(tmp_path, names=("a", "b", "c"), with_output=True):
     window._sync_crescendo_outputs = lambda _before: None
     window._render_all = lambda: None
     window._perform = lambda operation: _perform_without_dialog(operation)
-    midi_service.assignment_message_received.connect(
-        lambda *args: _dispatch_assignment(window, *args)
-    )
+    if harness:
+        midi_service.assignment_message_received.connect(
+            lambda *args: _dispatch_assignment(window, *args)
+        )
     setup = type("Setup", (), {})()
     setup.app = app
     setup.organ = organ_service
@@ -461,5 +464,157 @@ def test_unconnected_output_still_applies_state(tmp_path):
         _fire(setup, "a", [0x91, 60, 100])
         assert setup.voice.enabled
         assert len(errors) == 1
+    finally:
+        setup.midi.shutdown()
+
+
+def test_coupler_assigned_for_any_device_is_controlled_by_a_third_device(
+    tmp_path,
+):
+    from organizer.ui.dialogs.midi_assignment_dialog import (
+        MidiAssignmentDialog,
+    )
+
+    setup = _controller_setup(tmp_path)
+    try:
+        control_id = midi_control_id("coupler", *setup.coupler.key)
+        dialog = MidiAssignmentDialog(control_id, "Coupler", None, setup.midi)
+        dialog._assignment_scan_result(
+            control_id,
+            MidiDeviceInfo(
+                "controller-a", "Controller A", "Controller A",
+                "Controller A", 0, 0,
+            ),
+            [0x93, 62, 100],
+        )
+        assignment = dialog.assignment()
+        assert (assignment.channel, assignment.note) == (4, 62)
+        assert assignment.device_ids is None
+        setup.organ.set_midi_assignment(control_id, assignment)
+        setup.connect()
+
+        _fire(setup, "c", [0x93, 62, 100])
+
+        assert setup.coupler.enabled
+        assert _sent(setup, "c") == [[0x93, 62, 100]]
+        assert _sent(setup, "a") == []
+        assert _sent(setup, "b") == []
+    finally:
+        setup.midi.shutdown()
+
+
+def test_two_devices_control_different_components_independently(tmp_path):
+    setup = _controller_setup(tmp_path)
+    try:
+        general_id = midi_control_id("general", setup.general.general_id)
+        setup.organ.set_midi_assignment(
+            midi_control_id("voice", setup.voice.voice_id),
+            MidiControlAssignment(2, 60, ["controller-a"]),
+        )
+        setup.organ.set_midi_assignment(
+            general_id, MidiControlAssignment(3, 61, ["controller-b"])
+        )
+        setup.organ.set_midi_assignment(
+            midi_control_id("coupler", *setup.coupler.key),
+            MidiControlAssignment(4, 62, ["controller-c"]),
+        )
+        setup.connect()
+
+        _fire(setup, "b", [0x91, 60, 100])
+        _fire(setup, "a", [0x92, 61, 100])
+        assert not setup.voice.enabled
+        assert setup.organ.active_general_id is None
+
+        _fire(setup, "a", [0x91, 60, 100])
+        _fire(setup, "b", [0x92, 61, 100])
+        _fire(setup, "c", [0x93, 62, 100])
+
+        assert setup.voice.enabled
+        assert setup.organ.active_general_id == setup.general.general_id
+        assert setup.coupler.enabled
+        assert _sent(setup, "a") == [[0x91, 60, 100]]
+        assert _sent(setup, "b") == [[0x92, 61, 100]]
+        assert _sent(setup, "c") == [[0x93, 62, 100]]
+    finally:
+        setup.midi.shutdown()
+
+
+def test_general_checkbox_follows_active_state_from_any_source(tmp_path):
+    _qt_app()
+    organ_service = OrganService(tmp_path / "organizer.json")
+    general = organ_service.create_general("Full")
+
+    def checkbox_state():
+        matrix = GeneralsMatrix()
+        matrix.render(
+            [], [], [], [general], set(), set(), organ_service.active_general_id
+        )
+        return matrix.findChild(QCheckBox).isChecked()
+
+    assert not checkbox_state()
+    organ_service.set_midi_control_state(
+        midi_control_id("general", general.general_id), True
+    )
+    assert checkbox_state()
+    organ_service.set_midi_control_state(
+        midi_control_id("general", general.general_id), False
+    )
+    assert not checkbox_state()
+
+
+def test_midi_updates_checkbox_while_tab_is_hidden(tmp_path):
+    setup = _controller_setup(tmp_path, harness=False)
+    setup.midi.start = lambda: None
+    try:
+        control_id = midi_control_id("voice", setup.voice.voice_id)
+        setup.organ.set_midi_assignment(
+            control_id, MidiControlAssignment(2, 60, ["controller-a"])
+        )
+        setup.connect()
+        window = MainWindow(setup.organ, setup.midi)
+        window._message_timer.stop()
+        window.tab_widget.setCurrentWidget(window.console_page)
+        assert not window._voice_toggles[setup.voice.voice_id][0].isChecked()
+
+        _fire(setup, "a", [0x91, 60, 100])
+
+        assert window._voice_toggles[setup.voice.voice_id][0].isChecked()
+        assert _sent(setup, "a") == [[0x91, 60, 100]]
+        window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+def test_assignment_survives_device_disconnect_and_reconnect(tmp_path):
+    setup = _controller_setup(tmp_path)
+    try:
+        control_id = midi_control_id("voice", setup.voice.voice_id)
+        profile_id = setup.organ.create_profile("House")
+        setup.organ.set_midi_assignment(
+            control_id, MidiControlAssignment(2, 60, ["controller-a"])
+        )
+        setup.organ.save_profile()
+        setup.connect()
+        ports = list(setup.rtmidi.input_ports)
+
+        setup.rtmidi.input_ports = [p for p in ports if p != "Controller A"]
+        setup.rtmidi.output_ports = [
+            p for p in setup.rtmidi.output_ports if p != "Controller A"
+        ]
+        setup.midi._rescan()
+        assert not setup.midi.is_input_connected("controller-a")
+        assert setup.organ.state.midi_assignments[control_id].device_ids == [
+            "controller-a"
+        ]
+        setup.organ.load_profile(profile_id)
+        assert setup.organ.state.midi_assignments[control_id].device_ids == [
+            "controller-a"
+        ]
+
+        setup.rtmidi.input_ports = ports
+        setup.rtmidi.output_ports = ports + ["ORGANizer"]
+        setup.connect()
+        _fire(setup, "a", [0x91, 60, 100])
+        assert setup.organ.state.voices[setup.voice.voice_id].enabled
     finally:
         setup.midi.shutdown()
