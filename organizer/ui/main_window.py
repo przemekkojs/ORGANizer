@@ -45,11 +45,11 @@ from organizer.ui.dialogs.midi_devices_dialog import MidiDevicesDialog
 from organizer.ui.dialogs.midi_assignment_dialog import MidiAssignmentDialog
 from organizer.ui.widgets.device_combo import DeviceComboBox
 from organizer.ui.widgets.crescendo_matrix import CrescendoMatrix
-from organizer.ui.widgets.generals_matrix import GeneralsMatrix
 from organizer.ui.panels.voices_panel import VoicesPanel
+from organizer.ui.panels.generals_panel import GeneralsPanel
 
 
-class MainWindow(VoicesPanel, QMainWindow):
+class MainWindow(GeneralsPanel, VoicesPanel, QMainWindow):
     def __init__(
         self,
         organ_service: OrganService | None = None,
@@ -515,140 +515,6 @@ class MainWindow(VoicesPanel, QMainWindow):
         crescendo_add = self._add_buttons.get("Crescendo")
         if crescendo_add is not None:
             crescendo_add.setEnabled(state.crescendo is None)
-
-    def _render_generals(self) -> None:
-        state = self.organ_service.state
-        guidance = QLabel(
-            "Activating a General temporarily overrides the instrument state; "
-            "manual register and coupler controls remain unchanged."
-        )
-        guidance.setWordWrap(True)
-        self.generals_body.addWidget(guidance)
-        keyboards = {item.object_id: item for item in state.keyboards}
-        unavailable_voice_ids = set()
-        for voice_id in state.voices:
-            assigned = [
-                keyboard
-                for keyboard in state.keyboards
-                if voice_id in (keyboard.voice_ids or [])
-            ]
-            if not assigned or not any(
-                self.midi_service.is_output_connected(item.device_id)
-                for item in assigned
-            ):
-                unavailable_voice_ids.add(voice_id)
-        couplers = self._crescendo_couplers()
-        unavailable_coupler_keys = {
-            coupler.key
-            for coupler, _ in couplers
-            if coupler.source_id not in keyboards
-            or coupler.destination_id not in keyboards
-            or not self.midi_service.is_output_connected(
-                keyboards[coupler.source_id].device_id
-            )
-            or not self.midi_service.is_output_connected(
-                keyboards[coupler.destination_id].device_id
-            )
-        }
-
-        matrix = GeneralsMatrix(self.generals_section)
-        matrix.trigger_requested.connect(self._trigger_general)
-        matrix.assignment_requested.connect(self._open_midi_assignment)
-        matrix.delete_requested.connect(self._delete_general)
-        matrix.name_changed.connect(self._rename_general)
-        matrix.route_state_changed.connect(self._set_general_route_state)
-        matrix.render(
-            self._crescendo_voice_sections(),
-            self._crescendo_unassigned_voices(),
-            couplers,
-            state.generals,
-            unavailable_voice_ids,
-            unavailable_coupler_keys,
-            self.organ_service.active_general_id,
-        )
-        self.generals_matrix = matrix
-        self.generals_body.addWidget(matrix)
-
-    def _add_general(self) -> None:
-        name, accepted = QInputDialog.getText(
-            self,
-            "Add General",
-            "General name:",
-            text=f"General {len(self.organ_service.state.generals) + 1}",
-        )
-        if accepted and self._perform(
-            lambda: self.organ_service.create_general(name)
-        ):
-            self._render_all()
-
-    def _rename_general(self, general_id: str, name: str) -> None:
-        self._perform(
-            lambda: self.organ_service.rename_general(general_id, name)
-        )
-        self._render_all()
-
-    def _set_general_route_state(
-        self,
-        general_id: str,
-        route_kind: str,
-        route_id: object,
-        enabled: bool,
-    ) -> None:
-        if route_kind == "voice" and isinstance(route_id, int):
-            operation = lambda: self.organ_service.set_general_voice_state(
-                general_id, route_id, enabled
-            )
-        elif (
-            route_kind == "coupler"
-            and isinstance(route_id, tuple)
-            and len(route_id) == 3
-            and isinstance(route_id[0], str)
-            and isinstance(route_id[1], str)
-            and isinstance(route_id[2], int)
-            and not isinstance(route_id[2], bool)
-        ):
-            key = (route_id[0], route_id[1], route_id[2])
-            operation = lambda: self.organ_service.set_general_coupler_state(
-                general_id, key, enabled
-            )
-        else:
-            self._show_error("Invalid General register or coupler.")
-            self._render_all()
-            return
-        if not self._perform(operation):
-            self._render_all()
-
-    def _trigger_general(self, general_id: str, enabled: bool) -> None:
-        previous = self._crescendo_state_snapshot()
-        if not self._perform(
-            lambda: self.organ_service.set_general_active(general_id, enabled)
-        ):
-            self._render_all()
-            return
-        self._sync_crescendo_outputs(previous)
-        self._render_all()
-
-    def _delete_general(self, general_id: str) -> None:
-        general = next(
-            (
-                item
-                for item in self.organ_service.state.generals
-                if item.general_id == general_id
-            ),
-            None,
-        )
-        if general is None or not confirm_delete(
-            self, general.name, "General"
-        ):
-            return
-        previous = self.organ_service.effective_state_snapshot()
-        if self._perform(
-            lambda: self.organ_service.delete_general(general_id)
-        ):
-            self._perform(
-                lambda: self.midi_service.sync_effective_state(previous)
-            )
-            self._render_all()
 
     def _render_crescendo_config_controls(self) -> None:
         group = QGroupBox("Crescendo configurations")
