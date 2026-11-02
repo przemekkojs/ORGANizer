@@ -41,6 +41,7 @@ from organizer.ui.dialogs.midi_devices_dialog import MidiDevicesDialog
 from organizer.ui.dialogs.voice_dialog import VoiceDialog
 from organizer.ui.widgets.device_combo import DeviceComboBox
 from organizer.ui.widgets.crescendo_matrix import CrescendoMatrix
+from organizer.ui.widgets.generals_matrix import GeneralsMatrix
 
 
 class MainWindow(QMainWindow):
@@ -59,10 +60,14 @@ class MainWindow(QMainWindow):
         self._controller_views: dict[str, tuple[QSlider, QLabel]] = {}
         self._voice_toggles: dict[int, list[QCheckBox]] = {}
         self._crescendo_voice_toggles: dict[int, list[QCheckBox]] = {}
+        self._general_voice_toggles: dict[int, list[QCheckBox]] = {}
         self._coupler_toggles: dict[
             tuple[str, str, int], list[QCheckBox]
         ] = {}
         self._crescendo_coupler_toggles: dict[
+            tuple[str, str, int], list[QCheckBox]
+        ] = {}
+        self._general_coupler_toggles: dict[
             tuple[str, str, int], list[QCheckBox]
         ] = {}
         self._add_buttons: dict[str, QPushButton] = {}
@@ -115,6 +120,9 @@ class MainWindow(QMainWindow):
         )
         self.crescendo_section, self.crescendo_body = self._make_section(
             "Crescendo", lambda: self._add_controller("Crescendo")
+        )
+        self.generals_section, self.generals_body = self._make_section(
+            "Generals", self._add_general
         )
         self.swell_section, self.swell_body = self._make_section(
             "Swell", lambda: self._add_controller("Swell")
@@ -190,6 +198,10 @@ class MainWindow(QMainWindow):
         self._add_panel_tab(
             "Crescendo",
             (self.crescendo_section,),
+        )
+        self._add_panel_tab(
+            "Generals",
+            (self.generals_section,),
         )
         self._add_panel_tab(
             "Combinations",
@@ -291,17 +303,21 @@ class MainWindow(QMainWindow):
         self._clear_layout(self.coupler_body)
         self._clear_layout(self.combinations_body)
         self._clear_layout(self.crescendo_body)
+        self._clear_layout(self.generals_body)
         self._clear_layout(self.swell_body)
         self._clear_layout(self.general_swell_body)
         self._clear_layout(self.voices_body)
         self._controller_views.clear()
         self._voice_toggles.clear()
         self._crescendo_voice_toggles.clear()
+        self._general_voice_toggles.clear()
         self._coupler_toggles.clear()
         self._crescendo_coupler_toggles.clear()
+        self._general_coupler_toggles.clear()
         self._render_keyboards()
         self._render_couplers()
         self._render_controllers()
+        self._render_generals()
         self._render_voices()
         self._render_instrument_profiles()
         self._update_connection_status()
@@ -421,8 +437,18 @@ class MainWindow(QMainWindow):
                     self._crescendo_coupler_toggles.setdefault(
                         coupler.key, []
                     ).append(crescendo_toggle)
+                    general_toggle = QCheckBox("General")
+                    general_toggle.setChecked(coupler.general_enabled is True)
+                    general_toggle.setEnabled(False)
+                    general_toggle.setToolTip(
+                        "Active because of the currently triggered General"
+                    )
+                    self._general_coupler_toggles.setdefault(
+                        coupler.key, []
+                    ).append(general_toggle)
                     row.addWidget(user_toggle)
                     row.addWidget(crescendo_toggle)
+                    row.addWidget(general_toggle)
                 row.addStretch(1)
                 layout.addLayout(row)
             self.coupler_body.addWidget(group)
@@ -474,6 +500,141 @@ class MainWindow(QMainWindow):
         crescendo_add = self._add_buttons.get("Crescendo")
         if crescendo_add is not None:
             crescendo_add.setEnabled(state.crescendo is None)
+
+    def _render_generals(self) -> None:
+        state = self.organ_service.state
+        guidance = QLabel(
+            "Activating a General temporarily overrides the instrument state; "
+            "manual register and coupler controls remain unchanged."
+        )
+        guidance.setWordWrap(True)
+        self.generals_body.addWidget(guidance)
+        keyboards = {item.object_id: item for item in state.keyboards}
+        unavailable_voice_ids = set()
+        for voice_id in state.voices:
+            assigned = [
+                keyboard
+                for keyboard in state.keyboards
+                if voice_id in (keyboard.voice_ids or [])
+            ]
+            if not assigned or not any(
+                self.midi_service.is_output_connected(item.device_id)
+                for item in assigned
+            ):
+                unavailable_voice_ids.add(voice_id)
+        couplers = self._crescendo_couplers()
+        unavailable_coupler_keys = {
+            coupler.key
+            for coupler, _ in couplers
+            if coupler.source_id not in keyboards
+            or coupler.destination_id not in keyboards
+            or not self.midi_service.is_output_connected(
+                keyboards[coupler.source_id].device_id
+            )
+            or not self.midi_service.is_output_connected(
+                keyboards[coupler.destination_id].device_id
+            )
+        }
+
+        matrix = GeneralsMatrix(self.generals_section)
+        matrix.trigger_requested.connect(self._trigger_general)
+        matrix.delete_requested.connect(self._delete_general)
+        matrix.name_changed.connect(self._rename_general)
+        matrix.route_state_changed.connect(self._set_general_route_state)
+        matrix.render(
+            self._crescendo_voice_sections(),
+            self._crescendo_unassigned_voices(),
+            couplers,
+            state.generals,
+            unavailable_voice_ids,
+            unavailable_coupler_keys,
+            self.organ_service.active_general_id,
+        )
+        self.generals_matrix = matrix
+        self.generals_body.addWidget(matrix)
+
+    def _add_general(self) -> None:
+        name, accepted = QInputDialog.getText(
+            self,
+            "Add General",
+            "General name:",
+            text=f"General {len(self.organ_service.state.generals) + 1}",
+        )
+        if accepted and self._perform(
+            lambda: self.organ_service.create_general(name)
+        ):
+            self._render_all()
+
+    def _rename_general(self, general_id: str, name: str) -> None:
+        self._perform(
+            lambda: self.organ_service.rename_general(general_id, name)
+        )
+        self._render_all()
+
+    def _set_general_route_state(
+        self,
+        general_id: str,
+        route_kind: str,
+        route_id: object,
+        enabled: bool,
+    ) -> None:
+        if route_kind == "voice" and isinstance(route_id, int):
+            operation = lambda: self.organ_service.set_general_voice_state(
+                general_id, route_id, enabled
+            )
+        elif (
+            route_kind == "coupler"
+            and isinstance(route_id, tuple)
+            and len(route_id) == 3
+            and isinstance(route_id[0], str)
+            and isinstance(route_id[1], str)
+            and isinstance(route_id[2], int)
+            and not isinstance(route_id[2], bool)
+        ):
+            key = (route_id[0], route_id[1], route_id[2])
+            operation = lambda: self.organ_service.set_general_coupler_state(
+                general_id, key, enabled
+            )
+        else:
+            self._show_error("Invalid General register or coupler.")
+            self._render_all()
+            return
+        if not self._perform(operation):
+            self._render_all()
+
+    def _trigger_general(self, general_id: str) -> None:
+        previous = self.organ_service.effective_state_snapshot()
+        if not self._perform(
+            lambda: self.organ_service.trigger_general(general_id)
+        ):
+            self._render_all()
+            return
+        self._perform(
+            lambda: self.midi_service.sync_effective_state(previous)
+        )
+        self._render_all()
+
+    def _delete_general(self, general_id: str) -> None:
+        general = next(
+            (
+                item
+                for item in self.organ_service.state.generals
+                if item.general_id == general_id
+            ),
+            None,
+        )
+        if general is None or not confirm_delete(
+            self, general.name, "General"
+        ):
+            return
+        previous = self.organ_service.effective_state_snapshot()
+        if self._perform(
+            lambda: self.organ_service.delete_general(general_id)
+        ):
+            self._perform(
+                lambda: self.midi_service.sync_effective_state(previous)
+            )
+            self._render_all()
 
     def _render_crescendo_config_controls(self) -> None:
         group = QGroupBox("Crescendo configurations")
@@ -1238,6 +1399,15 @@ class MainWindow(QMainWindow):
         self._crescendo_voice_toggles.setdefault(
             voice.voice_id, []
         ).append(crescendo_toggle)
+        general_toggle = QCheckBox("General")
+        general_toggle.setChecked(voice.general_enabled is True)
+        general_toggle.setEnabled(False)
+        general_toggle.setToolTip(
+            "Active because of the currently triggered General"
+        )
+        self._general_voice_toggles.setdefault(
+            voice.voice_id, []
+        ).append(general_toggle)
         edit = QPushButton("Edit")
         edit.clicked.connect(
             lambda checked=False, voice_item=voice:
@@ -1250,6 +1420,7 @@ class MainWindow(QMainWindow):
         )
         layout.addWidget(user_toggle, 1)
         layout.addWidget(crescendo_toggle)
+        layout.addWidget(general_toggle)
         layout.addWidget(edit)
         layout.addWidget(remove)
         return row
@@ -1479,15 +1650,7 @@ class MainWindow(QMainWindow):
         self._assign_keyboard(keyboard, device_id, keyboard.channel)
 
     def _toggle_coupler(self, coupler: Coupler, enabled: bool) -> None:
-        was_enabled = coupler.is_enabled
-        will_be_enabled = enabled or coupler.crescendo_enabled
-        if was_enabled != will_be_enabled and not self._perform(
-            lambda: self.midi_service.send_coupler_state_and_wait(
-                coupler.midi_note, will_be_enabled
-            )
-        ):
-            self._sync_coupler_toggles(coupler)
-            return
+        previous = self.organ_service.effective_state_snapshot()
         if self._perform(
             lambda: self.organ_service.set_coupler(
                 coupler.source_id,
@@ -1497,8 +1660,10 @@ class MainWindow(QMainWindow):
             )
         ):
             self._sync_coupler_toggles(coupler)
-            if was_enabled != coupler.is_enabled:
-                self.midi_service.sync_couplers()
+            self._perform(
+                lambda: self.midi_service.sync_effective_state(previous)
+            )
+            if previous[1].get(coupler.key, False) != coupler.is_enabled:
                 if getattr(self, "_active_combination", None) is not None:
                     self._mark_combination_modified()
         else:
@@ -1661,19 +1826,14 @@ class MainWindow(QMainWindow):
     ) -> None:
         if voice.enabled == enabled:
             return
-        was_enabled = voice.is_enabled
-        will_be_enabled = enabled or voice.crescendo_enabled
-        if was_enabled != will_be_enabled and not self._perform(
-            lambda: self.midi_service.send_voice_state_and_wait(
-                voice.voice_id, will_be_enabled
-            )
-        ):
-            self._sync_voice_toggles(voice.voice_id)
-            return
+        previous = self.organ_service.effective_state_snapshot()
         if self._perform(
             lambda: self.organ_service.set_voice_enabled(voice.voice_id, enabled)
         ):
-            if was_enabled != voice.is_enabled:
+            self._perform(
+                lambda: self.midi_service.sync_effective_state(previous)
+            )
+            if previous[0].get(voice.voice_id, False) != voice.is_enabled:
                 if getattr(self, "_active_combination", None) is not None:
                     self._mark_combination_modified()
             self._sync_voice_toggles(voice.voice_id)
@@ -1720,7 +1880,13 @@ class MainWindow(QMainWindow):
             toggle.setChecked(voice.enabled)
             toggle.blockSignals(False)
         for toggle in self._crescendo_voice_toggles.get(voice_id, []):
+            toggle.blockSignals(True)
             toggle.setChecked(voice.crescendo_enabled)
+            toggle.blockSignals(False)
+        for toggle in self._general_voice_toggles.get(voice_id, []):
+            toggle.blockSignals(True)
+            toggle.setChecked(voice.general_enabled is True)
+            toggle.blockSignals(False)
 
     def _voice_state_received(self, voice_id: int, enabled: bool) -> None:
         voice = self.organ_service.state.voices.get(voice_id)
@@ -1814,7 +1980,15 @@ class MainWindow(QMainWindow):
         for toggle in getattr(
             self, "_crescendo_coupler_toggles", {}
         ).get(coupler.key, []):
+            toggle.blockSignals(True)
             toggle.setChecked(coupler.crescendo_enabled)
+            toggle.blockSignals(False)
+        for toggle in getattr(
+            self, "_general_coupler_toggles", {}
+        ).get(coupler.key, []):
+            toggle.blockSignals(True)
+            toggle.setChecked(coupler.general_enabled is True)
+            toggle.blockSignals(False)
 
     def _coupler_state_received(self, note: int, enabled: bool) -> None:
         coupler = next(
@@ -1931,6 +2105,7 @@ class MainWindow(QMainWindow):
             or state.couplers
             or state.crescendo_stages
             or state.combination_presets
+            or state.generals
         )
         if has_current_configuration:
             answer = QMessageBox.question(
@@ -1994,6 +2169,7 @@ class MainWindow(QMainWindow):
             or state.couplers
             or state.crescendo_stages
             or state.combination_presets
+            or state.generals
         )
         if (
             self.organ_service.active_profile_id is not None
@@ -2056,8 +2232,8 @@ class MainWindow(QMainWindow):
         answer = QMessageBox.question(
             self,
             "Delete instrument profile",
-            f'Delete profile "{name}" and all of its combinations and Crescendo '
-            "configurations? This cannot be undone.",
+            f'Delete profile "{name}" and all of its combinations, Crescendo, '
+            "and General configurations? This cannot be undone.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )

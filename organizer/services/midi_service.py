@@ -107,6 +107,9 @@ class MidiService(QObject):
         self._pending_voice_echoes: dict[tuple[int, int, bool], deque[float]] = (
             defaultdict(deque)
         )
+        self._pending_coupler_echoes: dict[tuple[int, bool], deque[float]] = (
+            defaultdict(deque)
+        )
         self._auto_scan_cancel: threading.Event | None = None
         self._infos = organ_service.device_infos.copy()
         self._input_endpoints: dict[str, MidiEndpointInfo] = {}
@@ -325,6 +328,36 @@ class MidiService(QObject):
     def sync_couplers_and_wait(self, state: OrganState | None = None) -> None:
         current_state = state or self.organ_service.state
         self._with_lock(lambda: self._apply_couplers(current_state))
+
+    def sync_effective_state(
+        self,
+        previous: tuple[
+            dict[int, bool],
+            dict[tuple[str, str, int], bool],
+        ],
+    ) -> None:
+        previous_voices, previous_couplers = previous
+        current_voices, current_couplers = (
+            self.organ_service.effective_state_snapshot()
+        )
+        for voice_id in previous_voices.keys() | current_voices.keys():
+            old_enabled = previous_voices.get(voice_id, False)
+            new_enabled = current_voices.get(voice_id, False)
+            if old_enabled != new_enabled:
+                self.send_voice_state_and_wait(voice_id, new_enabled)
+
+        couplers_by_key = {
+            coupler.key: coupler for coupler in self.organ_service.state.couplers
+        }
+        changed_couplers = []
+        for key, coupler in couplers_by_key.items():
+            old_enabled = previous_couplers.get(key, False)
+            new_enabled = current_couplers[key]
+            if old_enabled != new_enabled:
+                self.send_coupler_state_and_wait(coupler.midi_note, new_enabled)
+                changed_couplers.append(coupler)
+        if changed_couplers:
+            self.sync_couplers_and_wait()
 
     def set_midi_through(self, enabled: bool) -> None:
         self._manual_midi_through = bool(enabled)
@@ -1007,6 +1040,8 @@ class MidiService(QObject):
         if logical_channel == COUPLER_LOGICAL_CHANNEL:
             if command in {NOTE_ON, NOTE_OFF} and message[1] <= 127:
                 enabled = command == NOTE_ON and message[2] > 0
+                if self._consume_coupler_echo(message[1], enabled):
+                    return
                 self.coupler_state_received.emit(message[1], enabled)
             return
         if logical_channel in VOICE_LOGICAL_CHANNELS:
@@ -1245,9 +1280,44 @@ class MidiService(QObject):
             )
         command = NOTE_ON if enabled else NOTE_OFF
         velocity = 100 if enabled else 0
-        self.driver.send_virtual_message(
-            [command | (logical_channel - 1), note, velocity]
-        )
+        message = [command | (logical_channel - 1), note, velocity]
+        echo_key = (note, enabled)
+        if logical_channel == COUPLER_LOGICAL_CHANNEL:
+            with self._lock:
+                self._prune_pending_coupler_echoes(time.monotonic())
+                self._pending_coupler_echoes[echo_key].append(
+                    time.monotonic() + 2.0
+                )
+        try:
+            self.driver.send_virtual_message(message)
+        except Exception:
+            if logical_channel == COUPLER_LOGICAL_CHANNEL:
+                with self._lock:
+                    pending = self._pending_coupler_echoes[echo_key]
+                    pending.pop()
+                    if not pending:
+                        self._pending_coupler_echoes.pop(echo_key, None)
+            raise
+
+    def _consume_coupler_echo(self, note: int, enabled: bool) -> bool:
+        echo_key = (note, enabled)
+        now = time.monotonic()
+        with self._lock:
+            self._prune_pending_coupler_echoes(now)
+            pending = self._pending_coupler_echoes.get(echo_key)
+            if pending is None:
+                return False
+            pending.popleft()
+            if not pending:
+                self._pending_coupler_echoes.pop(echo_key, None)
+            return True
+
+    def _prune_pending_coupler_echoes(self, now: float) -> None:
+        for echo_key, pending in tuple(self._pending_coupler_echoes.items()):
+            while pending and pending[0] <= now:
+                pending.popleft()
+            if not pending:
+                self._pending_coupler_echoes.pop(echo_key, None)
 
     def _consume_voice_echo(
         self, channel: int, note: int, enabled: bool

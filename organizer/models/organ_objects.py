@@ -44,9 +44,12 @@ class Voice:
     enabled: bool = False
     legacy_midi_message: object | None = None
     crescendo_enabled: bool = False
+    general_enabled: bool | None = field(default=None, repr=False, compare=False)
 
     @property
     def is_enabled(self) -> bool:
+        if self.general_enabled is not None:
+            return self.general_enabled
         return self.enabled or self.crescendo_enabled
 
     @property
@@ -67,6 +70,7 @@ class Coupler:
     crescendo_enabled: bool = False
     source_slot: int = 0
     destination_slot: int = 0
+    general_enabled: bool | None = field(default=None, repr=False, compare=False)
 
     @property
     def key(self) -> tuple[str, str, int]:
@@ -74,6 +78,8 @@ class Coupler:
 
     @property
     def is_enabled(self) -> bool:
+        if self.general_enabled is not None:
+            return self.general_enabled
         return self.enabled or self.crescendo_enabled
 
     @property
@@ -100,6 +106,14 @@ class CombinationPreset:
 
 
 @dataclass
+class RegisterGeneral:
+    general_id: str
+    name: str
+    voice_states: dict[int, bool] = field(default_factory=dict)
+    coupler_states: dict[tuple[str, str, int], bool] = field(default_factory=dict)
+
+
+@dataclass
 class OrganState:
     keyboards: list[OrganKeyboard] = field(default_factory=list)
     voices: dict[int, Voice] = field(default_factory=dict)
@@ -111,6 +125,7 @@ class OrganState:
     crescendo_stages: list[CrescendoStage] = field(default_factory=list)
     combination_presets: dict[int, CombinationPreset] = field(default_factory=dict)
     selected_combination: int = 0
+    generals: list[RegisterGeneral] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -201,6 +216,26 @@ class OrganState:
                 for number, preset in sorted(self.combination_presets.items())
             ],
             "selected_combination": self.selected_combination,
+            "generals": [
+                {
+                    "id": general.general_id,
+                    "name": general.name,
+                    "voice_states": [
+                        {"voice_id": voice_id, "state": state}
+                        for voice_id, state in general.voice_states.items()
+                    ],
+                    "coupler_states": [
+                        {
+                            "source_id": key[0],
+                            "destination_id": key[1],
+                            "octave_shift": key[2],
+                            "state": state,
+                        }
+                        for key, state in general.coupler_states.items()
+                    ],
+                }
+                for general in self.generals
+            ],
         }
 
     @classmethod
@@ -382,6 +417,12 @@ class OrganState:
             minimum=0,
             maximum=MAX_COMBINATIONS - 1,
         )
+        coupler_keys = {coupler.key for coupler in couplers}
+        generals = _read_generals(
+            data.get("generals", []),
+            set(voice_registry),
+            coupler_keys,
+        )
         return cls(
             keyboards=keyboards,
             voices=voice_registry,
@@ -393,6 +434,7 @@ class OrganState:
             crescendo_stages=crescendo_stages,
             combination_presets=combination_presets,
             selected_combination=selected_combination,
+            generals=generals,
         )
 
 
@@ -520,6 +562,66 @@ def _read_combination_presets(
 
         presets[number] = CombinationPreset(voice_states, coupler_states)
     return presets
+
+
+def _read_generals(
+    value: Any,
+    voice_ids: set[int],
+    coupler_keys: set[tuple[str, str, int]],
+) -> list[RegisterGeneral]:
+    records = _list_of_dicts(value, "generals")
+    generals = []
+    general_ids: set[str] = set()
+    for item in records:
+        general_id = _required_string(item, "id")
+        if general_id in general_ids:
+            raise ValueError(f"Duplicate General ID: {general_id}")
+        general_ids.add(general_id)
+        name = _required_string(item, "name")
+        if not name.strip():
+            raise ValueError("General name cannot be empty")
+
+        voice_states: dict[int, bool] = {}
+        for action in _list_of_dicts(
+            item.get("voice_states", []), "General voice states"
+        ):
+            voice_id = _integer(action, "voice_id", minimum=0, maximum=255)
+            if voice_id in voice_states:
+                raise ValueError(f"Duplicate General voice ID: {voice_id}")
+            if voice_id not in voice_ids:
+                raise ValueError(f"General references unknown voice ID: {voice_id}")
+            voice_states[voice_id] = _boolean(action, "state", False)
+
+        coupler_states: dict[tuple[str, str, int], bool] = {}
+        for action in _list_of_dicts(
+            item.get("coupler_states", []), "General coupler states"
+        ):
+            key = (
+                _required_string(action, "source_id"),
+                _required_string(action, "destination_id"),
+                _integer(action, "octave_shift", minimum=-127, maximum=127),
+            )
+            if key in coupler_states:
+                raise ValueError("Duplicate General coupler route")
+            if key not in coupler_keys:
+                raise ValueError("General references an unknown coupler")
+            coupler_states[key] = _boolean(action, "state", False)
+
+        generals.append(
+            RegisterGeneral(
+                general_id,
+                name,
+                {
+                    voice_id: voice_states.get(voice_id, False)
+                    for voice_id in voice_ids
+                },
+                {
+                    key: coupler_states.get(key, False)
+                    for key in coupler_keys
+                },
+            )
+        )
+    return generals
 
 
 def _action_state(value: Any) -> bool:

@@ -19,6 +19,7 @@ from organizer.models import (
     MAX_ORGAN_KEYBOARDS,
     OrganKeyboard,
     OrganState,
+    RegisterGeneral,
     Voice,
 )
 from organizer.services.profile_store import ProfileStorageError, ProfileStore
@@ -36,6 +37,7 @@ class OrganService:
         if not isinstance(state, dict):
             raise ValueError("Organizer configuration must be a JSON object")
         self.state = OrganState.from_dict(state) if state else OrganState()
+        self.active_general_id: str | None = None
         self._voice_lock = threading.RLock()
         self.device_infos = self._read_device_infos(data.get("midi_devices", []))
 
@@ -68,6 +70,105 @@ class OrganService:
     @property
     def config_path(self) -> Path | None:
         return self._store.path
+
+    def effective_state_snapshot(
+        self,
+    ) -> tuple[dict[int, bool], dict[tuple[str, str, int], bool]]:
+        return (
+            {
+                voice_id: voice.is_enabled
+                for voice_id, voice in self.state.voices.items()
+            },
+            {coupler.key: coupler.is_enabled for coupler in self.state.couplers},
+        )
+
+    def create_general(self, name: str = "General") -> RegisterGeneral:
+        general = RegisterGeneral(
+            general_id=_new_id(),
+            name=_required_name(name),
+            voice_states={voice_id: False for voice_id in self.state.voices},
+            coupler_states={coupler.key: False for coupler in self.state.couplers},
+        )
+        self.state.generals.append(general)
+        try:
+            self._save_generals()
+        except Exception:
+            self.state.generals.remove(general)
+            raise
+        return general
+
+    def rename_general(self, general_id: str, name: str) -> None:
+        general = self._general(general_id)
+        previous_name = general.name
+        general.name = _required_name(name)
+        try:
+            self._save_generals()
+        except Exception:
+            general.name = previous_name
+            raise
+
+    def set_general_voice_state(
+        self, general_id: str, voice_id: int, enabled: bool
+    ) -> None:
+        general = self._general(general_id)
+        self._voice(voice_id)
+        had_state = voice_id in general.voice_states
+        previous = general.voice_states.get(voice_id, False)
+        general.voice_states[voice_id] = bool(enabled)
+        try:
+            self._save_generals()
+        except Exception:
+            if had_state:
+                general.voice_states[voice_id] = previous
+            else:
+                general.voice_states.pop(voice_id, None)
+            raise
+
+    def set_general_coupler_state(
+        self,
+        general_id: str,
+        key: tuple[str, str, int],
+        enabled: bool,
+    ) -> None:
+        general = self._general(general_id)
+        if not any(coupler.key == key for coupler in self.state.couplers):
+            raise ValueError("Coupler was not found")
+        had_state = key in general.coupler_states
+        previous = general.coupler_states.get(key, False)
+        general.coupler_states[key] = bool(enabled)
+        try:
+            self._save_generals()
+        except Exception:
+            if had_state:
+                general.coupler_states[key] = previous
+            else:
+                general.coupler_states.pop(key, None)
+            raise
+
+    def trigger_general(self, general_id: str) -> str | None:
+        if self.active_general_id == general_id:
+            self.active_general_id = None
+        else:
+            self._general(general_id)
+            self.active_general_id = general_id
+        self._apply_active_general()
+        return self.active_general_id
+
+    def delete_general(self, general_id: str) -> None:
+        general = self._general(general_id)
+        index = self.state.generals.index(general)
+        previous_active_id = self.active_general_id
+        self.state.generals.pop(index)
+        if previous_active_id == general_id:
+            self.active_general_id = None
+        self._apply_active_general()
+        try:
+            self._save_generals()
+        except Exception:
+            self.state.generals.insert(index, general)
+            self.active_general_id = previous_active_id
+            self._apply_active_general()
+            raise
 
     def add_keyboard(
         self,
@@ -568,6 +669,7 @@ class OrganService:
             raise
 
         self.state = empty_state
+        self.active_general_id = None
         self.device_infos = {}
         self._combination_configs = combination_configs
         self.active_combination_id = combination_id
@@ -642,6 +744,7 @@ class OrganService:
         self.profile_store.set_last_used_profile(profile_id)
 
         self.state = loaded_state
+        self.active_general_id = None
         self.device_infos = loaded_device_infos
         self._regenerate_couplers()
         self._sync_crescendo_routes()
@@ -887,6 +990,11 @@ class OrganService:
             self.active_crescendo_id or "",
             self._serialize_device_infos(),
         )
+
+    def _save_generals(self) -> None:
+        self.save()
+        if self.active_profile_id is not None:
+            self._persist_active_profile()
 
     def _save_combination_slots(self) -> None:
         if self.active_profile_id is None or self.active_combination_id is None:
@@ -1247,6 +1355,7 @@ class OrganService:
             if keyboard.voice_ids is None:
                 keyboard.voice_ids = []
             keyboard.voice_ids.append(voice_id)
+            self._sync_general_routes()
             self.save()
             return voice
 
@@ -1412,6 +1521,7 @@ class OrganService:
         if not isinstance(organizer, dict):
             raise ValueError("Organizer configuration must be a JSON object")
         self.state = OrganState.from_dict(organizer) if organizer else OrganState()
+        self.active_general_id = None
         self.device_infos = self._read_device_infos(data.get("midi_devices", []))
         self._regenerate_couplers()
         self.save()
@@ -1440,6 +1550,48 @@ class OrganService:
         except KeyError as exc:
             raise ValueError(f"Voice ID {voice_id} was not found") from exc
 
+    def _general(self, general_id: str) -> RegisterGeneral:
+        general = next(
+            (item for item in self.state.generals if item.general_id == general_id),
+            None,
+        )
+        if general is None:
+            raise ValueError("General was not found")
+        return general
+
+    def _apply_active_general(self) -> None:
+        active = (
+            self._general(self.active_general_id)
+            if self.active_general_id is not None
+            else None
+        )
+        for voice_id, voice in self.state.voices.items():
+            voice.general_enabled = (
+                active.voice_states.get(voice_id, False)
+                if active is not None
+                else None
+            )
+        for coupler in self.state.couplers:
+            coupler.general_enabled = (
+                active.coupler_states.get(coupler.key, False)
+                if active is not None
+                else None
+            )
+
+    def _sync_general_routes(self) -> None:
+        voice_ids = set(self.state.voices)
+        coupler_keys = {coupler.key for coupler in self.state.couplers}
+        for general in self.state.generals:
+            general.voice_states = {
+                voice_id: general.voice_states.get(voice_id, False)
+                for voice_id in voice_ids
+            }
+            general.coupler_states = {
+                key: general.coupler_states.get(key, False)
+                for key in coupler_keys
+            }
+        self._apply_active_general()
+
     def _remove_unreferenced_voices(self, voice_ids: list[int]) -> None:
         referenced = {
             voice_id
@@ -1451,6 +1603,7 @@ class OrganService:
                 self.state.voices.pop(voice_id, None)
                 for preset in self.state.combination_presets.values():
                     preset.voice_states.pop(voice_id, None)
+        self._sync_general_routes()
 
     def _validate_keyboard_device(self, device_id: str) -> None:
         combination = self.state.combinations
@@ -1487,16 +1640,20 @@ class OrganService:
 
     def _regenerate_couplers(self) -> None:
         existing = {
-            item.key: (item.enabled, item.crescendo_enabled)
+            item.key: (
+                item.enabled,
+                item.crescendo_enabled,
+                item.general_enabled,
+            )
             for item in self.state.couplers
         }
         couplers = []
         for destination in self.state.keyboards:
             for source in self.state.keyboards:
                 for shift in (0, 12, -12):
-                    enabled, crescendo_enabled = existing.get(
+                    enabled, crescendo_enabled, general_enabled = existing.get(
                         (source.object_id, destination.object_id, shift),
-                        (False, False),
+                        (False, False, None),
                     )
                     couplers.append(
                         Coupler(
@@ -1507,9 +1664,11 @@ class OrganService:
                             crescendo_enabled=crescendo_enabled,
                             source_slot=source.coupler_slot,
                             destination_slot=destination.coupler_slot,
+                            general_enabled=general_enabled,
                         )
                     )
         self.state.couplers = couplers
+        self._sync_general_routes()
 
     def _sync_crescendo_routes(self) -> None:
         voice_ids = set(self.state.voices)

@@ -10,6 +10,7 @@ from organizer.models.organ_objects import (
     MAX_ORGAN_KEYBOARDS,
     OrganKeyboard,
     OrganState,
+    RegisterGeneral,
     Voice,
     coupler_midi_note,
 )
@@ -26,6 +27,7 @@ __all__ = [
     "MAX_ORGAN_KEYBOARDS",
     "OrganKeyboard",
     "OrganState",
+    "RegisterGeneral",
     "Voice",
     "coupler_midi_note",
 ]
