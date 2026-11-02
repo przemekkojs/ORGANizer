@@ -25,6 +25,15 @@ from organizer.models import (
     combination_controls,
     midi_control_id,
 )
+from organizer.services.organ_components.helpers import (
+    new_id as _new_id,
+    stable_endpoint_id as _stable_endpoint_id,
+    validate_combination_number as _validate_combination_number,
+    required_name as _required_name,
+    string as _string,
+    optional_string as _optional_string,
+    device_scopes_overlap as _device_scopes_overlap,
+)
 from organizer.services.profile_store import ProfileStorageError, ProfileStore
 
 logger = logging.getLogger(__name__)
@@ -1942,48 +1951,3 @@ class OrganService:
             )
             devices[info.device_id] = info
         return devices
-
-
-def _new_id() -> str:
-    return str(uuid.uuid4())
-
-
-def _stable_endpoint_id(direction: str, name: str | None) -> str | None:
-    return f"rtmidi:{direction}:{name}" if name is not None else None
-
-
-def _validate_combination_number(number: int) -> None:
-    if (
-        not isinstance(number, int)
-        or isinstance(number, bool)
-        or not 0 <= number < MAX_COMBINATIONS
-    ):
-        raise ValueError(
-            f"Combination number must be between 0 and {MAX_COMBINATIONS - 1}"
-        )
-
-
-def _required_name(name: str) -> str:
-    name = name.strip()
-    if not name:
-        raise ValueError("An object name is required")
-    return name
-
-
-def _string(data: dict[str, Any], key: str) -> str:
-    value = data.get(key)
-    if not isinstance(value, str):
-        raise ValueError(f"Invalid {key}")
-    return value
-
-
-def _optional_string(value: Any) -> str | None:
-    if value is not None and not isinstance(value, str):
-        raise ValueError("Invalid MIDI port name")
-    return value
-
-
-def _device_scopes_overlap(
-    first: list[str] | None, second: list[str] | None
-) -> bool:
-    return first is None or second is None or bool(set(first) & set(second))
