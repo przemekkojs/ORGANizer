@@ -24,6 +24,7 @@ from organizer.models import (
     midi_control_id,
 )
 from organizer.services.organ_components.context import OrganContext
+from organizer.services.organ_components.voices import VoiceManager
 from organizer.services.organ_components.keyboards import KeyboardManager
 from organizer.services.organ_components.generals import GeneralManager
 from organizer.services.organ_components.helpers import (
@@ -43,6 +44,7 @@ logger = logging.getLogger(__name__)
 class OrganService:
     def __init__(self, config_path: str | Path | None = None) -> None:
         self._organ_ctx = OrganContext(self)
+        self._voices = VoiceManager(self._organ_ctx)
         self._keyboards = KeyboardManager(self._organ_ctx)
         self._generals = GeneralManager(self._organ_ctx)
         if config_path is None:
@@ -1272,60 +1274,22 @@ class OrganService:
         self.save()
 
     def add_voice(self, keyboard_id: str, name: str) -> Voice:
-        with self._voice_lock:
-            keyboard = self._keyboard(keyboard_id)
-            voice_id = next(
-                (value for value in range(256) if value not in self.state.voices),
-                None,
-            )
-            if voice_id is None:
-                raise ValueError("All 256 voice IDs are in use")
-            voice = Voice(voice_id, _required_name(name))
-            self.state.voices[voice_id] = voice
-            if keyboard.voice_ids is None:
-                keyboard.voice_ids = []
-            keyboard.voice_ids.append(voice_id)
-            self._sync_general_routes()
-            self.save()
-            return voice
+        return self._voices.add_voice(keyboard_id, name)
 
     def enable_voices(self, keyboard_id: str) -> None:
-        keyboard = self._keyboard(keyboard_id)
-        if keyboard.voice_ids is None:
-            keyboard.voice_ids = []
-            self.save()
+        return self._voices.enable_voices(keyboard_id)
 
     def voices_for_keyboard(self, keyboard_id: str) -> list[Voice]:
-        keyboard = self._keyboard(keyboard_id)
-        return [
-            self.state.voices[voice_id]
-            for voice_id in keyboard.voice_ids or []
-            if voice_id in self.state.voices
-        ]
+        return self._voices.voices_for_keyboard(keyboard_id)
 
     def assign_voice(self, keyboard_id: str, voice_id: int) -> None:
-        keyboard = self._keyboard(keyboard_id)
-        if voice_id not in self.state.voices:
-            raise ValueError(f"Voice ID {voice_id} was not found")
-        if keyboard.voice_ids is None:
-            keyboard.voice_ids = []
-        if voice_id not in keyboard.voice_ids:
-            keyboard.voice_ids.append(voice_id)
-            self.save()
+        return self._voices.assign_voice(keyboard_id, voice_id)
 
     def remove_voice(self, keyboard_id: str, voice_id: int) -> None:
-        keyboard = self._keyboard(keyboard_id)
-        if keyboard.voice_ids is not None and voice_id in keyboard.voice_ids:
-            keyboard.voice_ids.remove(voice_id)
-            self._remove_unreferenced_voices([voice_id])
-            self.save()
+        return self._voices.remove_voice(keyboard_id, voice_id)
 
     def remove_voices(self, keyboard_id: str) -> None:
-        keyboard = self._keyboard(keyboard_id)
-        removed = keyboard.voice_ids or []
-        keyboard.voice_ids = None
-        self._remove_unreferenced_voices(removed)
-        self.save()
+        return self._voices.remove_voices(keyboard_id)
 
     def update_voice(
         self,
@@ -1333,19 +1297,10 @@ class OrganService:
         *,
         name: str | None = None,
     ) -> None:
-        voice = self._voice(voice_id)
-        if name is not None:
-            voice.name = _required_name(name)
-        self.save()
+        return self._voices.update_voice(voice_id, name=name)
 
     def set_voice_enabled(self, voice_id: int, enabled: bool) -> bool:
-        voice = self._voice(voice_id)
-        enabled = bool(enabled)
-        if voice.enabled == enabled:
-            return False
-        voice.enabled = enabled
-        self.save()
-        return True
+        return self._voices.set_voice_enabled(voice_id, enabled)
 
     def set_value(self, kind: str, object_id: str, value: int) -> list[ControllerObject]:
         if not 0 <= value <= 127:
@@ -1480,10 +1435,7 @@ class OrganService:
         return self._keyboards._keyboard(object_id)
 
     def _voice(self, voice_id: int) -> Voice:
-        try:
-            return self.state.voices[voice_id]
-        except KeyError as exc:
-            raise ValueError(f"Voice ID {voice_id} was not found") from exc
+        return self._voices._voice(voice_id)
 
     def _general(self, general_id: str) -> RegisterGeneral:
         return self._generals._general(general_id)
@@ -1550,17 +1502,7 @@ class OrganService:
         return self._generals._sync_general_routes()
 
     def _remove_unreferenced_voices(self, voice_ids: list[int]) -> None:
-        referenced = {
-            voice_id
-            for keyboard in self.state.keyboards
-            for voice_id in keyboard.voice_ids or []
-        }
-        for voice_id in voice_ids:
-            if voice_id not in referenced:
-                self.state.voices.pop(voice_id, None)
-                for preset in self.state.combination_presets.values():
-                    preset.voice_states.pop(voice_id, None)
-        self._sync_general_routes()
+        return self._voices._remove_unreferenced_voices(voice_ids)
 
     def _validate_keyboard_device(self, device_id: str) -> None:
         return self._keyboards._validate_keyboard_device(device_id)
