@@ -11,6 +11,7 @@ import rtmidi
 
 from midi import channel_mapping
 from midi import couplers as coupler_ops
+from midi import driver_config
 from midi.channel_mapping import AssignedChannelMapping, ChannelMappingStrategy
 from midi.config import ConfigStore
 from midi.constants import (
@@ -222,134 +223,7 @@ class MidiDriver:
             self._save_configuration()
 
     def _load_configuration(self, data: dict[str, Any]) -> None:
-        configured_interval = data.get("octave_interval", self.octave_interval)
-        if (
-            not isinstance(configured_interval, int)
-            or isinstance(configured_interval, bool)
-            or not 1 <= configured_interval <= MAX_MIDI_NOTE
-        ):
-            raise ConfigurationError("Invalid configured octave interval")
-        midi_through = data.get("midi_through", False)
-        if not isinstance(midi_through, bool):
-            raise ConfigurationError("Invalid MIDI-Through setting")
-        configured_mapping = data.get("channel_mapping", "AssignedChannelMapping")
-        if not isinstance(configured_mapping, str):
-            raise ConfigurationError("Invalid channel mapping setting")
-        default_mapping = type(self.channel_mapping_strategy).__name__
-        if not self._custom_channel_mapping and configured_mapping != default_mapping:
-            raise ConfigurationError(
-                "The saved channel mapping requires an application-supplied strategy"
-            )
-        for route in data.get("routes", []):
-            if (
-                not isinstance(route, dict)
-                or not isinstance(route.get("source"), str)
-                or not isinstance(route.get("destination"), str)
-                or (
-                    "enabled" in route
-                    and not isinstance(route["enabled"], bool)
-                )
-                or (
-                    "bidirectional" in route
-                    and not isinstance(route["bidirectional"], bool)
-                )
-            ):
-                raise ConfigurationError("Invalid persisted MIDI route")
-        self._octave_interval = configured_interval
-        devices = data.get("devices", {})
-        for device_id, settings in devices.items():
-            if not isinstance(device_id, str) or not isinstance(settings, dict):
-                raise ConfigurationError("Invalid persisted MIDI device settings")
-            settings = settings.copy()
-            legacy_input = settings.get("input_port")
-            legacy_output = settings.get("output_port")
-            if "input_name" not in settings and isinstance(legacy_input, str):
-                settings["input_name"] = legacy_input
-            if "output_name" not in settings and isinstance(legacy_output, str):
-                settings["output_name"] = legacy_output
-            legacy_port = settings.get(
-                "port_name", settings.get("port_id", settings.get("port"))
-            )
-            if isinstance(legacy_port, str):
-                direction = settings.get("direction")
-                if direction == "input" and "input_name" not in settings:
-                    settings["input_name"] = legacy_port
-                elif direction == "output" and "output_name" not in settings:
-                    settings["output_name"] = legacy_port
-                else:
-                    settings["legacy_port_name"] = legacy_port
-                    logger.warning(
-                        "Legacy MIDI endpoint '%s' for '%s' has no direction; "
-                        "leaving it unassigned.",
-                        legacy_port,
-                        device_id,
-                    )
-            if (
-                "input_name" not in settings
-                and "output_name" not in settings
-                and any(
-                    isinstance(settings.get(key), int)
-                    and not isinstance(settings.get(key), bool)
-                    for key in ("input_port", "output_port", "port")
-                )
-            ):
-                logger.warning(
-                    "Legacy MIDI device '%s' stores runtime port indices only; "
-                    "endpoint assignments were left unconfigured.",
-                    device_id,
-                )
-            settings.pop("input_port", None)
-            settings.pop("output_port", None)
-            settings.pop("port", None)
-            settings.pop("port_name", None)
-            settings.pop("port_id", None)
-            settings.pop("direction", None)
-            if "name" in settings and not isinstance(settings["name"], str):
-                raise ConfigurationError(
-                    f"Invalid device name for '{device_id}'"
-                )
-            for key in ("input_name", "output_name", "input_id", "output_id"):
-                if key in settings and settings[key] is not None and not isinstance(
-                    settings[key], str
-                ):
-                    raise ConfigurationError(
-                        f"Invalid {key} for MIDI device '{device_id}'"
-                    )
-            if any(
-                key in settings and not isinstance(settings[key], bool)
-                for key in ("couple_up", "couple_down")
-            ):
-                raise ConfigurationError(
-                    f"Invalid coupling setting for device '{device_id}'"
-                )
-            channel = settings.get("channel")
-            if channel is not None and (
-                not isinstance(channel, int) or isinstance(channel, bool) or not 1 <= channel <= MIDI_CHANNELS
-            ):
-                raise ConfigurationError(
-                    f"Invalid channel assignment for device '{device_id}'"
-                )
-            self._preferences[device_id] = settings.copy()
-            self._couple_up[device_id] = bool(settings.get("couple_up", False))
-            self._couple_down[device_id] = bool(settings.get("couple_down", False))
-            physical_channel = settings.get("last_physical_channel")
-            if physical_channel is not None and (
-                not isinstance(physical_channel, int)
-                or isinstance(physical_channel, bool)
-                or not 0 <= physical_channel < MIDI_CHANNELS
-            ):
-                raise ConfigurationError(
-                    f"Invalid physical channel for device '{device_id}'"
-                )
-            if physical_channel is not None:
-                self._last_physical_channel[device_id] = physical_channel
-        self._loaded_midi_through = midi_through
-        mirror_midi = data.get("mirror_midi", True)
-        if not isinstance(mirror_midi, bool):
-            raise ConfigurationError("Invalid mirror MIDI setting")
-        self._loaded_mirror_midi = mirror_midi
-        routes = data.get("routes", [])
-        self._loaded_routes = routes
+        return driver_config.load_configuration(self, data)
 
     def register_device(
         self, device: MidiDevice, channel: int | None = None
@@ -489,18 +363,14 @@ class MidiDriver:
         input_id: str | None,
         output_id: str | None,
     ) -> None:
-        for value in (input_name, output_name, input_id, output_id):
-            if value is not None and not isinstance(value, str):
-                raise ValueError("MIDI endpoint names and identifiers must be strings")
-        with self._lock:
-            settings = self._preferences.setdefault(device_id, {})
-            settings.update(
-                input_name=input_name,
-                output_name=output_name,
-                input_id=input_id,
-                output_id=output_id,
-            )
-            self._save_configuration()
+        return driver_config.save_device_endpoint_assignment(
+            self,
+            device_id,
+            input_name=input_name,
+            output_name=output_name,
+            input_id=input_id,
+            output_id=output_id,
+        )
 
     def clear_channel_reservation(self, device: MidiDevice | str) -> None:
         with self._lock:
@@ -815,7 +685,9 @@ class MidiDriver:
         message: list[int],
         logical_channel: int | None,
     ) -> list[int]:
-        return channel_mapping.map_to_physical(self, device_id, message, logical_channel)
+        return channel_mapping.map_to_physical(
+            self, device_id, message, logical_channel
+        )
 
     def _couple_message(self, device_id: str, message: list[int]) -> list[list[int]]:
         return coupler_ops.couple_message(self, device_id, message)
@@ -851,54 +723,10 @@ class MidiDriver:
         return f'host, virtual port "{self.virtual_port_name}"'
 
     def _save_configuration(self) -> None:
-        with self._lock:
-            if self._config_load_failed:
-                logger.warning(
-                    "MIDI configuration was not saved because the existing file "
-                    "could not be loaded: %s",
-                    self.configuration_error,
-                )
-                return
-            for device_id, device in self._devices.items():
-                settings = self._preferences.setdefault(device_id, {})
-                settings.update(
-                    name=device.name,
-                    channel=self._channels[device_id],
-                    couple_up=self._couple_up.get(device_id, False),
-                    couple_down=self._couple_down.get(device_id, False),
-                    input_name=device.input_name,
-                    output_name=device.output_name,
-                    input_id=device.input_endpoint.stable_id,
-                    output_id=device.output_endpoint.stable_id,
-                )
-                if device_id in self._last_physical_channel:
-                    settings["last_physical_channel"] = self._last_physical_channel[
-                        device_id
-                    ]
-            data = {
-                "version": 1,
-                "devices": self._preferences,
-                "routes": self.router.to_config(),
-                "midi_through": self.router.midi_through,
-                "mirror_midi": self.router.mirror_midi,
-                "octave_interval": self.octave_interval,
-                "channel_mapping": getattr(
-                    self.channel_mapping_strategy,
-                    "name",
-                    type(self.channel_mapping_strategy).__name__,
-                ),
-            }
-            self.config.save(data)
+        return driver_config.save_configuration(self)
 
     def _reset_loaded_configuration(self) -> None:
-        self._preferences.clear()
-        self._couple_up.clear()
-        self._couple_down.clear()
-        self._last_physical_channel.clear()
-        self._octave_interval = self._default_octave_interval
-        self._loaded_midi_through = False
-        self._loaded_mirror_midi = True
-        self._loaded_routes = []
+        return driver_config.reset_loaded_configuration(self)
 
     def _require_device(self, device: MidiDevice | str) -> str:
         device_id = self._device_id(device)
