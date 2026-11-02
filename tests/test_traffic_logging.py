@@ -118,3 +118,136 @@ def test_logging_skipped_when_level_disabled(caplog, monkeypatch):
     log_rx("Pad", "ORGANizer", [0x91, 60, 100])
     assert calls == []
     assert _records(caplog) == []
+
+
+# --- Task 2: devices and scan -------------------------------------------------
+
+import threading
+import time
+
+from midi import DeviceConnectionError, MidiDevice
+from tests.fakes import FakeRtMidi
+
+
+def test_device_input_is_logged_as_rx(caplog):
+    caplog.set_level(logging.INFO, LOGGER)
+    rtmidi = FakeRtMidi(["Keyboard"])
+    device = MidiDevice("Keyboard", rtmidi_module=rtmidi)
+    device.connect()
+
+    rtmidi.inputs[0].fire([0x91, 60, 100])
+
+    (record,) = _records(caplog)
+    assert record.getMessage() == (
+        "RX Keyboard [Keyboard], port \"Keyboard\" -> ORGANizer | "
+        "Note On ch2 note 60 (C4) vel 100 | 91 3C 64"
+    )
+
+
+def test_device_output_is_logged_as_tx(caplog):
+    caplog.set_level(logging.INFO, LOGGER)
+    rtmidi = FakeRtMidi(["Keyboard"])
+    device = MidiDevice("Keyboard", rtmidi_module=rtmidi)
+    device.connect()
+
+    device.send_message([0x91, 60, 100])
+
+    (record,) = _records(caplog)
+    assert record.getMessage() == (
+        "TX ORGANizer -> Keyboard [Keyboard], port \"Keyboard\" | "
+        "Note On ch2 note 60 (C4) vel 100 | 91 3C 64"
+    )
+
+
+def test_failed_send_logs_once_and_raises(caplog):
+    caplog.set_level(logging.INFO, LOGGER)
+    rtmidi = FakeRtMidi(["Keyboard"])
+    device = MidiDevice("Keyboard", rtmidi_module=rtmidi)
+    device.connect()
+
+    def refuse(message):
+        raise RuntimeError("port closed")
+
+    rtmidi.outputs[0].send_message = refuse
+
+    with pytest.raises(DeviceConnectionError):
+        device.send_message([0x91, 60, 100])
+
+    records = _records(caplog)
+    assert len(records) == 1
+    assert records[0].levelno == logging.WARNING
+    assert "FAILED: port closed" in records[0].getMessage()
+    assert records[0].getMessage().startswith("TX ORGANizer -> Keyboard")
+
+
+def test_failed_send_on_missing_output_logs_once_and_raises(caplog):
+    caplog.set_level(logging.INFO, LOGGER)
+    device = MidiDevice("Missing", rtmidi_module=FakeRtMidi())
+
+    with pytest.raises(DeviceConnectionError):
+        device.send_message([0x90, 60, 100])
+
+    (record,) = _records(caplog)
+    assert "FAILED:" in record.getMessage()
+
+
+def test_scan_of_unregistered_input_is_logged_once_as_scan(tmp_path, caplog):
+    from organizer.services.midi_service import MidiService
+    from organizer.services.organ_service import OrganService
+
+    caplog.set_level(logging.INFO, LOGGER)
+    rtmidi = FakeRtMidi(["Controller"])
+    service = MidiService(
+        OrganService(tmp_path / "organizer.json"), rtmidi_module=rtmidi
+    )
+    cancel_event = threading.Event()
+    result = []
+    worker = threading.Thread(
+        target=lambda: result.append(
+            service._wait_for_message(cancel_event, message_kind="note")
+        )
+    )
+    worker.start()
+    try:
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            ports = [
+                item for item in rtmidi.inputs
+                if item.open and item.callback is not None
+            ]
+            if ports:
+                break
+            time.sleep(0.005)
+        assert ports
+        ports[0].fire([0x92, 67, 110])
+        worker.join(2)
+    finally:
+        cancel_event.set()
+        worker.join(2)
+        service.shutdown()
+
+    records = _records(caplog)
+    assert len(records) == 1
+    assert "-> ORGANizer (scan)" in records[0].getMessage()
+    assert "Note On ch3 note 67 (G4) vel 110" in records[0].getMessage()
+    assert records[0].getMessage().startswith("RX Controller")
+
+
+def test_scan_of_registered_device_is_logged_once_not_as_scan(tmp_path, caplog):
+    from tests.test_midi_assignments import (
+        _paired_setup,
+        _scan_result_for,
+    )
+
+    setup = _paired_setup(tmp_path)
+    try:
+        setup.connect()
+        caplog.set_level(logging.INFO, LOGGER)
+        _scan_result_for(setup, "Arduino Leonardo 1", [0x92, 67, 110])
+        rx = [r.getMessage() for r in _records(caplog) if r.getMessage().startswith("RX")]
+        assert len(rx) == 1
+        assert "(scan)" not in rx[0]
+        assert "Leonardo [leonardo]" in rx[0]
+    finally:
+        setup.midi.cancel_automatic_scan()
+        setup.midi.shutdown()

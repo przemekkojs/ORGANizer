@@ -32,6 +32,7 @@ from midi.exceptions import (
     InvalidChannelAssignment,
     MissingDeviceError,
 )
+from midi.traffic import describe_endpoint, log_rx
 from organizer.models import MidiControlAssignment, OrganState
 from organizer.services.organ_service import OrganService
 
@@ -1011,6 +1012,13 @@ class MidiService(QObject):
             except (TypeError, ValueError):
                 logger.warning("Ignoring malformed MIDI scan message")
                 return
+            log_rx(
+                describe_endpoint(
+                    endpoint.name, endpoint.device_id, endpoint.input_name
+                ),
+                "ORGANizer (scan)",
+                packet,
+            )
             record_message(endpoint, packet)
 
         try:

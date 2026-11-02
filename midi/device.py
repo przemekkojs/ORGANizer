@@ -9,6 +9,7 @@ from typing import Any
 import rtmidi
 
 from midi.exceptions import DeviceConnectionError, MidiException
+from midi.traffic import describe_endpoint, log_rx, log_tx, log_tx_failed
 
 logger = logging.getLogger(__name__)
 
@@ -392,6 +393,11 @@ class MidiDevice:
                 return
             self._messages.put(packet)
             self._driver_messages.put(packet)
+        log_rx(
+            describe_endpoint(self.name, self.device_id, self.input_name),
+            "ORGANizer",
+            packet,
+        )
         with self._listener_lock:
             listeners = tuple(self._message_listeners)
         for listener in listeners:
@@ -435,11 +441,14 @@ class MidiDevice:
         packet = [int(value) for value in message]
         if not packet or any(value < 0 or value > 255 for value in packet):
             raise ValueError("A MIDI message must contain bytes in the range 0-255")
+        target = describe_endpoint(self.name, self.device_id, self.output_name)
         try:
             self.output_endpoint.send(packet)
-        except DeviceConnectionError:
+        except DeviceConnectionError as exc:
+            log_tx_failed("ORGANizer", target, packet, str(exc))
             raise
         except Exception as exc:
+            log_tx_failed("ORGANizer", target, packet, str(exc))
             logger.warning(
                 "MIDI output '%s' became unavailable while sending to '%s': %s",
                 self.output_name,
@@ -450,6 +459,8 @@ class MidiDevice:
                 f"Could not send MIDI message to output '{self.output_name}' "
                 f"for '{self.name}': {exc}"
             ) from exc
+        else:
+            log_tx("ORGANizer", target, packet)
 
     def _get_driver_message(self) -> list[int] | None:
         if not self.input_connected:
