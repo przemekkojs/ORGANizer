@@ -28,6 +28,7 @@ from organizer.services.organ_components.controllers import ControllerManager
 from organizer.services.organ_components.voices import VoiceManager
 from organizer.services.organ_components.keyboards import KeyboardManager
 from organizer.services.organ_components.generals import GeneralManager
+from organizer.services.organ_components.midi_assignments import MidiAssignmentManager
 from organizer.services.organ_components.helpers import (
     new_id as _new_id,
     stable_endpoint_id as _stable_endpoint_id,
@@ -49,6 +50,7 @@ class OrganService:
         self._voices = VoiceManager(self._organ_ctx)
         self._keyboards = KeyboardManager(self._organ_ctx)
         self._generals = GeneralManager(self._organ_ctx)
+        self._midi_assignments = MidiAssignmentManager(self._organ_ctx)
         if config_path is None:
             config_path = Path.home() / ".organizer" / "organizer.json"
         self._store = ConfigStore(config_path)
@@ -107,93 +109,13 @@ class OrganService:
         control_id: str,
         assignment: MidiControlAssignment | None,
     ) -> None:
-        if control_id not in self.midi_control_ids():
-            raise ValueError("Instrument control was not found")
-        if assignment is not None:
-            if (
-                not isinstance(assignment.channel, int)
-                or isinstance(assignment.channel, bool)
-                or not 1 <= assignment.channel <= 16
-                or not isinstance(assignment.note, int)
-                or isinstance(assignment.note, bool)
-                or not 0 <= assignment.note <= 127
-            ):
-                raise ValueError("Invalid MIDI control assignment")
-            if assignment.device_ids is not None and (
-                not assignment.device_ids
-                or any(not isinstance(item, str) or not item for item in assignment.device_ids)
-                or len(assignment.device_ids) != len(set(assignment.device_ids))
-            ):
-                raise ValueError("Invalid MIDI assignment device identifiers")
-
-            valid_control_ids = self.midi_control_ids()
-            for other_id, other in self.state.midi_assignments.items():
-                if (
-                    other_id != control_id
-                    and other_id in valid_control_ids
-                    and other.channel == assignment.channel
-                    and other.note == assignment.note
-                    and _device_scopes_overlap(
-                        other.device_ids, assignment.device_ids
-                    )
-                ):
-                    raise ValueError(
-                        "MIDI note is already assigned to another control"
-                    )
-
-        previous = self.state.midi_assignments.get(control_id)
-        if assignment is None:
-            self.state.midi_assignments.pop(control_id, None)
-        else:
-            self.state.midi_assignments[control_id] = copy.deepcopy(assignment)
-        try:
-            self.save()
-            if self.active_profile_id is not None:
-                self._persist_active_profile()
-        except Exception:
-            if previous is None:
-                self.state.midi_assignments.pop(control_id, None)
-            else:
-                self.state.midi_assignments[control_id] = previous
-            raise
+        return self._midi_assignments.set_midi_assignment(control_id, assignment)
 
     def has_midi_control(self, control_id: str) -> bool:
-        return control_id in self.midi_control_ids()
+        return self._midi_assignments.has_midi_control(control_id)
 
     def set_midi_control_state(self, control_id: str, enabled: bool) -> bool:
-        enabled = bool(enabled)
-        for voice in self.state.voices.values():
-            if control_id == midi_control_id("voice", voice.voice_id):
-                return self.set_voice_enabled(voice.voice_id, enabled)
-
-        for coupler in self.state.couplers:
-            if control_id == midi_control_id("coupler", *coupler.key):
-                previous = coupler.enabled
-                if previous != enabled:
-                    self.set_coupler(*coupler.key, enabled)
-                return previous != enabled
-
-        for general in self.state.generals:
-            if control_id == midi_control_id("general", general.general_id):
-                return self.set_general_active(general.general_id, enabled)
-
-        controllers = [
-            ("Crescendo", self.state.crescendo),
-            *(("Swell", item) for item in self.state.swells),
-            *(("General Swell", item) for item in self.state.general_swells),
-        ]
-        for kind, controller in controllers:
-            if (
-                controller is not None
-                and control_id
-                == midi_control_id("controller-active", kind, controller.object_id)
-            ):
-                if controller.active == enabled:
-                    return False
-                self.update_controller(kind, controller.object_id, active=enabled)
-                return True
-
-        raise ValueError("Instrument control was not found")
+        return self._midi_assignments.set_midi_control_state(control_id, enabled)
 
     def create_general(self, name: str = "General") -> RegisterGeneral:
         return self._generals.create_general(name)
@@ -1234,10 +1156,7 @@ class OrganService:
         self.save()
 
     def _prune_midi_assignments(self) -> None:
-        valid = self.midi_control_ids()
-        for control_id in list(self.state.midi_assignments):
-            if control_id not in valid:
-                del self.state.midi_assignments[control_id]
+        return self._midi_assignments._prune_midi_assignments()
 
     def save(self) -> None:
         self._prune_midi_assignments()
@@ -1310,59 +1229,10 @@ class OrganService:
         return self._generals._general(general_id)
 
     def midi_control_ids(self) -> set[str]:
-        control_ids = {
-            midi_control_id("voice", voice_id)
-            for voice_id in self.state.voices
-        }
-        control_ids.update(
-            midi_control_id("coupler", *coupler.key)
-            for coupler in self.state.couplers
-        )
-        control_ids.update(
-            midi_control_id("general", general.general_id)
-            for general in self.state.generals
-        )
-        control_ids.update(
-            midi_control_id("controller-active", kind, controller.object_id)
-            for kind, controller in (
-                [("Crescendo", self.state.crescendo)]
-                + [("Swell", item) for item in self.state.swells]
-                + [("General Swell", item) for item in self.state.general_swells]
-            )
-            if controller is not None
-        )
-        control_ids.update(combination_controls())
-        return control_ids
+        return self._midi_assignments.midi_control_ids()
 
     def midi_control_states(self) -> dict[str, bool]:
-        states = {
-            midi_control_id("voice", voice_id): voice.enabled
-            for voice_id, voice in self.state.voices.items()
-        }
-        states.update(
-            (midi_control_id("coupler", *coupler.key), coupler.enabled)
-            for coupler in self.state.couplers
-        )
-        states.update(
-            (
-                midi_control_id("general", general.general_id),
-                general.general_id == self.active_general_id,
-            )
-            for general in self.state.generals
-        )
-        states.update(
-            (
-                midi_control_id("controller-active", kind, controller.object_id),
-                controller.active,
-            )
-            for kind, controller in (
-                [("Crescendo", self.state.crescendo)]
-                + [("Swell", item) for item in self.state.swells]
-                + [("General Swell", item) for item in self.state.general_swells]
-            )
-            if controller is not None
-        )
-        return states
+        return self._midi_assignments.midi_control_states()
 
     def _apply_active_general(self) -> None:
         return self._generals._apply_active_general()
