@@ -1,0 +1,40 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Commands
+
+```powershell
+python -m pip install -r requirements.txt   # python-rtmidi, PySide6, pytest (Python 3.11+)
+python -m organizer.main                     # run the Qt app (also: python main.py)
+python -m pytest                             # all tests
+python -m pytest tests/test_router.py::test_name   # single test
+```
+
+Tests use fakes (`tests/fakes.py`) in place of `rtmidi`, so no MIDI hardware is needed. Running the app requires a loopMIDI port named `ORGANizer` (if absent, `driver.start()` records `virtual_midi_error` and continues with physical devices only).
+
+## Architecture
+
+Two top-level packages with a one-way dependency: `organizer` (Qt app) depends on `midi` (no Qt, reusable library). Both have a README-level description; the root `README.md` documents user-facing behaviour and `midi/README.md` the library API.
+
+### `midi/` — MIDI layer
+- `MidiDriver` (`driver.py`) owns the shared virtual input/output (loopMIDI `ORGANizer` port), registers `MidiDevice`s to logical channels (1–16 in the API, 0–15 on the wire), and persists config via `ConfigStore` (`config.py`, JSON).
+- `MidiDevice` (`device.py`) wraps physical input and output endpoints that are enumerated/connected **independently** (`input_connected` / `output_connected`). RtMidi has no hardware IDs, so endpoints are matched by name (+ duplicate-occurrence); runtime port indices are never persisted.
+- `MidiRouter` (`router.py`/`route.py`) forwards between physical devices; organ couplers are separate: `driver.set_channel_couplers()` emits on the virtual port only, directionally (A/B plays B on B and A, not vice versa).
+- `constants.py` holds reserved channels: 12 = couplers, 13 = Combinations device, 14/15 = voices.
+
+### `organizer/` — application
+- `models/organ_objects.py`: dataclasses (keyboards, couplers, voices, controllers, generals/swell, combination presets, crescendo stages, MIDI control assignments). Voices and couplers are referenced by **stable IDs** (voices: global registry of up to 256; couplers: persistent per-keyboard slots, max 6 keyboards) — never by position — so combinations/crescendo configs survive renames and add/remove.
+- `services/organ_service.py`: central state/logic (largest file) — combines user and Crescendo contributions to voice/coupler state, applies combinations, legacy migration. Sends Note On/Off only when combined state changes.
+- `services/midi_service.py`: bridges `OrganService` and the `midi` driver; the driver and device discovery/scans run **off the UI thread**.
+- `services/profile_store.py`: versioned per-profile JSON files under `~/.organizer/profiles` (combination sets store all 10,000 slots 0000–9999 in separate files; plus named Crescendo configs). Legacy `~/.organizer/organizer.json` is retained; MIDI backend settings live in `midi-backend.json` beside it.
+- `ui/main_window.py` (very large) plus `ui/dialogs/` and `ui/widgets/` (crescendo/generals matrices, device combo).
+
+### Protocol conventions (easy to get wrong)
+- Voice toggle = Note On/Off on logical channel 14 or 15, note derived from the voice ID; incoming host messages on those channels update the toggle.
+- Coupler notes on channel 12: block of 21 per destination slot; per source slot unison, super, sub in that order.
+- Ordinary devices use channels 1–11 and 16; 12–15 are reserved.
+- Recalling a combination overrides Crescendo's current contributions so the stored on/off state is applied exactly.
+
+## Notes
+- `.prompts/` contains saved prompt text files, not code.
