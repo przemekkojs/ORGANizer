@@ -2003,10 +2003,12 @@ class MainWindow(QMainWindow):
         return states
 
     def _sync_control_outputs(
-        self, exclude_device_id: str | None = None
+        self,
+        exclude_device_id: str | None = None,
+        exclude_control_ids: list[str] | None = None,
     ) -> None:
         self.midi_service.sync_control_outputs(
-            self._control_states(), exclude_device_id
+            self._control_states(), exclude_device_id, exclude_control_ids
         )
 
     def _assignment_message_received(
@@ -2041,7 +2043,7 @@ class MainWindow(QMainWindow):
         if changed:
             self._sync_crescendo_outputs(before)
             self._render_all()
-        self._sync_control_outputs(exclude_device_id=device_id)
+        self._sync_control_outputs(device_id, control_ids)
         if handled:
             self.midi_service.mirror_input_message(device_id, message)
 

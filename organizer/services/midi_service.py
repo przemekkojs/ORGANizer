@@ -4,7 +4,7 @@ import threading
 import time
 import uuid
 from collections import defaultdict, deque
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -128,6 +128,7 @@ class MidiService(QObject):
             tuple[str, int, int], list[tuple[bool, float]]
         ] = {}
         self._control_baseline: dict[str, bool] | None = None
+        self._baseline_state: object | None = None
         self._send_queue: queue.Queue[
             tuple[str, int, int] | tuple[int, bool] | _SynchronousSend | None
         ] = queue.Queue()
@@ -1163,15 +1164,32 @@ class MidiService(QObject):
         self,
         states: dict[str, bool],
         exclude_device_id: str | None = None,
+        exclude_control_ids: Collection[str] | None = None,
     ) -> None:
+        """Send Note On/Off for assigned controls whose state changed.
+
+        ``exclude_device_id`` is skipped for the controls in
+        ``exclude_control_ids`` (all controls when it is None), because that
+        device caused those changes and already receives the mirror.
+        A different state object (profile load/import) only re-baselines.
+        """
         previous = self._control_baseline
+        if self._baseline_state is not self.organ_service.state:
+            previous = None
+            self._baseline_state = self.organ_service.state
         self._control_baseline = dict(states)
         if previous is None:
             return
         for control_id, enabled in states.items():
             if control_id in previous and previous[control_id] != enabled:
+                skip = (
+                    exclude_device_id
+                    if exclude_control_ids is None
+                    or control_id in exclude_control_ids
+                    else None
+                )
                 for device_id, assignment in self._output_targets(
-                    control_id, exclude_device_id
+                    control_id, skip
                 ):
                     self._send_control_note(device_id, assignment, enabled)
 

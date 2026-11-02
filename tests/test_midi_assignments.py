@@ -91,9 +91,10 @@ def test_note_assignments_control_voices_generals_and_mirror_source_device(
     )
     window._control_states = lambda: MainWindow._control_states(window)
     window._sync_control_outputs = (
-        lambda exclude_device_id=None: MainWindow._sync_control_outputs(
-            window, exclude_device_id
-        )
+        lambda exclude_device_id=None, exclude_control_ids=None:
+            MainWindow._sync_control_outputs(
+                window, exclude_device_id, exclude_control_ids
+            )
     )
     midi_service.assignment_message_received.connect(
         lambda *args: _dispatch_assignment(window, *args)
@@ -292,9 +293,10 @@ def _controller_setup(
     )
     window._control_states = lambda: MainWindow._control_states(window)
     window._sync_control_outputs = (
-        lambda exclude_device_id=None: MainWindow._sync_control_outputs(
-            window, exclude_device_id
-        )
+        lambda exclude_device_id=None, exclude_control_ids=None:
+            MainWindow._sync_control_outputs(
+                window, exclude_device_id, exclude_control_ids
+            )
     )
     if harness:
         midi_service.assignment_message_received.connect(
@@ -1025,6 +1027,64 @@ def test_combination_control_works_while_other_tab_is_visible(tmp_path):
         window.tab_widget.setCurrentWidget(window.console_page)
         _fire(setup, "a", [0x91, 73, 100])
         assert not setup.voice.enabled
+        window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+def test_other_controls_changed_by_a_device_message_still_reach_that_device(
+    tmp_path,
+):
+    holder = {}
+
+    def assignments(setup):
+        holder["second"] = setup.organ.create_general("Two")
+        return {
+            midi_control_id("general", setup.general.general_id): (
+                MidiControlAssignment(2, 60, ["controller-a"])
+            ),
+            midi_control_id("general", holder["second"].general_id): (
+                MidiControlAssignment(2, 61, ["controller-a"])
+            ),
+        }
+
+    setup = _window_setup(tmp_path, assignments)
+    try:
+        window = setup.window
+        window._poll_midi()
+        setup.organ.set_general_active(setup.general.general_id, True)
+        window._poll_midi()
+        assert _sent(setup, "a") == [[0x91, 60, 127]]
+
+        _fire(setup, "a", [0x91, 61, 100])
+        window._poll_midi()
+
+        assert setup.organ.active_general_id == holder["second"].general_id
+        assert sorted(_sent(setup, "a")) == sorted(
+            [[0x91, 60, 127], [0x81, 60, 0], [0x91, 61, 100]]
+        )
+        window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+def test_profile_load_does_not_send_notes_for_changed_states(tmp_path):
+    setup = _window_setup(tmp_path, _voice_a)
+    try:
+        window = setup.window
+        voice_id = setup.voice.voice_id
+        setup.organ.set_voice_enabled(voice_id, True)
+        profile_id = setup.organ.create_profile("House")
+        setup.organ.save_profile()
+        setup.organ.set_voice_enabled(voice_id, False)
+        window._poll_midi()
+
+        setup.organ.load_profile(profile_id)
+        assert setup.organ.state.voices[voice_id].enabled
+        window._poll_midi()
+        window._poll_midi()
+
+        assert _sent(setup, "a") == []
         window.close()
     finally:
         setup.midi.shutdown()
