@@ -24,6 +24,7 @@ from organizer.models import (
     midi_control_id,
 )
 from organizer.services.organ_components.context import OrganContext
+from organizer.services.organ_components.controllers import ControllerManager
 from organizer.services.organ_components.voices import VoiceManager
 from organizer.services.organ_components.keyboards import KeyboardManager
 from organizer.services.organ_components.generals import GeneralManager
@@ -44,6 +45,7 @@ logger = logging.getLogger(__name__)
 class OrganService:
     def __init__(self, config_path: str | Path | None = None) -> None:
         self._organ_ctx = OrganContext(self)
+        self._controllers = ControllerManager(self._organ_ctx)
         self._voices = VoiceManager(self._organ_ctx)
         self._keyboards = KeyboardManager(self._organ_ctx)
         self._generals = GeneralManager(self._organ_ctx)
@@ -1163,63 +1165,15 @@ class OrganService:
         device_id: str,
         cc: int = 11,
     ) -> ControllerObject:
-        name = _required_name(name)
-        if kind != "Combinations" and not 0 <= cc <= 127:
-            raise ValueError("MIDI CC must be between 0 and 127")
-        if kind == "Combinations":
-            self._validate_combinations_device(device_id)
-            if self.state.combinations is not None:
-                raise ValueError("Only one Combinations object can exist")
-            controller = ControllerObject(_new_id(), name, device_id, cc)
-            self.state.combinations = controller
-        elif kind == "Crescendo":
-            if self.state.crescendo is not None:
-                raise ValueError("Only one Crescendo object can exist")
-            controller = ControllerObject(_new_id(), name, device_id, cc)
-            self.state.crescendo = controller
-        elif kind == "Swell":
-            controller = ControllerObject(_new_id(), name, device_id, cc)
-            self.state.swells.append(controller)
-        else:
-            raise ValueError(f"Unknown controller type: {kind}")
-        self.save()
-        return controller
+        return self._controllers.add_controller(kind, name, device_id, cc)
 
     def add_general_swell(
         self, name: str, device_id: str, cc: int = 11
     ) -> GeneralSwellObject:
-        name = _required_name(name)
-        if not 0 <= cc <= 127:
-            raise ValueError("MIDI CC must be between 0 and 127")
-        item = GeneralSwellObject(_new_id(), name, device_id, cc)
-        self.state.general_swells.append(item)
-        self.save()
-        return item
+        return self._controllers.add_general_swell(name, device_id, cc)
 
     def remove_controller(self, kind: str, object_id: str) -> None:
-        if kind == "Combinations":
-            if self.state.combinations and self.state.combinations.object_id == object_id:
-                self.state.combinations = None
-        elif kind == "Crescendo":
-            if self.state.crescendo and self.state.crescendo.object_id == object_id:
-                self.state.crescendo = None
-        elif kind == "Swell":
-            self.state.swells = [
-                item for item in self.state.swells if item.object_id != object_id
-            ]
-            for general in self.state.general_swells:
-                general.swell_ids = [
-                    swell_id for swell_id in general.swell_ids if swell_id != object_id
-                ]
-        elif kind == "General Swell":
-            self.state.general_swells = [
-                item
-                for item in self.state.general_swells
-                if item.object_id != object_id
-            ]
-        else:
-            raise ValueError(f"Unknown controller type: {kind}")
-        self.save()
+        return self._controllers.remove_controller(kind, object_id)
 
     def update_controller(
         self,
@@ -1233,45 +1187,12 @@ class OrganService:
         active: bool | None = None,
         inverted: bool | None = None,
     ) -> None:
-        if kind == "Combinations" and cc is not None:
-            raise ValueError("Combinations use MIDI notes, not CCs")
-        controller = self._controller(kind, object_id)
-        if device_id is not None:
-            if kind == "Combinations":
-                self._validate_combinations_device(device_id)
-        if name is not None:
-            controller.name = _required_name(name)
-        if device_id is not None:
-            controller.device_id = device_id
-        if cc is not None:
-            if not 0 <= cc <= 127:
-                raise ValueError("MIDI CC must be between 0 and 127")
-            controller.cc = cc
-        if value is not None:
-            if not 0 <= value <= 127:
-                raise ValueError("MIDI value must be between 0 and 127")
-            controller.value = value
-        if active is not None:
-            controller.active = bool(active)
-        if inverted is not None:
-            controller.inverted = bool(inverted)
-        self.save()
+        return self._controllers.update_controller(kind, object_id, name=name, device_id=device_id, cc=cc, value=value, active=active, inverted=inverted)
 
     def assign_general_swell(
         self, object_id: str, swell_id: str, assigned: bool
     ) -> None:
-        general = next(
-            item
-            for item in self.state.general_swells
-            if item.object_id == object_id
-        )
-        if not any(item.object_id == swell_id for item in self.state.swells):
-            raise ValueError("Swell object was not found")
-        if assigned and swell_id not in general.swell_ids:
-            general.swell_ids.append(swell_id)
-        elif not assigned and swell_id in general.swell_ids:
-            general.swell_ids.remove(swell_id)
-        self.save()
+        return self._controllers.assign_general_swell(object_id, swell_id, assigned)
 
     def add_voice(self, keyboard_id: str, name: str) -> Voice:
         return self._voices.add_voice(keyboard_id, name)
@@ -1303,52 +1224,10 @@ class OrganService:
         return self._voices.set_voice_enabled(voice_id, enabled)
 
     def set_value(self, kind: str, object_id: str, value: int) -> list[ControllerObject]:
-        if not 0 <= value <= 127:
-            raise ValueError("MIDI value must be between 0 and 127")
-        controller = self._controller(kind, object_id)
-        previous_value = controller.value
-        controller.value = value
-        changed = [controller]
-        if kind == "Crescendo" and controller.active:
-            self._apply_crescendo_transition(previous_value, value)
-        if kind == "General Swell" and isinstance(controller, GeneralSwellObject):
-            for swell_id in controller.swell_ids:
-                swell = self._controller("Swell", swell_id)
-                if swell.value != value:
-                    swell.value = value
-                    changed.append(swell)
-        elif kind == "Swell":
-            for general in self.state.general_swells:
-                if object_id in general.swell_ids and general.value != value:
-                    general.value = value
-                    changed.append(general)
-        self.save()
-        return changed
+        return self._controllers.set_value(kind, object_id, value)
 
     def update_from_midi(self, device_id: str, message: list[int]) -> list[ControllerObject]:
-        if len(message) < 3:
-            return []
-        status = message[0] & 0xF0
-        if status == 0xB0:
-            cc, midi_value = message[1], message[2]
-            matches = [
-                (kind, item)
-                for kind, items in (
-                    ("Crescendo", [self.state.crescendo] if self.state.crescendo else []),
-                    ("Swell", self.state.swells),
-                    ("General Swell", self.state.general_swells),
-                )
-                for item in items
-                if item.device_id == device_id and item.cc == cc
-            ]
-            changed = []
-            for kind, item in matches:
-                value = 127 - midi_value if item.inverted else midi_value
-                if item.value != value:
-                    changed.extend(self.set_value(kind, item.object_id, value))
-            return changed
-
-        return []
+        return self._controllers.update_from_midi(device_id, message)
 
     def set_device_infos(self, device_infos: list[MidiDeviceInfo]) -> None:
         self.device_infos = {item.device_id: item for item in device_infos}
@@ -1419,17 +1298,7 @@ class OrganService:
         self.save()
 
     def _controller(self, kind: str, object_id: str) -> ControllerObject:
-        if kind == "Combinations":
-            candidates = [self.state.combinations] if self.state.combinations else []
-        elif kind == "Crescendo":
-            candidates = [self.state.crescendo] if self.state.crescendo else []
-        elif kind == "Swell":
-            candidates = self.state.swells
-        elif kind == "General Swell":
-            candidates = self.state.general_swells
-        else:
-            raise ValueError(f"Unknown controller type: {kind}")
-        return next(item for item in candidates if item.object_id == object_id)
+        return self._controllers._controller(kind, object_id)
 
     def _keyboard(self, object_id: str) -> OrganKeyboard:
         return self._keyboards._keyboard(object_id)
