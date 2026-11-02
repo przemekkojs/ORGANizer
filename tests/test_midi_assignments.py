@@ -1234,3 +1234,100 @@ def test_deleted_profile_falls_back_to_input_only(tmp_path):
         setup.midi.poll_messages()
     finally:
         setup.midi.shutdown()
+
+
+def test_feedback_goes_to_paired_output_port(tmp_path):
+    setup = _paired_setup(tmp_path)
+    try:
+        setup.connect()
+        setup.midi.sync_control_outputs({setup.control_id: False})
+        setup.midi.sync_control_outputs({setup.control_id: True})
+        assert _out_sent(setup, "Arduino Leonardo 3") == [[0x91, 60, 127]]
+        assert _out_sent(setup, "Other 2") == []
+    finally:
+        setup.midi.shutdown()
+
+
+def test_pulse_goes_to_paired_output_port(tmp_path):
+    setup = _paired_setup(tmp_path)
+    try:
+        setup.connect()
+        setup.midi.pulse_control_output(setup.control_id)
+        assert _out_sent(setup, "Arduino Leonardo 3") == [
+            [0x91, 60, 127], [0x81, 60, 0]
+        ]
+    finally:
+        setup.midi.shutdown()
+
+
+def test_mirror_goes_to_paired_output_port(tmp_path):
+    setup = _paired_setup(tmp_path)
+    errors = []
+    try:
+        setup.connect()
+        setup.midi.error_occurred.connect(errors.append)
+        _fire_in(setup, "Arduino Leonardo 1", [0x91, 60, 100])
+        assert _out_sent(setup, "Arduino Leonardo 3") == [[0x91, 60, 100]]
+        assert errors == []
+    finally:
+        setup.midi.shutdown()
+
+
+def test_feedback_echo_on_profile_input_is_dropped(tmp_path):
+    setup = _paired_setup(tmp_path)
+    try:
+        setup.connect()
+        setup.midi.sync_control_outputs({setup.control_id: False})
+        setup.midi.sync_control_outputs({setup.control_id: True})
+        _fire_in(
+            setup, "Arduino Leonardo 1",
+            list(_out_sent(setup, "Arduino Leonardo 3")[-1]),
+        )
+        assert setup.received == []
+        assert not setup.voice.enabled
+    finally:
+        setup.midi.shutdown()
+
+
+def test_origin_exclusion_uses_resolved_device(tmp_path):
+    setup = _paired_setup(tmp_path)
+    try:
+        setup.connect()
+        setup.midi.sync_control_outputs({setup.control_id: False})
+        setup.midi.sync_control_outputs(
+            {setup.control_id: True}, exclude_device_id="leonardo"
+        )
+        assert _out_sent(setup, "Arduino Leonardo 3") == []
+    finally:
+        setup.midi.shutdown()
+
+
+def test_unpaired_input_feedback_is_silent(tmp_path):
+    setup = _paired_setup(tmp_path, device_ids=("rtmidi:input:Other 2",))
+    errors = []
+    try:
+        setup.connect()
+        setup.midi.error_occurred.connect(errors.append)
+        setup.midi.sync_control_outputs({setup.control_id: False})
+        setup.midi.sync_control_outputs({setup.control_id: True})
+        setup.midi.pulse_control_output(setup.control_id)
+        assert errors == []
+        assert _out_sent(setup, "Other 2") == []
+        assert _out_sent(setup, "Arduino Leonardo 3") == []
+    finally:
+        setup.midi.shutdown()
+
+
+def test_unplugged_paired_output_is_silent(tmp_path):
+    setup = _paired_setup(tmp_path)
+    errors = []
+    try:
+        setup.connect()
+        setup.rtmidi.output_ports = ["Other 2", "ORGANizer"]
+        setup.connect()
+        setup.midi.error_occurred.connect(errors.append)
+        setup.midi.sync_control_outputs({setup.control_id: False})
+        setup.midi.sync_control_outputs({setup.control_id: True})
+        assert errors == []
+    finally:
+        setup.midi.shutdown()

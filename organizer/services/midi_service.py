@@ -517,13 +517,15 @@ class MidiService(QObject):
                 f"Cannot mirror MIDI input: device '{device_id}' is not registered."
             )
             return False
-        if not device.output_connected:
+        paired = self._output_device(device_id)
+        if paired is None:
             self.error_occurred.emit(
                 f"Cannot mirror MIDI input to '{device.name}': its MIDI output "
                 "is not connected."
             )
             return False
-        echo_key = _echo_key(device_id, message)
+        device = paired
+        echo_key = _echo_key(device.device_id, message)
         if echo_key is not None:
             self._record_echo(echo_key, _note_enabled(message))
         try:
@@ -1211,11 +1213,24 @@ class MidiService(QObject):
         assignment = self.organ_service.state.midi_assignments.get(control_id)
         if assignment is None or assignment.device_ids is None:
             return []
+        resolved = dict.fromkeys(
+            self._owning_profile_id(device_id)
+            for device_id in assignment.device_ids
+        )
         return [
             (device_id, assignment)
-            for device_id in assignment.device_ids
+            for device_id in resolved
             if device_id != exclude_device_id
         ]
+
+    def _output_device(self, device_id: str) -> MidiDevice | None:
+        """The registered device whose output should answer ``device_id``."""
+        for candidate in (device_id, self._owning_profile_id(device_id)):
+            with self._lock:
+                device = self._devices.get(candidate)
+            if device is not None and device.output_connected:
+                return device
+        return None
 
     def _send_control_note(
         self,
@@ -1223,13 +1238,12 @@ class MidiService(QObject):
         assignment: MidiControlAssignment,
         enabled: bool,
     ) -> bool:
-        with self._lock:
-            device = self._devices.get(device_id)
-        if device is None or not device.output_connected:
+        device = self._output_device(device_id)
+        if device is None:
             return False
         status = (NOTE_ON if enabled else NOTE_OFF) | (assignment.channel - 1)
         message = [status, assignment.note, 127 if enabled else 0]
-        key = _echo_key(device_id, message)
+        key = _echo_key(device.device_id, message)
         self._record_echo(key, enabled)
         try:
             device.send_message(message)
