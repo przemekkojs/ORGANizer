@@ -1,4 +1,5 @@
 from organizer.models.organ_objects import (
+    COMBINATION_SET_CONTROL_ID,
     CrescendoStage,
     CombinationPreset,
     ControllerObject,
@@ -13,11 +14,14 @@ from organizer.models.organ_objects import (
     OrganState,
     RegisterGeneral,
     Voice,
+    combination_controls,
     coupler_midi_note,
     midi_control_id,
 )
 
 __all__ = [
+    "COMBINATION_SET_CONTROL_ID",
+    "combination_controls",
     "CrescendoStage",
     "CombinationPreset",
     "ControllerObject",

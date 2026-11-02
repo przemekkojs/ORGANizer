@@ -22,6 +22,7 @@ from organizer.models import (
     OrganState,
     RegisterGeneral,
     Voice,
+    combination_controls,
     midi_control_id,
 )
 from organizer.services.profile_store import ProfileStorageError, ProfileStore
@@ -1699,7 +1700,38 @@ class OrganService:
             )
             if controller is not None
         )
+        control_ids.update(combination_controls())
         return control_ids
+
+    def midi_control_states(self) -> dict[str, bool]:
+        states = {
+            midi_control_id("voice", voice_id): voice.enabled
+            for voice_id, voice in self.state.voices.items()
+        }
+        states.update(
+            (midi_control_id("coupler", *coupler.key), coupler.enabled)
+            for coupler in self.state.couplers
+        )
+        states.update(
+            (
+                midi_control_id("general", general.general_id),
+                general.general_id == self.active_general_id,
+            )
+            for general in self.state.generals
+        )
+        states.update(
+            (
+                midi_control_id("controller-active", kind, controller.object_id),
+                controller.active,
+            )
+            for kind, controller in (
+                [("Crescendo", self.state.crescendo)]
+                + [("Swell", item) for item in self.state.swells]
+                + [("General Swell", item) for item in self.state.general_swells]
+            )
+            if controller is not None
+        )
+        return states
 
     def _apply_active_general(self) -> None:
         active = (
