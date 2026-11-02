@@ -123,10 +123,11 @@ class MidiService(QObject):
         self._reported_output_failures: set[str] = set()
         self._managed_routes: set[tuple[str, str, int]] = set()
         self._assignment_scan_control_id: str | None = None
-        # (device_id, wire channel, note) -> (mirrored on/off state, expiry)
+        # (device_id, wire channel, note) -> [(sent on/off state, expiry), ...]
         self._recent_mirrors: dict[
-            tuple[str, int, int], tuple[bool, float]
+            tuple[str, int, int], list[tuple[bool, float]]
         ] = {}
+        self._control_baseline: dict[str, bool] | None = None
         self._send_queue: queue.Queue[
             tuple[str, int, int] | tuple[int, bool] | _SynchronousSend | None
         ] = queue.Queue()
@@ -523,21 +524,12 @@ class MidiService(QObject):
             return False
         echo_key = _echo_key(device_id, message)
         if echo_key is not None:
-            now = time.monotonic()
-            self._recent_mirrors = {
-                key: item
-                for key, item in self._recent_mirrors.items()
-                if item[1] > now
-            }
-            self._recent_mirrors[echo_key] = (
-                _note_enabled(message),
-                now + MIRROR_ECHO_WINDOW_SECONDS,
-            )
+            self._record_echo(echo_key, _note_enabled(message))
         try:
             device.send_message(message)
         except Exception as exc:
             if echo_key is not None:
-                self._recent_mirrors.pop(echo_key, None)
+                self._forget_echo(echo_key)
             logger.exception("Could not mirror MIDI input to %s", device_id)
             self.error_occurred.emit(
                 f"Could not mirror MIDI input to '{device.name}': {exc}"
@@ -1130,16 +1122,103 @@ class MidiService(QObject):
                 matching,
             )
 
+    def _record_echo(
+        self, key: tuple[str, int, int], enabled: bool
+    ) -> None:
+        now = time.monotonic()
+        self._recent_mirrors = {
+            existing: live
+            for existing, entries in self._recent_mirrors.items()
+            if (live := [item for item in entries if item[1] > now])
+        }
+        self._recent_mirrors.setdefault(key, []).append(
+            (enabled, now + MIRROR_ECHO_WINDOW_SECONDS)
+        )
+
+    def _forget_echo(self, key: tuple[str, int, int]) -> None:
+        entries = self._recent_mirrors.get(key)
+        if entries:
+            entries.pop()
+            if not entries:
+                del self._recent_mirrors[key]
+
     def _is_mirror_echo(self, device_id: str, message: list[int]) -> bool:
         key = _echo_key(device_id, message)
         if key is None:
             return False
-        mirrored = self._recent_mirrors.get(key)
-        if mirrored is None:
+        now = time.monotonic()
+        entries = [
+            item for item in self._recent_mirrors.pop(key, []) if item[1] > now
+        ]
+        enabled = _note_enabled(message)
+        for index, (mirrored, _expiry) in enumerate(entries):
+            if mirrored == enabled:
+                del entries[index]
+                if entries:
+                    self._recent_mirrors[key] = entries
+                return True
+        return False
+
+    def sync_control_outputs(
+        self,
+        states: dict[str, bool],
+        exclude_device_id: str | None = None,
+    ) -> None:
+        previous = self._control_baseline
+        self._control_baseline = dict(states)
+        if previous is None:
+            return
+        for control_id, enabled in states.items():
+            if control_id in previous and previous[control_id] != enabled:
+                for device_id, assignment in self._output_targets(
+                    control_id, exclude_device_id
+                ):
+                    self._send_control_note(device_id, assignment, enabled)
+
+    def pulse_control_output(
+        self, control_id: str, exclude_device_id: str | None = None
+    ) -> None:
+        for device_id, assignment in self._output_targets(
+            control_id, exclude_device_id
+        ):
+            self._send_control_note(device_id, assignment, True)
+            self._send_control_note(device_id, assignment, False)
+
+    def _output_targets(
+        self, control_id: str, exclude_device_id: str | None
+    ) -> list[tuple[str, MidiControlAssignment]]:
+        assignment = self.organ_service.state.midi_assignments.get(control_id)
+        if assignment is None or assignment.device_ids is None:
+            return []
+        return [
+            (device_id, assignment)
+            for device_id in assignment.device_ids
+            if device_id != exclude_device_id
+        ]
+
+    def _send_control_note(
+        self,
+        device_id: str,
+        assignment: MidiControlAssignment,
+        enabled: bool,
+    ) -> bool:
+        with self._lock:
+            device = self._devices.get(device_id)
+        if device is None or not device.output_connected:
             return False
-        del self._recent_mirrors[key]
-        enabled, expiry = mirrored
-        return enabled == _note_enabled(message) and expiry > time.monotonic()
+        status = (NOTE_ON if enabled else NOTE_OFF) | (assignment.channel - 1)
+        message = [status, assignment.note, 127 if enabled else 0]
+        key = _echo_key(device_id, message)
+        self._record_echo(key, enabled)
+        try:
+            device.send_message(message)
+        except Exception:
+            self._forget_echo(key)
+            logger.warning(
+                "Could not send MIDI feedback to %s", device_id, exc_info=True
+            )
+            return False
+        return True
 
     def _send_cc(self, device_id: str, cc: int, value: int) -> None:
         with self._lock:

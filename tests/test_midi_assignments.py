@@ -306,7 +306,8 @@ def _fire(setup, name, message):
 
 
 def _sent(setup, name):
-    return setup.devices[name].output_endpoint._port.sent
+    device = setup.devices.get(name)
+    return [] if device is None else device.output_endpoint._port.sent
 
 
 def test_controls_do_not_fire_while_learning(tmp_path):
@@ -629,6 +630,128 @@ def test_velocity_zero_note_on_echo_of_a_note_off_is_suppressed(tmp_path):
         assert len(setup.received) == 2
         _fire(setup, "a", [0x91, 60, 0])
         assert len(setup.received) == 2
+        assert len(_sent(setup, "a")) == 2
+    finally:
+        setup.midi.shutdown()
+
+
+def _voice_cid(setup):
+    return midi_control_id("voice", setup.voice.voice_id)
+
+
+def test_first_sync_sets_baseline_without_sending(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    try:
+        setup.midi.sync_control_outputs({setup.control_id: True})
+        assert _sent(setup, "a") == []
+    finally:
+        setup.midi.shutdown()
+
+
+def test_state_change_is_sent_to_authorized_device_only(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    try:
+        setup.midi.sync_control_outputs({setup.control_id: False})
+        setup.midi.sync_control_outputs({setup.control_id: True})
+        assert _sent(setup, "a") == [[0x91, 60, 127]]
+        setup.midi.sync_control_outputs({setup.control_id: True})
+        assert _sent(setup, "a") == [[0x91, 60, 127]]
+        setup.midi.sync_control_outputs({setup.control_id: False})
+        assert _sent(setup, "a") == [[0x91, 60, 127], [0x81, 60, 0]]
+        assert _sent(setup, "b") == [] and _sent(setup, "c") == []
+    finally:
+        setup.midi.shutdown()
+
+
+def test_any_device_assignment_sends_nothing(tmp_path):
+    setup = _controller_setup(tmp_path)
+    try:
+        cid = _voice_cid(setup)
+        setup.organ.set_midi_assignment(cid, MidiControlAssignment(2, 60, None))
+        setup.connect()
+        setup.midi.sync_control_outputs({cid: False})
+        setup.midi.sync_control_outputs({cid: True})
+        assert all(_sent(setup, name) == [] for name in "abc")
+    finally:
+        setup.midi.shutdown()
+
+
+def test_origin_device_is_excluded_but_other_authorized_devices_get_it(
+    tmp_path,
+):
+    setup = _controller_setup(tmp_path)
+    try:
+        cid = _voice_cid(setup)
+        setup.organ.set_midi_assignment(
+            cid, MidiControlAssignment(2, 60, ["controller-a", "controller-b"])
+        )
+        setup.connect()
+        setup.midi.sync_control_outputs({cid: False})
+        setup.midi.sync_control_outputs(
+            {cid: True}, exclude_device_id="controller-a"
+        )
+        assert _sent(setup, "a") == []
+        assert _sent(setup, "b") == [[0x91, 60, 127]]
+    finally:
+        setup.midi.shutdown()
+
+
+def test_unassigned_control_change_sends_nothing(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    try:
+        other = midi_control_id("voice", setup.flute.voice_id)
+        setup.midi.sync_control_outputs({other: False})
+        setup.midi.sync_control_outputs({other: True})
+        assert all(_sent(setup, name) == [] for name in "abc")
+    finally:
+        setup.midi.shutdown()
+
+
+def test_missing_output_is_silent(tmp_path):
+    setup = _voice_on_device_a(tmp_path, with_output=False)
+    errors = []
+    setup.midi.error_occurred.connect(errors.append)
+    try:
+        setup.midi.sync_control_outputs({setup.control_id: False})
+        setup.midi.sync_control_outputs({setup.control_id: True})
+        setup.midi.pulse_control_output(setup.control_id)
+        assert errors == []
+    finally:
+        setup.midi.shutdown()
+
+
+def test_pulse_sends_note_on_then_note_off(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    try:
+        setup.midi.pulse_control_output(setup.control_id)
+        assert _sent(setup, "a") == [[0x91, 60, 127], [0x81, 60, 0]]
+        setup.midi.pulse_control_output(
+            setup.control_id, exclude_device_id="controller-a"
+        )
+        assert len(_sent(setup, "a")) == 2
+    finally:
+        setup.midi.shutdown()
+
+
+def test_outbound_note_echoed_back_is_dropped(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    try:
+        setup.midi.sync_control_outputs({setup.control_id: False})
+        setup.midi.sync_control_outputs({setup.control_id: True})
+        _fire(setup, "a", list(_sent(setup, "a")[-1]))
+        assert setup.received == []
+        assert not setup.voice.enabled
+    finally:
+        setup.midi.shutdown()
+
+
+def test_pulse_echo_on_and_off_are_both_dropped(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    try:
+        setup.midi.pulse_control_output(setup.control_id)
+        for packet in list(_sent(setup, "a")):
+            _fire(setup, "a", packet)
+        assert setup.received == []
         assert len(_sent(setup, "a")) == 2
     finally:
         setup.midi.shutdown()
