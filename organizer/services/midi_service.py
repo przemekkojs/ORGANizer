@@ -36,6 +36,7 @@ from midi.traffic import describe_endpoint, log_rx
 from organizer.models import MidiControlAssignment, OrganState
 from organizer.services.midi_components.channels import ChannelPlanner
 from organizer.services.midi_components.context import MidiContext
+from organizer.services.midi_components.organ_output import OrganOutput
 from organizer.services.midi_components.helpers import (
     echo_key as _echo_key,
     make_device as _make_device,
@@ -43,7 +44,6 @@ from organizer.services.midi_components.helpers import (
     note_enabled as _note_enabled,
 )
 from organizer.services.midi_components.jobs import (
-    SynchronousSend as _SynchronousSend,
     Task as _Task,
     TaskSignals as _TaskSignals,
 )
@@ -92,12 +92,6 @@ class MidiService(QObject):
             manual_midi_through=self.driver.router.midi_through,
         )
         self._channels = ChannelPlanner(self._ctx)
-        self._pending_voice_echoes: dict[tuple[int, int, bool], deque[float]] = (
-            defaultdict(deque)
-        )
-        self._pending_coupler_echoes: dict[tuple[int, bool], deque[float]] = (
-            defaultdict(deque)
-        )
         self._auto_scan_cancel: threading.Event | None = None
         self._infos = organ_service.device_infos.copy()
         self._assignment_scan_control_id: str | None = None
@@ -107,15 +101,13 @@ class MidiService(QObject):
         ] = {}
         self._control_baseline: dict[str, bool] | None = None
         self._baseline_state: object | None = None
-        self._send_queue: queue.Queue[
-            tuple[str, int, int] | tuple[int, bool] | _SynchronousSend | None
-        ] = queue.Queue()
-        self._send_thread = threading.Thread(
-            target=self._send_messages,
-            name="ORGANizer MIDI output",
-            daemon=True,
+        self._output = OrganOutput(
+            self._ctx,
+            send_cc=lambda device_id, cc, value: self._send_cc(
+                device_id, cc, value
+            ),
+            report_error=lambda message: self.error_occurred.emit(message),
         )
-        self._send_thread.start()
         self._status = "Idle"
 
         self._clear_reserved_channel_reservations()
@@ -465,37 +457,13 @@ class MidiService(QObject):
         self._send_queue.put((device_id, cc, value))
 
     def send_voice_state(self, voice_id: int, enabled: bool) -> None:
-        if (
-            not isinstance(voice_id, int)
-            or isinstance(voice_id, bool)
-            or not 0 <= voice_id <= 255
-        ):
-            raise ValueError("Voice ID must be between 0 and 255")
-        self._send_queue.put((voice_id, bool(enabled)))
+        self._output.send_voice_state(voice_id, enabled)
 
     def send_voice_state_and_wait(self, voice_id: int, enabled: bool) -> None:
-        if (
-            not isinstance(voice_id, int)
-            or isinstance(voice_id, bool)
-            or not 0 <= voice_id <= 255
-        ):
-            raise ValueError("Voice ID must be between 0 and 255")
-        self._send_and_wait(
-            lambda: self._send_voice_state(voice_id, bool(enabled))
-        )
+        self._output.send_voice_state_and_wait(voice_id, enabled)
 
     def send_coupler_state_and_wait(self, note: int, enabled: bool) -> None:
-        if (
-            not isinstance(note, int)
-            or isinstance(note, bool)
-            or not 0 <= note <= 127
-        ):
-            raise ValueError("Coupler MIDI note must be between 0 and 127")
-        self._send_and_wait(
-            lambda: self._send_note_state(
-                COUPLER_LOGICAL_CHANNEL, note, bool(enabled)
-            )
-        )
+        self._output.send_coupler_state_and_wait(note, enabled)
 
     def poll_messages(self) -> None:
         for device in tuple(self._devices.values()):
@@ -935,167 +903,6 @@ class MidiService(QObject):
                     self.driver.connection_errors[device_id] = exc
         self._apply_couplers(self.organ_service.state)
 
-    def _apply_couplers(self, state: OrganState) -> None:
-        keyboards = {item.object_id: item for item in state.keyboards}
-        registered_ids = {item.device_id for item in self.driver.devices}
-        channel_couplers: list[tuple[str, str, int]] = []
-        legacy_routes: set[tuple[str, str, int]] = set()
-        for coupler in state.couplers:
-            source = keyboards.get(coupler.source_id)
-            destination = keyboards.get(coupler.destination_id)
-            if source is None or destination is None:
-                continue
-            if (
-                source.device_id not in registered_ids
-                or destination.device_id not in registered_ids
-            ):
-                continue
-            if source.device_id != destination.device_id:
-                legacy_routes.add(
-                    (source.device_id, destination.device_id, coupler.octave_shift)
-                )
-            if coupler.is_enabled:
-                channel_couplers.append(
-                    (source.device_id, destination.device_id, coupler.octave_shift)
-                )
-
-        for route in list(self.driver.router.routes):
-            identity = (route.source_id, route.destination_id, route.octave_shift)
-            if identity in self._managed_routes or identity in legacy_routes:
-                self.driver.router.remove_route(route)
-        self._managed_routes.clear()
-        self.driver.set_channel_couplers(channel_couplers)
-        self.driver.set_midi_through(self._manual_midi_through)
-
-    def _wait_for_message(
-        self, cancel_event: threading.Event, *, message_kind: str
-    ) -> tuple[MidiDeviceInfo, list[int]] | None:
-        infos = self.driver.available_devices()
-        detected: queue.Queue[tuple[MidiDeviceInfo, list[int]]] = queue.Queue(
-            maxsize=1
-        )
-        ports: list[Any] = []
-        remove_listeners: list[Callable[[], None]] = []
-
-        with self._lock:
-            registered_devices = self._devices.copy()
-
-        def record_message(endpoint: MidiDeviceInfo, message: list[int]) -> None:
-            if cancel_event.is_set() or not _matches_scan(message, message_kind):
-                return
-
-            try:
-                detected.put_nowait((endpoint, message.copy()))
-            except queue.Full:
-                pass
-
-        def on_message(
-            event: Any, timestamp: float = 0.0, *, endpoint: MidiDeviceInfo
-        ) -> None:
-            del timestamp
-            message = event
-            if (
-                isinstance(event, tuple)
-                and len(event) == 2
-                and isinstance(event[0], (list, tuple, bytes, bytearray))
-            ):
-                message = event[0]
-            try:
-                packet = [int(value) for value in message]
-            except (TypeError, ValueError):
-                logger.warning("Ignoring malformed MIDI scan message")
-                return
-            log_rx(
-                describe_endpoint(
-                    endpoint.name, endpoint.device_id, endpoint.input_name
-                ),
-                "ORGANizer (scan)",
-                packet,
-            )
-            record_message(endpoint, packet)
-
-        try:
-            for info in infos:
-                if cancel_event.is_set():
-                    return None
-
-                if info.input_port is None:
-                    continue
-
-                registered_device = registered_devices.get(info.device_id)
-
-                if (
-                    registered_device is not None
-                    and registered_device.input_connected
-                    and registered_device.input_enabled
-                ):
-                    try:
-                        remove_listener = registered_device.add_message_listener(
-                            lambda message, endpoint=info: record_message(
-                                endpoint, message
-                            )
-                        )
-                        remove_listeners.append(remove_listener)
-                    except Exception:
-                        logger.exception(
-                            "Could not register MIDI listener for %s",
-                            info.input_name,
-                        )
-                    continue
-
-                midi_in = None
-
-                try:
-                    midi_in = self.driver._rtmidi.MidiIn()
-                    names = midi_in.get_ports()
-
-                    if (info.input_port >= len(names) or names[info.input_port] != info.input_name):
-                        continue
-
-                    if cancel_event.is_set():
-                        return None
-
-                    midi_in.open_port(info.input_port)
-                    ports.append(midi_in)
-                    midi_in.set_callback(
-                        lambda event, timestamp=0.0, endpoint=info: on_message(
-                            event, timestamp, endpoint=endpoint
-                        )
-                    )
-
-                except Exception:
-                    logger.exception(
-                        "Could not open MIDI input port '%s' (device_id=%s, port=%s)",
-                        info.input_name,
-                        info.device_id,
-                        info.input_port,
-                    )
-
-                    if midi_in is not None and midi_in not in ports:
-                        MidiDevice._close_port(midi_in, cancel_callback=True)
-
-            while not cancel_event.is_set():
-                try:
-                    return detected.get(timeout=0.1)
-                except queue.Empty:
-                    continue
-
-            return None
-
-        finally:
-            for remove_listener in remove_listeners:
-                try:
-                    remove_listener()
-                except Exception:
-                    logger.exception("Could not remove MIDI message listener")
-
-            for midi_in in ports:
-                try:
-                    MidiDevice._close_port(midi_in, cancel_callback=True)
-                except Exception:
-                    logger.exception("Could not close MIDI input port")
-
-
     def _emit_assignment_message(
         self, device_id: str, message: list[int]
     ) -> None:
@@ -1340,59 +1147,6 @@ class MidiService(QObject):
         with self._lock:
             return operation()
 
-    def _send_messages(self) -> None:
-        while True:
-            request = self._send_queue.get()
-            if request is None:
-                return
-            if isinstance(request, _SynchronousSend):
-                try:
-                    request.operation()
-                except Exception as exc:
-                    logger.exception("Could not send MIDI message")
-                    request.error = exc
-                    self.error_occurred.emit(str(exc))
-                finally:
-                    request.completed.set()
-                continue
-            try:
-                if isinstance(request[0], str):
-                    device_id, cc, value = request
-                    self._send_cc(device_id, cc, value)
-                else:
-                    voice_id, enabled = request
-                    self._send_voice_state(voice_id, enabled)
-            except Exception as exc:
-                if isinstance(exc, DeviceConnectionError) and isinstance(
-                    request, tuple
-                ) and isinstance(request[0], str):
-                    device_id = request[0]
-                    if device_id not in self._reported_output_failures:
-                        logger.warning(
-                            "MIDI output for '%s' is unavailable: %s",
-                            device_id,
-                            exc,
-                        )
-                        self._reported_output_failures.add(device_id)
-                else:
-                    logger.exception("Could not send MIDI message")
-                # self.error_occurred.emit(str(exc))
-
-    def _send_and_wait(self, operation: Callable[[], None]) -> None:
-        if not self._send_thread.is_alive():
-            raise RuntimeError("MIDI output thread is not running")
-        request = _SynchronousSend(operation)
-        self._send_queue.put(request)
-        request.completed.wait()
-        if request.error is not None:
-            if isinstance(
-                request.error, (ValueError, OSError, RuntimeError)
-            ):
-                raise request.error
-            raise RuntimeError(
-                f"Could not send MIDI message: {request.error}"
-            ) from request.error
-
     def _assigned_device_ids(self) -> set[str]:
         state = self.organ_service.state
         assigned = {item.device_id for item in state.keyboards}
@@ -1486,101 +1240,34 @@ class MidiService(QObject):
                 continue
             self.driver.clear_channel_reservation(device_id)
 
-    def _send_voice_state(self, voice_id: int, enabled: bool) -> None:
-        if not self.driver.virtual_output_available:
-            raise DeviceConnectionError(
-                "ORGANizer Virtual MIDI output is unavailable"
-            )
-        channel = 14 + voice_id // 128
-        note = voice_id % 128
-        command = NOTE_ON if enabled else NOTE_OFF
-        velocity = 100 if enabled else 0
-        message = [command | (channel - 1), note, velocity]
-        echo_key = (channel, note, enabled)
-        with self._lock:
-            self._prune_pending_voice_echoes(time.monotonic())
-            self._pending_voice_echoes[echo_key].append(
-                time.monotonic() + 2.0
-            )
-        try:
-            self.driver.send_virtual_message(message)
-        except Exception:
-            with self._lock:
-                pending = self._pending_voice_echoes[echo_key]
-                pending.pop()
-                if not pending:
-                    self._pending_voice_echoes.pop(echo_key, None)
-            raise
+    @property
+    def _send_queue(self):
+        return self._output._send_queue
 
-    def _send_note_state(
-        self, logical_channel: int, note: int, enabled: bool
-    ) -> None:
-        if not self.driver.virtual_output_available:
-            raise DeviceConnectionError(
-                "ORGANizer Virtual MIDI output is unavailable"
-            )
-        command = NOTE_ON if enabled else NOTE_OFF
-        velocity = 100 if enabled else 0
-        message = [command | (logical_channel - 1), note, velocity]
-        echo_key = (note, enabled)
-        if logical_channel == COUPLER_LOGICAL_CHANNEL:
-            with self._lock:
-                self._prune_pending_coupler_echoes(time.monotonic())
-                self._pending_coupler_echoes[echo_key].append(
-                    time.monotonic() + 2.0
-                )
-        try:
-            self.driver.send_virtual_message(message)
-        except Exception:
-            if logical_channel == COUPLER_LOGICAL_CHANNEL:
-                with self._lock:
-                    pending = self._pending_coupler_echoes[echo_key]
-                    pending.pop()
-                    if not pending:
-                        self._pending_coupler_echoes.pop(echo_key, None)
-            raise
+    @property
+    def _send_thread(self) -> threading.Thread:
+        return self._output._send_thread
+
+    def _apply_couplers(self, state: OrganState) -> None:
+        self._output._apply_couplers(state)
+
+    def _wait_for_message(
+        self, cancel_event: threading.Event, *, message_kind: str
+    ) -> tuple[MidiDeviceInfo, list[int]] | None:
+        return self._output._wait_for_message(
+            cancel_event, message_kind=message_kind
+        )
+
+    def _send_voice_state(self, voice_id: int, enabled: bool) -> None:
+        self._output._send_voice_state(voice_id, enabled)
 
     def _consume_coupler_echo(self, note: int, enabled: bool) -> bool:
-        echo_key = (note, enabled)
-        now = time.monotonic()
-        with self._lock:
-            self._prune_pending_coupler_echoes(now)
-            pending = self._pending_coupler_echoes.get(echo_key)
-            if pending is None:
-                return False
-            pending.popleft()
-            if not pending:
-                self._pending_coupler_echoes.pop(echo_key, None)
-            return True
-
-    def _prune_pending_coupler_echoes(self, now: float) -> None:
-        for echo_key, pending in tuple(self._pending_coupler_echoes.items()):
-            while pending and pending[0] <= now:
-                pending.popleft()
-            if not pending:
-                self._pending_coupler_echoes.pop(echo_key, None)
+        return self._output._consume_coupler_echo(note, enabled)
 
     def _consume_voice_echo(
         self, channel: int, note: int, enabled: bool
     ) -> bool:
-        echo_key = (channel, note, enabled)
-        now = time.monotonic()
-        with self._lock:
-            self._prune_pending_voice_echoes(now)
-            pending = self._pending_voice_echoes.get(echo_key)
-            if pending is None:
-                return False
-            pending.popleft()
-            if not pending:
-                self._pending_voice_echoes.pop(echo_key, None)
-            return True
-
-    def _prune_pending_voice_echoes(self, now: float) -> None:
-        for echo_key, pending in tuple(self._pending_voice_echoes.items()):
-            while pending and pending[0] <= now:
-                pending.popleft()
-            if not pending:
-                self._pending_voice_echoes.pop(echo_key, None)
+        return self._output._consume_voice_echo(channel, note, enabled)
 
     def _set_status(self, status: str) -> None:
         self._status = status
