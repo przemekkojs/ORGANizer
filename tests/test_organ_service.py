@@ -738,3 +738,18 @@ def test_removing_controls_prunes_their_assignments(tmp_path):
     service.remove_keyboard(keyboard.object_id)
 
     assert set(service.state.midi_assignments) == {ids["kept"]}
+
+
+def test_stale_assignment_does_not_block_new_assignment(tmp_path):
+    from organizer.models import MidiControlAssignment, midi_control_id
+
+    service = OrganService(tmp_path / "organizer.json")
+    keyboard = service.add_keyboard("Great", "Manual", "great")
+    voice = service.add_voice(keyboard.object_id, "Principal")
+    service.state.midi_assignments["voice:[999]"] = MidiControlAssignment(
+        1, 60, None
+    )
+    service.set_midi_assignment(
+        midi_control_id("voice", voice.voice_id),
+        MidiControlAssignment(1, 60, None),
+    )

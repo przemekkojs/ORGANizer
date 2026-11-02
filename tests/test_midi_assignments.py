@@ -618,3 +618,17 @@ def test_assignment_survives_device_disconnect_and_reconnect(tmp_path):
         assert setup.organ.state.voices[setup.voice.voice_id].enabled
     finally:
         setup.midi.shutdown()
+
+
+def test_velocity_zero_note_on_echo_of_a_note_off_is_suppressed(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    try:
+        _fire(setup, "a", [0x91, 60, 100])
+        setup.midi._recent_mirrors.clear()
+        _fire(setup, "a", [0x81, 60, 0])
+        assert len(setup.received) == 2
+        _fire(setup, "a", [0x91, 60, 0])
+        assert len(setup.received) == 2
+        assert len(_sent(setup, "a")) == 2
+    finally:
+        setup.midi.shutdown()

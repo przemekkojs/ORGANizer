@@ -123,9 +123,9 @@ class MidiService(QObject):
         self._reported_output_failures: set[str] = set()
         self._managed_routes: set[tuple[str, str, int]] = set()
         self._assignment_scan_control_id: str | None = None
-        # (device_id, wire channel, note) -> (mirrored packet, expiry)
+        # (device_id, wire channel, note) -> (mirrored on/off state, expiry)
         self._recent_mirrors: dict[
-            tuple[str, int, int], tuple[tuple[int, ...], float]
+            tuple[str, int, int], tuple[bool, float]
         ] = {}
         self._send_queue: queue.Queue[
             tuple[str, int, int] | tuple[int, bool] | _SynchronousSend | None
@@ -530,7 +530,7 @@ class MidiService(QObject):
                 if item[1] > now
             }
             self._recent_mirrors[echo_key] = (
-                tuple(message),
+                _note_enabled(message),
                 now + MIRROR_ECHO_WINDOW_SECONDS,
             )
         try:
@@ -1138,8 +1138,8 @@ class MidiService(QObject):
         if mirrored is None:
             return False
         del self._recent_mirrors[key]
-        packet, expiry = mirrored
-        return packet == tuple(message) and expiry > time.monotonic()
+        enabled, expiry = mirrored
+        return enabled == _note_enabled(message) and expiry > time.monotonic()
 
     def _send_cc(self, device_id: str, cc: int, value: int) -> None:
         with self._lock:
@@ -1521,3 +1521,7 @@ def _echo_key(
     if len(message) < 3 or message[0] & 0xF0 not in {NOTE_ON, NOTE_OFF}:
         return None
     return (device_id, message[0] & 0x0F, message[1])
+
+
+def _note_enabled(message: list[int]) -> bool:
+    return message[0] & 0xF0 == NOTE_ON and message[2] > 0

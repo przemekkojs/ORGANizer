@@ -108,9 +108,11 @@ class OrganService:
             ):
                 raise ValueError("Invalid MIDI assignment device identifiers")
 
+            valid_control_ids = self.midi_control_ids()
             for other_id, other in self.state.midi_assignments.items():
                 if (
                     other_id != control_id
+                    and other_id in valid_control_ids
                     and other.channel == assignment.channel
                     and other.note == assignment.note
                     and _device_scopes_overlap(
