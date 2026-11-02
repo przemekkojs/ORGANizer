@@ -136,6 +136,6 @@
 
 ## Self-review
 
-- **Coverage:** feedback for mouse ticks, recall and Set → Tasks 2–4; "any device sends nothing" → Task 2; one-shot Note On/Off → Tasks 2 and 4; every Combination control assignable (47 IDs) → Tasks 1 and 4; persistence/dup/prune → Task 1; echo safety → Tasks 2–3; device-press mirroring unchanged and extended to buttons → Task 4.
+- **Coverage:** feedback for mouse ticks, recall and Set → Tasks 2–4; "any device sends nothing" → Task 2; one-shot Note On/Off → Tasks 2 and 4; every Combination control assignable (36 IDs) → Tasks 1 and 4; persistence/dup/prune → Task 1; echo safety → Tasks 2–3; device-press mirroring unchanged and extended to buttons → Task 4.
 - **Type consistency:** `sync_control_outputs`/`pulse_control_output` names and signatures match across Tasks 2–4; `_control_states` includes Set only at the UI layer; `combination_controls()` is the single source for IDs, names and widget registration.
 - **Proportion:** code-light; bodies left to the implementer.
