@@ -1,0 +1,331 @@
+"""Dict/JSON parsing and serialisation helpers for organ_objects.
+
+Import-cycle note: this module imports the dataclasses from organ_objects at
+top level, and organ_objects imports these helpers only at its *end* (after
+every dataclass is defined).  Because organizer/models/__init__.py imports
+organ_objects first, importing this module directly also loads organ_objects
+completely before this module body runs.  Do not move the import in
+organ_objects to the top of that module.
+"""
+
+import logging
+from typing import Any
+
+from organizer.models.organ_objects import (
+    CombinationPreset,
+    ControllerObject,
+    CrescendoStage,
+    MAX_COMBINATIONS,
+    MAX_CRESCENDO_STAGES,
+    MidiControlAssignment,
+    RegisterGeneral,
+    Voice,
+)
+
+# Keep the original logger name so log records are unchanged.
+logger = logging.getLogger("organizer.models.organ_objects")
+
+
+def _controller_to_dict(
+    item: ControllerObject | None, *, combination: bool = False
+) -> dict[str, Any] | None:
+    if item is None:
+        return None
+    result = {
+        "id": item.object_id,
+        "name": item.name,
+        "device_id": item.device_id,
+        "value": item.value,
+        "active": item.active,
+        "inverted": item.inverted,
+    }
+    if not combination:
+        result["cc"] = item.cc
+    return result
+
+
+def _read_controller(
+    data: Any, *, combination: bool = False
+) -> ControllerObject | None:
+    if data is None:
+        return None
+    if not isinstance(data, dict):
+        raise ValueError("Invalid MIDI controller object")
+    cc = 11 if combination else _integer(data, "cc", minimum=0, maximum=127)
+    return ControllerObject(
+        object_id=_required_string(data, "id"),
+        name=_required_string(data, "name"),
+        device_id=_required_string(data, "device_id"),
+        cc=cc,
+        value=_integer(data, "value", minimum=0, maximum=127),
+        active=_boolean(data, "active", True),
+        inverted=_boolean(data, "inverted", False),
+    )
+
+
+def _read_crescendo_stages(value: Any) -> list[CrescendoStage]:
+    records = _list_of_dicts(value, "crescendo_stages")
+    if len(records) > MAX_CRESCENDO_STAGES:
+        raise ValueError(
+            f"Crescendo configuration cannot contain more than "
+            f"{MAX_CRESCENDO_STAGES} stages"
+        )
+
+    stages = []
+    stage_ids: set[str] = set()
+    for item in records:
+        stage_id = _required_string(item, "id")
+        if stage_id in stage_ids:
+            raise ValueError(f"Duplicate Crescendo stage ID: {stage_id}")
+        stage_ids.add(stage_id)
+
+        voice_actions: dict[int, bool] = {}
+        for action in _list_of_dicts(item.get("voice_actions", []), "voice_actions"):
+            voice_id = _integer(action, "voice_id", minimum=0, maximum=255)
+            if voice_id in voice_actions:
+                raise ValueError(f"Duplicate Crescendo voice ID: {voice_id}")
+            voice_actions[voice_id] = _action_state(action.get("state"))
+
+        coupler_actions: dict[tuple[str, str, int], bool] = {}
+        for action in _list_of_dicts(
+            item.get("coupler_actions", []), "coupler_actions"
+        ):
+            key = (
+                _required_string(action, "source_id"),
+                _required_string(action, "destination_id"),
+                _integer(action, "octave_shift", minimum=-127, maximum=127),
+            )
+            if key in coupler_actions:
+                raise ValueError("Duplicate Crescendo coupler route")
+            coupler_actions[key] = _action_state(action.get("state"))
+
+        stages.append(
+            CrescendoStage(
+                stage_id=stage_id,
+                voice_actions=voice_actions,
+                coupler_actions=coupler_actions,
+            )
+        )
+    return stages
+
+
+def _read_combination_presets(
+    value: Any,
+) -> dict[int, CombinationPreset]:
+    records = _list_of_dicts(value, "combination_presets")
+    if len(records) > MAX_COMBINATIONS:
+        raise ValueError(
+            f"Configuration cannot contain more than {MAX_COMBINATIONS} combinations"
+        )
+
+    presets: dict[int, CombinationPreset] = {}
+    for item in records:
+        number = _integer(
+            item, "number", minimum=0, maximum=MAX_COMBINATIONS - 1
+        )
+        if number in presets:
+            raise ValueError(f"Duplicate combination number: {number}")
+
+        voice_states: dict[int, bool] = {}
+        for action in _list_of_dicts(
+            item.get("voice_states", []), "combination voice states"
+        ):
+            voice_id = _integer(action, "voice_id", minimum=0, maximum=255)
+            if voice_id in voice_states:
+                raise ValueError(f"Duplicate combination voice ID: {voice_id}")
+            voice_states[voice_id] = _boolean(action, "state", False)
+
+        coupler_states: dict[tuple[str, str, int], bool] = {}
+        for action in _list_of_dicts(
+            item.get("coupler_states", []), "combination coupler states"
+        ):
+            key = (
+                _required_string(action, "source_id"),
+                _required_string(action, "destination_id"),
+                _integer(action, "octave_shift", minimum=-127, maximum=127),
+            )
+            if key in coupler_states:
+                raise ValueError("Duplicate combination coupler route")
+            coupler_states[key] = _boolean(action, "state", False)
+
+        presets[number] = CombinationPreset(voice_states, coupler_states)
+    return presets
+
+
+def _read_generals(
+    value: Any,
+    voice_ids: set[int],
+    coupler_keys: set[tuple[str, str, int]],
+) -> list[RegisterGeneral]:
+    records = _list_of_dicts(value, "generals")
+    generals = []
+    general_ids: set[str] = set()
+    for item in records:
+        general_id = _required_string(item, "id")
+        if general_id in general_ids:
+            raise ValueError(f"Duplicate General ID: {general_id}")
+        general_ids.add(general_id)
+        name = _required_string(item, "name")
+        if not name.strip():
+            raise ValueError("General name cannot be empty")
+
+        voice_states: dict[int, bool] = {}
+        for action in _list_of_dicts(
+            item.get("voice_states", []), "General voice states"
+        ):
+            voice_id = _integer(action, "voice_id", minimum=0, maximum=255)
+            if voice_id in voice_states:
+                raise ValueError(f"Duplicate General voice ID: {voice_id}")
+            if voice_id not in voice_ids:
+                raise ValueError(f"General references unknown voice ID: {voice_id}")
+            voice_states[voice_id] = _boolean(action, "state", False)
+
+        coupler_states: dict[tuple[str, str, int], bool] = {}
+        for action in _list_of_dicts(
+            item.get("coupler_states", []), "General coupler states"
+        ):
+            key = (
+                _required_string(action, "source_id"),
+                _required_string(action, "destination_id"),
+                _integer(action, "octave_shift", minimum=-127, maximum=127),
+            )
+            if key in coupler_states:
+                raise ValueError("Duplicate General coupler route")
+            if key not in coupler_keys:
+                raise ValueError("General references an unknown coupler")
+            coupler_states[key] = _boolean(action, "state", False)
+
+        generals.append(
+            RegisterGeneral(
+                general_id,
+                name,
+                {
+                    voice_id: voice_states.get(voice_id, False)
+                    for voice_id in voice_ids
+                },
+                {
+                    key: coupler_states.get(key, False)
+                    for key in coupler_keys
+                },
+            )
+        )
+    return generals
+
+
+def _action_state(value: Any) -> bool:
+    if value is not None and not isinstance(value, bool):
+        raise ValueError("Invalid Crescendo routing state")
+    return value is True
+
+def _read_midi_assignments(
+    value: Any,
+) -> dict[str, MidiControlAssignment]:
+    if not isinstance(value, dict):
+        raise ValueError("Invalid MIDI control assignments")
+    assignments: dict[str, MidiControlAssignment] = {}
+    for control_id, item in value.items():
+        if not isinstance(control_id, str) or not control_id or not isinstance(
+            item, dict
+        ):
+            raise ValueError("Invalid MIDI control assignment")
+        channel = _integer(item, "channel", minimum=1, maximum=16)
+        note = _integer(item, "note", minimum=0, maximum=127)
+        device_ids_value = item.get("device_ids")
+        if device_ids_value is None:
+            device_ids = None
+        else:
+            device_ids = _string_list(
+                device_ids_value, "MIDI assignment device identifiers"
+            )
+            if not device_ids or len(device_ids) != len(set(device_ids)):
+                raise ValueError("Invalid MIDI assignment device identifiers")
+        assignments[control_id] = MidiControlAssignment(
+            channel, note, device_ids
+        )
+    return assignments
+
+
+def _list_of_dicts(value: Any, label: str) -> list[dict[str, Any]]:
+    if not isinstance(value, list) or any(
+        not isinstance(item, dict) for item in value
+    ):
+        raise ValueError(f"Invalid {label} configuration")
+    return value
+
+
+def _required_string(data: dict[str, Any], key: str) -> str:
+    value = data.get(key)
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"Invalid {key} value")
+    return value
+
+
+def _integer(
+    data: dict[str, Any], key: str, *, minimum: int, maximum: int
+) -> int:
+    value = data.get(key)
+    if (
+        not isinstance(value, int)
+        or isinstance(value, bool)
+        or not minimum <= value <= maximum
+    ):
+        raise ValueError(f"Invalid {key} value")
+    return value
+
+
+def _boolean(data: dict[str, Any], key: str, default: bool) -> bool:
+    value = data.get(key, default)
+    if not isinstance(value, bool):
+        raise ValueError(f"Invalid {key} value")
+    return value
+
+
+def _midi_message(value: Any) -> list[int]:
+    if (
+        not isinstance(value, list)
+        or not value
+        or any(
+            not isinstance(byte, int)
+            or isinstance(byte, bool)
+            or not 0 <= byte <= 255
+            for byte in value
+        )
+    ):
+        raise ValueError("Invalid voice MIDI message")
+    return value
+
+
+def _preserve_legacy_midi_message(value: Any) -> Any:
+    if value is None:
+        return None
+    try:
+        _midi_message(value)
+    except ValueError:
+        logger.warning(
+            "Preserving invalid legacy MIDI bytes as unused migration metadata"
+        )
+    return value
+
+
+def _voice_id_list(value: Any) -> list[int]:
+    if not isinstance(value, list):
+        raise ValueError("Invalid voice_ids configuration")
+    voice_ids = [
+        _integer({"id": item}, "id", minimum=0, maximum=255)
+        for item in value
+    ]
+    if len(voice_ids) != len(set(voice_ids)):
+        raise ValueError("Duplicate voice reference in keyboard configuration")
+    return voice_ids
+
+
+def _lowest_available_voice_id(voices: dict[int, Voice]) -> int | None:
+    return next((voice_id for voice_id in range(256) if voice_id not in voices), None)
+
+
+def _string_list(value: Any, label: str) -> list[str]:
+    if not isinstance(value, list) or any(
+        not isinstance(item, str) for item in value
+    ):
+        raise ValueError(f"Invalid {label} configuration")
+    return value
