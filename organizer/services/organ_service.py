@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Any
 
 from midi.config import ConfigStore
-from midi.constants import DEVICE_LOGICAL_CHANNELS, RESERVED_LOGICAL_CHANNELS
 from midi.device import MidiDeviceInfo
 from organizer.models import (
     CrescendoStage,
@@ -16,7 +15,6 @@ from organizer.models import (
     GeneralSwellObject,
     MAX_CRESCENDO_STAGES,
     MAX_COMBINATIONS,
-    MAX_ORGAN_KEYBOARDS,
     MidiControlAssignment,
     OrganKeyboard,
     OrganState,
@@ -26,6 +24,7 @@ from organizer.models import (
     midi_control_id,
 )
 from organizer.services.organ_components.context import OrganContext
+from organizer.services.organ_components.keyboards import KeyboardManager
 from organizer.services.organ_components.generals import GeneralManager
 from organizer.services.organ_components.helpers import (
     new_id as _new_id,
@@ -44,6 +43,7 @@ logger = logging.getLogger(__name__)
 class OrganService:
     def __init__(self, config_path: str | Path | None = None) -> None:
         self._organ_ctx = OrganContext(self)
+        self._keyboards = KeyboardManager(self._organ_ctx)
         self._generals = GeneralManager(self._organ_ctx)
         if config_path is None:
             config_path = Path.home() / ".organizer" / "organizer.json"
@@ -226,150 +226,31 @@ class OrganService:
         device_id: str,
         channel: int | None = None,
     ) -> OrganKeyboard:
-        name = _required_name(name)
-        if keyboard_type not in {"Manual", "Pedal"}:
-            raise ValueError("Keyboard type must be Manual or Pedal")
-        if len(self.state.keyboards) >= MAX_ORGAN_KEYBOARDS:
-            raise ValueError(
-                f"An organ can have at most {MAX_ORGAN_KEYBOARDS} keyboards"
-            )
-        if keyboard_type == "Pedal" and any(
-            item.keyboard_type == "Pedal" for item in self.state.keyboards
-        ):
-            raise ValueError("Only one Pedal keyboard can exist")
-        if channel is None:
-            channel = self.suggested_channel(device_id)
-        if (
-            not isinstance(channel, int)
-            or isinstance(channel, bool)
-            or channel not in DEVICE_LOGICAL_CHANNELS
-        ):
-            raise ValueError(
-                f"Logical channels {', '.join(map(str, sorted(RESERVED_LOGICAL_CHANNELS)))} "
-                "are reserved"
-            )
-        self._validate_keyboard_device(device_id)
-        self._validate_channel_assignment(device_id, channel)
-        keyboard = OrganKeyboard(
-            object_id=_new_id(),
-            name=name,
-            keyboard_type=keyboard_type,
-            device_id=device_id,
-            channel=channel,
-            coupler_slot=next(
-                slot
-                for slot in range(MAX_ORGAN_KEYBOARDS)
-                if slot
-                not in {item.coupler_slot for item in self.state.keyboards}
-            ),
-        )
-        self.state.keyboards.append(keyboard)
-        self._regenerate_couplers()
-        self.save()
-        return keyboard
+        return self._keyboards.add_keyboard(name, keyboard_type, device_id, channel)
 
     def remove_keyboard(self, object_id: str) -> None:
-        keyboard = self._keyboard(object_id)
-        self.state.keyboards.remove(keyboard)
-        self._remove_unreferenced_voices(keyboard.voice_ids or [])
-        self.state.couplers = [
-            item
-            for item in self.state.couplers
-            if item.source_id != object_id and item.destination_id != object_id
-        ]
-        self._regenerate_couplers()
-        self.save()
+        return self._keyboards.remove_keyboard(object_id)
 
     def rename_keyboard(self, object_id: str, name: str) -> None:
-        self._keyboard(object_id).name = _required_name(name)
-        self.save()
+        return self._keyboards.rename_keyboard(object_id, name)
 
     def assign_keyboard(
         self, object_id: str, device_id: str, channel: int
     ) -> None:
-        if (
-            not isinstance(channel, int)
-            or isinstance(channel, bool)
-            or channel not in DEVICE_LOGICAL_CHANNELS
-        ):
-            raise ValueError(
-                f"Logical channels {', '.join(map(str, sorted(RESERVED_LOGICAL_CHANNELS)))} "
-                "are reserved"
-            )
-        self._validate_keyboard_device(device_id)
-        self._validate_channel_assignment(device_id, channel, object_id)
-        keyboard = self._keyboard(object_id)
-        keyboard.device_id = device_id
-        keyboard.channel = channel
-        self.save()
+        return self._keyboards.assign_keyboard(object_id, device_id, channel)
 
     def suggested_channel(
         self, device_id: str, excluding_keyboard_id: str | None = None
     ) -> int:
-        same_device = next(
-            (
-                item.channel
-                for item in self.state.keyboards
-                if item.device_id == device_id
-                and item.object_id != excluding_keyboard_id
-            ),
-            None,
-        )
-        if same_device is not None:
-            return same_device
-        occupied = {
-            item.channel
-            for item in self.state.keyboards
-            if item.object_id != excluding_keyboard_id
-        }
-        available = next(
-            (
-                channel
-                for channel in DEVICE_LOGICAL_CHANNELS
-                if channel not in occupied
-            ),
-            None,
-        )
-        if available is None:
-            raise ValueError("All non-reserved logical MIDI channels are assigned")
-        return available
+        return self._keyboards.suggested_channel(device_id, excluding_keyboard_id)
 
     def set_coupler(
         self, source_id: str, destination_id: str, octave_shift: int, enabled: bool
     ) -> None:
-        coupler = next(
-            (
-                item
-                for item in self.state.couplers
-                if item.key == (source_id, destination_id, octave_shift)
-            ),
-            None,
-        )
-        if coupler is None:
-            raise ValueError("Coupler was not found")
-        coupler.enabled = enabled
-        self.save()
+        return self._keyboards.set_coupler(source_id, destination_id, octave_shift, enabled)
 
     def set_coupler_by_midi_note(self, note: int, enabled: bool) -> Coupler:
-        if (
-            not isinstance(note, int)
-            or isinstance(note, bool)
-            or not 0 <= note <= 127
-        ):
-            raise ValueError("Coupler MIDI note must be between 0 and 127")
-        coupler = next(
-            (item for item in self.state.couplers if item.midi_note == note),
-            None,
-        )
-        if coupler is None:
-            raise ValueError(f"Coupler MIDI note {note} was not found")
-        self.set_coupler(
-            coupler.source_id,
-            coupler.destination_id,
-            coupler.octave_shift,
-            enabled,
-        )
-        return coupler
+        return self._keyboards.set_coupler_by_midi_note(note, enabled)
 
     def set_combination_states(
         self,
@@ -1596,9 +1477,7 @@ class OrganService:
         return next(item for item in candidates if item.object_id == object_id)
 
     def _keyboard(self, object_id: str) -> OrganKeyboard:
-        return next(
-            item for item in self.state.keyboards if item.object_id == object_id
-        )
+        return self._keyboards._keyboard(object_id)
 
     def _voice(self, voice_id: int) -> Voice:
         try:
@@ -1684,11 +1563,7 @@ class OrganService:
         self._sync_general_routes()
 
     def _validate_keyboard_device(self, device_id: str) -> None:
-        combination = self.state.combinations
-        if combination is not None and combination.device_id == device_id:
-            raise ValueError(
-                "A keyboard cannot share a MIDI endpoint with the Combinations device"
-            )
+        return self._keyboards._validate_keyboard_device(device_id)
 
     def _validate_combinations_device(self, device_id: str) -> None:
         assigned_devices = {
@@ -1706,47 +1581,10 @@ class OrganService:
         channel: int,
         excluding_keyboard_id: str | None = None,
     ) -> None:
-        for keyboard in self.state.keyboards:
-            if keyboard.object_id == excluding_keyboard_id:
-                continue
-            if keyboard.device_id == device_id and keyboard.channel != channel:
-                raise ValueError(
-                    "Keyboards assigned to the same MIDI device must share a channel"
-                )
-            if keyboard.device_id != device_id and keyboard.channel == channel:
-                raise ValueError(f"Logical channel {channel} is already assigned")
+        return self._keyboards._validate_channel_assignment(device_id, channel, excluding_keyboard_id)
 
     def _regenerate_couplers(self) -> None:
-        existing = {
-            item.key: (
-                item.enabled,
-                item.crescendo_enabled,
-                item.general_enabled,
-            )
-            for item in self.state.couplers
-        }
-        couplers = []
-        for destination in self.state.keyboards:
-            for source in self.state.keyboards:
-                for shift in (0, 12, -12):
-                    enabled, crescendo_enabled, general_enabled = existing.get(
-                        (source.object_id, destination.object_id, shift),
-                        (False, False, None),
-                    )
-                    couplers.append(
-                        Coupler(
-                            source_id=source.object_id,
-                            destination_id=destination.object_id,
-                            octave_shift=shift,
-                            enabled=enabled,
-                            crescendo_enabled=crescendo_enabled,
-                            source_slot=source.coupler_slot,
-                            destination_slot=destination.coupler_slot,
-                            general_enabled=general_enabled,
-                        )
-                    )
-        self.state.couplers = couplers
-        self._sync_general_routes()
+        return self._keyboards._regenerate_couplers()
 
     def _sync_crescendo_routes(self) -> None:
         voice_ids = set(self.state.voices)
