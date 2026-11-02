@@ -1,49 +1,35 @@
 import logging
-import queue
 import threading
-import time
 import uuid
-from collections import defaultdict, deque
 from collections.abc import Callable, Collection
-from dataclasses import dataclass, field, replace
 from typing import Any
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
+from PySide6.QtCore import QObject, QThreadPool, Signal, Slot
 
 from midi import (
-    DeviceConnectionError,
     MidiDevice,
     MidiDeviceInfo,
     MidiDriver,
-    MidiEndpointDirection,
     MidiEndpointInfo,
 )
 from midi.constants import (
     COUPLER_LOGICAL_CHANNEL,
     COMBINATION_LOGICAL_CHANNEL,
     CONTROL_CHANGE,
-    DEVICE_LOGICAL_CHANNELS,
     NOTE_OFF,
     NOTE_ON,
-    RESERVED_LOGICAL_CHANNELS,
     VOICE_LOGICAL_CHANNELS,
 )
-from midi.exceptions import (
-    InvalidChannelAssignment,
-    MissingDeviceError,
-)
-from midi.traffic import describe_endpoint, log_rx
-from organizer.models import MidiControlAssignment, OrganState
+from midi.exceptions import InvalidChannelAssignment
+from organizer.models import OrganState
+from organizer.services.midi_components.assignments import AssignmentFeedback
 from organizer.services.midi_components.channels import ChannelPlanner
 from organizer.services.midi_components.context import MidiContext
 from organizer.services.midi_components.endpoints import EndpointManager
 from organizer.services.midi_components.scanner import DeviceScanner
 from organizer.services.midi_components.organ_output import OrganOutput
 from organizer.services.midi_components.helpers import (
-    echo_key as _echo_key,
     make_device as _make_device,
-    matches_scan as _matches_scan,
-    note_enabled as _note_enabled,
 )
 from organizer.services.midi_components.jobs import (
     Task as _Task,
@@ -52,8 +38,6 @@ from organizer.services.midi_components.jobs import (
 from organizer.services.organ_service import OrganService
 
 logger = logging.getLogger(__name__)
-
-MIRROR_ECHO_WINDOW_SECONDS = 0.15
 
 
 class MidiService(QObject):
@@ -97,12 +81,17 @@ class MidiService(QObject):
         self._auto_scan_cancel: threading.Event | None = None
         self._infos = organ_service.device_infos.copy()
         self._assignment_scan_control_id: str | None = None
-        # (device_id, wire channel, note) -> [(sent on/off state, expiry), ...]
-        self._recent_mirrors: dict[
-            tuple[str, int, int], list[tuple[bool, float]]
-        ] = {}
-        self._control_baseline: dict[str, bool] | None = None
-        self._baseline_state: object | None = None
+        self._feedback = AssignmentFeedback(
+            self._ctx,
+            assignment_scan_control_id=lambda: self._assignment_scan_control_id,
+            owning_profile_id=lambda device_id: self._owning_profile_id(
+                device_id
+            ),
+            assignment_message_received=lambda *args: (
+                self.assignment_message_received.emit(*args)
+            ),
+            report_error=lambda message: self.error_occurred.emit(message),
+        )
         self._output = OrganOutput(
             self._ctx,
             send_cc=lambda device_id, cc, value: self._send_cc(
@@ -466,37 +455,6 @@ class MidiService(QObject):
                 self._emit_assignment_message(device.device_id, message)
                 self.message_received.emit(device.device_id, message)
 
-    def mirror_input_message(self, device_id: str, message: list[int]) -> bool:
-        with self._lock:
-            device = self._devices.get(device_id)
-        if device is None:
-            self.error_occurred.emit(
-                f"Cannot mirror MIDI input: device '{device_id}' is not registered."
-            )
-            return False
-        paired = self._output_device(device_id)
-        if paired is None:
-            self.error_occurred.emit(
-                f"Cannot mirror MIDI input to '{device.name}': its MIDI output "
-                "is not connected."
-            )
-            return False
-        device = paired
-        echo_key = _echo_key(device.device_id, message)
-        if echo_key is not None:
-            self._record_echo(echo_key, _note_enabled(message))
-        try:
-            device.send_message(message)
-        except Exception as exc:
-            if echo_key is not None:
-                self._forget_echo(echo_key)
-            logger.exception("Could not mirror MIDI input to %s", device_id)
-            self.error_occurred.emit(
-                f"Could not mirror MIDI input to '{device.name}': {exc}"
-            )
-            return False
-        return True
-
     def import_configuration(self, path: str) -> None:
         self.organ_service.import_configuration(path)
         self._infos.update(self.organ_service.device_infos)
@@ -601,176 +559,6 @@ class MidiService(QObject):
             self.devices_changed.emit()
         if kind.startswith(("configure MIDI endpoints", "disconnect MIDI", "reconnect MIDI")):
             self.devices_changed.emit()
-
-    def _emit_assignment_message(
-        self, device_id: str, message: list[int]
-    ) -> None:
-        if self._assignment_scan_control_id is not None:
-            return
-        if len(message) < 3 or not 0x80 <= message[0] < 0xF0:
-            return
-        if self._is_mirror_echo(device_id, message):
-            return
-        command = message[0] & 0xF0
-        if command not in {NOTE_ON, NOTE_OFF}:
-            return
-        channel = (message[0] & 0x0F) + 1
-        note, velocity = message[1], message[2]
-        if not 0 <= note <= 127 or not 0 <= velocity <= 127:
-            return
-        valid_control_ids = self.organ_service.midi_control_ids()
-        matching = [
-            control_id
-            for control_id, assignment
-            in self.organ_service.state.midi_assignments.items()
-            if control_id in valid_control_ids
-            and assignment.channel == channel
-            and assignment.note == note
-            and (
-                assignment.device_ids is None
-                or device_id in assignment.device_ids
-                or device_id in {
-                    self._owning_profile_id(item)
-                    for item in assignment.device_ids
-                }
-            )
-        ]
-        if matching:
-            self.assignment_message_received.emit(
-                device_id,
-                message.copy(),
-                command == NOTE_ON and velocity > 0,
-                matching,
-            )
-
-    def _record_echo(
-        self, key: tuple[str, int, int], enabled: bool
-    ) -> None:
-        now = time.monotonic()
-        self._recent_mirrors = {
-            existing: live
-            for existing, entries in self._recent_mirrors.items()
-            if (live := [item for item in entries if item[1] > now])
-        }
-        self._recent_mirrors.setdefault(key, []).append(
-            (enabled, now + MIRROR_ECHO_WINDOW_SECONDS)
-        )
-
-    def _forget_echo(self, key: tuple[str, int, int]) -> None:
-        entries = self._recent_mirrors.get(key)
-        if entries:
-            entries.pop()
-            if not entries:
-                del self._recent_mirrors[key]
-
-    def _is_mirror_echo(self, device_id: str, message: list[int]) -> bool:
-        key = _echo_key(device_id, message)
-        if key is None:
-            return False
-        now = time.monotonic()
-        entries = [
-            item for item in self._recent_mirrors.pop(key, []) if item[1] > now
-        ]
-        enabled = _note_enabled(message)
-        for index, (mirrored, _expiry) in enumerate(entries):
-            if mirrored == enabled:
-                del entries[index]
-                if entries:
-                    self._recent_mirrors[key] = entries
-                return True
-        return False
-
-    def sync_control_outputs(
-        self,
-        states: dict[str, bool],
-        exclude_device_id: str | None = None,
-        exclude_control_ids: Collection[str] | None = None,
-    ) -> None:
-        """Send Note On/Off for assigned controls whose state changed.
-
-        ``exclude_device_id`` is skipped for the controls in
-        ``exclude_control_ids`` (all controls when it is None), because that
-        device caused those changes and already receives the mirror.
-        A different state object (profile load/import) only re-baselines.
-        """
-        previous = self._control_baseline
-        if self._baseline_state is not self.organ_service.state:
-            previous = None
-            self._baseline_state = self.organ_service.state
-        self._control_baseline = dict(states)
-        if previous is None:
-            return
-        for control_id, enabled in states.items():
-            if control_id in previous and previous[control_id] != enabled:
-                skip = (
-                    exclude_device_id
-                    if exclude_control_ids is None
-                    or control_id in exclude_control_ids
-                    else None
-                )
-                for device_id, assignment in self._output_targets(
-                    control_id, skip
-                ):
-                    self._send_control_note(device_id, assignment, enabled)
-
-    def pulse_control_output(
-        self, control_id: str, exclude_device_id: str | None = None
-    ) -> None:
-        for device_id, assignment in self._output_targets(
-            control_id, exclude_device_id
-        ):
-            self._send_control_note(device_id, assignment, True)
-            self._send_control_note(device_id, assignment, False)
-
-    def _output_targets(
-        self, control_id: str, exclude_device_id: str | None
-    ) -> list[tuple[str, MidiControlAssignment]]:
-        assignment = self.organ_service.state.midi_assignments.get(control_id)
-        if assignment is None or assignment.device_ids is None:
-            return []
-        targets: dict[str, MidiControlAssignment] = {}
-        for device_id in assignment.device_ids:
-            device = self._output_device(device_id)
-            if device is None or exclude_device_id in {
-                device_id,
-                self._owning_profile_id(device_id),
-                device.device_id,
-            }:
-                continue
-            targets[device.device_id] = assignment
-        return list(targets.items())
-
-    def _output_device(self, device_id: str) -> MidiDevice | None:
-        """The registered device whose output should answer ``device_id``."""
-        for candidate in (device_id, self._owning_profile_id(device_id)):
-            with self._lock:
-                device = self._devices.get(candidate)
-            if device is not None and device.output_connected:
-                return device
-        return None
-
-    def _send_control_note(
-        self,
-        device_id: str,
-        assignment: MidiControlAssignment,
-        enabled: bool,
-    ) -> bool:
-        device = self._output_device(device_id)
-        if device is None:
-            return False
-        status = (NOTE_ON if enabled else NOTE_OFF) | (assignment.channel - 1)
-        message = [status, assignment.note, 127 if enabled else 0]
-        key = _echo_key(device.device_id, message)
-        self._record_echo(key, enabled)
-        try:
-            device.send_message(message)
-        except Exception:
-            self._forget_echo(key)
-            logger.warning(
-                "Could not send MIDI feedback to %s", device_id, exc_info=True
-            )
-            return False
-        return True
 
     def _host_message_received(self, message: list[int]) -> None:
         if len(message) < 3 or not 0x80 <= message[0] < 0xF0:
@@ -877,6 +665,40 @@ class MidiService(QObject):
         return self._scanner._wait_for_message(
             cancel_event, message_kind=message_kind
         )
+
+    def mirror_input_message(self, device_id: str, message: list[int]) -> bool:
+        return self._feedback.mirror_input_message(device_id, message)
+
+    def sync_control_outputs(
+        self,
+        states: dict[str, bool],
+        exclude_device_id: str | None = None,
+        exclude_control_ids: Collection[str] | None = None,
+    ) -> None:
+        """Send Note On/Off for assigned controls whose state changed.
+
+        ``exclude_device_id`` is skipped for the controls in
+        ``exclude_control_ids`` (all controls when it is None), because that
+        device caused those changes and already receives the mirror.
+        A different state object (profile load/import) only re-baselines.
+        """
+        self._feedback.sync_control_outputs(
+            states, exclude_device_id, exclude_control_ids
+        )
+
+    def pulse_control_output(
+        self, control_id: str, exclude_device_id: str | None = None
+    ) -> None:
+        self._feedback.pulse_control_output(control_id, exclude_device_id)
+
+    @property
+    def _recent_mirrors(self) -> dict[tuple[str, int, int], list[tuple[bool, float]]]:
+        return self._feedback._recent_mirrors
+
+    def _emit_assignment_message(
+        self, device_id: str, message: list[int]
+    ) -> None:
+        self._feedback._emit_assignment_message(device_id, message)
 
     def _rescan(self) -> list[MidiDeviceInfo]:
         return self._scanner._rescan()
