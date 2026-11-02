@@ -73,3 +73,20 @@ def test_router_forwards_each_octave_shift_for_note_messages_only():
 
     assert router.process_message("keyboard-a", [0xB0, 7, 100]) == 1
     assert sent == [("keyboard-b", [0xB0, 7, 100])]
+
+
+def test_router_tracks_mirror_settings_and_message_origin_metadata():
+    sent = []
+    router = MidiRouter(sender=lambda device_id, message: sent.append((device_id, message)))
+    router.set_mirror_midi(False)
+    assert router.mirror_midi is False
+    router.set_mirror_midi(True, device_id="a")
+    assert router.device_mirror_enabled("a") is True
+    assert router.device_mirror_enabled("b") is False
+
+    router.add_route("a", "b")
+    router.set_midi_through(True)
+    assert router.route_message("a", [0x90, 64, 100], origin="physical") == 1
+    assert router.get_message_history()[-1]["origin"] == "physical"
+    assert router.get_message_history()[-1]["source"] == "a"
+    assert sent == [("b", [0x90, 64, 100])]

@@ -14,20 +14,23 @@ python -m pip install -r requirements.txt
 python -m organizer.main
 ```
 
-The application stores organ objects and discovered MIDI endpoint information
+The application stores organ objects and configured MIDI endpoint assignments
 in `%USERPROFILE%\.organizer\organizer.json` on Windows, or in
 `~/.organizer/organizer.json` on other platforms. MIDI backend settings are
 stored alongside it in `midi-backend.json`. Use **File > Export configuration**
 or **File > Import configuration** to move an organ setup.
 
 The MIDI driver and device discovery run outside the UI thread. The automatic
-keyboard scan listens on each currently enumerated physical input and selects
+keyboard scan listens on each currently enumerated input endpoint and selects
 the endpoint whose callback received the first message. RtMidi does not expose
-a portable hardware serial identifier; endpoint IDs are derived from port
-names and duplicate-name occurrence, so identical devices may need manual
-selection after their enumeration order changes. Controller scans wait for the
-first Control Change from any physical input and update both the selected
-device and detected CC number.
+a portable hardware serial identifier; endpoint IDs use backend names and a
+duplicate-name occurrence when necessary. Use **MIDI > Manage MIDI Device
+Endpoints** to assign inputs and outputs independently, create logical device
+profiles, or reconnect and disconnect either endpoint. Similarly named
+endpoints are never paired automatically. Runtime port indices are resolved
+independently and are never saved. Controller scans wait for the first Control
+Change from any physical input and update both the selected device and detected
+CC number.
 
 Controller values can be inverted or disabled for output while still receiving
 MIDI updates. Host MIDI arriving through the ORGANizer virtual input updates

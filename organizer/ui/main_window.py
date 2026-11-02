@@ -36,6 +36,7 @@ from organizer.services.organ_service import OrganService
 from organizer.ui.dialogs.add_controller_dialog import AddControllerDialog
 from organizer.ui.dialogs.add_keyboard_dialog import AddKeyboardDialog
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
+from organizer.ui.dialogs.midi_devices_dialog import MidiDevicesDialog
 from organizer.ui.dialogs.voice_dialog import VoiceDialog
 from organizer.ui.widgets.device_combo import DeviceComboBox
 from organizer.ui.widgets.crescendo_matrix import CrescendoMatrix
@@ -170,6 +171,9 @@ class MainWindow(QMainWindow):
         rescan_action = QAction("Rescan MIDI devices", self)
         rescan_action.triggered.connect(self.midi_service.rescan)
         midi_menu.addAction(rescan_action)
+        manage_devices_action = QAction("Manage MIDI Device Endpoints...", self)
+        manage_devices_action.triggered.connect(self._manage_midi_devices)
+        midi_menu.addAction(manage_devices_action)
 
     def _connect_services(self) -> None:
         self.rescan_button.clicked.connect(self.midi_service.rescan)
@@ -242,7 +246,7 @@ class MainWindow(QMainWindow):
                 )
             )
             top.addStretch(1)
-            status = QLabel(self.midi_service.device_status(keyboard.device_id))
+            status = QLabel(self._endpoint_status_text(keyboard.device_id))
             top.addWidget(status)
             scan = QPushButton("Scan")
             scan.clicked.connect(
@@ -767,7 +771,9 @@ class MainWindow(QMainWindow):
         card = QGroupBox(controller.name)
         layout = QVBoxLayout(card)
         heading = QHBoxLayout()
-        heading.addWidget(QLabel(self.midi_service.device_status(controller.device_id)))
+        heading.addWidget(
+            QLabel(self._endpoint_status_text(controller.device_id))
+        )
         heading.addStretch(1)
         scan = None
         if kind != "Combinations":
@@ -1534,6 +1540,13 @@ class MainWindow(QMainWindow):
     def _devices_changed(self) -> None:
         self._render_all()
         self._update_connection_status()
+
+    def _manage_midi_devices(self) -> None:
+        MidiDevicesDialog(self.midi_service, self).exec()
+
+    def _endpoint_status_text(self, device_id: str) -> str:
+        input_status, output_status = self.midi_service.endpoint_status(device_id)
+        return f"Input: {input_status} | Output: {output_status}"
 
     def _update_connection_status(self) -> None:
         available = sum(

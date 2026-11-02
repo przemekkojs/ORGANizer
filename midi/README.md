@@ -52,3 +52,13 @@ Physical devices that are unavailable at startup are logged and can be
 registered/reconnected later.
 If a custom mapping strategy was saved previously, provide that strategy again
 when constructing the driver.
+
+Physical MIDI input and output endpoints are enumerated and connected
+independently. Configure `input_name` and `output_name` separately (either may
+be omitted with its corresponding `*_enabled=False`); their runtime port
+indices are resolved from their own RtMidi port lists. `MidiDevice.input_connected`
+and `MidiDevice.output_connected` report direction-specific availability.
+`MidiDevice.connected` remains as a backward-compatible aggregate that is true
+when at least one endpoint is open. Persist endpoint names and stable IDs, not
+runtime port indices. ORGANizer users can change assignments from **MIDI >
+Manage MIDI Device Endpoints**.

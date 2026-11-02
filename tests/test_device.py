@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from threading import Event, Thread
 
 from midi import DeviceConnectionError, MidiDevice
 from tests.fakes import FakeRtMidi
@@ -73,7 +74,7 @@ def test_device_buffer_is_safe_for_concurrent_callback_writes():
     assert sum(1 for _ in iter(device._get_driver_message, None)) == 1000
 
 
-def test_device_discovery_pairs_ports_and_keeps_unpaired_endpoints():
+def test_device_discovery_keeps_input_and_output_ports_independent():
     rtmidi = FakeRtMidi(
         input_ports=["Keyboard", "Input Only"],
         output_ports=["Keyboard", "Output Only"],
@@ -82,11 +83,12 @@ def test_device_discovery_pairs_ports_and_keeps_unpaired_endpoints():
     devices = MidiDevice.available_devices(rtmidi)
 
     assert [(item.input_name, item.output_name) for item in devices] == [
-        ("Keyboard", "Keyboard"),
+        ("Keyboard", None),
         ("Input Only", None),
+        (None, "Keyboard"),
         (None, "Output Only"),
     ]
-    assert len({item.device_id for item in devices}) == 3
+    assert len({item.device_id for item in devices}) == 4
 
 
 def test_input_only_device_can_connect_and_receive_messages():
@@ -105,6 +107,148 @@ def test_input_only_device_can_connect_and_receive_messages():
     device.connect()
     rtmidi.inputs[0].fire([0x90, 60, 100])
 
-    assert device.connected
+    assert device.input_connected
+    assert not device.output_connected
     assert received == [[0x90, 60, 100]]
     assert device.get_messages() == [[0x90, 60, 100]]
+
+
+def test_input_and_output_resolve_indices_independently_and_disconnect_independently():
+    rtmidi = FakeRtMidi(
+        input_ports=["Arduino Leonardo 1", "Other Input"],
+        output_ports=["Other Output", "Arduino Leonardo 3"],
+    )
+    device = MidiDevice(
+        "Arduino Leonardo",
+        "leonardo",
+        input_name="Arduino Leonardo 1",
+        output_name="Arduino Leonardo 3",
+        rtmidi_module=rtmidi,
+    )
+    device.connect()
+
+    assert rtmidi.inputs[0].opened_port == 0
+    assert rtmidi.outputs[0].opened_port == 1
+    assert device.input_connected
+    assert device.output_connected
+
+    device.disconnect_input()
+    assert not device.input_connected
+    assert device.output_connected
+    device.send_message([0x90, 60, 100])
+    assert rtmidi.outputs[0].sent == [[0x90, 60, 100]]
+
+    device.connect_input()
+    device.disconnect_output()
+    assert device.input_connected
+    assert not device.output_connected
+    rtmidi.inputs[1].fire([0x90, 61, 100])
+    assert device.get_messages() == [[0x90, 61, 100]]
+
+
+def test_output_only_device_connects_without_an_input_endpoint():
+    rtmidi = FakeRtMidi(input_ports=[], output_ports=["Output"])
+    device = MidiDevice(
+        "Output",
+        "output-only",
+        input_enabled=False,
+        output_enabled=True,
+        output_name="Output",
+        rtmidi_module=rtmidi,
+    )
+
+    device.connect()
+    device.send_message([0x90, 60, 100])
+
+    assert not device.input_connected
+    assert device.output_connected
+    assert rtmidi.outputs[0].opened_port == 0
+    assert rtmidi.outputs[0].sent == [[0x90, 60, 100]]
+
+
+def test_missing_output_does_not_prevent_configured_input_from_connecting():
+    rtmidi = FakeRtMidi(
+        input_ports=["Input"],
+        output_ports=[],
+    )
+    device = MidiDevice(
+        "Logical Device",
+        "logical",
+        input_name="Input",
+        output_name="Unavailable Output",
+        rtmidi_module=rtmidi,
+    )
+
+    try:
+        device.connect()
+    except DeviceConnectionError:
+        pass
+    else:
+        raise AssertionError("Expected the missing output endpoint to be reported")
+
+    assert device.input_connected
+    assert not device.output_connected
+
+
+def test_stale_input_callback_is_ignored_after_reconnect():
+    rtmidi = FakeRtMidi(input_ports=["Input"], output_ports=[])
+    device = MidiDevice(
+        "Input",
+        "input",
+        input_name="Input",
+        input_enabled=True,
+        output_enabled=False,
+        rtmidi_module=rtmidi,
+    )
+    device.connect_input()
+    stale_callback = rtmidi.inputs[0].callback
+    device.disconnect_input()
+    device.connect_input()
+
+    stale_callback(([0x90, 60, 100], 0.0))
+    rtmidi.inputs[1].fire([0x90, 61, 100])
+
+    assert device.get_messages() == [[0x90, 61, 100]]
+
+
+def test_output_disconnect_waits_for_in_flight_transmission():
+    rtmidi = FakeRtMidi(input_ports=[], output_ports=["Output"])
+    device = MidiDevice(
+        "Output",
+        "output",
+        input_enabled=False,
+        output_name="Output",
+        rtmidi_module=rtmidi,
+    )
+    device.connect_output()
+    port = rtmidi.outputs[0]
+    original_send = port.send_message
+    send_started = Event()
+    finish_send = Event()
+    disconnected = Event()
+
+    def blocked_send(message):
+        send_started.set()
+        if not finish_send.wait(1):
+            raise TimeoutError("Test transmission was not released")
+        original_send(message)
+
+    port.send_message = blocked_send
+    sender = Thread(target=device.send_message, args=([0x90, 60, 100],))
+    closer = Thread(
+        target=lambda: (device.disconnect_output(), disconnected.set())
+    )
+    sender.start()
+    assert send_started.wait(1)
+    closer.start()
+    try:
+        assert not disconnected.wait(0.05)
+    finally:
+        finish_send.set()
+        sender.join(timeout=1)
+        closer.join(timeout=1)
+
+    assert not sender.is_alive()
+    assert not closer.is_alive()
+    assert disconnected.is_set()
+    assert not device.output_connected

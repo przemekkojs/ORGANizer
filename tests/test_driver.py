@@ -288,7 +288,11 @@ def test_loopmidi_and_legacy_virtual_endpoints_are_not_discovered_as_devices():
     )
     driver = MidiDriver(rtmidi_module=rtmidi)
 
-    assert [item.name for item in driver.available_devices()] == ["Keyboard"]
+    devices = driver.available_devices()
+    assert [(item.input_name, item.output_name) for item in devices] == [
+        ("Keyboard", None),
+        (None, "Keyboard"),
+    ]
 
 
 def test_loopmidi_port_is_used_for_input_and_output(tmp_path):
@@ -315,6 +319,43 @@ def test_loopmidi_port_is_used_for_input_and_output(tmp_path):
         assert rtmidi.outputs[1].sent == [[0x90, 61, 80]]
     finally:
         driver.stop()
+
+
+def test_backend_configuration_persists_endpoint_names_without_runtime_indices(
+    tmp_path,
+):
+    path = tmp_path / "midi.json"
+    first_backend = FakeRtMidi(
+        input_ports=["Input", "Keyboard In"],
+        output_ports=["Keyboard Out", "Output"],
+    )
+    driver = MidiDriver(config_path=path, rtmidi_module=first_backend)
+    device = MidiDevice(
+        "Keyboard",
+        "keyboard",
+        input_name="Keyboard In",
+        output_name="Keyboard Out",
+        rtmidi_module=first_backend,
+    )
+    driver.register_device(device, channel=1)
+
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    settings = saved["devices"]["keyboard"]
+    assert settings["input_name"] == "Keyboard In"
+    assert settings["output_name"] == "Keyboard Out"
+    assert "input_port" not in settings
+    assert "output_port" not in settings
+
+    restored_backend = FakeRtMidi(
+        input_ports=["Keyboard In"],
+        output_ports=["Keyboard Out"],
+    )
+    restored = MidiDriver(config_path=path, rtmidi_module=restored_backend)
+    restored_device = MidiDevice("Keyboard", "keyboard", rtmidi_module=restored_backend)
+    restored.register_device(restored_device, channel=1)
+
+    assert restored_device.input_name == "Keyboard In"
+    assert restored_device.output_name == "Keyboard Out"
 
 
 def test_channel_coupler_routes_only_from_destination_to_source(tmp_path):

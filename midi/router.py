@@ -1,6 +1,7 @@
 from collections import deque
 from collections.abc import Callable, Iterable
 import threading
+from typing import Any
 
 from midi.device import MidiDevice
 from midi.exceptions import RoutingError
@@ -11,16 +12,20 @@ class MidiRouter:
     def __init__(
         self,
         *,
-        sender: Callable[[str, list[int]], None] | None = None,
+        sender: Callable[..., None] | None = None,
         on_change: Callable[[], None] | None = None,
         device_validator: Callable[[str], bool] | None = None,
         midi_through: bool = False,
+        mirror_midi: bool = True,
     ) -> None:
         self._routes: list[MidiRoute] = []
         self._sender = sender
         self._on_change = on_change
         self._device_validator = device_validator
         self._midi_through = bool(midi_through)
+        self._mirror_midi = bool(mirror_midi)
+        self._device_mirror: dict[str, bool] = {}
+        self._message_history: list[dict[str, Any]] = []
         self._lock = threading.RLock()
 
     @property
@@ -29,9 +34,32 @@ class MidiRouter:
             return self._midi_through
 
     @property
+    def mirror_midi(self) -> bool:
+        with self._lock:
+            return self._mirror_midi
+
+    @property
     def routes(self) -> tuple[MidiRoute, ...]:
         with self._lock:
             return tuple(self._routes)
+
+    def set_mirror_midi(self, enabled: bool, *, device_id: str | None = None) -> None:
+        enabled = bool(enabled)
+        with self._lock:
+            if device_id is None:
+                changed = enabled != self._mirror_midi
+                if changed:
+                    self._mirror_midi = enabled
+            else:
+                changed = self._device_mirror.get(device_id, self._mirror_midi) != enabled
+                if changed:
+                    self._device_mirror[device_id] = enabled
+        if changed:
+            self._changed()
+
+    def device_mirror_enabled(self, device_id: str) -> bool:
+        with self._lock:
+            return self._device_mirror.get(device_id, self._mirror_midi)
 
     def add_route(
         self,
@@ -101,6 +129,27 @@ class MidiRouter:
         if changed:
             self._changed()
 
+    def route_message(
+        self,
+        source: MidiDevice | str,
+        message: Iterable[int],
+        *,
+        mirror: bool | None = None,
+        origin: str | None = None,
+    ) -> int:
+        packet = [int(value) for value in message]
+        metadata = {
+            "source": source.device_id if isinstance(source, MidiDevice) else str(source),
+            "origin": origin,
+            "mirror": bool(mirror) if mirror is not None else self.device_mirror_enabled(
+                source.device_id if isinstance(source, MidiDevice) else str(source)
+            ),
+            "message": packet.copy(),
+        }
+        with self._lock:
+            self._message_history.append(metadata)
+        return self.process_message(source, packet)
+
     def get_routes_for_device(self, device: MidiDevice | str) -> list[MidiRoute]:
         device_id = device.device_id if isinstance(device, MidiDevice) else device
         with self._lock:
@@ -131,22 +180,19 @@ class MidiRouter:
             raise RoutingError("No MIDI message sender is configured")
         source_id = source.device_id if isinstance(source, MidiDevice) else source
         packet = [int(value) for value in message]
-        is_note = (
-            len(packet) >= 3
-            and (packet[0] & 0xF0) in (0x80, 0x90)
-        )
+        is_note = len(packet) >= 3 and (packet[0] & 0xF0) in (0x80, 0x90)
         visited = {(source_id, 0)}
         pending = deque([(source_id, 0)])
         forwarded = 0
         while pending:
             current, current_shift = pending.popleft()
-            for source_id, target_id, enabled, bidirectional, route_shift in routes:
+            for route_source_id, target_id, enabled, bidirectional, route_shift in routes:
                 if not enabled:
                     continue
-                if source_id == current:
+                if route_source_id == current:
                     destination_id = target_id
                 elif bidirectional and target_id == current:
-                    destination_id = source_id
+                    destination_id = route_source_id
                 else:
                     continue
                 if route_shift and not is_note:
@@ -208,6 +254,10 @@ class MidiRouter:
                 }
                 for route in self._routes
             ]
+
+    def get_message_history(self) -> tuple[dict[str, Any], ...]:
+        with self._lock:
+            return tuple(self._message_history)
 
     def _require_route(self, route: MidiRoute) -> None:
         if route not in self._routes:

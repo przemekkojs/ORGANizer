@@ -211,6 +211,88 @@ def test_crescendo_voice_output_echo_does_not_enable_user_voice(tmp_path):
         service.shutdown()
 
 
+def test_logical_device_can_pair_different_input_and_output_ports(tmp_path):
+    organ_service = OrganService(tmp_path / "organizer.json")
+    info = MidiDeviceInfo(
+        "leonardo",
+        "Arduino Leonardo",
+        None,
+        None,
+        None,
+        None,
+    )
+    organ_service.set_device_infos([info])
+    organ_service.add_keyboard("Great", "Manual", info.device_id)
+    rtmidi = FakeRtMidi(
+        input_ports=["Arduino Leonardo 1"],
+        output_ports=["Arduino Leonardo 3"],
+    )
+    service = MidiService(organ_service, rtmidi_module=rtmidi)
+
+    try:
+        service._rescan()
+        input_id = service.input_endpoints[0].stable_id
+        output_id = service.output_endpoints[0].stable_id
+        service._configure_device_endpoints(info.device_id, input_id, output_id)
+
+        device = service._devices[info.device_id]
+        assert device.input_connected
+        assert device.output_connected
+        assert rtmidi.inputs[-1].opened_port == 0
+        assert rtmidi.outputs[-1].opened_port == 0
+        saved = json.loads(
+            (tmp_path / "organizer.json").read_text(encoding="utf-8")
+        )["midi_devices"]
+        saved_device = next(item for item in saved if item["device_id"] == "leonardo")
+        assert saved_device["input_name"] == "Arduino Leonardo 1"
+        assert saved_device["output_name"] == "Arduino Leonardo 3"
+        assert "input_port" not in saved_device
+        assert "output_port" not in saved_device
+
+        device.disconnect_input()
+        assert not device.input_connected
+        assert device.output_connected
+        device.send_message([0x90, 60, 100])
+        assert rtmidi.outputs[-1].sent == [[0x90, 60, 100]]
+    finally:
+        service.shutdown()
+
+
+def test_legacy_ambiguous_port_name_is_preserved_without_pairing(tmp_path, caplog):
+    path = tmp_path / "organizer.json"
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "devices": {},
+                "routes": [],
+                "midi_devices": [
+                    {
+                        "device_id": "legacy",
+                        "name": "Legacy Controller",
+                        "port_name": "Legacy Port",
+                        "port": "Legacy Port",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    service = OrganService(path)
+    migrated = service.device_infos["legacy"]
+
+    assert migrated.input_name is None
+    assert migrated.output_name is None
+    assert migrated.legacy_port_name == "Legacy Port"
+    assert "no direction" in caplog.text
+    service.save()
+    saved = json.loads(path.read_text(encoding="utf-8"))["midi_devices"][0]
+    assert saved["legacy_port_name"] == "Legacy Port"
+    assert "input_port" not in saved
+    assert "output_port" not in saved
+
+
 def test_combination_endpoint_uses_its_reserved_virtual_channel(tmp_path):
     organ_service = OrganService(tmp_path / "organizer.json")
     organ_service.add_controller("Combinations", "Combinations", "combination-device")

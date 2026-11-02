@@ -1,5 +1,6 @@
 import threading
 import uuid
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,8 @@ from organizer.models import (
     OrganState,
     Voice,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class OrganService:
@@ -632,8 +635,9 @@ class OrganService:
                         "name": item.name,
                         "input_name": item.input_name,
                         "output_name": item.output_name,
-                        "input_port": item.input_port,
-                        "output_port": item.output_port,
+                        "input_id": item.input_id,
+                        "output_id": item.output_id,
+                        "legacy_port_name": item.legacy_port_name,
                     }
                     for item in self.device_infos.values()
                 ],
@@ -654,8 +658,9 @@ class OrganService:
                         "name": item.name,
                         "input_name": item.input_name,
                         "output_name": item.output_name,
-                        "input_port": item.input_port,
-                        "output_port": item.output_port,
+                        "input_id": item.input_id,
+                        "output_id": item.output_id,
+                        "legacy_port_name": item.legacy_port_name,
                     }
                     for item in self.device_infos.values()
                 ],
@@ -807,13 +812,61 @@ class OrganService:
         for item in value:
             if not isinstance(item, dict):
                 raise ValueError("Invalid MIDI device configuration")
+            input_name = _optional_string(item.get("input_name"))
+            output_name = _optional_string(item.get("output_name"))
+            if input_name is None and isinstance(item.get("input_port"), str):
+                input_name = item["input_port"]
+            if output_name is None and isinstance(item.get("output_port"), str):
+                output_name = item["output_port"]
+            legacy_value = item.get(
+                "legacy_port_name",
+                item.get("port_name", item.get("port_id", item.get("port"))),
+            )
+            legacy_port_name = (
+                legacy_value if isinstance(legacy_value, str) else None
+            )
+            direction = item.get("direction")
+            if legacy_port_name is not None:
+                if direction == "input" and input_name is None:
+                    input_name = legacy_port_name
+                elif direction == "output" and output_name is None:
+                    output_name = legacy_port_name
+            if (
+                legacy_port_name is not None
+                and input_name is None
+                and output_name is None
+            ):
+                logger.warning(
+                    "Legacy MIDI endpoint '%s' has no direction; leaving it "
+                    "unassigned until an input or output is selected.",
+                    legacy_port_name,
+                )
+            elif (
+                input_name is None
+                and output_name is None
+                and any(
+                    isinstance(item.get(key), int)
+                    and not isinstance(item.get(key), bool)
+                    for key in ("input_port", "output_port", "port")
+                )
+            ):
+                logger.warning(
+                    "Legacy MIDI device '%s' stores runtime port indices only; "
+                    "the endpoint assignments were left unconfigured.",
+                    item.get("name", item.get("device_id", "unknown")),
+                )
             info = MidiDeviceInfo(
                 device_id=_string(item, "device_id"),
                 name=_string(item, "name"),
-                input_name=_optional_string(item.get("input_name")),
-                output_name=_optional_string(item.get("output_name")),
-                input_port=_optional_port(item.get("input_port")),
-                output_port=_optional_port(item.get("output_port")),
+                input_name=input_name,
+                output_name=output_name,
+                input_port=None,
+                output_port=None,
+                input_id=_optional_string(item.get("input_id"))
+                or _stable_endpoint_id("input", input_name),
+                output_id=_optional_string(item.get("output_id"))
+                or _stable_endpoint_id("output", output_name),
+                legacy_port_name=legacy_port_name,
             )
             devices[info.device_id] = info
         return devices
@@ -821,6 +874,10 @@ class OrganService:
 
 def _new_id() -> str:
     return str(uuid.uuid4())
+
+
+def _stable_endpoint_id(direction: str, name: str | None) -> str | None:
+    return f"rtmidi:{direction}:{name}" if name is not None else None
 
 
 def _validate_combination_number(number: int) -> None:
@@ -851,12 +908,4 @@ def _string(data: dict[str, Any], key: str) -> str:
 def _optional_string(value: Any) -> str | None:
     if value is not None and not isinstance(value, str):
         raise ValueError("Invalid MIDI port name")
-    return value
-
-
-def _optional_port(value: Any) -> int | None:
-    if value is not None and (
-        not isinstance(value, int) or isinstance(value, bool) or value < 0
-    ):
-        raise ValueError("Invalid MIDI port index")
     return value

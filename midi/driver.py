@@ -95,6 +95,7 @@ class MidiDriver:
             else AssignedChannelMapping()
         )
         self._lock = threading.RLock()
+        self._virtual_output_lock = threading.Lock()
         self._custom_channel_mapping = channel_mapping_strategy is not None
         self._devices: dict[str, MidiDevice] = {}
         self._channels: dict[str, int] = {}
@@ -140,6 +141,7 @@ class MidiDriver:
             on_change=self._save_configuration,
             device_validator=lambda device_id: device_id in self._devices,
             midi_through=bool(getattr(self, "_loaded_midi_through", False)),
+            mirror_midi=bool(getattr(self, "_loaded_mirror_midi", True)),
         )
         if not self._config_load_failed:
             try:
@@ -294,10 +296,61 @@ class MidiDriver:
         for device_id, settings in devices.items():
             if not isinstance(device_id, str) or not isinstance(settings, dict):
                 raise ConfigurationError("Invalid persisted MIDI device settings")
+            settings = settings.copy()
+            legacy_input = settings.get("input_port")
+            legacy_output = settings.get("output_port")
+            if "input_name" not in settings and isinstance(legacy_input, str):
+                settings["input_name"] = legacy_input
+            if "output_name" not in settings and isinstance(legacy_output, str):
+                settings["output_name"] = legacy_output
+            legacy_port = settings.get(
+                "port_name", settings.get("port_id", settings.get("port"))
+            )
+            if isinstance(legacy_port, str):
+                direction = settings.get("direction")
+                if direction == "input" and "input_name" not in settings:
+                    settings["input_name"] = legacy_port
+                elif direction == "output" and "output_name" not in settings:
+                    settings["output_name"] = legacy_port
+                else:
+                    settings["legacy_port_name"] = legacy_port
+                    logger.warning(
+                        "Legacy MIDI endpoint '%s' for '%s' has no direction; "
+                        "leaving it unassigned.",
+                        legacy_port,
+                        device_id,
+                    )
+            if (
+                "input_name" not in settings
+                and "output_name" not in settings
+                and any(
+                    isinstance(settings.get(key), int)
+                    and not isinstance(settings.get(key), bool)
+                    for key in ("input_port", "output_port", "port")
+                )
+            ):
+                logger.warning(
+                    "Legacy MIDI device '%s' stores runtime port indices only; "
+                    "endpoint assignments were left unconfigured.",
+                    device_id,
+                )
+            settings.pop("input_port", None)
+            settings.pop("output_port", None)
+            settings.pop("port", None)
+            settings.pop("port_name", None)
+            settings.pop("port_id", None)
+            settings.pop("direction", None)
             if "name" in settings and not isinstance(settings["name"], str):
                 raise ConfigurationError(
                     f"Invalid device name for '{device_id}'"
                 )
+            for key in ("input_name", "output_name", "input_id", "output_id"):
+                if key in settings and settings[key] is not None and not isinstance(
+                    settings[key], str
+                ):
+                    raise ConfigurationError(
+                        f"Invalid {key} for MIDI device '{device_id}'"
+                    )
             if any(
                 key in settings and not isinstance(settings[key], bool)
                 for key in ("couple_up", "couple_down")
@@ -327,6 +380,10 @@ class MidiDriver:
             if physical_channel is not None:
                 self._last_physical_channel[device_id] = physical_channel
         self._loaded_midi_through = midi_through
+        mirror_midi = data.get("mirror_midi", True)
+        if not isinstance(mirror_midi, bool):
+            raise ConfigurationError("Invalid mirror MIDI setting")
+        self._loaded_mirror_midi = mirror_midi
         routes = data.get("routes", [])
         self._loaded_routes = routes
 
@@ -358,6 +415,23 @@ class MidiDriver:
                     settings = {}
                 else:
                     settings_id, settings = matching_settings
+            if settings_id == device_id and any(
+                key in settings
+                for key in ("input_name", "output_name", "input_id", "output_id")
+            ):
+                device.update_info(
+                    MidiDeviceInfo(
+                        device_id=device_id,
+                        name=str(settings.get("name", device.name)),
+                        input_name=settings.get("input_name"),
+                        output_name=settings.get("output_name"),
+                        input_port=None,
+                        output_port=None,
+                        input_id=settings.get("input_id"),
+                        output_id=settings.get("output_id"),
+                    ),
+                    reconnect=False,
+                )
             assigned_channel = channel
             if assigned_channel is None:
                 configured_channel = settings.get("channel")
@@ -399,12 +473,6 @@ class MidiDriver:
                     f"Logical MIDI channel {assigned_channel} is reserved for "
                     "another configured device"
                 )
-            if self.running:
-                try:
-                    device.connect()
-                except DeviceConnectionError as exc:
-                    self.connection_errors[device_id] = exc
-                    raise
             self._devices[device_id] = device
             self._channels[device_id] = assigned_channel
             if settings_id != device_id:
@@ -425,6 +493,14 @@ class MidiDriver:
                 ]
             self.connection_errors.pop(device_id, None)
             self._save_configuration()
+            should_connect = self.running
+        if should_connect:
+            try:
+                device.connect()
+            except DeviceConnectionError as exc:
+                with self._lock:
+                    self.connection_errors[device_id] = exc
+                raise
 
     def unregister_device(
         self, device: MidiDevice | str, *, disconnect: bool = True
@@ -436,8 +512,30 @@ class MidiDriver:
                 raise MissingDeviceError(f"MIDI device '{device_id}' is not registered")
             self._channels.pop(device_id, None)
             self.connection_errors.pop(device_id, None)
-            if disconnect:
-                registered.disconnect()
+            self._save_configuration()
+        if disconnect:
+            registered.disconnect()
+
+    def save_device_endpoint_assignment(
+        self,
+        device_id: str,
+        *,
+        input_name: str | None,
+        output_name: str | None,
+        input_id: str | None,
+        output_id: str | None,
+    ) -> None:
+        for value in (input_name, output_name, input_id, output_id):
+            if value is not None and not isinstance(value, str):
+                raise ValueError("MIDI endpoint names and identifiers must be strings")
+        with self._lock:
+            settings = self._preferences.setdefault(device_id, {})
+            settings.update(
+                input_name=input_name,
+                output_name=output_name,
+                input_id=input_id,
+                output_id=output_id,
+            )
             self._save_configuration()
 
     def clear_channel_reservation(self, device: MidiDevice | str) -> None:
@@ -529,39 +627,47 @@ class MidiDriver:
             self._virtual_input_available = False
             self._virtual_output_available = False
             self._virtual_backend_name = None
-            self._connect_loopmidi_port()
-
-            for device_id, device in self._devices.items():
-                try:
-                    device.connect()
-                    self.connection_errors.pop(device_id, None)
-                except DeviceConnectionError as exc:
-                    self.connection_errors[device_id] = exc
-                    logger.warning("%s", exc)
+            devices = tuple(self._devices.items())
             self._stop_event.clear()
-            self._worker = threading.Thread(
-                target=self._process_messages,
-                name="MidiDriver",
-                daemon=True,
-            )
-            self._worker.start()
+        self._connect_loopmidi_port()
+        for device_id, device in devices:
+            try:
+                device.connect()
+                self.connection_errors.pop(device_id, None)
+            except DeviceConnectionError as exc:
+                with self._lock:
+                    self.connection_errors[device_id] = exc
+                logger.warning("%s", exc)
+        worker = threading.Thread(
+            target=self._process_messages,
+            name="MidiDriver",
+            daemon=True,
+        )
+        with self._lock:
+            self._worker = worker
+        worker.start()
 
     def stop(self) -> None:
-        worker = self._worker
+        with self._lock:
+            worker = self._worker
         if worker is None:
             return
         self._stop_event.set()
         worker.join()
         with self._lock:
             self._worker = None
-            MidiDevice._close_port(self._virtual_input, cancel_callback=True)
-            MidiDevice._close_port(self._virtual_output)
+            virtual_input = self._virtual_input
             self._virtual_input = None
-            self._virtual_output = None
             self._virtual_input_available = False
             self._virtual_output_available = False
-            for device in self._devices.values():
-                device.disconnect()
+            devices = tuple(self._devices.values())
+        with self._virtual_output_lock:
+            virtual_output = self._virtual_output
+            self._virtual_output = None
+        MidiDevice._close_port(virtual_input, cancel_callback=True)
+        MidiDevice._close_port(virtual_output)
+        for device in devices:
+            device.disconnect()
 
     def process_device_message(
         self, device: MidiDevice | str, message: Iterable[int]
@@ -572,30 +678,38 @@ class MidiDriver:
             if not packet:
                 return
             logical_message = self._map_to_logical(device_id, packet)
+            virtual_messages: list[list[int]] = []
             if self._channel_couplers is None:
                 for coupled_message in self._couple_message(device_id, packet):
                     mapped = self._map_to_logical(device_id, coupled_message)
-                    self._send_virtual_message(mapped)
+                    virtual_messages.append(mapped)
             else:
-                for coupled_message in self._channel_couple_messages(
-                    device_id, packet
-                ):
-                    self._send_virtual_message(coupled_message)
-            self.router.process_message(device_id, logical_message)
+                virtual_messages.extend(
+                    self._channel_couple_messages(device_id, packet)
+                )
+        for virtual_message in virtual_messages:
+            self._send_virtual_message(virtual_message)
+        self.router.process_message(device_id, logical_message)
 
     def process_external_message(self, message: Iterable[int]) -> None:
+        packet = self._normalize_message(message)
+        if not packet:
+            return
+        status = packet[0]
+        if status < 0x80 or status >= 0xF0:
+            with self._lock:
+                destinations = [
+                    (
+                        device,
+                        self._map_to_physical(device_id, packet, None),
+                    )
+                    for device_id, device in self._devices.items()
+                ]
+            for device, physical_message in destinations:
+                if device.output_connected:
+                    device.send_message(physical_message)
+            return
         with self._lock:
-            packet = self._normalize_message(message)
-            if not packet:
-                return
-            status = packet[0]
-            if status < 0x80 or status >= 0xF0:
-                for device_id, device in self._devices.items():
-                    if device.connected:
-                        device.send_message(
-                            self._map_to_physical(device_id, packet, None)
-                        )
-                return
             logical_channel = (status & STATUS_CHANNEL_MASK) + 1
             device_id = next(
                 (
@@ -612,10 +726,11 @@ class MidiDriver:
                 )
                 return
             device = self._devices[device_id]
-            if device.connected:
-                device.send_message(
-                    self._map_to_physical(device_id, packet, logical_channel - 1)
-                )
+            physical_message = self._map_to_physical(
+                device_id, packet, logical_channel - 1
+            )
+        if device.output_connected:
+            device.send_message(physical_message)
 
     def add_external_message_listener(
         self, listener: Callable[[list[int]], None]
@@ -634,8 +749,7 @@ class MidiDriver:
         packet = self._normalize_message(message)
         if not packet:
             return
-        with self._lock:
-            self._send_virtual_message(packet)
+        self._send_virtual_message(packet)
 
     def _process_messages(self) -> None:
         while not self._stop_event.is_set():
@@ -737,10 +851,12 @@ class MidiDriver:
     def _send_routed_message(self, device_id: str, message: list[int]) -> None:
         with self._lock:
             device = self._devices.get(device_id)
-            if device is None or not device.connected:
+            if device is None:
                 return
             physical_message = self._map_to_physical(device_id, message, None)
-            device.send_message(physical_message)
+        if not device.output_connected:
+            return
+        device.send_message(physical_message)
 
     def _map_to_logical(self, device_id: str, message: list[int]) -> list[int]:
         packet = message.copy()
@@ -914,8 +1030,9 @@ class MidiDriver:
             self._save_configuration()
 
     def _send_virtual_message(self, message: list[int]) -> None:
-        if self._virtual_output is not None:
-            self._virtual_output.send_message(message)
+        with self._virtual_output_lock:
+            if self._virtual_output is not None:
+                self._virtual_output.send_message(message)
 
     def _save_configuration(self) -> None:
         with self._lock:
@@ -933,6 +1050,10 @@ class MidiDriver:
                     channel=self._channels[device_id],
                     couple_up=self._couple_up.get(device_id, False),
                     couple_down=self._couple_down.get(device_id, False),
+                    input_name=device.input_name,
+                    output_name=device.output_name,
+                    input_id=device.input_endpoint.stable_id,
+                    output_id=device.output_endpoint.stable_id,
                 )
                 if device_id in self._last_physical_channel:
                     settings["last_physical_channel"] = self._last_physical_channel[
@@ -943,6 +1064,7 @@ class MidiDriver:
                 "devices": self._preferences,
                 "routes": self.router.to_config(),
                 "midi_through": self.router.midi_through,
+                "mirror_midi": self.router.mirror_midi,
                 "octave_interval": self.octave_interval,
                 "channel_mapping": getattr(
                     self.channel_mapping_strategy,
@@ -959,6 +1081,7 @@ class MidiDriver:
         self._last_physical_channel.clear()
         self._octave_interval = self._default_octave_interval
         self._loaded_midi_through = False
+        self._loaded_mirror_midi = True
         self._loaded_routes = []
 
     def _require_device(self, device: MidiDevice | str) -> str:

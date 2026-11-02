@@ -1,4 +1,10 @@
-from midi.device import MidiDevice, MidiDeviceInfo
+from midi.device import (
+    MidiDevice,
+    MidiDeviceInfo,
+    MidiEndpoint,
+    MidiEndpointDirection,
+    MidiEndpointInfo,
+)
 from midi.driver import (
     AssignedChannelMapping,
     ChannelMappingStrategy,
@@ -25,6 +31,9 @@ __all__ = [
     "MidiDevice",
     "MidiDeviceInfo",
     "MidiDriver",
+    "MidiEndpoint",
+    "MidiEndpointDirection",
+    "MidiEndpointInfo",
     "MidiException",
     "MidiRoute",
     "MidiRouter",

@@ -1,11 +1,15 @@
 import rtmidi
 
 if __name__ == "__main__":
-    ports = rtmidi.MidiOut().get_ports()
-    port_id = -1
+    print(rtmidi.MidiIn().get_ports())
     
+    ports = rtmidi.MidiOut().get_ports()
+    print(ports)    
+    port_id = -1
+    name = "Arduino Leonardo"
+
     for i, port in enumerate(ports):
-        if "ORGANizer" in port:
+        if name in port:
             port_id = i
             break
 
@@ -14,5 +18,7 @@ if __name__ == "__main__":
     if port_id != -1:
         rtmidi_out.open_port(port_id)
         print(f"Opened MIDI output port: {ports[port_id]}")
+        
+        rtmidi_out.send_message([0x90, 3, 127])
     else:
-        print("No ORGANizer MIDI output port found.")
+        print(f"No {name} MIDI output port found.")       
