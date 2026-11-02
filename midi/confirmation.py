@@ -53,7 +53,12 @@ class PendingPolicy(Protocol):
     def on_request(self, queue: deque[Pending], new: Pending) -> None: ...
 
     def match(self, queue: deque[Pending]) -> Pending | None:
-        """Pick one pending from candidates (oldest first) that the mirror matches."""
+        """Pick one pending from ``queue``.
+
+        ``queue`` is the tracker's pre-filtered candidate list (oldest first):
+        only pendings of the key whose value equals the mirrored value and
+        whose ``awaiting`` contains the mirroring confirmer.
+        """
         ...
 
 
@@ -71,6 +76,8 @@ class LastValueWinsPolicy(FifoPolicy):
     """CC: a new request supersedes earlier ones (they produce no outcome)."""
 
     def on_request(self, queue: deque[Pending], new: Pending) -> None:
+        # Superseded pendings produce no outcome; the tracker tombstones them
+        # so their late mirrors are absorbed silently.
         queue.clear()
         queue.append(new)
 
@@ -86,6 +93,32 @@ class ConfirmationTracker:
         self._clock = clock
         self._timeout = timeout
         self._queues: dict[ControlKey, deque[Pending]] = {}
+        # Per key: (value, confirmers whose late mirror is still expected) for
+        # expired or superseded pendings. Cleared by any new request for the key.
+        self._tombstones: dict[ControlKey, list[tuple[int, set[ConfirmerId]]]] = {}
+
+    def _add_tombstone(self, pending: Pending) -> None:
+        confirmers = pending.awaiting | pending.confirmed
+        if confirmers:
+            self._tombstones.setdefault(pending.key, []).append(
+                (pending.value, set(confirmers))
+            )
+
+    def _consume_tombstone(
+        self, confirmer: ConfirmerId, key: ControlKey, value: int
+    ) -> bool:
+        stones = self._tombstones.get(key)
+        if not stones:
+            return False
+        for i, (stone_value, confirmers) in enumerate(stones):
+            if stone_value == value and confirmer in confirmers:
+                confirmers.discard(confirmer)
+                if not confirmers:
+                    del stones[i]
+                if not stones:
+                    del self._tombstones[key]
+                return True
+        return False
 
     def request(
         self,
@@ -104,7 +137,12 @@ class ConfirmationTracker:
             deadline=self._clock() + self._timeout,
         )
         queue = self._queues.setdefault(key, deque())
+        before = list(queue)
+        self._tombstones.pop(key, None)
         self._policy_for(key).on_request(queue, pending)
+        for old in before:
+            if not any(item is old for item in queue):
+                self._add_tombstone(old)
         return pending
 
     def confirm(
@@ -114,15 +152,15 @@ class ConfirmationTracker:
         value: int,
         confirmers_of_key: set[ConfirmerId],
     ) -> list[Outcome]:
-        queue = self._queues.get(key)
-        if not queue:
-            return [External(key, value, set(confirmers_of_key) - {confirmer})]
+        queue = self._queues.get(key) or deque()
         candidates = deque(
             p for p in queue if p.value == value and confirmer in p.awaiting
         )
-        pending = self._policy_for(key).match(candidates)
+        pending = self._policy_for(key).match(candidates) if candidates else None
         if pending is None:
-            return []
+            if self._consume_tombstone(confirmer, key, value):
+                return []
+            return [External(key, value, set(confirmers_of_key) - {confirmer})]
         pending.awaiting.discard(confirmer)
         pending.confirmed.add(confirmer)
         return self._complete_if_done(pending)
@@ -143,6 +181,7 @@ class ConfirmationTracker:
             for pending in list(queue):
                 if pending.deadline <= now:
                     self._remove(pending)
+                    self._add_tombstone(pending)
                     rollback = (
                         {}
                         if pending.previous is None
