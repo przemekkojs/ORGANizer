@@ -9,6 +9,8 @@ from typing import Any, Protocol
 
 import rtmidi
 
+from midi import channel_mapping
+from midi.channel_mapping import AssignedChannelMapping, ChannelMappingStrategy
 from midi.config import ConfigStore
 from midi.constants import (
     DEFAULT_OCTAVE_INTERVAL,
@@ -31,42 +33,6 @@ from midi.router import MidiRouter
 from midi.traffic import log_rx, log_tx
 
 logger = logging.getLogger(__name__)
-
-
-class ChannelMappingStrategy(Protocol):
-    def to_logical_channel(
-        self, device_id: str, physical_channel: int, assigned_channel: int
-    ) -> int: ...
-
-    def to_physical_channel(
-        self,
-        device_id: str,
-        logical_channel: int,
-        assigned_channel: int,
-        last_physical_channel: int | None,
-    ) -> int: ...
-
-
-class AssignedChannelMapping:
-    def to_logical_channel(
-        self, device_id: str, physical_channel: int, assigned_channel: int
-    ) -> int:
-        del device_id, physical_channel
-        return assigned_channel - 1
-
-    def to_physical_channel(
-        self,
-        device_id: str,
-        logical_channel: int,
-        assigned_channel: int,
-        last_physical_channel: int | None,
-    ) -> int:
-        del device_id, logical_channel
-        return (
-            last_physical_channel
-            if last_physical_channel is not None
-            else assigned_channel - 1
-        )
 
 
 class MidiDriver:
@@ -861,18 +827,7 @@ class MidiDriver:
         device.send_message(physical_message)
 
     def _map_to_logical(self, device_id: str, message: list[int]) -> list[int]:
-        packet = message.copy()
-        status = packet[0]
-        if 0x80 <= status < 0xF0:
-            physical_channel = status & STATUS_CHANNEL_MASK
-            self._last_physical_channel[device_id] = physical_channel
-            self._preferences[device_id]["last_physical_channel"] = physical_channel
-            logical = self.channel_mapping_strategy.to_logical_channel(
-                device_id, physical_channel, self._channels[device_id]
-            )
-            self._validate_internal_channel(logical)
-            packet[0] = (status & STATUS_COMMAND_MASK) | logical
-        return packet
+        return channel_mapping.map_to_logical(self, device_id, message)
 
     def _map_to_physical(
         self,
@@ -880,23 +835,7 @@ class MidiDriver:
         message: list[int],
         logical_channel: int | None,
     ) -> list[int]:
-        packet = message.copy()
-        status = packet[0]
-        if 0x80 <= status < 0xF0:
-            channel = (
-                status & STATUS_CHANNEL_MASK
-                if logical_channel is None
-                else logical_channel
-            )
-            physical = self.channel_mapping_strategy.to_physical_channel(
-                device_id,
-                channel,
-                self._channels[device_id],
-                self._last_physical_channel.get(device_id),
-            )
-            self._validate_internal_channel(physical)
-            packet[0] = (status & STATUS_COMMAND_MASK) | physical
-        return packet
+        return channel_mapping.map_to_physical(self, device_id, message, logical_channel)
 
     def _couple_message(self, device_id: str, message: list[int]) -> list[list[int]]:
         status = message[0]
