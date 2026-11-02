@@ -1,0 +1,399 @@
+"""Controller sections (Swell, General Swell, Crescendo, Combinations devices): cards and actions.
+
+Mixed into MainWindow; methods operate on the window's state and
+widgets so they stay callable as ``MainWindow.<method>``."""
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QDialog,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSlider,
+    QSpinBox,
+    QVBoxLayout,
+    QInputDialog,
+)
+
+from midi.device import MidiDeviceInfo
+from organizer.models import (
+    ControllerObject,
+    GeneralSwellObject,
+    midi_control_id,
+)
+from organizer.ui.dialogs.add_controller_dialog import AddControllerDialog
+from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
+from organizer.ui.widgets.device_combo import DeviceComboBox
+from organizer.ui.widgets.crescendo_matrix import CrescendoMatrix
+
+
+class ControllersPanel:
+    def _render_controllers(self) -> None:
+        state = self.organ_service.state
+        self._render_single_controller(
+            "Combinations",
+            state.combinations,
+            self.combinations_body,
+            with_slider=False,
+        )
+        self._render_combination_controls()
+        self._render_single_controller(
+            "Crescendo", state.crescendo, self.crescendo_body, with_slider=True
+        )
+        self._render_crescendo_config_controls()
+        matrix = CrescendoMatrix(self.crescendo_section)
+        matrix.add_stage_requested.connect(self._add_crescendo_stage)
+        matrix.remove_stage_requested.connect(self._remove_crescendo_stage)
+        matrix.routing_changed.connect(self._set_crescendo_route)
+        matrix.render(
+            self._crescendo_voice_sections(),
+            self._crescendo_unassigned_voices(),
+            self._crescendo_couplers(),
+            state.crescendo_stages,
+        )
+        self.crescendo_matrix = matrix
+        self.crescendo_body.addWidget(matrix)
+        if not state.swells:
+            self.swell_body.addWidget(QLabel("No Swell objects configured."))
+        for controller in state.swells:
+            self.swell_body.addWidget(
+                self._controller_card("Swell", controller, with_slider=True)
+            )
+        if not state.general_swells:
+            self.general_swell_body.addWidget(
+                QLabel("No General Swell objects configured.")
+            )
+        for controller in state.general_swells:
+            self.general_swell_body.addWidget(
+                self._controller_card(
+                    "General Swell", controller, with_slider=True
+                )
+            )
+        combinations_add = self._add_buttons.get("Combinations")
+        if combinations_add is not None:
+            combinations_add.setEnabled(state.combinations is None)
+        crescendo_add = self._add_buttons.get("Crescendo")
+        if crescendo_add is not None:
+            crescendo_add.setEnabled(state.crescendo is None)
+
+    def _render_single_controller(
+        self, kind: str, controller, body: QVBoxLayout, *, with_slider: bool
+    ) -> None:
+        if controller is None:
+            body.addWidget(QLabel(f"No {kind} object configured."))
+        else:
+            body.addWidget(
+                self._controller_card(kind, controller, with_slider=with_slider)
+            )
+
+    def _controller_card(
+        self,
+        kind: str,
+        controller: ControllerObject,
+        *,
+        with_slider: bool,
+    ) -> QGroupBox:
+        card = QGroupBox(controller.name)
+        layout = QVBoxLayout(card)
+        heading = QHBoxLayout()
+        heading.addWidget(
+            QLabel(self._endpoint_status_text(controller.device_id))
+        )
+        heading.addStretch(1)
+        scan = None
+        if kind != "Combinations":
+            scan = QPushButton("Scan")
+            scan.clicked.connect(
+                lambda checked=False, item=controller:
+                    self._scan_controller(item)
+            )
+        rename = QPushButton("Rename")
+        rename.clicked.connect(
+            lambda checked=False, item=controller, item_kind=kind:
+                self._rename_controller(item_kind, item)
+        )
+        remove = QPushButton("Remove")
+        remove.clicked.connect(
+            lambda checked=False, item=controller, item_kind=kind:
+                self._remove_controller(item_kind, item)
+        )
+        if scan is not None:
+            heading.addWidget(scan)
+        heading.addWidget(rename)
+        heading.addWidget(remove)
+        layout.addLayout(heading)
+
+        form = QFormLayout()
+        device_combo = DeviceComboBox()
+        device_combo.set_devices(
+            self.midi_service.device_infos,
+            self.midi_service.device_status,
+            controller.device_id,
+        )
+        device_combo.currentIndexChanged.connect(
+            lambda _index, item=controller, item_kind=kind, combo=device_combo:
+                self._update_controller(
+                    item_kind, item, device_id=combo.selected_device_id
+                )
+        )
+        form.addRow("MIDI device", device_combo)
+        if kind != "Combinations":
+            cc_input = QSpinBox()
+            cc_input.setRange(0, 127)
+            cc_input.setValue(controller.cc)
+            cc_input.valueChanged.connect(
+                lambda cc, item=controller, item_kind=kind:
+                    self._update_controller(item_kind, item, cc=cc)
+            )
+            form.addRow("MIDI CC", cc_input)
+            active = QCheckBox("Active")
+            active.setChecked(controller.active)
+            self._make_midi_assignable(
+                active,
+                midi_control_id(
+                    "controller-active", kind, controller.object_id
+                ),
+                f"{kind}: {controller.name} output",
+            )
+            active.toggled.connect(
+                lambda enabled, item=controller, item_kind=kind:
+                    self._update_controller(item_kind, item, active=enabled)
+            )
+            form.addRow("Output", active)
+            inverted = QCheckBox("Invert MIDI value")
+            inverted.setChecked(controller.inverted)
+            inverted.toggled.connect(
+                lambda enabled, item=controller, item_kind=kind:
+                    self._update_controller(item_kind, item, inverted=enabled)
+            )
+            form.addRow("Value", inverted)
+        layout.addLayout(form)
+
+        if with_slider:
+            value_row = QHBoxLayout()
+            value_label = QLabel(f"Value: {controller.value}")
+            value_row.addWidget(value_label)
+            value_row.addStretch(1)
+            slider = QSlider(Qt.Orientation.Horizontal)
+            slider.setRange(0, 127)
+            slider.setValue(controller.value)
+            slider.valueChanged.connect(
+                lambda value, item=controller, item_kind=kind:
+                    self._set_controller_value(item_kind, item, value)
+            )
+            layout.addLayout(value_row)
+            layout.addWidget(slider)
+            self._controller_views[controller.object_id] = (slider, value_label)
+
+        if isinstance(controller, GeneralSwellObject):
+            assigned = set(controller.swell_ids)
+            for swell in self.organ_service.state.swells:
+                checkbox = QCheckBox(swell.name)
+                checkbox.setChecked(swell.object_id in assigned)
+                checkbox.toggled.connect(
+                    lambda enabled, item=controller, swell_item=swell:
+                        self._assign_swell(item, swell_item, enabled)
+                )
+                layout.addWidget(checkbox)
+        return card
+
+    def _scan_controller(self, controller: ControllerObject) -> None:
+        if self.midi_service.scanning:
+            return
+        self._pending_scan_target = ("controller", controller)
+        if not self.midi_service.scan_for_cc():
+            self._pending_scan_target = None
+
+    def _scan_result(
+        self, scan_kind: str, info: MidiDeviceInfo, message: list[int]
+    ) -> None:
+        target = self._pending_scan_target
+        if target is None or target[0] != "controller":
+            return
+        controller = target[1]
+        if not isinstance(controller, ControllerObject):
+            return
+        if scan_kind != "CC scan":
+            return
+        self._pending_scan_target = None
+        self._update_controller(
+            self._controller_kind(controller),
+            controller,
+            device_id=info.device_id,
+            cc=message[1],
+        )
+        self._render_all()
+
+    def _controller_kind(self, controller: ControllerObject) -> str:
+        if self.organ_service.state.crescendo is controller:
+            return "Crescendo"
+        if isinstance(controller, GeneralSwellObject):
+            return "General Swell"
+        return "Swell"
+
+    def _add_controller(self, kind: str) -> None:
+        dialog = AddControllerDialog(
+            kind,
+            self.midi_service,
+            self.midi_service.device_infos,
+            default_name=kind,
+            parent=self,
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        if not dialog.device_id:
+            self._show_error("Select a MIDI device before adding this object.")
+            return
+        if kind == "Combinations":
+            self._perform(
+                lambda: self.organ_service.add_controller(
+                    kind, dialog.object_name, dialog.device_id
+                )
+            )
+        else:
+            self._perform(
+                lambda: self.organ_service.add_controller(
+                    kind,
+                    dialog.object_name,
+                    dialog.device_id,
+                    dialog.cc,
+                )
+            )
+        self._render_all()
+        self.midi_service.ensure_assigned_devices()
+
+    def _add_general_swell(self) -> None:
+        dialog = AddControllerDialog(
+            "General Swell",
+            self.midi_service,
+            self.midi_service.device_infos,
+            default_name="General Swell",
+            parent=self,
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        if not dialog.device_id:
+            self._show_error("Select a MIDI device before adding this object.")
+            return
+        self._perform(
+            lambda: self.organ_service.add_general_swell(
+                dialog.object_name, dialog.device_id, dialog.cc
+            )
+        )
+        self._render_all()
+        self.midi_service.ensure_assigned_devices()
+
+    def _rename_controller(
+        self, kind: str, controller: ControllerObject
+    ) -> None:
+        name, accepted = QInputDialog.getText(
+            self, f"Rename {kind}", "Object name:", text=controller.name
+        )
+        if accepted and self._perform(
+            lambda: self.organ_service.update_controller(
+                kind, controller.object_id, name=name
+            )
+        ):
+            self._render_all()
+
+    def _remove_controller(self, kind: str, controller: ControllerObject) -> None:
+        if not confirm_delete(self, controller.name, kind):
+            return
+        if self._perform(
+            lambda: self.organ_service.remove_controller(kind, controller.object_id)
+        ):
+            self._render_all()
+            self.midi_service.ensure_assigned_devices()
+
+    def _update_controller(
+        self,
+        kind: str,
+        controller: ControllerObject,
+        *,
+        device_id: str | None = None,
+        cc: int | None = None,
+        active: bool | None = None,
+        inverted: bool | None = None,
+    ) -> None:
+        if device_id == "":
+            return
+        if not self._perform(
+            lambda: self.organ_service.update_controller(
+                kind,
+                controller.object_id,
+                device_id=device_id,
+                cc=cc,
+                active=active,
+                inverted=inverted,
+            )
+        ):
+            self._render_all()
+            return
+        if device_id is not None:
+            self.midi_service.ensure_assigned_devices()
+
+    def _set_controller_value(
+        self, kind: str, controller: ControllerObject, value: int
+    ) -> None:
+        if controller.value == value:
+            return
+        crescendo_before = (
+            self._crescendo_state_snapshot() if kind == "Crescendo" else None
+        )
+        changed = self.organ_service.set_value(kind, controller.object_id, value)
+        self._sync_controller_values(changed)
+        if kind in {"Crescendo", "Swell"}:
+            if crescendo_before is not None:
+                self._sync_crescendo_outputs(crescendo_before)
+            if controller.active:
+                midi_value = 127 - value if controller.inverted else value
+                self.midi_service.send_cc(
+                    controller.device_id, controller.cc, midi_value
+                )
+        elif kind == "General Swell":
+            if controller.active:
+                for swell in changed[1:]:
+                    if swell.active:
+                        midi_value = (
+                            127 - swell.value if swell.inverted else swell.value
+                        )
+                        self.midi_service.send_cc(
+                            swell.device_id, swell.cc, midi_value
+                        )
+
+    def _sync_controller_values(
+        self, controllers: list[ControllerObject] | None = None
+    ) -> None:
+        items = controllers or [
+            item
+            for item in (
+                self.organ_service.state.crescendo,
+                *self.organ_service.state.swells,
+                *self.organ_service.state.general_swells,
+            )
+            if item is not None
+        ]
+        for item in items:
+            controls = self._controller_views.get(item.object_id)
+            if controls is None:
+                continue
+            slider, label = controls
+            slider.blockSignals(True)
+            slider.setValue(item.value)
+            slider.blockSignals(False)
+            label.setText(f"Value: {item.value}")
+
+    def _assign_swell(
+        self,
+        general: GeneralSwellObject,
+        swell: ControllerObject,
+        assigned: bool,
+    ) -> None:
+        self._perform(
+            lambda: self.organ_service.assign_general_swell(
+                general.object_id, swell.object_id, assigned
+            )
+        )
