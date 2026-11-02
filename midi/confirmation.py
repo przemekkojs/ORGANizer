@@ -1,0 +1,173 @@
+"""Pure confirmation logic: pending changes awaiting mirrored echoes.
+
+No threads, no I/O; time comes from an injected clock. The owning engine
+serialises access, so the tracker does no locking.
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Protocol, Union
+
+from .messages import ControlKey
+
+ConfirmerId = str
+
+
+@dataclass
+class Pending:
+    key: ControlKey
+    value: int
+    previous: int | None
+    awaiting: set[ConfirmerId]
+    confirmed: set[ConfirmerId] = field(default_factory=set)
+    deadline: float = 0.0
+
+
+@dataclass(frozen=True)
+class Apply:
+    key: ControlKey
+    value: int
+
+
+@dataclass(frozen=True)
+class Timeout:
+    key: ControlKey
+    value: int
+    rollback_to: dict[ConfirmerId, int]
+
+
+@dataclass(frozen=True)
+class External:
+    key: ControlKey
+    value: int
+    forward_to: set[ConfirmerId]
+
+
+Outcome = Union[Apply, Timeout, External]
+
+
+class PendingPolicy(Protocol):
+    def on_request(self, queue: deque[Pending], new: Pending) -> None: ...
+
+    def match(self, queue: deque[Pending]) -> Pending | None:
+        """Pick one pending from candidates (oldest first) that the mirror matches."""
+        ...
+
+
+class FifoPolicy:
+    """Notes: keep every in-flight change, confirm the oldest matching one."""
+
+    def on_request(self, queue: deque[Pending], new: Pending) -> None:
+        queue.append(new)
+
+    def match(self, queue: deque[Pending]) -> Pending | None:
+        return queue[0] if queue else None
+
+
+class LastValueWinsPolicy(FifoPolicy):
+    """CC: a new request supersedes earlier ones (they produce no outcome)."""
+
+    def on_request(self, queue: deque[Pending], new: Pending) -> None:
+        queue.clear()
+        queue.append(new)
+
+
+class ConfirmationTracker:
+    def __init__(
+        self,
+        policy_for: Callable[[ControlKey], PendingPolicy],
+        clock: Callable[[], float],
+        timeout: float = 1.0,
+    ) -> None:
+        self._policy_for = policy_for
+        self._clock = clock
+        self._timeout = timeout
+        self._queues: dict[ControlKey, deque[Pending]] = {}
+
+    def request(
+        self,
+        key: ControlKey,
+        value: int,
+        previous: int | None,
+        confirmers: set[ConfirmerId],
+    ) -> Pending | None:
+        if not confirmers:
+            return None
+        pending = Pending(
+            key=key,
+            value=value,
+            previous=previous,
+            awaiting=set(confirmers),
+            deadline=self._clock() + self._timeout,
+        )
+        queue = self._queues.setdefault(key, deque())
+        self._policy_for(key).on_request(queue, pending)
+        return pending
+
+    def confirm(
+        self,
+        confirmer: ConfirmerId,
+        key: ControlKey,
+        value: int,
+        confirmers_of_key: set[ConfirmerId],
+    ) -> list[Outcome]:
+        queue = self._queues.get(key)
+        if not queue:
+            return [External(key, value, set(confirmers_of_key) - {confirmer})]
+        candidates = deque(
+            p for p in queue if p.value == value and confirmer in p.awaiting
+        )
+        pending = self._policy_for(key).match(candidates)
+        if pending is None:
+            return []
+        pending.awaiting.discard(confirmer)
+        pending.confirmed.add(confirmer)
+        return self._complete_if_done(pending)
+
+    def drop_confirmer(self, confirmer: ConfirmerId) -> list[Outcome]:
+        outcomes: list[Outcome] = []
+        for queue in list(self._queues.values()):
+            for pending in list(queue):
+                if confirmer in pending.awaiting:
+                    pending.awaiting.discard(confirmer)
+                    outcomes.extend(self._complete_if_done(pending))
+        return outcomes
+
+    def expire(self) -> list[Outcome]:
+        now = self._clock()
+        outcomes: list[Outcome] = []
+        for queue in list(self._queues.values()):
+            for pending in list(queue):
+                if pending.deadline <= now:
+                    self._remove(pending)
+                    rollback = (
+                        {}
+                        if pending.previous is None
+                        else {c: pending.previous for c in pending.confirmed}
+                    )
+                    outcomes.append(Timeout(pending.key, pending.value, rollback))
+        return outcomes
+
+    def next_deadline(self) -> float | None:
+        deadlines = [p.deadline for q in self._queues.values() for p in q]
+        return min(deadlines) if deadlines else None
+
+    def _complete_if_done(self, pending: Pending) -> list[Outcome]:
+        if pending.awaiting:
+            return []
+        self._remove(pending)
+        return [Apply(pending.key, pending.value)]
+
+    def _remove(self, pending: Pending) -> None:
+        queue = self._queues.get(pending.key)
+        if queue is None:
+            return
+        for i, item in enumerate(queue):
+            if item is pending:
+                del queue[i]
+                break
+        if not queue:
+            del self._queues[pending.key]
