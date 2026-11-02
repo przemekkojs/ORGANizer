@@ -251,3 +251,73 @@ def test_scan_of_registered_device_is_logged_once_not_as_scan(tmp_path, caplog):
     finally:
         setup.midi.cancel_automatic_scan()
         setup.midi.shutdown()
+
+
+# --- Task 3: virtual port and routing -----------------------------------------
+
+from midi import MidiDriver, MidiRouter
+
+
+def _loopmidi_driver(tmp_path):
+    rtmidi = FakeRtMidi(["Keyboard", "ORGANizer"], ["Keyboard", "ORGANizer"])
+    driver = MidiDriver(config_path=tmp_path / "midi.json", rtmidi_module=rtmidi)
+    device = MidiDevice("Keyboard", "keyboard", rtmidi_module=rtmidi)
+    driver.register_device(device, channel=1)
+    return rtmidi, driver, device
+
+
+def test_virtual_input_is_logged_as_host_rx(tmp_path, caplog):
+    rtmidi, driver, _device = _loopmidi_driver(tmp_path)
+    driver.start()
+    try:
+        caplog.set_level(logging.INFO, LOGGER)
+        rtmidi.inputs[0].fire([0x9D, 5, 127])
+        messages = [r.getMessage() for r in _records(caplog)]
+        assert (
+            'RX host, virtual port "ORGANizer" -> ORGANizer | '
+            "Note On ch14 note 5 (F-1) vel 127 | 9D 05 7F"
+        ) in messages
+    finally:
+        driver.stop()
+
+
+def test_virtual_output_is_logged_as_host_tx(tmp_path, caplog):
+    _rtmidi, driver, device = _loopmidi_driver(tmp_path)
+    caplog.set_level(logging.INFO, LOGGER)
+    driver._send_virtual_message([0x9B, 1, 100])
+    assert _records(caplog) == []
+
+    driver.start()
+    try:
+        caplog.clear()
+        driver._send_virtual_message([0x9B, 1, 100])
+        messages = [r.getMessage() for r in _records(caplog)]
+        assert messages == [
+            'TX ORGANizer -> host, virtual port "ORGANizer" | '
+            "Note On ch12 note 1 (C#-1) vel 100 | 9B 01 64"
+        ]
+    finally:
+        driver.stop()
+
+
+def test_router_forward_is_logged_as_route(caplog):
+    caplog.set_level(logging.INFO, LOGGER)
+    router = MidiRouter(sender=lambda device_id, message: None)
+    router.add_route("a", "b", octave_shift=12)
+    router.set_midi_through(True)
+
+    assert router.process_message("a", [0x90, 60, 100]) == 1
+
+    assert [r.getMessage() for r in _records(caplog)] == [
+        "ROUTE a -> b | Note On ch1 note 72 (C5) vel 100 | 90 48 64"
+    ]
+
+
+def test_disabled_route_logs_nothing(caplog):
+    caplog.set_level(logging.INFO, LOGGER)
+    router = MidiRouter(sender=lambda device_id, message: None)
+    router.add_route("a", "b", enabled=False)
+    router.set_midi_through(True)
+
+    assert router.process_message("a", [0x90, 60, 100]) == 0
+    assert _records(caplog) == []
