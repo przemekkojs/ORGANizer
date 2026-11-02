@@ -25,6 +25,7 @@ Two top-level packages with a one-way dependency: `organizer` (Qt app) depends o
 
 ### `organizer/` — application
 - `models/organ_objects.py`: dataclasses (keyboards, couplers, voices, controllers, generals/swell, combination presets, crescendo stages, MIDI control assignments). Voices and couplers are referenced by **stable IDs** (voices: global registry of up to 256; couplers: persistent per-keyboard slots, max 6 keyboards) — never by position — so combinations/crescendo configs survive renames and add/remove.
+- MIDI control assignments (`OrganState.midi_assignments`, keyed by `midi_control_id(kind, *parts)`) live in the profile state; `MidiService._emit_assignment_message` dispatches Note On/Off to `OrganService.set_midi_control_state` and `mirror_input_message` echoes to the source device (short echo window prevents loops).
 - `services/organ_service.py`: central state/logic (largest file) — combines user and Crescendo contributions to voice/coupler state, applies combinations, legacy migration. Sends Note On/Off only when combined state changes.
 - `services/midi_service.py`: bridges `OrganService` and the `midi` driver; the driver and device discovery/scans run **off the UI thread**.
 - `services/profile_store.py`: versioned per-profile JSON files under `~/.organizer/profiles` (combination sets store all 10,000 slots 0000–9999 in separate files; plus named Crescendo configs). Legacy `~/.organizer/organizer.json` is retained; MIDI backend settings live in `midi-backend.json` beside it.

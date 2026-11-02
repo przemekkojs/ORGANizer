@@ -71,6 +71,30 @@ toggle. Legacy voices are migrated from their former per-keyboard records,
 preserving names, enabled state, section assignments, and raw bytes as unused
 migration metadata.
 
+## MIDI control assignment
+
+Right-click any voice, coupler, General, or controller **Active** checkbox
+(Crescendo, Swell, General Swell) to open the assignment dialog. It shows the
+control, its current channel and note (or "Unassigned"), and the authorized
+input devices. **Scan** listens on every connected input, not only the device
+that was used before, and reports the channel, note, and source of the first
+Note On/Off it hears; **Save** confirms it and **Clear assignment** removes it.
+Controls never fire while a scan is running, and closing the dialog cancels it.
+
+Note On activates the control and Note Off (or Note On with velocity 0)
+deactivates it, using the same state as the checkbox, so it works from any tab.
+Other message types are ignored. Every recognized message is mirrored back to
+the device that sent it through that device's MIDI output; mirrored packets
+that return on the input within a short window are discarded so loops cannot
+re-trigger controls. The same channel and note cannot be assigned to two
+controls whose authorized devices overlap.
+
+Assignments are stored under `state.midi_assignments` in the instrument
+profile, keyed by stable control IDs, and are kept when a device is
+disconnected. Profiles without the key load with no assignments. Assignments
+are removed when their control is deleted. Crescendo stage matrix cells are
+configuration and have no assignments of their own.
+
 The Combinations panel manages named combination sets in the active profile.
 Each set contains all 10,000 numbered slots (0000–9999); create, load, save,
 rename, or delete sets independently. Deleting a set requires confirmation,
