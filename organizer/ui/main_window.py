@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSlider,
     QSpinBox,
-    QToolButton,
     QVBoxLayout,
     QWidget,
     QInputDialog,
@@ -37,6 +36,7 @@ from organizer.ui.dialogs.add_keyboard_dialog import AddKeyboardDialog
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
 from organizer.ui.dialogs.voice_dialog import VoiceDialog
 from organizer.ui.widgets.device_combo import DeviceComboBox
+from organizer.ui.widgets.crescendo_matrix import CrescendoMatrix
 
 
 class MainWindow(QMainWindow):
@@ -54,6 +54,13 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(780, 560)
         self._controller_views: dict[str, tuple[QSlider, QLabel]] = {}
         self._voice_toggles: dict[int, list[QCheckBox]] = {}
+        self._crescendo_voice_toggles: dict[int, list[QCheckBox]] = {}
+        self._coupler_toggles: dict[
+            tuple[str, str, int], list[QCheckBox]
+        ] = {}
+        self._crescendo_coupler_toggles: dict[
+            tuple[str, str, int], list[QCheckBox]
+        ] = {}
         self._add_buttons: dict[str, QPushButton] = {}
         self._pending_scan_target: tuple[str, object] | None = None
         self._build_ui()
@@ -171,6 +178,9 @@ class MainWindow(QMainWindow):
             self._show_virtual_midi_unavailable
         )
         self.midi_service.message_received.connect(self._midi_message_received)
+        self.midi_service.coupler_state_received.connect(
+            self._coupler_state_received
+        )
         self.midi_service.voice_state_received.connect(self._voice_state_received)
         self.midi_service.device_detected.connect(self._device_detected)
         self.midi_service.scan_result.connect(self._scan_result)
@@ -205,6 +215,9 @@ class MainWindow(QMainWindow):
         self._clear_layout(self.voices_body)
         self._controller_views.clear()
         self._voice_toggles.clear()
+        self._crescendo_voice_toggles.clear()
+        self._coupler_toggles.clear()
+        self._crescendo_coupler_toggles.clear()
         self._render_keyboards()
         self._render_couplers()
         self._render_controllers()
@@ -291,22 +304,32 @@ class MainWindow(QMainWindow):
             for source in state.keyboards:
                 row = QHBoxLayout()
                 row.addWidget(QLabel(source.name))
-                for shift in (0, -12, 12):
+                for shift in (0, 12, -12):
                     coupler = next(
                         item
                         for item in couplers
                         if item.source_id == source.object_id
                         and item.octave_shift == shift
                     )
-                    button = QToolButton()
-                    button.setText(_coupler_label(source, destination, shift))
-                    button.setCheckable(True)
-                    button.setChecked(coupler.enabled)
-                    button.toggled.connect(
+                    user_toggle = QCheckBox(
+                        _coupler_label(source, destination, shift)
+                    )
+                    user_toggle.setChecked(coupler.enabled)
+                    self._coupler_toggles.setdefault(
+                        coupler.key, []
+                    ).append(user_toggle)
+                    user_toggle.toggled.connect(
                         lambda enabled, item=coupler:
                             self._toggle_coupler(item, enabled)
                     )
-                    row.addWidget(button)
+                    crescendo_toggle = QCheckBox("Crescendo")
+                    crescendo_toggle.setChecked(coupler.crescendo_enabled)
+                    crescendo_toggle.setEnabled(False)
+                    self._crescendo_coupler_toggles.setdefault(
+                        coupler.key, []
+                    ).append(crescendo_toggle)
+                    row.addWidget(user_toggle)
+                    row.addWidget(crescendo_toggle)
                 row.addStretch(1)
                 layout.addLayout(row)
             self.coupler_body.addWidget(group)
@@ -322,6 +345,18 @@ class MainWindow(QMainWindow):
         self._render_single_controller(
             "Crescendo", state.crescendo, self.crescendo_body, with_slider=True
         )
+        matrix = CrescendoMatrix(self.crescendo_section)
+        matrix.add_stage_requested.connect(self._add_crescendo_stage)
+        matrix.remove_stage_requested.connect(self._remove_crescendo_stage)
+        matrix.routing_changed.connect(self._set_crescendo_route)
+        matrix.render(
+            self._crescendo_voice_sections(),
+            self._crescendo_unassigned_voices(),
+            self._crescendo_couplers(),
+            state.crescendo_stages,
+        )
+        self.crescendo_matrix = matrix
+        self.crescendo_body.addWidget(matrix)
         if not state.swells:
             self.swell_body.addWidget(QLabel("No Swell objects configured."))
         for controller in state.swells:
@@ -345,6 +380,99 @@ class MainWindow(QMainWindow):
         if crescendo_add is not None:
             crescendo_add.setEnabled(state.crescendo is None)
 
+    def _crescendo_voice_sections(self) -> list[tuple[str, list[Voice]]]:
+        state = self.organ_service.state
+        assigned: set[int] = set()
+        sections = []
+        for keyboard in state.keyboards:
+            voices = []
+            for voice_id in keyboard.voice_ids or []:
+                voice = state.voices.get(voice_id)
+                if voice is not None and voice_id not in assigned:
+                    voices.append(voice)
+                    assigned.add(voice_id)
+            sections.append((keyboard.name, voices))
+        return sections
+
+    def _crescendo_unassigned_voices(self) -> list[Voice]:
+        assigned = {
+            voice_id
+            for keyboard in self.organ_service.state.keyboards
+            for voice_id in keyboard.voice_ids or []
+        }
+        return [
+            voice
+            for voice_id, voice in self.organ_service.state.voices.items()
+            if voice_id not in assigned
+        ]
+
+    def _crescendo_couplers(self) -> list[tuple[Coupler, str]]:
+        keyboards = {
+            keyboard.object_id: keyboard
+            for keyboard in self.organ_service.state.keyboards
+        }
+        return [
+            (
+                coupler,
+                _coupler_label(
+                    keyboards[coupler.source_id],
+                    keyboards[coupler.destination_id],
+                    coupler.octave_shift,
+                ),
+            )
+            for coupler in self.organ_service.state.couplers
+            if coupler.source_id in keyboards
+            and coupler.destination_id in keyboards
+        ]
+
+    def _add_crescendo_stage(self) -> None:
+        if self._perform(self.organ_service.add_crescendo_stage):
+            self._render_all()
+
+    def _remove_crescendo_stage(self, stage_id: str) -> None:
+        stage_index = next(
+            (
+                index
+                for index, stage in enumerate(
+                    self.organ_service.state.crescendo_stages
+                )
+                if stage.stage_id == stage_id
+            ),
+            None,
+        )
+        if stage_index is None:
+            self._show_error("Crescendo stage was not found.")
+            return
+        if not confirm_delete(self, f"Stage {stage_index}", "Crescendo stage"):
+            return
+        if self._perform(
+            lambda: self.organ_service.remove_crescendo_stage(stage_id)
+        ):
+            self._render_all()
+
+    def _set_crescendo_route(
+        self,
+        stage_id: str,
+        route_kind: str,
+        route_id: int | tuple[str, str, int],
+        check_state: int,
+    ) -> None:
+        action_state = check_state == int(Qt.CheckState.Checked.value)
+        if check_state not in {
+            int(Qt.CheckState.Unchecked.value),
+            int(Qt.CheckState.Checked.value),
+        }:
+            self._show_error("Invalid Crescendo checkbox state.")
+            self._render_all()
+            return
+        if self._perform(
+            lambda: self.organ_service.set_crescendo_route(
+                stage_id, route_kind, route_id, action_state
+            )
+        ):
+            return
+        self._render_all()
+
     def _render_single_controller(
         self, kind: str, controller, body: QVBoxLayout, *, with_slider: bool
     ) -> None:
@@ -367,11 +495,13 @@ class MainWindow(QMainWindow):
         heading = QHBoxLayout()
         heading.addWidget(QLabel(self.midi_service.device_status(controller.device_id)))
         heading.addStretch(1)
-        scan = QPushButton("Scan")
-        scan.clicked.connect(
-            lambda checked=False, item=controller, item_kind=kind:
-                self._scan_controller(item_kind, item)
-        )
+        scan = None
+        if kind != "Combinations":
+            scan = QPushButton("Scan")
+            scan.clicked.connect(
+                lambda checked=False, item=controller:
+                    self._scan_controller(item)
+            )
         rename = QPushButton("Rename")
         rename.clicked.connect(
             lambda checked=False, item=controller, item_kind=kind:
@@ -382,7 +512,8 @@ class MainWindow(QMainWindow):
             lambda checked=False, item=controller, item_kind=kind:
                 self._remove_controller(item_kind, item)
         )
-        heading.addWidget(scan)
+        if scan is not None:
+            heading.addWidget(scan)
         heading.addWidget(rename)
         heading.addWidget(remove)
         layout.addLayout(heading)
@@ -401,16 +532,7 @@ class MainWindow(QMainWindow):
                 )
         )
         form.addRow("MIDI device", device_combo)
-        if kind == "Combinations":
-            note_input = QSpinBox()
-            note_input.setRange(0, 127)
-            note_input.setValue(controller.note)
-            note_input.valueChanged.connect(
-                lambda note, item=controller, item_kind=kind:
-                    self._update_controller(item_kind, item, note=note)
-            )
-            form.addRow("MIDI note", note_input)
-        else:
+        if kind != "Combinations":
             cc_input = QSpinBox()
             cc_input.setRange(0, 127)
             cc_input.setValue(controller.cc)
@@ -510,13 +632,19 @@ class MainWindow(QMainWindow):
         row = QWidget()
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
-        toggle = QCheckBox(voice.name)
-        toggle.setChecked(voice.enabled)
-        toggle.toggled.connect(
+        user_toggle = QCheckBox(voice.name)
+        user_toggle.setChecked(voice.enabled)
+        user_toggle.toggled.connect(
             lambda enabled, voice_item=voice:
                 self._update_voice(voice_item, enabled=enabled)
         )
-        self._voice_toggles.setdefault(voice.voice_id, []).append(toggle)
+        self._voice_toggles.setdefault(voice.voice_id, []).append(user_toggle)
+        crescendo_toggle = QCheckBox("Crescendo")
+        crescendo_toggle.setChecked(voice.crescendo_enabled)
+        crescendo_toggle.setEnabled(False)
+        self._crescendo_voice_toggles.setdefault(
+            voice.voice_id, []
+        ).append(crescendo_toggle)
         edit = QPushButton("Edit")
         edit.clicked.connect(
             lambda checked=False, voice_item=voice:
@@ -527,7 +655,8 @@ class MainWindow(QMainWindow):
             lambda checked=False, keyboard_item=keyboard, voice_item=voice:
                 self._remove_voice(keyboard_item, voice_item)
         )
-        layout.addWidget(toggle, 1)
+        layout.addWidget(user_toggle, 1)
+        layout.addWidget(crescendo_toggle)
         layout.addWidget(edit)
         layout.addWidget(remove)
         return row
@@ -561,18 +690,11 @@ class MainWindow(QMainWindow):
         if not self.midi_service.scan_automatically():
             self._pending_scan_target = None
 
-    def _scan_controller(
-        self, kind: str, controller: ControllerObject
-    ) -> None:
+    def _scan_controller(self, controller: ControllerObject) -> None:
         if self.midi_service.scanning:
             return
         self._pending_scan_target = ("controller", controller)
-        started = (
-            self.midi_service.scan_for_note()
-            if kind == "Combinations"
-            else self.midi_service.scan_for_cc()
-        )
-        if not started:
+        if not self.midi_service.scan_for_cc():
             self._pending_scan_target = None
 
     def _device_detected(self, info: MidiDeviceInfo) -> None:
@@ -601,21 +723,14 @@ class MainWindow(QMainWindow):
         controller = target[1]
         if not isinstance(controller, ControllerObject):
             return
-        is_combination = (
-            self.organ_service.state.combinations is not None
-            and self.organ_service.state.combinations.object_id
-            == controller.object_id
-        )
-        expected_kind = "note scan" if is_combination else "CC scan"
-        if scan_kind != expected_kind:
+        if scan_kind != "CC scan":
             return
         self._pending_scan_target = None
         self._update_controller(
-            "Combinations" if is_combination else self._controller_kind(controller),
+            self._controller_kind(controller),
             controller,
             device_id=info.device_id,
-            note=message[1] if is_combination else None,
-            cc=message[1] if not is_combination else None,
+            cc=message[1],
         )
         self._render_all()
 
@@ -639,15 +754,21 @@ class MainWindow(QMainWindow):
         if not dialog.device_id:
             self._show_error("Select a MIDI device before adding this object.")
             return
-        self._perform(
-            lambda: self.organ_service.add_controller(
-                kind,
-                dialog.object_name,
-                dialog.device_id,
-                dialog.cc,
-                note=dialog.note,
+        if kind == "Combinations":
+            self._perform(
+                lambda: self.organ_service.add_controller(
+                    kind, dialog.object_name, dialog.device_id
+                )
             )
-        )
+        else:
+            self._perform(
+                lambda: self.organ_service.add_controller(
+                    kind,
+                    dialog.object_name,
+                    dialog.device_id,
+                    dialog.cc,
+                )
+            )
         self._render_all()
         self.midi_service.ensure_assigned_devices()
 
@@ -726,7 +847,7 @@ class MainWindow(QMainWindow):
                 for item in self.organ_service.state.keyboards
                 if item.object_id != keyboard.object_id
             )
-            if voice.enabled and not references:
+            if voice.is_enabled and not references:
                 self.midi_service.send_voice_state(voice.voice_id, False)
         if self._perform(lambda: self.organ_service.remove_keyboard(keyboard.object_id)):
             self._render_all()
@@ -778,6 +899,7 @@ class MainWindow(QMainWindow):
         self._assign_keyboard(keyboard, device_id, suggested)
 
     def _toggle_coupler(self, coupler: Coupler, enabled: bool) -> None:
+        was_enabled = coupler.is_enabled
         if self._perform(
             lambda: self.organ_service.set_coupler(
                 coupler.source_id,
@@ -786,7 +908,11 @@ class MainWindow(QMainWindow):
                 enabled,
             )
         ):
-            self.midi_service.sync_couplers()
+            self._sync_coupler_toggles(coupler)
+            if was_enabled != coupler.is_enabled:
+                self.midi_service.sync_couplers()
+        else:
+            self._sync_coupler_toggles(coupler)
 
     def _rename_controller(
         self, kind: str, controller: ControllerObject
@@ -819,7 +945,6 @@ class MainWindow(QMainWindow):
         cc: int | None = None,
         active: bool | None = None,
         inverted: bool | None = None,
-        note: int | None = None,
     ) -> None:
         if device_id == "":
             return
@@ -831,7 +956,6 @@ class MainWindow(QMainWindow):
                 cc=cc,
                 active=active,
                 inverted=inverted,
-                note=note,
             )
         ):
             self._render_all()
@@ -844,9 +968,14 @@ class MainWindow(QMainWindow):
     ) -> None:
         if controller.value == value:
             return
+        crescendo_before = (
+            self._crescendo_state_snapshot() if kind == "Crescendo" else None
+        )
         changed = self.organ_service.set_value(kind, controller.object_id, value)
         self._sync_controller_values(changed)
         if kind in {"Crescendo", "Swell"}:
+            if crescendo_before is not None:
+                self._sync_crescendo_outputs(crescendo_before)
             if controller.active:
                 midi_value = 127 - value if controller.inverted else value
                 self.midi_service.send_cc(
@@ -942,10 +1071,14 @@ class MainWindow(QMainWindow):
     ) -> None:
         if voice.enabled == enabled:
             return
+        was_enabled = voice.is_enabled
         if self._perform(
             lambda: self.organ_service.set_voice_enabled(voice.voice_id, enabled)
         ):
-            self.midi_service.send_voice_state(voice.voice_id, enabled)
+            if was_enabled != voice.is_enabled:
+                self.midi_service.send_voice_state(
+                    voice.voice_id, voice.is_enabled
+                )
             self._sync_voice_toggles(voice.voice_id)
 
     def _remove_voice(self, keyboard: OrganKeyboard, voice: Voice) -> None:
@@ -956,7 +1089,7 @@ class MainWindow(QMainWindow):
             for item in self.organ_service.state.keyboards
             if item.object_id != keyboard.object_id
         )
-        if voice.enabled and not other_references:
+        if voice.is_enabled and not other_references:
             self.midi_service.send_voice_state(voice.voice_id, False)
         if self._perform(
             lambda: self.organ_service.remove_voice(
@@ -974,7 +1107,7 @@ class MainWindow(QMainWindow):
                 for item in self.organ_service.state.keyboards
                 if item.object_id != keyboard.object_id
             )
-            if voice.enabled and not references:
+            if voice.is_enabled and not references:
                 self.midi_service.send_voice_state(voice.voice_id, False)
         if self._perform(
             lambda: self.organ_service.remove_voices(keyboard.object_id)
@@ -989,6 +1122,8 @@ class MainWindow(QMainWindow):
             toggle.blockSignals(True)
             toggle.setChecked(voice.enabled)
             toggle.blockSignals(False)
+        for toggle in self._crescendo_voice_toggles.get(voice_id, []):
+            toggle.setChecked(voice.crescendo_enabled)
 
     def _voice_state_received(self, voice_id: int, enabled: bool) -> None:
         voice = self.organ_service.state.voices.get(voice_id)
@@ -1000,9 +1135,100 @@ class MainWindow(QMainWindow):
             self._sync_voice_toggles(voice_id)
 
     def _midi_message_received(self, device_id: str, message: list[int]) -> None:
+        crescendo = self.organ_service.state.crescendo
+        is_crescendo_message = (
+            crescendo is not None
+            and len(message) >= 3
+            and message[0] & 0xF0 == 0xB0
+            and device_id == crescendo.device_id
+            and message[1] == crescendo.cc
+        )
+        crescendo_before = (
+            self._crescendo_state_snapshot() if is_crescendo_message else None
+        )
         changed = self.organ_service.update_from_midi(device_id, message)
         if changed:
             self._sync_controller_values(changed)
+            if crescendo_before is not None:
+                self._sync_crescendo_outputs(crescendo_before)
+
+    def _crescendo_state_snapshot(
+        self,
+    ) -> tuple[
+        dict[int, bool],
+        dict[int, bool],
+        dict[tuple[str, str, int], bool],
+    ]:
+        state = self.organ_service.state
+        return (
+            {
+                voice_id: voice.is_enabled
+                for voice_id, voice in state.voices.items()
+            },
+            {
+                voice_id: voice.crescendo_enabled
+                for voice_id, voice in state.voices.items()
+            },
+            {coupler.key: coupler.is_enabled for coupler in state.couplers},
+        )
+
+    def _sync_crescendo_outputs(
+        self,
+        before: tuple[
+            dict[int, bool],
+            dict[int, bool],
+            dict[tuple[str, str, int], bool],
+        ],
+    ) -> None:
+        previous_voices, previous_crescendo_voices, previous_couplers = before
+        state = self.organ_service.state
+        for voice_id, voice in state.voices.items():
+            if previous_voices.get(voice_id) != voice.is_enabled:
+                self.midi_service.send_voice_state(voice_id, voice.is_enabled)
+            if (
+                previous_crescendo_voices.get(voice_id)
+                != voice.crescendo_enabled
+                or previous_voices.get(voice_id) != voice.is_enabled
+            ):
+                self._sync_voice_toggles(voice_id)
+        changed_couplers = [
+            coupler
+            for coupler in state.couplers
+            if previous_couplers.get(coupler.key) != coupler.is_enabled
+        ]
+        if changed_couplers:
+            self.midi_service.sync_couplers()
+        for coupler in state.couplers:
+            self._sync_coupler_toggles(coupler)
+
+    def _sync_coupler_toggles(self, coupler: Coupler) -> None:
+        for toggle in getattr(self, "_coupler_toggles", {}).get(coupler.key, []):
+            toggle.blockSignals(True)
+            toggle.setChecked(coupler.enabled)
+            toggle.blockSignals(False)
+        for toggle in getattr(
+            self, "_crescendo_coupler_toggles", {}
+        ).get(coupler.key, []):
+            toggle.setChecked(coupler.crescendo_enabled)
+
+    def _coupler_state_received(self, note: int, enabled: bool) -> None:
+        coupler = next(
+            (
+                item
+                for item in self.organ_service.state.couplers
+                if item.midi_note == note
+            ),
+            None,
+        )
+        if coupler is None or coupler.enabled == enabled:
+            return
+        was_enabled = coupler.is_enabled
+        if self._perform(
+            lambda: self.organ_service.set_coupler_by_midi_note(note, enabled)
+        ):
+            self._sync_coupler_toggles(coupler)
+            if was_enabled != coupler.is_enabled:
+                self.midi_service.sync_couplers()
 
     def _devices_changed(self) -> None:
         self._render_all()

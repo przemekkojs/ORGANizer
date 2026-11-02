@@ -26,9 +26,8 @@ the endpoint whose callback received the first message. RtMidi does not expose
 a portable hardware serial identifier; endpoint IDs are derived from port
 names and duplicate-name occurrence, so identical devices may need manual
 selection after their enumeration order changes. Controller scans wait for the
-first Control Change from any physical input; combination scans wait for a
-NoteOn or NoteOff. These scans update both the selected device and the detected
-CC or note number.
+first Control Change from any physical input and update both the selected
+device and detected CC number.
 
 Controller values can be inverted or disabled for output while still receiving
 MIDI updates. Host MIDI arriving through the ORGANizer virtual input updates
@@ -42,11 +41,29 @@ played keyboard's event and add the shifted event on the coupled channel.
 Same-manual A/A couplers act as keyboard switches; without A/A enabled, that
 keyboard's own input does not emit its channel.
 
-Logical MIDI channels are one-based in ORGANizer. Channels 13, 14, and 15 are
-reserved on the virtual port for combinations and voices; ordinary devices can
-use channels 1–12 and 16. Voices share a global registry of up to 256 stable
-IDs. Each voice's enable toggle sends Note On/Off on logical channel 14 or 15,
-with its note derived from its ID. Incoming host messages on those channels
-update the matching toggle. Legacy voices are migrated from their former
-per-keyboard records, preserving names, enabled state, section assignments,
-and raw bytes as unused migration metadata.
+Logical MIDI channels are one-based in ORGANizer. Channel 12 is reserved on
+the virtual port for couplers, channel 13 is assigned exclusively to the
+Combinations device, and channels 14 and 15 are reserved on the virtual port
+for voices. Ordinary devices can use channels 1–11 and 16. Up to six keyboards
+are supported. Their persistent coupler slots keep note assignments stable
+when keyboards are added, removed, or renamed. Coupler notes use a block of 21
+per destination slot; each source slot has unison, super, and sub notes in that
+order. Incoming Note On/Off events on channel 12 update the user coupler state.
+
+Voices share a global registry of up to 256 stable IDs. Each voice's enable
+toggle sends Note On/Off on logical channel 14 or 15, with its note derived
+from its ID. Incoming host messages on those channels update the matching
+toggle. Legacy voices are migrated from their former per-keyboard records,
+preserving names, enabled state, section assignments, and raw bytes as unused
+migration metadata.
+
+Crescendo stages are numbered from 0 to 127 and apply their configured voice
+and coupler actions as the Crescendo value crosses each stage, in either
+direction, while the Crescendo controller is active. Each stage checkbox
+activates its route when checked and deactivates it when unchecked. Voice
+controls show separate user and Crescendo states; either source can keep a
+voice active, and Note On/Off events are sent only when its combined state
+changes. Coupler controls likewise show separate user and Crescendo states;
+either source can keep a coupler active. Stage routes are saved with the organ
+configuration and stay associated with stable voice and coupler identifiers
+as the instrument changes.

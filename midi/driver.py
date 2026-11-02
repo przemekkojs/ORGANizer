@@ -440,6 +440,19 @@ class MidiDriver:
                 registered.disconnect()
             self._save_configuration()
 
+    def clear_channel_reservation(self, device: MidiDevice | str) -> None:
+        with self._lock:
+            device_id = self._device_id(device)
+            if device_id in self._channels:
+                raise InvalidChannelAssignment(
+                    f"MIDI device '{device_id}' is still registered"
+                )
+            settings = self._preferences.get(device_id)
+            if settings is None or "channel" not in settings:
+                return
+            settings.pop("channel")
+            self._save_configuration()
+
     def assign_channel(self, device: MidiDevice | str, channel: int) -> None:
         with self._lock:
             device_id = self._require_device(device)

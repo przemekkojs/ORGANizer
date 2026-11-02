@@ -1,6 +1,8 @@
 import logging
 import queue
 import threading
+import time
+from collections import defaultdict, deque
 from collections.abc import Callable
 from typing import Any
 
@@ -8,11 +10,13 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
 
 from midi import DeviceConnectionError, MidiDevice, MidiDeviceInfo, MidiDriver
 from midi.constants import (
+    COUPLER_LOGICAL_CHANNEL,
     COMBINATION_LOGICAL_CHANNEL,
     DEVICE_LOGICAL_CHANNELS,
     NOTE_OFF,
     NOTE_ON,
     RESERVED_LOGICAL_CHANNELS,
+    VOICE_LOGICAL_CHANNELS,
 )
 from midi.exceptions import (
     InvalidChannelAssignment,
@@ -58,6 +62,7 @@ class MidiService(QObject):
     devices_changed = Signal()
     device_detected = Signal(object)
     message_received = Signal(str, object)
+    coupler_state_received = Signal(int, bool)
     voice_state_received = Signal(int, bool)
     scan_result = Signal(str, object, object)
     error_occurred = Signal(str)
@@ -81,6 +86,9 @@ class MidiService(QObject):
         self._pool = QThreadPool.globalInstance()
         self._busy_kind: str | None = None
         self._lock = threading.RLock()
+        self._pending_voice_echoes: dict[tuple[int, int, bool], deque[float]] = (
+            defaultdict(deque)
+        )
         self._auto_scan_cancel: threading.Event | None = None
         self._infos = organ_service.device_infos.copy()
         self._devices: dict[str, MidiDevice] = {}
@@ -98,6 +106,7 @@ class MidiService(QObject):
         self._manual_midi_through = self.driver.router.midi_through
         self._status = "Idle"
 
+        self._clear_reserved_channel_reservations()
         for info in self._infos.values():
             if info.device_id not in self._assigned_device_ids():
                 continue
@@ -163,10 +172,16 @@ class MidiService(QObject):
         return True
 
     def scan_for_cc(self) -> bool:
-        return self._scan_for_message("CC scan")
-
-    def scan_for_note(self) -> bool:
-        return self._scan_for_message("note scan")
+        kind = "CC scan"
+        if not self._begin_job(kind):
+            return False
+        cancel_event = threading.Event()
+        self._auto_scan_cancel = cancel_event
+        self._run_job(
+            kind,
+            lambda: self._wait_for_message(cancel_event, message_kind="cc"),
+        )
+        return True
 
     def cancel_automatic_scan(self) -> None:
         if self._auto_scan_cancel is not None:
@@ -329,7 +344,7 @@ class MidiService(QObject):
                 f"MIDI scan complete — {online} connected, "
                 f"{len(self._devices) - online} offline"
             )
-        elif kind in {"automatic scan", "CC scan", "note scan"}:
+        elif kind in {"automatic scan", "CC scan"}:
             if result is None:
                 self._set_status(f"{kind.capitalize()} cancelled")
             else:
@@ -387,7 +402,7 @@ class MidiService(QObject):
                 self.error_occurred.emit(self.driver.virtual_midi_error)
                 self.virtual_midi_unavailable.emit(self.driver.virtual_midi_error)
 
-        self._register_assigned_devices(infos)
+        self._with_lock(lambda: self._register_assigned_devices(infos))
         self._apply_couplers(self.organ_service.state)
         return infos
 
@@ -397,6 +412,11 @@ class MidiService(QObject):
         if infos is not None:
             self._infos.update({item.device_id: item for item in infos})
         assigned_ids = self._assigned_device_ids()
+        registered_ids = {item.device_id for item in self.driver.devices}
+        for device_id in registered_ids - assigned_ids:
+            self.driver.unregister_device(device_id)
+            self._devices.pop(device_id, None)
+        self._clear_reserved_channel_reservations()
         registered_ids = {item.device_id for item in self.driver.devices}
         for device_id in assigned_ids & registered_ids:
             channel = self._preferred_channel(device_id)
@@ -443,7 +463,7 @@ class MidiService(QObject):
                 legacy_routes.add(
                     (source.device_id, destination.device_id, coupler.octave_shift)
                 )
-            if coupler.enabled:
+            if coupler.is_enabled:
                 channel_couplers.append(
                     (source.device_id, destination.device_id, coupler.octave_shift)
                 )
@@ -588,40 +608,29 @@ class MidiService(QObject):
             raise DeviceConnectionError(f"MIDI device '{device_id}' is offline")
         self.driver.process_external_message(message)
 
-    def _scan_for_message(self, kind: str) -> bool:
-        if not self._begin_job(kind):
-            return False
-        cancel_event = threading.Event()
-        self._auto_scan_cancel = cancel_event
-        message_kind = "cc" if kind == "CC scan" else "note"
-        self._run_job(
-            kind,
-            lambda: self._wait_for_message(
-                cancel_event, message_kind=message_kind
-            ),
-        )
-        return True
-
     def _host_message_received(self, message: list[int]) -> None:
         if len(message) < 3 or not 0x80 <= message[0] < 0xF0:
             return
         logical_channel = (message[0] & 0x0F) + 1
         command = message[0] & 0xF0
-        if logical_channel in {14, 15}:
+        if logical_channel == COUPLER_LOGICAL_CHANNEL:
             if command in {NOTE_ON, NOTE_OFF} and message[1] <= 127:
-                voice_id = (logical_channel - 14) * 128 + message[1]
                 enabled = command == NOTE_ON and message[2] > 0
+                self.coupler_state_received.emit(message[1], enabled)
+            return
+        if logical_channel in VOICE_LOGICAL_CHANNELS:
+            if command in {NOTE_ON, NOTE_OFF} and message[1] <= 127:
+                enabled = command == NOTE_ON and message[2] > 0
+                if self._consume_voice_echo(
+                    logical_channel, message[1], enabled
+                ):
+                    return
+                voice_id = (
+                    logical_channel - VOICE_LOGICAL_CHANNELS[0]
+                ) * 128 + message[1]
                 self.voice_state_received.emit(voice_id, enabled)
             return
-        if logical_channel == 13:
-            combination = self.organ_service.state.combinations
-            if (
-                combination is not None
-                and command in {NOTE_ON, NOTE_OFF}
-                and message[1] <= 127
-                and combination.note == message[1]
-            ):
-                self.message_received.emit(combination.device_id, message.copy())
+        if logical_channel == COMBINATION_LOGICAL_CHANNEL:
             return
         device_id = next(
             (
@@ -664,6 +673,21 @@ class MidiService(QObject):
         if state.crescendo is not None:
             assigned.add(state.crescendo.device_id)
         return assigned
+
+    def _clear_reserved_channel_reservations(self) -> None:
+        combination = self.organ_service.state.combinations
+        combination_device_id = (
+            combination.device_id if combination is not None else None
+        )
+        for device_id, channel in self.driver.reserved_channels.items():
+            if channel not in RESERVED_LOGICAL_CHANNELS:
+                continue
+            if (
+                device_id == combination_device_id
+                and channel == COMBINATION_LOGICAL_CHANNEL
+            ):
+                continue
+            self.driver.clear_channel_reservation(device_id)
 
     def _preferred_channel(self, device_id: str) -> int | None:
         keyboard = next(
@@ -744,9 +768,44 @@ class MidiService(QObject):
         note = voice_id % 128
         command = NOTE_ON if enabled else NOTE_OFF
         velocity = 100 if enabled else 0
-        self.driver.send_virtual_message(
-            [command | (channel - 1), note, velocity]
-        )
+        message = [command | (channel - 1), note, velocity]
+        echo_key = (channel, note, enabled)
+        with self._lock:
+            self._prune_pending_voice_echoes(time.monotonic())
+            self._pending_voice_echoes[echo_key].append(
+                time.monotonic() + 2.0
+            )
+        try:
+            self.driver.send_virtual_message(message)
+        except Exception:
+            with self._lock:
+                pending = self._pending_voice_echoes[echo_key]
+                pending.pop()
+                if not pending:
+                    self._pending_voice_echoes.pop(echo_key, None)
+            raise
+
+    def _consume_voice_echo(
+        self, channel: int, note: int, enabled: bool
+    ) -> bool:
+        echo_key = (channel, note, enabled)
+        now = time.monotonic()
+        with self._lock:
+            self._prune_pending_voice_echoes(now)
+            pending = self._pending_voice_echoes.get(echo_key)
+            if pending is None:
+                return False
+            pending.popleft()
+            if not pending:
+                self._pending_voice_echoes.pop(echo_key, None)
+            return True
+
+    def _prune_pending_voice_echoes(self, now: float) -> None:
+        for echo_key, pending in tuple(self._pending_voice_echoes.items()):
+            while pending and pending[0] <= now:
+                pending.popleft()
+            if not pending:
+                self._pending_voice_echoes.pop(echo_key, None)
 
     def _set_status(self, status: str) -> None:
         self._status = status
@@ -774,6 +833,4 @@ def _matches_scan(message: list[int], message_kind: str) -> bool:
     status = message[0] & 0xF0
     if message_kind == "cc":
         return status == 0xB0
-    if message_kind == "note":
-        return status in {0x80, 0x90}
     return False

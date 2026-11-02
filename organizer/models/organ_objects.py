@@ -4,6 +4,10 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+MAX_ORGAN_KEYBOARDS = 6
+COUPLER_NOTES_PER_DESTINATION = 21
+_COUPLER_SHIFT_NOTE_OFFSETS = {0: 0, 12: 1, -12: 2}
+
 
 @dataclass
 class OrganKeyboard:
@@ -13,6 +17,7 @@ class OrganKeyboard:
     device_id: str
     channel: int
     voice_ids: list[int] | None = None
+    coupler_slot: int = 0
 
 
 @dataclass
@@ -24,7 +29,6 @@ class ControllerObject:
     value: int = 0
     active: bool = True
     inverted: bool = False
-    note: int = 60
 
 
 @dataclass
@@ -38,6 +42,11 @@ class Voice:
     name: str
     enabled: bool = False
     legacy_midi_message: object | None = None
+    crescendo_enabled: bool = False
+
+    @property
+    def is_enabled(self) -> bool:
+        return self.enabled or self.crescendo_enabled
 
     @property
     def midi_channel(self) -> int:
@@ -54,10 +63,33 @@ class Coupler:
     destination_id: str
     octave_shift: int
     enabled: bool = False
+    crescendo_enabled: bool = False
+    source_slot: int = 0
+    destination_slot: int = 0
 
     @property
     def key(self) -> tuple[str, str, int]:
         return self.source_id, self.destination_id, self.octave_shift
+
+    @property
+    def is_enabled(self) -> bool:
+        return self.enabled or self.crescendo_enabled
+
+    @property
+    def midi_note(self) -> int:
+        return coupler_midi_note(
+            self.source_slot, self.destination_slot, self.octave_shift
+        )
+
+
+MAX_CRESCENDO_STAGES = 128
+
+
+@dataclass
+class CrescendoStage:
+    stage_id: str
+    voice_actions: dict[int, bool] = field(default_factory=dict)
+    coupler_actions: dict[tuple[str, str, int], bool] = field(default_factory=dict)
 
 
 @dataclass
@@ -69,6 +101,7 @@ class OrganState:
     swells: list[ControllerObject] = field(default_factory=list)
     general_swells: list[GeneralSwellObject] = field(default_factory=list)
     couplers: list[Coupler] = field(default_factory=list)
+    crescendo_stages: list[CrescendoStage] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -79,6 +112,7 @@ class OrganState:
                     "type": item.keyboard_type,
                     "device_id": item.device_id,
                     "channel": item.channel,
+                    "coupler_slot": item.coupler_slot,
                     "voice_ids": (
                         None
                         if item.voice_ids is None
@@ -92,6 +126,7 @@ class OrganState:
                     "id": voice.voice_id,
                     "name": voice.name,
                     "enabled": voice.enabled,
+                    "crescendo_enabled": voice.crescendo_enabled,
                     "legacy_midi_message": voice.legacy_midi_message,
                 }
                 for voice in self.voices.values()
@@ -114,8 +149,28 @@ class OrganState:
                     "destination_id": item.destination_id,
                     "octave_shift": item.octave_shift,
                     "enabled": item.enabled,
+                    "crescendo_enabled": item.crescendo_enabled,
                 }
                 for item in self.couplers
+            ],
+            "crescendo_stages": [
+                {
+                    "id": stage.stage_id,
+                    "voice_actions": [
+                        {"voice_id": voice_id, "state": state}
+                        for voice_id, state in stage.voice_actions.items()
+                    ],
+                    "coupler_actions": [
+                        {
+                            "source_id": key[0],
+                            "destination_id": key[1],
+                            "octave_shift": key[2],
+                            "state": state,
+                        }
+                        for key, state in stage.coupler_actions.items()
+                    ],
+                }
+                for stage in self.crescendo_stages
             ],
         }
 
@@ -124,6 +179,12 @@ class OrganState:
         voice_registry: dict[int, Voice] = {}
         keyboards = []
         raw_keyboards = _list_of_dicts(data.get("keyboards", []), "keyboards")
+        if len(raw_keyboards) > MAX_ORGAN_KEYBOARDS:
+            raise ValueError(
+                f"Organ configurations support at most "
+                f"{MAX_ORGAN_KEYBOARDS} keyboards"
+            )
+        used_coupler_slots: set[int] = set()
         global_voices_data = data.get("voices")
         if global_voices_data is not None:
             for item in _list_of_dicts(global_voices_data, "voices"):
@@ -134,6 +195,9 @@ class OrganState:
                     voice_id=voice_id,
                     name=_required_string(item, "name"),
                     enabled=_boolean(item, "enabled", False),
+                    crescendo_enabled=_boolean(
+                        item, "crescendo_enabled", False
+                    ),
                     legacy_midi_message=_preserve_legacy_midi_message(
                         item.get("legacy_midi_message")
                     ),
@@ -179,6 +243,22 @@ class OrganState:
                         voice_ids.append(voice_id)
             else:
                 voice_ids = None
+            if "coupler_slot" in item:
+                coupler_slot = _integer(
+                    item,
+                    "coupler_slot",
+                    minimum=0,
+                    maximum=MAX_ORGAN_KEYBOARDS - 1,
+                )
+            else:
+                coupler_slot = next(
+                    slot
+                    for slot in range(MAX_ORGAN_KEYBOARDS)
+                    if slot not in used_coupler_slots
+                )
+            if coupler_slot in used_coupler_slots:
+                raise ValueError(f"Duplicate coupler keyboard slot: {coupler_slot}")
+            used_coupler_slots.add(coupler_slot)
             keyboards.append(
                 OrganKeyboard(
                     object_id=_required_string(item, "id"),
@@ -187,6 +267,7 @@ class OrganState:
                     device_id=_required_string(item, "device_id"),
                     channel=_integer(item, "channel", minimum=1, maximum=16),
                     voice_ids=voice_ids,
+                    coupler_slot=coupler_slot,
                 )
             )
 
@@ -229,17 +310,36 @@ class OrganState:
                 )
             )
 
-        couplers = [
-            Coupler(
-                source_id=_required_string(item, "source_id"),
-                destination_id=_required_string(item, "destination_id"),
-                octave_shift=_integer(
-                    item, "octave_shift", minimum=-127, maximum=127
-                ),
-                enabled=_boolean(item, "enabled", False),
+        keyboard_slots = {
+            keyboard.object_id: keyboard.coupler_slot for keyboard in keyboards
+        }
+        couplers = []
+        for item in _list_of_dicts(data.get("couplers", []), "couplers"):
+            source_id = _required_string(item, "source_id")
+            destination_id = _required_string(item, "destination_id")
+            if (
+                source_id not in keyboard_slots
+                or destination_id not in keyboard_slots
+            ):
+                raise ValueError("Coupler references an unknown keyboard")
+            couplers.append(
+                Coupler(
+                    source_id=source_id,
+                    destination_id=destination_id,
+                    octave_shift=_integer(
+                        item, "octave_shift", minimum=-127, maximum=127
+                    ),
+                    enabled=_boolean(item, "enabled", False),
+                    crescendo_enabled=_boolean(
+                        item, "crescendo_enabled", False
+                    ),
+                    source_slot=keyboard_slots[source_id],
+                    destination_slot=keyboard_slots[destination_id],
+                )
             )
-            for item in _list_of_dicts(data.get("couplers", []), "couplers")
-        ]
+        crescendo_stages = _read_crescendo_stages(
+            data.get("crescendo_stages", [])
+        )
         return cls(
             keyboards=keyboards,
             voices=voice_registry,
@@ -248,6 +348,7 @@ class OrganState:
             swells=[item for item in swells if item is not None],
             general_swells=general_swells,
             couplers=couplers,
+            crescendo_stages=crescendo_stages,
         )
 
 
@@ -264,9 +365,7 @@ def _controller_to_dict(
         "active": item.active,
         "inverted": item.inverted,
     }
-    if combination:
-        result["note"] = item.note
-    else:
+    if not combination:
         result["cc"] = item.cc
     return result
 
@@ -278,18 +377,7 @@ def _read_controller(
         return None
     if not isinstance(data, dict):
         raise ValueError("Invalid MIDI controller object")
-    note_data = data.get("note", data.get("cc", 60))
-    if (
-        not isinstance(note_data, int)
-        or isinstance(note_data, bool)
-        or not 0 <= note_data <= 127
-    ):
-        raise ValueError("Invalid note value")
-    cc = (
-        11
-        if combination and "cc" not in data
-        else _integer(data, "cc", minimum=0, maximum=127)
-    )
+    cc = 11 if combination else _integer(data, "cc", minimum=0, maximum=127)
     return ControllerObject(
         object_id=_required_string(data, "id"),
         name=_required_string(data, "name"),
@@ -298,7 +386,72 @@ def _read_controller(
         value=_integer(data, "value", minimum=0, maximum=127),
         active=_boolean(data, "active", True),
         inverted=_boolean(data, "inverted", False),
-        note=note_data if combination else 60,
+    )
+
+
+def _read_crescendo_stages(value: Any) -> list[CrescendoStage]:
+    records = _list_of_dicts(value, "crescendo_stages")
+    if len(records) > MAX_CRESCENDO_STAGES:
+        raise ValueError(
+            f"Crescendo configuration cannot contain more than "
+            f"{MAX_CRESCENDO_STAGES} stages"
+        )
+
+    stages = []
+    stage_ids: set[str] = set()
+    for item in records:
+        stage_id = _required_string(item, "id")
+        if stage_id in stage_ids:
+            raise ValueError(f"Duplicate Crescendo stage ID: {stage_id}")
+        stage_ids.add(stage_id)
+
+        voice_actions: dict[int, bool] = {}
+        for action in _list_of_dicts(item.get("voice_actions", []), "voice_actions"):
+            voice_id = _integer(action, "voice_id", minimum=0, maximum=255)
+            if voice_id in voice_actions:
+                raise ValueError(f"Duplicate Crescendo voice ID: {voice_id}")
+            voice_actions[voice_id] = _action_state(action.get("state"))
+
+        coupler_actions: dict[tuple[str, str, int], bool] = {}
+        for action in _list_of_dicts(
+            item.get("coupler_actions", []), "coupler_actions"
+        ):
+            key = (
+                _required_string(action, "source_id"),
+                _required_string(action, "destination_id"),
+                _integer(action, "octave_shift", minimum=-127, maximum=127),
+            )
+            if key in coupler_actions:
+                raise ValueError("Duplicate Crescendo coupler route")
+            coupler_actions[key] = _action_state(action.get("state"))
+
+        stages.append(
+            CrescendoStage(
+                stage_id=stage_id,
+                voice_actions=voice_actions,
+                coupler_actions=coupler_actions,
+            )
+        )
+    return stages
+
+
+def _action_state(value: Any) -> bool:
+    if value is not None and not isinstance(value, bool):
+        raise ValueError("Invalid Crescendo routing state")
+    return value is True
+
+
+def coupler_midi_note(
+    source_slot: int, destination_slot: int, octave_shift: int
+) -> int:
+    try:
+        shift_offset = _COUPLER_SHIFT_NOTE_OFFSETS[octave_shift]
+    except KeyError as exc:
+        raise ValueError("Unsupported coupler octave shift") from exc
+    return (
+        destination_slot * COUPLER_NOTES_PER_DESTINATION
+        + source_slot * len(_COUPLER_SHIFT_NOTE_OFFSETS)
+        + shift_offset
     )
 
 

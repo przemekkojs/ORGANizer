@@ -1,11 +1,14 @@
+import json
 import threading
 import time
+from types import SimpleNamespace
 
 from PySide6.QtCore import QCoreApplication
 
 from midi.device import MidiDeviceInfo
 from organizer.services.midi_service import MidiService
 from organizer.services.organ_service import OrganService
+from organizer.ui.main_window import MainWindow
 from tests.fakes import FakeRtMidi
 
 
@@ -100,11 +103,8 @@ def test_voice_messages_use_reserved_channels_and_host_events_sync_state(tmp_pat
         rtmidi_module=FakeRtMidi(["ORGANizer"]),
     )
     received = []
-    received_event = threading.Event()
-
     def on_voice_state(voice_id, enabled):
         received.append((voice_id, enabled))
-        received_event.set()
 
     service.voice_state_received.connect(on_voice_state)
     try:
@@ -119,13 +119,14 @@ def test_voice_messages_use_reserved_channels_and_host_events_sync_state(tmp_pat
             [0x8E, 127, 0],
         ]
 
-        service.driver._virtual_input.fire([0x9D, 5, 0])
+        service.driver._virtual_input.fire([0x9D, 5, 100])
+        service.driver._virtual_input.fire([0x8D, 5, 0])
         deadline = time.monotonic() + 1
-        while not received_event.is_set() and time.monotonic() < deadline:
+        while len(received) < 2 and time.monotonic() < deadline:
             app.processEvents()
             time.sleep(0.005)
 
-        assert received == [(5, False)]
+        assert received == [(5, True), (5, False)]
         assert service.driver._virtual_output.sent == [
             [0x9D, 0, 100],
             [0x9E, 0, 100],
@@ -135,21 +136,136 @@ def test_voice_messages_use_reserved_channels_and_host_events_sync_state(tmp_pat
         service.shutdown()
 
 
+def test_coupler_messages_use_reserved_channel_12(tmp_path):
+    app = QCoreApplication.instance() or QCoreApplication([])
+    organ_service = OrganService(tmp_path / "organizer.json")
+    source = organ_service.add_keyboard("A", "Manual", "source")
+    destination = organ_service.add_keyboard("B", "Manual", "destination")
+    coupler = next(
+        item
+        for item in organ_service.state.couplers
+        if item.source_id == source.object_id
+        and item.destination_id == destination.object_id
+        and item.octave_shift == 0
+    )
+    service = MidiService(
+        organ_service, rtmidi_module=FakeRtMidi(["ORGANizer"])
+    )
+    received = []
+    service.coupler_state_received.connect(
+        lambda note, enabled: received.append((note, enabled))
+    )
+
+    try:
+        service._host_message_received([0x9B, coupler.midi_note, 100])
+        service._host_message_received([0x9B, coupler.midi_note, 0])
+        service._host_message_received([0x8B, coupler.midi_note, 0])
+        app.processEvents()
+
+        assert received == [
+            (coupler.midi_note, True),
+            (coupler.midi_note, False),
+            (coupler.midi_note, False),
+        ]
+    finally:
+        service.shutdown()
+
+
+def test_crescendo_voice_output_echo_does_not_enable_user_voice(tmp_path):
+    app = QCoreApplication.instance() or QCoreApplication([])
+    organ_service = OrganService(tmp_path / "organizer.json")
+    keyboard = organ_service.add_keyboard("Great", "Manual", "great")
+    voice = organ_service.add_voice(keyboard.object_id, "Principal")
+    voice.crescendo_enabled = True
+    service = MidiService(
+        organ_service, rtmidi_module=FakeRtMidi(["ORGANizer"])
+    )
+    synced_voice_ids = []
+    window = SimpleNamespace(
+        organ_service=organ_service,
+        _perform=lambda operation: bool(operation()),
+        _sync_voice_toggles=synced_voice_ids.append,
+    )
+    service.voice_state_received.connect(
+        lambda voice_id, enabled: MainWindow._voice_state_received(
+            window, voice_id, enabled
+        )
+    )
+
+    try:
+        service.driver.start()
+        service._send_voice_state(voice.voice_id, True)
+        assert service.driver._virtual_output.sent[-1] == [0x9D, 0, 100]
+
+        service._host_message_received([0x9D, 0, 100])
+        app.processEvents()
+        assert not voice.enabled
+        assert voice.crescendo_enabled
+
+        service._host_message_received([0x9D, 0, 100])
+        app.processEvents()
+        assert voice.enabled
+        assert voice.crescendo_enabled
+        assert synced_voice_ids == [voice.voice_id]
+    finally:
+        service.shutdown()
+
+
 def test_combination_endpoint_uses_its_reserved_virtual_channel(tmp_path):
     organ_service = OrganService(tmp_path / "organizer.json")
-    organ_service.add_controller(
-        "Combinations", "Combinations", "combination-device", note=64
+    organ_service.add_controller("Combinations", "Combinations", "combination-device")
+    combination_info = MidiDeviceInfo(
+        "combination-device", "Device", "Device", "Device", 0, 0
+    )
+    organ_service.set_device_infos([combination_info])
+    (tmp_path / "midi-backend.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "devices": {
+                    "old-channel-13": {"channel": 13},
+                    "old-channel-14": {"channel": 14},
+                    "old-channel-15": {"channel": 15},
+                },
+            }
+        ),
+        encoding="utf-8",
     )
     service = MidiService(
         organ_service, rtmidi_module=FakeRtMidi(["Device"])
     )
     try:
         assert service._preferred_channel("combination-device") == 13
-        try:
-            service.validate_channel_assignment("other-device", 13)
-        except ValueError as exc:
-            assert "reserved" in str(exc)
-        else:
-            raise AssertionError("Expected combination channel to be reserved")
+        assert service.driver.assignments == {"combination-device": 13}
+        assert service.driver.reserved_channels == {"combination-device": 13}
+        for channel in (12, 13, 14, 15):
+            try:
+                service.validate_channel_assignment("other-device", channel)
+            except ValueError as exc:
+                assert "reserved" in str(exc)
+            else:
+                raise AssertionError(
+                    f"Expected logical channel {channel} to be reserved"
+                )
+
+        received = []
+        service.message_received.connect(
+            lambda device_id, message: received.append((device_id, message))
+        )
+        service._host_message_received([0x9C, 64, 100])
+        assert received == []
+
+        organ_service.remove_controller(
+            "Combinations", organ_service.state.combinations.object_id
+        )
+        organ_service.add_controller(
+            "Combinations", "Replacement", "replacement-device"
+        )
+        replacement_info = MidiDeviceInfo(
+            "replacement-device", "Replacement", "Replacement", "Replacement", 1, 1
+        )
+        service._register_assigned_devices([combination_info, replacement_info])
+        assert service.driver.assignments == {"replacement-device": 13}
+        assert service.driver.reserved_channels == {"replacement-device": 13}
     finally:
         service.shutdown()

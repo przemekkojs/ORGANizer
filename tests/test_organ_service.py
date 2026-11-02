@@ -1,6 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
+import pytest
+
 from organizer.models import OrganState, Voice
 from organizer.ui.main_window import MainWindow
 from organizer.services.organ_service import OrganService
@@ -40,6 +42,130 @@ def test_keyboard_add_remove_generates_and_preserves_only_relevant_couplers(
     assert next(
         item for item in service.state.couplers if item.key == self_super.key
     ).enabled
+
+
+def test_coupler_midi_notes_are_stable_and_fit_six_keyboard_limit(tmp_path):
+    path = tmp_path / "organizer.json"
+    service = OrganService(path)
+    keyboards = [
+        service.add_keyboard(f"Keyboard {index}", "Manual", f"device-{index}")
+        for index in range(6)
+    ]
+
+    def coupler_note(source_index, destination_index, shift):
+        return next(
+            item.midi_note
+            for item in service.state.couplers
+            if item.source_id == keyboards[source_index].object_id
+            and item.destination_id == keyboards[destination_index].object_id
+            and item.octave_shift == shift
+        )
+
+    assert [
+        coupler_note(0, 0, shift) for shift in (0, 12, -12)
+    ] == [0, 1, 2]
+    assert [
+        coupler_note(1, 0, shift) for shift in (0, 12, -12)
+    ] == [3, 4, 5]
+    assert [
+        coupler_note(0, 1, shift) for shift in (0, 12, -12)
+    ] == [21, 22, 23]
+    assert len(service.state.couplers) == 108
+    assert len({item.midi_note for item in service.state.couplers}) == 108
+    assert max(item.midi_note for item in service.state.couplers) <= 127
+
+    stable_id = coupler_note(2, 4, -12)
+    removed_slot = keyboards[1].coupler_slot
+    service.remove_keyboard(keyboards[1].object_id)
+    replacement = service.add_keyboard("Replacement", "Manual", "replacement")
+
+    assert replacement.coupler_slot == removed_slot
+    assert next(
+        item.midi_note
+        for item in service.state.couplers
+        if item.source_id == keyboards[2].object_id
+        and item.destination_id == keyboards[4].object_id
+        and item.octave_shift == -12
+    ) == stable_id
+    with pytest.raises(ValueError, match="at most 6 keyboards"):
+        service.add_keyboard("Seventh", "Manual", "seventh")
+
+    restored = OrganService(path)
+    restored_coupler = next(
+        item
+        for item in restored.state.couplers
+        if item.source_id == keyboards[2].object_id
+        and item.destination_id == keyboards[4].object_id
+        and item.octave_shift == -12
+    )
+    assert restored_coupler.midi_note == stable_id
+    assert next(
+        item.coupler_slot
+        for item in restored.state.keyboards
+        if item.object_id == replacement.object_id
+    ) == removed_slot
+
+
+def test_keyboard_coupler_slots_migrate_from_existing_configuration():
+    state = OrganState.from_dict(
+        {
+            "keyboards": [
+                {
+                    "id": "a",
+                    "name": "A",
+                    "type": "Manual",
+                    "device_id": "a-device",
+                    "channel": 1,
+                },
+                {
+                    "id": "b",
+                    "name": "B",
+                    "type": "Manual",
+                    "device_id": "b-device",
+                    "channel": 2,
+                },
+            ]
+        }
+    )
+
+    assert [item.coupler_slot for item in state.keyboards] == [0, 1]
+
+
+def test_coupler_midi_events_only_update_user_state(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    source = service.add_keyboard("A", "Manual", "source")
+    destination = service.add_keyboard("B", "Manual", "destination")
+    coupler = next(
+        item
+        for item in service.state.couplers
+        if item.source_id == source.object_id
+        and item.destination_id == destination.object_id
+        and item.octave_shift == 0
+    )
+    coupler.crescendo_enabled = True
+    syncs = []
+    window = SimpleNamespace(
+        organ_service=service,
+        midi_service=SimpleNamespace(sync_couplers=lambda: syncs.append(True)),
+        _perform=lambda operation: bool(operation()),
+        _coupler_toggles={},
+        _crescendo_coupler_toggles={},
+        _sync_coupler_toggles=lambda coupler: MainWindow._sync_coupler_toggles(
+            window, coupler
+        ),
+    )
+
+    MainWindow._coupler_state_received(window, coupler.midi_note, True)
+
+    assert coupler.enabled
+    assert coupler.crescendo_enabled
+    assert syncs == []
+
+    MainWindow._coupler_state_received(window, coupler.midi_note, False)
+
+    assert not coupler.enabled
+    assert coupler.crescendo_enabled
+    assert syncs == []
 
 
 def test_singleton_controllers_and_general_swell_state_persist(tmp_path):
@@ -110,16 +236,14 @@ def test_inverted_controllers_read_midi_and_persist_output_options(tmp_path):
     assert restored.value == 127
 
 
-def test_combinations_match_notes_instead_of_control_changes(tmp_path):
+def test_combinations_ignore_legacy_midi_note_fields(tmp_path):
     path = tmp_path / "organizer.json"
     service = OrganService(path)
-    combination = service.add_controller(
-        "Combinations", "Combinations", "device-a", note=64
-    )
+    combination = service.add_controller("Combinations", "Combinations", "device-a")
 
     restored = OrganService(path).state.combinations
     assert restored is not None
-    assert restored.note == 64
+    assert "note" not in service.state.to_dict()["combinations"]
     assert "cc" not in service.state.to_dict()["combinations"]
     legacy = OrganState.from_dict(
         {
@@ -127,20 +251,18 @@ def test_combinations_match_notes_instead_of_control_changes(tmp_path):
                 "id": "legacy",
                 "name": "Legacy",
                 "device_id": "device-a",
+                "note": 65,
                 "cc": 65,
                 "value": 0,
             }
         }
     )
     assert legacy.combinations is not None
-    assert legacy.combinations.note == 65
+    assert legacy.combinations.cc == 11
     assert service.update_from_midi("device-a", [0xB0, 64, 127]) == []
-    assert service.update_from_midi("device-a", [0x90, 64, 100]) == [
-        combination
-    ]
-    assert service.update_from_midi("device-a", [0x80, 64, 0]) == [
-        combination
-    ]
+    assert service.update_from_midi("device-a", [0x90, 64, 100]) == []
+    assert service.update_from_midi("device-a", [0x80, 64, 0]) == []
+    assert combination is service.state.combinations
 
 
 def test_inactive_controller_does_not_send_and_inverted_output_is_reversed(tmp_path):
@@ -152,6 +274,8 @@ def test_inactive_controller_does_not_send_and_inverted_output_is_reversed(tmp_p
         organ_service=service,
         midi_service=SimpleNamespace(send_cc=lambda *message: sent.append(message)),
         _sync_controller_values=lambda _controllers: None,
+        _crescendo_state_snapshot=lambda: ({}, {}),
+        _sync_crescendo_outputs=lambda _before: None,
     )
 
     MainWindow._set_controller_value(window, "Crescendo", crescendo, 127)
@@ -244,14 +368,301 @@ def test_voice_limit_and_reserved_logical_channels_are_enforced(tmp_path):
     else:
         raise AssertionError("Expected the global voice limit to be enforced")
 
-    try:
-        service.add_keyboard("Reserved", "Manual", "reserved", channel=14)
-    except ValueError as exc:
-        assert "reserved" in str(exc)
-    else:
-        raise AssertionError("Expected voice channels to be reserved")
+    for channel in (12, 13, 14, 15):
+        with pytest.raises(ValueError, match="reserved"):
+            service.add_keyboard(
+                "Reserved", "Manual", f"reserved-{channel}", channel=channel
+            )
 
     channel_sixteen = service.add_keyboard(
         "Auxiliary", "Manual", "auxiliary", channel=16
     )
     assert channel_sixteen.channel == 16
+
+
+def test_crescendo_stages_persist_routing_and_initialize_without_changes(tmp_path):
+    path = tmp_path / "organizer.json"
+    service = OrganService(path)
+    manual = service.add_keyboard("Great", "Manual", "great")
+    voice = service.add_voice(manual.object_id, "Principal")
+    stage = service.add_crescendo_stage()
+
+    assert stage.voice_actions == {voice.voice_id: False}
+    assert all(value is False for value in stage.coupler_actions.values())
+    service.set_crescendo_route(stage.stage_id, "voice", voice.voice_id, True)
+    service.set_crescendo_route(
+        stage.stage_id,
+        "coupler",
+        next(iter(stage.coupler_actions)),
+        False,
+    )
+    next_stage = service.add_crescendo_stage()
+    assert next_stage.voice_actions == {voice.voice_id: False}
+    assert all(value is False for value in next_stage.coupler_actions.values())
+    assert stage.voice_actions[voice.voice_id] is True
+    assert next(iter(stage.coupler_actions.values())) is False
+
+    restored = OrganService(path)
+    restored_stage = restored.state.crescendo_stages[0]
+    assert restored_stage.stage_id == stage.stage_id
+    assert restored_stage.voice_actions[voice.voice_id] is True
+    assert restored_stage.coupler_actions[next(iter(stage.coupler_actions))] is False
+
+
+def test_crescendo_routes_synchronize_by_stable_ids_and_remove_orphans(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    first = service.add_keyboard("Great", "Manual", "great")
+    second = service.add_keyboard("Pedal", "Pedal", "pedal")
+    voice = service.add_voice(first.object_id, "Principal")
+    stage = service.add_crescendo_stage()
+    retained_coupler_key = next(
+        item.key
+        for item in service.state.couplers
+        if item.source_id == first.object_id
+        and item.destination_id == second.object_id
+    )
+    service.set_crescendo_route(stage.stage_id, "voice", voice.voice_id, True)
+    service.set_crescendo_route(
+        stage.stage_id, "coupler", retained_coupler_key, False
+    )
+
+    service.add_keyboard("Swell", "Manual", "swell")
+    stage = service.state.crescendo_stages[0]
+    assert stage.voice_actions[voice.voice_id] is True
+    assert stage.coupler_actions[retained_coupler_key] is False
+    assert all(
+        value is False
+        for key, value in stage.coupler_actions.items()
+        if key not in {retained_coupler_key}
+    )
+    new_voice = service.add_voice(first.object_id, "New voice")
+    stage = service.state.crescendo_stages[0]
+    assert stage.voice_actions[new_voice.voice_id] is False
+
+    service.remove_keyboard(second.object_id)
+    stage = service.state.crescendo_stages[0]
+    assert stage.voice_actions[voice.voice_id] is True
+    assert retained_coupler_key not in stage.coupler_actions
+    service.remove_voice(first.object_id, new_voice.voice_id)
+    stage = service.state.crescendo_stages[0]
+    assert new_voice.voice_id not in stage.voice_actions
+    assert OrganService(service.config_path).state.crescendo_stages[0] == stage
+
+
+def test_crescendo_stage_limit_and_removal(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    stages = [service.add_crescendo_stage() for _ in range(128)]
+
+    assert [stage.stage_id for stage in stages] == [
+        stage.stage_id for stage in service.state.crescendo_stages
+    ]
+    try:
+        service.add_crescendo_stage()
+    except ValueError as exc:
+        assert "maximum of 128" in str(exc)
+    else:
+        raise AssertionError("Expected the Crescendo stage limit to be enforced")
+
+    service.remove_crescendo_stage(stages[0].stage_id)
+    next_stage = service.add_crescendo_stage()
+    assert next_stage.stage_id != stages[-1].stage_id
+    assert len(service.state.crescendo_stages) == 128
+
+
+def test_crescendo_value_applies_crossed_actions_and_persists(tmp_path):
+    path = tmp_path / "organizer.json"
+    service = OrganService(path)
+    manual = service.add_keyboard("Great", "Manual", "great")
+    pedal = service.add_keyboard("Pedal", "Pedal", "pedal")
+    voice = service.add_voice(manual.object_id, "Principal")
+    crescendo = service.add_controller("Crescendo", "Crescendo", "control")
+    stages = [service.add_crescendo_stage() for _ in range(3)]
+    coupler_key = next(
+        item.key
+        for item in service.state.couplers
+        if item.source_id == manual.object_id
+        and item.destination_id == pedal.object_id
+    )
+    service.set_crescendo_route(stages[1].stage_id, "voice", voice.voice_id, False)
+    service.set_crescendo_route(stages[2].stage_id, "voice", voice.voice_id, True)
+    service.set_crescendo_route(
+        stages[1].stage_id, "coupler", coupler_key, False
+    )
+    service.set_crescendo_route(
+        stages[2].stage_id, "coupler", coupler_key, True
+    )
+
+    sent_voice_states = []
+    coupler_syncs = []
+    window = SimpleNamespace(
+        organ_service=service,
+        midi_service=SimpleNamespace(
+            send_voice_state=lambda *state: sent_voice_states.append(state),
+            sync_couplers=lambda: coupler_syncs.append(True),
+        ),
+        _sync_controller_values=lambda _controllers: None,
+        _crescendo_state_snapshot=lambda: MainWindow._crescendo_state_snapshot(
+            window
+        ),
+        _sync_crescendo_outputs=lambda before: MainWindow._sync_crescendo_outputs(
+            window, before
+        ),
+        _sync_voice_toggles=lambda _voice_id: None,
+        _coupler_toggles={},
+        _crescendo_coupler_toggles={},
+        _sync_coupler_toggles=lambda coupler: MainWindow._sync_coupler_toggles(
+            window, coupler
+        ),
+    )
+
+    MainWindow._midi_message_received(window, "control", [0xB0, 11, 2])
+    assert voice.crescendo_enabled
+    assert voice.is_enabled
+    assert sent_voice_states == [(voice.voice_id, True)]
+    assert [
+        item.crescendo_enabled
+        for item in service.state.couplers
+        if item.key == coupler_key
+    ] == [True]
+    assert len(coupler_syncs) == 1
+
+    crescendo_active = OrganService(path)
+    assert crescendo_active.state.voices[voice.voice_id].crescendo_enabled
+    assert next(
+        item
+        for item in crescendo_active.state.couplers
+        if item.key == coupler_key
+    ).crescendo_enabled
+
+    MainWindow._midi_message_received(window, "control", [0xB0, 11, 1])
+    assert not voice.crescendo_enabled
+    assert not voice.is_enabled
+    assert sent_voice_states == [
+        (voice.voice_id, True),
+        (voice.voice_id, False),
+    ]
+    assert [
+        item.crescendo_enabled
+        for item in service.state.couplers
+        if item.key == coupler_key
+    ] == [False]
+    assert len(coupler_syncs) == 2
+
+    restored = OrganService(path)
+    assert not restored.state.voices[voice.voice_id].crescendo_enabled
+    assert not next(
+        item for item in restored.state.couplers if item.key == coupler_key
+    ).crescendo_enabled
+
+
+def test_inactive_crescendo_does_not_apply_voice_or_coupler_routes(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    manual = service.add_keyboard("Great", "Manual", "great")
+    pedal = service.add_keyboard("Pedal", "Pedal", "pedal")
+    voice = service.add_voice(manual.object_id, "Principal")
+    crescendo = service.add_controller("Crescendo", "Crescendo", "control")
+    stages = [service.add_crescendo_stage() for _ in range(2)]
+    coupler = next(
+        item
+        for item in service.state.couplers
+        if item.source_id == manual.object_id
+        and item.destination_id == pedal.object_id
+    )
+    service.set_crescendo_route(stages[1].stage_id, "voice", voice.voice_id, True)
+    service.set_crescendo_route(stages[1].stage_id, "coupler", coupler.key, True)
+    service.update_controller(
+        "Crescendo", crescendo.object_id, active=False
+    )
+
+    changed = service.update_from_midi("control", [0xB0, 11, 1])
+
+    assert changed == [crescendo]
+    assert crescendo.value == 1
+    assert not voice.crescendo_enabled
+    assert not coupler.crescendo_enabled
+
+
+def test_crescendo_preserves_user_enabled_voices_and_couplers(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    manual = service.add_keyboard("Great", "Manual", "great")
+    pedal = service.add_keyboard("Pedal", "Pedal", "pedal")
+    voice = service.add_voice(manual.object_id, "Principal")
+    service.set_voice_enabled(voice.voice_id, True)
+    crescendo = service.add_controller("Crescendo", "Crescendo", "control")
+    stages = [service.add_crescendo_stage() for _ in range(2)]
+    coupler = next(
+        item
+        for item in service.state.couplers
+        if item.source_id == manual.object_id
+        and item.destination_id == pedal.object_id
+    )
+    service.set_coupler(
+        coupler.source_id, coupler.destination_id, coupler.octave_shift, True
+    )
+    service.set_crescendo_route(stages[1].stage_id, "voice", voice.voice_id, False)
+    service.set_crescendo_route(
+        stages[1].stage_id, "coupler", coupler.key, False
+    )
+    sent_voice_states = []
+    coupler_syncs = []
+    window = SimpleNamespace(
+        organ_service=service,
+        midi_service=SimpleNamespace(
+            send_voice_state=lambda *state: sent_voice_states.append(state),
+            sync_couplers=lambda: coupler_syncs.append(True),
+        ),
+        _sync_controller_values=lambda _controllers: None,
+        _crescendo_state_snapshot=lambda: MainWindow._crescendo_state_snapshot(
+            window
+        ),
+        _sync_crescendo_outputs=lambda before: MainWindow._sync_crescendo_outputs(
+            window, before
+        ),
+        _sync_voice_toggles=lambda _voice_id: None,
+        _coupler_toggles={},
+        _crescendo_coupler_toggles={},
+        _sync_coupler_toggles=lambda coupler: MainWindow._sync_coupler_toggles(
+            window, coupler
+        ),
+    )
+
+    MainWindow._midi_message_received(window, "control", [0xB0, 11, 1])
+
+    assert voice.enabled
+    assert not voice.crescendo_enabled
+    assert voice.is_enabled
+    assert coupler.enabled
+    assert not coupler.crescendo_enabled
+    assert coupler.is_enabled
+    assert sent_voice_states == []
+    assert coupler_syncs == []
+    restored = OrganService(service.config_path)
+    assert restored.state.voices[voice.voice_id].enabled
+    assert not restored.state.voices[voice.voice_id].crescendo_enabled
+    restored_coupler = next(
+        item for item in restored.state.couplers if item.key == coupler.key
+    )
+    assert restored_coupler.enabled
+    assert not restored_coupler.crescendo_enabled
+
+
+def test_redundant_voice_note_events_do_not_change_voice_state(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    keyboard = service.add_keyboard("Great", "Manual", "great")
+    voice = service.add_voice(keyboard.object_id, "Principal")
+    synced_voice_ids = []
+    window = SimpleNamespace(
+        organ_service=service,
+        _perform=lambda operation: bool(operation()),
+        _sync_voice_toggles=synced_voice_ids.append,
+    )
+
+    MainWindow._voice_state_received(window, voice.voice_id, True)
+    MainWindow._voice_state_received(window, voice.voice_id, True)
+    assert voice.enabled
+    assert synced_voice_ids == [voice.voice_id]
+
+    MainWindow._voice_state_received(window, voice.voice_id, False)
+    MainWindow._voice_state_received(window, voice.voice_id, False)
+    assert not voice.enabled
+    assert synced_voice_ids == [voice.voice_id, voice.voice_id]

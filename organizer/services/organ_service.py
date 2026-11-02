@@ -7,9 +7,12 @@ from midi.config import ConfigStore
 from midi.constants import DEVICE_LOGICAL_CHANNELS, RESERVED_LOGICAL_CHANNELS
 from midi.device import MidiDeviceInfo
 from organizer.models import (
+    CrescendoStage,
     ControllerObject,
     Coupler,
     GeneralSwellObject,
+    MAX_CRESCENDO_STAGES,
+    MAX_ORGAN_KEYBOARDS,
     OrganKeyboard,
     OrganState,
     Voice,
@@ -29,8 +32,8 @@ class OrganService:
         self._voice_lock = threading.RLock()
         self.device_infos = self._read_device_infos(data.get("midi_devices", []))
 
-        if not self.state.couplers:
-            self._regenerate_couplers()
+        self._regenerate_couplers()
+        self._sync_crescendo_routes()
 
     @property
     def config_path(self) -> Path | None:
@@ -46,6 +49,10 @@ class OrganService:
         name = _required_name(name)
         if keyboard_type not in {"Manual", "Pedal"}:
             raise ValueError("Keyboard type must be Manual or Pedal")
+        if len(self.state.keyboards) >= MAX_ORGAN_KEYBOARDS:
+            raise ValueError(
+                f"An organ can have at most {MAX_ORGAN_KEYBOARDS} keyboards"
+            )
         if keyboard_type == "Pedal" and any(
             item.keyboard_type == "Pedal" for item in self.state.keyboards
         ):
@@ -69,6 +76,12 @@ class OrganService:
             keyboard_type=keyboard_type,
             device_id=device_id,
             channel=channel,
+            coupler_slot=next(
+                slot
+                for slot in range(MAX_ORGAN_KEYBOARDS)
+                if slot
+                not in {item.coupler_slot for item in self.state.keyboards}
+            ),
         )
         self.state.keyboards.append(keyboard)
         self._regenerate_couplers()
@@ -157,27 +170,119 @@ class OrganService:
         coupler.enabled = enabled
         self.save()
 
+    def set_coupler_by_midi_note(self, note: int, enabled: bool) -> Coupler:
+        if (
+            not isinstance(note, int)
+            or isinstance(note, bool)
+            or not 0 <= note <= 127
+        ):
+            raise ValueError("Coupler MIDI note must be between 0 and 127")
+        coupler = next(
+            (item for item in self.state.couplers if item.midi_note == note),
+            None,
+        )
+        if coupler is None:
+            raise ValueError(f"Coupler MIDI note {note} was not found")
+        self.set_coupler(
+            coupler.source_id,
+            coupler.destination_id,
+            coupler.octave_shift,
+            enabled,
+        )
+        return coupler
+
+    def add_crescendo_stage(self) -> CrescendoStage:
+        if len(self.state.crescendo_stages) >= MAX_CRESCENDO_STAGES:
+            raise ValueError(
+                f"Crescendo supports a maximum of {MAX_CRESCENDO_STAGES} stages"
+            )
+        stage = CrescendoStage(
+            stage_id=_new_id(),
+            voice_actions={voice_id: False for voice_id in self.state.voices},
+            coupler_actions={
+                coupler.key: False for coupler in self.state.couplers
+            },
+        )
+        self.state.crescendo_stages.append(stage)
+        self.save()
+        return stage
+
+    def remove_crescendo_stage(self, stage_id: str) -> None:
+        stage = next(
+            (
+                item
+                for item in self.state.crescendo_stages
+                if item.stage_id == stage_id
+            ),
+            None,
+        )
+        if stage is None:
+            raise ValueError("Crescendo stage was not found")
+        self.state.crescendo_stages.remove(stage)
+        self.save()
+
+    def set_crescendo_route(
+        self,
+        stage_id: str,
+        route_kind: str,
+        route_id: int | tuple[str, str, int],
+        route_state: bool,
+    ) -> None:
+        if not isinstance(route_state, bool):
+            raise ValueError("Crescendo routing state must be true or false")
+        stage = next(
+            (
+                item
+                for item in self.state.crescendo_stages
+                if item.stage_id == stage_id
+            ),
+            None,
+        )
+        if stage is None:
+            raise ValueError("Crescendo stage was not found")
+
+        if route_kind == "voice":
+            if not isinstance(route_id, int) or isinstance(route_id, bool):
+                raise ValueError("Invalid Crescendo voice identifier")
+            if route_id not in self.state.voices:
+                raise ValueError(f"Voice ID {route_id} was not found")
+            stage.voice_actions[route_id] = route_state
+        elif route_kind == "coupler":
+            if (
+                not isinstance(route_id, tuple)
+                or len(route_id) != 3
+                or not isinstance(route_id[0], str)
+                or not isinstance(route_id[1], str)
+                or not isinstance(route_id[2], int)
+                or isinstance(route_id[2], bool)
+            ):
+                raise ValueError("Invalid Crescendo coupler identifier")
+            coupler = next(
+                (item for item in self.state.couplers if item.key == route_id),
+                None,
+            )
+            if coupler is None:
+                raise ValueError("Coupler was not found")
+            stage.coupler_actions[coupler.key] = route_state
+        else:
+            raise ValueError(f"Unknown Crescendo route type: {route_kind}")
+        self.save()
+
     def add_controller(
         self,
         kind: str,
         name: str,
         device_id: str,
         cc: int = 11,
-        *,
-        note: int = 60,
     ) -> ControllerObject:
         name = _required_name(name)
         if kind != "Combinations" and not 0 <= cc <= 127:
             raise ValueError("MIDI CC must be between 0 and 127")
-        if kind == "Combinations" and not 0 <= note <= 127:
-            raise ValueError("MIDI note must be between 0 and 127")
         if kind == "Combinations":
             self._validate_combinations_device(device_id)
             if self.state.combinations is not None:
                 raise ValueError("Only one Combinations object can exist")
-            controller = ControllerObject(
-                _new_id(), name, device_id, cc, note=note
-            )
+            controller = ControllerObject(_new_id(), name, device_id, cc)
             self.state.combinations = controller
         elif kind == "Crescendo":
             self._validate_non_combination_device(device_id)
@@ -242,7 +347,6 @@ class OrganService:
         value: int | None = None,
         active: bool | None = None,
         inverted: bool | None = None,
-        note: int | None = None,
     ) -> None:
         if kind == "Combinations" and cc is not None:
             raise ValueError("Combinations use MIDI notes, not CCs")
@@ -268,10 +372,6 @@ class OrganService:
             controller.active = bool(active)
         if inverted is not None:
             controller.inverted = bool(inverted)
-        if note is not None:
-            if not 0 <= note <= 127:
-                raise ValueError("MIDI note must be between 0 and 127")
-            controller.note = note
         self.save()
 
     def assign_general_swell(
@@ -369,8 +469,11 @@ class OrganService:
         if not 0 <= value <= 127:
             raise ValueError("MIDI value must be between 0 and 127")
         controller = self._controller(kind, object_id)
+        previous_value = controller.value
         controller.value = value
         changed = [controller]
+        if kind == "Crescendo" and controller.active:
+            self._apply_crescendo_transition(previous_value, value)
         if kind == "General Swell" and isinstance(controller, GeneralSwellObject):
             for swell_id in controller.swell_ids:
                 swell = self._controller("Swell", swell_id)
@@ -408,13 +511,6 @@ class OrganService:
                     changed.extend(self.set_value(kind, item.object_id, value))
             return changed
 
-        if status in {0x80, 0x90} and self.state.combinations is not None:
-            combination = self.state.combinations
-            if (
-                combination.device_id == device_id
-                and combination.note == message[1]
-            ):
-                return [combination]
         return []
 
     def set_device_infos(self, device_infos: list[MidiDeviceInfo]) -> None:
@@ -422,6 +518,7 @@ class OrganService:
         self.save()
 
     def save(self) -> None:
+        self._sync_crescendo_routes()
         self._store.save(
             {
                 "version": 1,
@@ -443,6 +540,7 @@ class OrganService:
         )
 
     def export_configuration(self, path: str | Path) -> None:
+        self._sync_crescendo_routes()
         ConfigStore(path).save(
             {
                 "version": 1,
@@ -470,8 +568,7 @@ class OrganService:
             raise ValueError("Organizer configuration must be a JSON object")
         self.state = OrganState.from_dict(organizer) if organizer else OrganState()
         self.device_infos = self._read_device_infos(data.get("midi_devices", []))
-        if not self.state.couplers:
-            self._regenerate_couplers()
+        self._regenerate_couplers()
         self.save()
 
     def _controller(self, kind: str, object_id: str) -> ControllerObject:
@@ -546,14 +643,62 @@ class OrganService:
                 raise ValueError(f"Logical channel {channel} is already assigned")
 
     def _regenerate_couplers(self) -> None:
-        existing = {item.key: item.enabled for item in self.state.couplers}
-        self.state.couplers = [
-            Coupler(source.object_id, destination.object_id, shift,
-                    existing.get((source.object_id, destination.object_id, shift), False))
-            for destination in self.state.keyboards
-            for source in self.state.keyboards
-            for shift in (0, -12, 12)
-        ]
+        existing = {
+            item.key: (item.enabled, item.crescendo_enabled)
+            for item in self.state.couplers
+        }
+        couplers = []
+        for destination in self.state.keyboards:
+            for source in self.state.keyboards:
+                for shift in (0, 12, -12):
+                    enabled, crescendo_enabled = existing.get(
+                        (source.object_id, destination.object_id, shift),
+                        (False, False),
+                    )
+                    couplers.append(
+                        Coupler(
+                            source_id=source.object_id,
+                            destination_id=destination.object_id,
+                            octave_shift=shift,
+                            enabled=enabled,
+                            crescendo_enabled=crescendo_enabled,
+                            source_slot=source.coupler_slot,
+                            destination_slot=destination.coupler_slot,
+                        )
+                    )
+        self.state.couplers = couplers
+
+    def _sync_crescendo_routes(self) -> None:
+        voice_ids = set(self.state.voices)
+        coupler_keys = {item.key for item in self.state.couplers}
+        for stage in self.state.crescendo_stages:
+            stage.voice_actions = {
+                voice_id: stage.voice_actions.get(voice_id, False)
+                for voice_id in voice_ids
+            }
+            stage.coupler_actions = {
+                key: stage.coupler_actions.get(key, False)
+                for key in coupler_keys
+            }
+
+    def _apply_crescendo_transition(
+        self, previous_value: int, value: int
+    ) -> None:
+        if previous_value < value:
+            stage_indices = range(previous_value + 1, value + 1)
+        else:
+            stage_indices = range(previous_value - 1, value - 1, -1)
+        for stage_index in stage_indices:
+            if stage_index >= len(self.state.crescendo_stages):
+                continue
+            stage = self.state.crescendo_stages[stage_index]
+            for voice_id, action in stage.voice_actions.items():
+                voice = self.state.voices.get(voice_id)
+                if voice is not None:
+                    voice.crescendo_enabled = action
+            for coupler in self.state.couplers:
+                action = stage.coupler_actions.get(coupler.key)
+                coupler.crescendo_enabled = action
 
     @staticmethod
     def _read_device_infos(value: Any) -> dict[str, MidiDeviceInfo]:
