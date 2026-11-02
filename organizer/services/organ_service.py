@@ -28,6 +28,7 @@ from organizer.services.organ_components.controllers import ControllerManager
 from organizer.services.organ_components.voices import VoiceManager
 from organizer.services.organ_components.keyboards import KeyboardManager
 from organizer.services.organ_components.generals import GeneralManager
+from organizer.services.organ_components.crescendo import CrescendoManager
 from organizer.services.organ_components.combinations import CombinationManager
 from organizer.services.organ_components.midi_assignments import MidiAssignmentManager
 from organizer.services.organ_components.helpers import (
@@ -51,6 +52,7 @@ class OrganService:
         self._voices = VoiceManager(self._organ_ctx)
         self._keyboards = KeyboardManager(self._organ_ctx)
         self._generals = GeneralManager(self._organ_ctx)
+        self._crescendo = CrescendoManager(self._organ_ctx)
         self._combinations = CombinationManager(self._organ_ctx)
         self._midi_assignments = MidiAssignmentManager(self._organ_ctx)
         if config_path is None:
@@ -486,174 +488,35 @@ class OrganService:
             self.active_combination_id = None
 
     def create_crescendo_config(self, name: str) -> str:
-        if self.active_profile_id is None:
-            raise ValueError("Create or load an instrument profile first")
-        name = _required_name(name)
-        self._validate_crescendo_config_name(name)
-        config_id = uuid.uuid4().hex
-        config = {
-            "config_id": config_id,
-            "name": name,
-            "stages": self.state.to_dict()["crescendo_stages"],
-        }
-        configurations = [*self._crescendo_configs, config]
-        self.profile_store.save_crescendo_configs(
-            self.active_profile_id, configurations, config_id
-        )
-        self._crescendo_configs = configurations
-        self.active_crescendo_id = config_id
-        return config_id
+        return self._crescendo.create_crescendo_config(name)
 
     def save_crescendo_config(self) -> None:
-        config = self._active_crescendo_config()
-        configurations = [
-            {
-                **item,
-                "stages": (
-                    self.state.to_dict()["crescendo_stages"]
-                    if item["config_id"] == config["config_id"]
-                    else item["stages"]
-                ),
-            }
-            for item in self._crescendo_configs
-        ]
-        self._persist_crescendo_config_data(configurations)
-        self._crescendo_configs = configurations
+        return self._crescendo.save_crescendo_config()
 
     def load_crescendo_config(self, config_id: str) -> None:
-        if self.active_profile_id is None:
-            raise ValueError("Create or load an instrument profile first")
-        config = next(
-            (
-                item
-                for item in self._crescendo_configs
-                if item["config_id"] == config_id
-            ),
-            None,
-        )
-        if config is None:
-            raise ValueError("Crescendo configuration was not found")
-        updated_state = self.state.to_dict()
-        updated_state["crescendo_stages"] = config["stages"]
-        loaded_state = OrganState.from_dict(updated_state)
-        self.profile_store.save_crescendo_configs(
-            self.active_profile_id,
-            self._crescendo_configs,
-            config_id,
-        )
-        self.state = loaded_state
-        self.active_crescendo_id = config_id
-        self._apply_current_crescendo_value()
-        self.save()
+        return self._crescendo.load_crescendo_config(config_id)
 
     def rename_crescendo_config(self, config_id: str, name: str) -> None:
-        if self.active_profile_id is None:
-            raise ValueError("Create or load an instrument profile first")
-        name = _required_name(name)
-        self._validate_crescendo_config_name(name, excluding_id=config_id)
-        data = self.profile_store.load_profile(self.active_profile_id)
-        configs = data["crescendo_configs"]
-        config = next(
-            (item for item in configs if item["config_id"] == config_id),
-            None,
-        )
-        if config is None:
-            raise ValueError("Crescendo configuration was not found")
-        config["name"] = name
-        self.profile_store.save_profile(
-            data["profile_id"],
-            data["name"],
-            data["state"],
-            data["combination_configs"],
-            data["active_combination_id"],
-            configs,
-            data["active_crescendo_id"],
-            data["midi_devices"],
-        )
-        active_config = next(
-            item for item in self._crescendo_configs if item["config_id"] == config_id
-        )
-        active_config["name"] = name
+        return self._crescendo.rename_crescendo_config(config_id, name)
 
     def delete_crescendo_config(self, config_id: str) -> None:
-        if self.active_profile_id is None:
-            raise ValueError("Create or load an instrument profile first")
-        if len(self._crescendo_configs) <= 1:
-            raise ValueError("A profile must keep at least one Crescendo configuration")
-        data = self.profile_store.load_profile(self.active_profile_id)
-        configs = [
-            item
-            for item in data["crescendo_configs"]
-            if item["config_id"] != config_id
-        ]
-        if len(configs) == len(data["crescendo_configs"]):
-            raise ValueError("Crescendo configuration was not found")
-        was_active = self.active_crescendo_id == config_id
-        active_id = data["active_crescendo_id"]
-        if active_id == config_id:
-            active_id = configs[0]["config_id"]
-        self.profile_store.save_profile(
-            data["profile_id"],
-            data["name"],
-            data["state"],
-            data["combination_configs"],
-            data["active_combination_id"],
-            configs,
-            active_id,
-            data["midi_devices"],
-        )
-        self._crescendo_configs = configs
-        self.active_crescendo_id = active_id
-        if was_active:
-            selected = next(item for item in configs if item["config_id"] == active_id)
-            updated_state = self.state.to_dict()
-            updated_state["crescendo_stages"] = selected["stages"]
-            self.state = OrganState.from_dict(updated_state)
-            self._apply_current_crescendo_value()
-            self.save()
+        return self._crescendo.delete_crescendo_config(config_id)
 
     def _active_crescendo_config(self) -> dict[str, Any]:
-        if self.active_profile_id is None or self.active_crescendo_id is None:
-            raise ValueError("Create or load an instrument profile first")
-        return next(
-            item
-            for item in self._crescendo_configs
-            if item["config_id"] == self.active_crescendo_id
-        )
+        return self._crescendo._active_crescendo_config()
 
     def _validate_crescendo_config_name(
         self, name: str, *, excluding_id: str | None = None
     ) -> None:
-        if self.active_profile_id is None:
-            raise ValueError("Create or load an instrument profile first")
-        if any(
-            item["config_id"] != excluding_id
-            and item["name"].casefold() == name.casefold()
-            for item in self._crescendo_configs
-        ):
-            raise ValueError(
-                f"A Crescendo configuration named '{name}' already exists"
-            )
+        return self._crescendo._validate_crescendo_config_name(name, excluding_id=excluding_id)
 
     def _apply_current_crescendo_value(self) -> None:
-        for voice in self.state.voices.values():
-            voice.crescendo_enabled = False
-        for coupler in self.state.couplers:
-            coupler.crescendo_enabled = False
-        controller = self.state.crescendo
-        if controller is not None and controller.active:
-            self._apply_crescendo_transition(-1, controller.value)
+        return self._crescendo._apply_current_crescendo_value()
 
     def _persist_crescendo_config_data(
         self, configurations: list[dict[str, Any]]
     ) -> None:
-        if self.active_profile_id is None:
-            raise ValueError("Create or load an instrument profile first")
-        self.profile_store.save_crescendo_configs(
-            self.active_profile_id,
-            configurations,
-            self.active_crescendo_id or "",
-        )
+        return self._crescendo._persist_crescendo_config_data(configurations)
 
     def _persist_active_profile(self) -> None:
         if self.active_profile_id is None or self.active_profile_name is None:
@@ -742,34 +605,10 @@ class OrganService:
         return self._combinations.set_selected_combination(number)
 
     def add_crescendo_stage(self) -> CrescendoStage:
-        if len(self.state.crescendo_stages) >= MAX_CRESCENDO_STAGES:
-            raise ValueError(
-                f"Crescendo supports a maximum of {MAX_CRESCENDO_STAGES} stages"
-            )
-        stage = CrescendoStage(
-            stage_id=_new_id(),
-            voice_actions={voice_id: False for voice_id in self.state.voices},
-            coupler_actions={
-                coupler.key: False for coupler in self.state.couplers
-            },
-        )
-        self.state.crescendo_stages.append(stage)
-        self.save()
-        return stage
+        return self._crescendo.add_crescendo_stage()
 
     def remove_crescendo_stage(self, stage_id: str) -> None:
-        stage = next(
-            (
-                item
-                for item in self.state.crescendo_stages
-                if item.stage_id == stage_id
-            ),
-            None,
-        )
-        if stage is None:
-            raise ValueError("Crescendo stage was not found")
-        self.state.crescendo_stages.remove(stage)
-        self.save()
+        return self._crescendo.remove_crescendo_stage(stage_id)
 
     def set_crescendo_route(
         self,
@@ -778,45 +617,7 @@ class OrganService:
         route_id: int | tuple[str, str, int],
         route_state: bool,
     ) -> None:
-        if not isinstance(route_state, bool):
-            raise ValueError("Crescendo routing state must be true or false")
-        stage = next(
-            (
-                item
-                for item in self.state.crescendo_stages
-                if item.stage_id == stage_id
-            ),
-            None,
-        )
-        if stage is None:
-            raise ValueError("Crescendo stage was not found")
-
-        if route_kind == "voice":
-            if not isinstance(route_id, int) or isinstance(route_id, bool):
-                raise ValueError("Invalid Crescendo voice identifier")
-            if route_id not in self.state.voices:
-                raise ValueError(f"Voice ID {route_id} was not found")
-            stage.voice_actions[route_id] = route_state
-        elif route_kind == "coupler":
-            if (
-                not isinstance(route_id, tuple)
-                or len(route_id) != 3
-                or not isinstance(route_id[0], str)
-                or not isinstance(route_id[1], str)
-                or not isinstance(route_id[2], int)
-                or isinstance(route_id[2], bool)
-            ):
-                raise ValueError("Invalid Crescendo coupler identifier")
-            coupler = next(
-                (item for item in self.state.couplers if item.key == route_id),
-                None,
-            )
-            if coupler is None:
-                raise ValueError("Coupler was not found")
-            stage.coupler_actions[coupler.key] = route_state
-        else:
-            raise ValueError(f"Unknown Crescendo route type: {route_kind}")
-        self.save()
+        return self._crescendo.set_crescendo_route(stage_id, route_kind, route_id, route_state)
 
     def add_controller(
         self,
@@ -999,36 +800,12 @@ class OrganService:
         return self._keyboards._regenerate_couplers()
 
     def _sync_crescendo_routes(self) -> None:
-        voice_ids = set(self.state.voices)
-        coupler_keys = {item.key for item in self.state.couplers}
-        for stage in self.state.crescendo_stages:
-            stage.voice_actions = {
-                voice_id: stage.voice_actions.get(voice_id, False)
-                for voice_id in voice_ids
-            }
-            stage.coupler_actions = {
-                key: stage.coupler_actions.get(key, False)
-                for key in coupler_keys
-            }
+        return self._crescendo._sync_crescendo_routes()
 
     def _apply_crescendo_transition(
         self, previous_value: int, value: int
     ) -> None:
-        if previous_value < value:
-            stage_indices = range(previous_value + 1, value + 1)
-        else:
-            stage_indices = range(previous_value - 1, value - 1, -1)
-        for stage_index in stage_indices:
-            if stage_index >= len(self.state.crescendo_stages):
-                continue
-            stage = self.state.crescendo_stages[stage_index]
-            for voice_id, action in stage.voice_actions.items():
-                voice = self.state.voices.get(voice_id)
-                if voice is not None:
-                    voice.crescendo_enabled = action
-            for coupler in self.state.couplers:
-                action = stage.coupler_actions.get(coupler.key)
-                coupler.crescendo_enabled = action
+        return self._crescendo._apply_crescendo_transition(previous_value, value)
 
     @staticmethod
     def _read_device_infos(value: Any) -> dict[str, MidiDeviceInfo]:
