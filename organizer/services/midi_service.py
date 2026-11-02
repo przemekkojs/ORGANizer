@@ -622,7 +622,10 @@ class MidiService(QObject):
                     saved_infos = list(self._infos.values())
                 self._available_ids.add(info.device_id)
                 self.organ_service.set_device_infos(saved_infos)
-                self.assignment_scan_result.emit(control_id, info, message)
+                owner_id = self._owning_profile_id(info.device_id)
+                with self._lock:
+                    owner = self._infos.get(owner_id, info)
+                self.assignment_scan_result.emit(control_id, owner, message)
                 self._set_status(f"Detected MIDI note from {info.name}")
         self.scan_state_changed.emit(False, kind)
 

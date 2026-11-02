@@ -1331,3 +1331,53 @@ def test_unplugged_paired_output_is_silent(tmp_path):
         assert errors == []
     finally:
         setup.midi.shutdown()
+
+
+def _scan_result_for(setup, port_name, message):
+    results = []
+    setup.midi.assignment_scan_result.connect(lambda *r: results.append(r))
+    assert setup.midi.scan_for_control_assignment(setup.control_id)
+    index = setup.rtmidi.input_ports.index(port_name)
+    deadline = time.monotonic() + 2
+    port = None
+    while time.monotonic() < deadline and port is None:
+        port = next(
+            (
+                item for item in setup.rtmidi.inputs
+                if item.open and item.opened_port == index and item.callback
+            ),
+            None,
+        )
+        time.sleep(0.005)
+    assert port is not None
+    port.fire(message)
+    deadline = time.monotonic() + 2
+    while not results and time.monotonic() < deadline:
+        setup.app.processEvents()
+        time.sleep(0.005)
+    return results
+
+
+def test_scan_result_reports_the_owning_profile(tmp_path):
+    setup = _paired_setup(tmp_path, device_ids=("rtmidi:input:Other 2",))
+    try:
+        results = _scan_result_for(setup, "Arduino Leonardo 1", [0x92, 67, 110])
+        assert results
+        _control_id, info, message = results[0]
+        assert info.device_id == "leonardo"
+        assert info.name == "Leonardo"
+        assert message == [0x92, 67, 110]
+    finally:
+        setup.midi.cancel_automatic_scan()
+        setup.midi.shutdown()
+
+
+def test_scan_of_unpaired_input_reports_input_device(tmp_path):
+    setup = _paired_setup(tmp_path)
+    try:
+        results = _scan_result_for(setup, "Other 2", [0x92, 67, 110])
+        assert results
+        assert results[0][1].device_id == "rtmidi:input:Other 2"
+    finally:
+        setup.midi.cancel_automatic_scan()
+        setup.midi.shutdown()

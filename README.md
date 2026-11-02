@@ -105,6 +105,12 @@ Off and Note On with velocity 0 do nothing. Set is a checkbox and follows Note
 On/Off. Pressing a one-shot button in the app sends Note On followed by Note
 Off to its assigned devices.
 
+Feedback and mirroring always go out through the Output Port paired with the
+input in **MIDI > Manage MIDI Device Endpoints**: a scan that hears an input
+records its device profile, and assignments stored for the bare input port are
+resolved to that profile when they are used. An input that no profile pairs
+with an output cannot receive feedback.
+
 Assignments are stored under `state.midi_assignments` in the instrument
 profile, keyed by stable control IDs, and are kept when a device is
 disconnected. Profiles without the key load with no assignments. Assignments
