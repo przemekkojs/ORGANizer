@@ -5,16 +5,11 @@ import threading
 import time
 from collections import defaultdict, deque
 from collections.abc import Callable
-from typing import Any
 
-from midi import DeviceConnectionError, MidiDevice, MidiDeviceInfo
+from midi import DeviceConnectionError
 from midi.constants import COUPLER_LOGICAL_CHANNEL, NOTE_OFF, NOTE_ON
-from midi.traffic import describe_endpoint, log_rx
 from organizer.models import OrganState
 from organizer.services.midi_components.context import MidiContext
-from organizer.services.midi_components.helpers import (
-    matches_scan as _matches_scan,
-)
 from organizer.services.midi_components.jobs import (
     SynchronousSend as _SynchronousSend,
 )
@@ -137,135 +132,6 @@ class OrganOutput:
         self._managed_routes.clear()
         self.driver.set_channel_couplers(channel_couplers)
         self.driver.set_midi_through(self._manual_midi_through)
-
-    def _wait_for_message(
-        self, cancel_event: threading.Event, *, message_kind: str
-    ) -> tuple[MidiDeviceInfo, list[int]] | None:
-        infos = self.driver.available_devices()
-        detected: queue.Queue[tuple[MidiDeviceInfo, list[int]]] = queue.Queue(
-            maxsize=1
-        )
-        ports: list[Any] = []
-        remove_listeners: list[Callable[[], None]] = []
-
-        with self._lock:
-            registered_devices = self._devices.copy()
-
-        def record_message(endpoint: MidiDeviceInfo, message: list[int]) -> None:
-            if cancel_event.is_set() or not _matches_scan(message, message_kind):
-                return
-
-            try:
-                detected.put_nowait((endpoint, message.copy()))
-            except queue.Full:
-                pass
-
-        def on_message(
-            event: Any, timestamp: float = 0.0, *, endpoint: MidiDeviceInfo
-        ) -> None:
-            del timestamp
-            message = event
-            if (
-                isinstance(event, tuple)
-                and len(event) == 2
-                and isinstance(event[0], (list, tuple, bytes, bytearray))
-            ):
-                message = event[0]
-            try:
-                packet = [int(value) for value in message]
-            except (TypeError, ValueError):
-                logger.warning("Ignoring malformed MIDI scan message")
-                return
-            log_rx(
-                describe_endpoint(
-                    endpoint.name, endpoint.device_id, endpoint.input_name
-                ),
-                "ORGANizer (scan)",
-                packet,
-            )
-            record_message(endpoint, packet)
-
-        try:
-            for info in infos:
-                if cancel_event.is_set():
-                    return None
-
-                if info.input_port is None:
-                    continue
-
-                registered_device = registered_devices.get(info.device_id)
-
-                if (
-                    registered_device is not None
-                    and registered_device.input_connected
-                    and registered_device.input_enabled
-                ):
-                    try:
-                        remove_listener = registered_device.add_message_listener(
-                            lambda message, endpoint=info: record_message(
-                                endpoint, message
-                            )
-                        )
-                        remove_listeners.append(remove_listener)
-                    except Exception:
-                        logger.exception(
-                            "Could not register MIDI listener for %s",
-                            info.input_name,
-                        )
-                    continue
-
-                midi_in = None
-
-                try:
-                    midi_in = self.driver._rtmidi.MidiIn()
-                    names = midi_in.get_ports()
-
-                    if (info.input_port >= len(names) or names[info.input_port] != info.input_name):
-                        continue
-
-                    if cancel_event.is_set():
-                        return None
-
-                    midi_in.open_port(info.input_port)
-                    ports.append(midi_in)
-                    midi_in.set_callback(
-                        lambda event, timestamp=0.0, endpoint=info: on_message(
-                            event, timestamp, endpoint=endpoint
-                        )
-                    )
-
-                except Exception:
-                    logger.exception(
-                        "Could not open MIDI input port '%s' (device_id=%s, port=%s)",
-                        info.input_name,
-                        info.device_id,
-                        info.input_port,
-                    )
-
-                    if midi_in is not None and midi_in not in ports:
-                        MidiDevice._close_port(midi_in, cancel_callback=True)
-
-            while not cancel_event.is_set():
-                try:
-                    return detected.get(timeout=0.1)
-                except queue.Empty:
-                    continue
-
-            return None
-
-        finally:
-            for remove_listener in remove_listeners:
-                try:
-                    remove_listener()
-                except Exception:
-                    logger.exception("Could not remove MIDI message listener")
-
-            for midi_in in ports:
-                try:
-                    MidiDevice._close_port(midi_in, cancel_callback=True)
-                except Exception:
-                    logger.exception("Could not close MIDI input port")
-
 
     def _send_messages(self) -> None:
         while True:

@@ -37,6 +37,7 @@ from organizer.models import MidiControlAssignment, OrganState
 from organizer.services.midi_components.channels import ChannelPlanner
 from organizer.services.midi_components.context import MidiContext
 from organizer.services.midi_components.endpoints import EndpointManager
+from organizer.services.midi_components.scanner import DeviceScanner
 from organizer.services.midi_components.organ_output import OrganOutput
 from organizer.services.midi_components.helpers import (
     echo_key as _echo_key,
@@ -123,6 +124,18 @@ class MidiService(QObject):
             ),
             apply_couplers=lambda state: self._apply_couplers(state),
             report_error=lambda message: self.error_occurred.emit(message),
+        )
+        self._scanner = DeviceScanner(
+            self._ctx,
+            assigned_device_ids=lambda: self._assigned_device_ids(),
+            register_assigned_devices=lambda infos=None: (
+                self._register_assigned_devices(infos)
+            ),
+            apply_couplers=lambda state: self._apply_couplers(state),
+            report_error=lambda message: self.error_occurred.emit(message),
+            report_virtual_midi_unavailable=lambda message: (
+                self.virtual_midi_unavailable.emit(message)
+            ),
         )
         self._status = "Idle"
 
@@ -589,136 +602,6 @@ class MidiService(QObject):
         if kind.startswith(("configure MIDI endpoints", "disconnect MIDI", "reconnect MIDI")):
             self.devices_changed.emit()
 
-    def _rescan(self) -> list[MidiDeviceInfo]:
-        infos = self.driver.available_devices()
-        input_endpoints = {
-            item.input_id: MidiEndpointInfo(
-                item.input_id,
-                item.input_name,
-                MidiEndpointDirection.INPUT,
-                item.input_port,
-            )
-            for item in infos
-            if item.input_id is not None
-            and item.input_name is not None
-            and item.input_port is not None
-        }
-        output_endpoints = {
-            item.output_id: MidiEndpointInfo(
-                item.output_id,
-                item.output_name,
-                MidiEndpointDirection.OUTPUT,
-                item.output_port,
-            )
-            for item in infos
-            if item.output_id is not None
-            and item.output_name is not None
-            and item.output_port is not None
-        }
-        with self._lock:
-            self._input_endpoints = input_endpoints
-            self._output_endpoints = output_endpoints
-            for item in infos:
-                self._infos.setdefault(item.device_id, item)
-            for device_id in self._assigned_device_ids() - self._infos.keys():
-                settings = self.driver._preferences.get(device_id, {})
-                name = settings.get("name")
-                if not isinstance(name, str) or not name:
-                    name = device_id
-                self._infos[device_id] = MidiDeviceInfo(
-                    device_id=device_id,
-                    name=name,
-                    input_name=None,
-                    output_name=None,
-                    input_port=None,
-                    output_port=None,
-                )
-                logger.warning(
-                    "MIDI device '%s' has no saved endpoint assignment; "
-                    "configure its input and output manually.",
-                    name,
-                )
-            self._available_ids = {
-                info.device_id
-                for info in self._infos.values()
-                if (
-                    info.input_name is not None
-                    and self._resolve_endpoint(
-                        self._input_endpoints, info.input_id, info.input_name
-                    )
-                    is not None
-                )
-                or (
-                    info.output_name is not None
-                    and self._resolve_endpoint(
-                        self._output_endpoints, info.output_id, info.output_name
-                    )
-                    is not None
-                )
-            }
-            configured_infos = self._infos.copy()
-        registered = {item.device_id: item for item in self.driver.devices}
-        assigned_now = self._assigned_device_ids()
-
-        for device_id, device in registered.items():
-            info = configured_infos.get(device_id)
-            if info is None:
-                device.disconnect()
-                continue
-            input_endpoint = self._resolve_endpoint(
-                self._input_endpoints, info.input_id, info.input_name
-            )
-            output_endpoint = self._resolve_endpoint(
-                self._output_endpoints, info.output_id, info.output_name
-            )
-            refreshed_info = replace(
-                info,
-                input_port=(
-                    input_endpoint.port_index if input_endpoint is not None else None
-                ),
-                output_port=(
-                    output_endpoint.port_index
-                    if output_endpoint is not None
-                    else None
-                ),
-                input_id=(
-                    input_endpoint.stable_id
-                    if input_endpoint is not None
-                    else info.input_id
-                ),
-                output_id=(
-                    output_endpoint.stable_id
-                    if output_endpoint is not None
-                    else info.output_id
-                ),
-            )
-            self._infos[device_id] = refreshed_info
-            device.disconnect()
-            try:
-                device.update_info(
-                    self._effective_info(refreshed_info, assigned_now)
-                )
-                device.connect()
-                self.driver.connection_errors.pop(device_id, None)
-                self._reported_output_failures.discard(device_id)
-            except DeviceConnectionError as exc:
-                self.driver.connection_errors[device_id] = exc
-                logger.warning("%s", exc)
-
-        if not self.driver.running:
-            self.driver.start()
-            if self.driver.virtual_midi_error:
-                logger.error(
-                    "Virtual MIDI endpoints are unavailable: %s",
-                    self.driver.virtual_midi_error,
-                )
-                self.error_occurred.emit(self.driver.virtual_midi_error)
-                self.virtual_midi_unavailable.emit(self.driver.virtual_midi_error)
-
-        self._with_lock(lambda: self._register_assigned_devices(infos))
-        self._apply_couplers(self.organ_service.state)
-        return infos
-
     def _emit_assignment_message(
         self, device_id: str, message: list[int]
     ) -> None:
@@ -946,51 +829,6 @@ class MidiService(QObject):
         with self._lock:
             return operation()
 
-    def _effective_info(
-        self, info: MidiDeviceInfo, assigned: set[str]
-    ) -> MidiDeviceInfo:
-        """An input-only device answers through its profile's paired output
-        unless that profile is registered on its own."""
-        if info.output_name is not None:
-            return info
-        owner_id = self._owning_profile_id(info.device_id)
-        if owner_id == info.device_id or owner_id in assigned:
-            return info
-        with self._lock:
-            owner = self._infos.get(owner_id)
-        if owner is None:
-            return info
-        return replace(
-            info,
-            output_name=owner.output_name,
-            output_id=owner.output_id,
-            output_port=owner.output_port,
-        )
-
-    def _owning_profile_id(self, device_id: str) -> str:
-        """Map an input-only device to the profile that pairs its input with an output."""
-        with self._lock:
-            info = self._infos.get(device_id)
-            if info is None or info.output_name is not None:
-                return device_id
-            owners = sorted(
-                candidate.device_id
-                for candidate in self._infos.values()
-                if candidate.device_id != device_id
-                and candidate.output_name is not None
-                and (
-                    (
-                        candidate.input_id is not None
-                        and candidate.input_id == info.input_id
-                    )
-                    or (
-                        candidate.input_name is not None
-                        and candidate.input_name == info.input_name
-                    )
-                )
-            )
-        return owners[0] if owners else device_id
-
     def _configure_device_endpoints(
         self,
         device_id: str,
@@ -1036,9 +874,20 @@ class MidiService(QObject):
     def _wait_for_message(
         self, cancel_event: threading.Event, *, message_kind: str
     ) -> tuple[MidiDeviceInfo, list[int]] | None:
-        return self._output._wait_for_message(
+        return self._scanner._wait_for_message(
             cancel_event, message_kind=message_kind
         )
+
+    def _rescan(self) -> list[MidiDeviceInfo]:
+        return self._scanner._rescan()
+
+    def _effective_info(
+        self, info: MidiDeviceInfo, assigned: set[str]
+    ) -> MidiDeviceInfo:
+        return self._scanner._effective_info(info, assigned)
+
+    def _owning_profile_id(self, device_id: str) -> str:
+        return self._scanner._owning_profile_id(device_id)
 
     def _send_voice_state(self, voice_id: int, enabled: bool) -> None:
         self._output._send_voice_state(voice_id, enabled)
