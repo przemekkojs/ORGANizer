@@ -4,6 +4,7 @@ from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDialog,
     QFileDialog,
     QFormLayout,
@@ -122,6 +123,57 @@ class MainWindow(QMainWindow):
             "General Swell", self._add_general_swell
         )
         self.voices_section, self.voices_body = self._make_section("Voices")
+
+        self.instrument_page = QWidget()
+        instrument_layout = QVBoxLayout(self.instrument_page)
+        instrument_layout.setContentsMargins(8, 8, 8, 8)
+        profile_row = QHBoxLayout()
+        profile_row.addWidget(QLabel("Profiles:"))
+        self.profile_selector = QComboBox()
+        profile_row.addWidget(self.profile_selector, 1)
+        self.load_profile_button = QPushButton("Load")
+        self.load_profile_button.clicked.connect(self._load_selected_profile)
+        profile_row.addWidget(self.load_profile_button)
+        instrument_layout.addLayout(profile_row)
+        active_row = QHBoxLayout()
+        active_row.addWidget(QLabel("Active profile:"))
+        self.active_profile_label = QLabel("None")
+        active_row.addWidget(self.active_profile_label, 1)
+        instrument_layout.addLayout(active_row)
+        profile_actions = QHBoxLayout()
+        self.create_profile_button = QPushButton("Save as New Profile")
+        self.create_profile_button.clicked.connect(self._create_profile)
+        self.create_empty_profile_button = QPushButton("Create Empty Profile")
+        self.create_empty_profile_button.clicked.connect(
+            self._create_empty_profile
+        )
+        self.save_profile_button = QPushButton("Save Profile Changes")
+        self.save_profile_button.clicked.connect(self._save_profile)
+        self.rename_profile_button = QPushButton("Rename Profile")
+        self.rename_profile_button.clicked.connect(self._rename_profile)
+        self.delete_profile_button = QPushButton("Delete Profile")
+        self.delete_profile_button.clicked.connect(self._delete_profile)
+        for button in (
+            self.create_profile_button,
+            self.create_empty_profile_button,
+            self.save_profile_button,
+            self.rename_profile_button,
+            self.delete_profile_button,
+        ):
+            profile_actions.addWidget(button)
+        instrument_layout.addLayout(profile_actions)
+        self.profile_error_label = QLabel()
+        self.profile_error_label.setWordWrap(True)
+        self.profile_error_label.setStyleSheet("color: #9c2f2f;")
+        instrument_layout.addWidget(self.profile_error_label)
+        instrument_layout.addWidget(
+            QLabel(
+                "To migrate an existing configuration, save it as a new profile. "
+                "The original organizer.json file is retained."
+            )
+        )
+        instrument_layout.addStretch(1)
+        self.tab_widget.insertTab(0, self.instrument_page, "Instrument")
 
         self._add_panel_tab(
             "Keyboards",
@@ -251,7 +303,35 @@ class MainWindow(QMainWindow):
         self._render_couplers()
         self._render_controllers()
         self._render_voices()
+        self._render_instrument_profiles()
         self._update_connection_status()
+
+    def _render_instrument_profiles(self) -> None:
+        profiles = self.organ_service.list_profiles()
+        self.profile_selector.blockSignals(True)
+        self.profile_selector.clear()
+        for profile in profiles:
+            self.profile_selector.addItem(
+                profile["name"], profile["profile_id"]
+            )
+        selected_index = self.profile_selector.findData(
+            self.organ_service.active_profile_id
+        )
+        if selected_index >= 0:
+            self.profile_selector.setCurrentIndex(selected_index)
+        self.profile_selector.blockSignals(False)
+        self.active_profile_label.setText(
+            self.organ_service.active_profile_name or "None"
+        )
+        selected_profile = self.profile_selector.currentData() is not None
+        self.load_profile_button.setEnabled(selected_profile)
+        active = self.organ_service.active_profile_id is not None
+        self.save_profile_button.setEnabled(active)
+        self.rename_profile_button.setEnabled(selected_profile)
+        self.delete_profile_button.setEnabled(selected_profile)
+        self.profile_error_label.setText(
+            "\n".join(self.organ_service.profile_storage_errors)
+        )
 
     def _render_keyboards(self) -> None:
         if not self.organ_service.state.keyboards:
@@ -293,27 +373,11 @@ class MainWindow(QMainWindow):
                 self.midi_service.device_status,
                 keyboard.device_id,
             )
-            channel = QSpinBox()
-            channel.setRange(1, 16)
-            channel.setValue(keyboard.channel)
             form.addRow("Assigned MIDI device", device_combo)
-            form.addRow("Logical MIDI channel", channel)
-            if keyboard.channel in {13, 14, 15}:
-                form.addRow(
-                    "Channel warning",
-                    QLabel(
-                        f"Saved channel {keyboard.channel} is reserved; "
-                        "select an available channel."
-                    ),
-                )
             layout.addLayout(form)
             device_combo.currentIndexChanged.connect(
-                lambda _index, item=keyboard, combo=device_combo, spin=channel:
-                    self._change_keyboard_device(item, combo.selected_device_id, spin)
-            )
-            channel.valueChanged.connect(
-                lambda value, item=keyboard, combo=device_combo:
-                    self._assign_keyboard(item, combo.selected_device_id, value)
+                lambda _index, item=keyboard, combo=device_combo:
+                    self._change_keyboard_device(item, combo.selected_device_id)
             )
             self.keyboard_body.addWidget(card)
 
@@ -375,6 +439,7 @@ class MainWindow(QMainWindow):
         self._render_single_controller(
             "Crescendo", state.crescendo, self.crescendo_body, with_slider=True
         )
+        self._render_crescendo_config_controls()
         matrix = CrescendoMatrix(self.crescendo_section)
         matrix.add_stage_requested.connect(self._add_crescendo_stage)
         matrix.remove_stage_requested.connect(self._remove_crescendo_stage)
@@ -410,6 +475,45 @@ class MainWindow(QMainWindow):
         if crescendo_add is not None:
             crescendo_add.setEnabled(state.crescendo is None)
 
+    def _render_crescendo_config_controls(self) -> None:
+        group = QGroupBox("Crescendo configurations")
+        layout = QHBoxLayout(group)
+        selector = QComboBox()
+        configurations = self.organ_service.crescendo_configurations
+        for config in configurations:
+            selector.addItem(config["name"], config["config_id"])
+        selected = selector.findData(self.organ_service.active_crescendo_id)
+        if selected >= 0:
+            selector.setCurrentIndex(selected)
+        selector.setEnabled(self.organ_service.active_profile_id is not None)
+        layout.addWidget(selector, 1)
+
+        load_button = QPushButton("Load")
+        load_button.setEnabled(bool(configurations))
+        load_button.clicked.connect(
+            lambda checked=False, combo=selector:
+                self._load_crescendo_config(combo.currentData())
+        )
+        layout.addWidget(load_button)
+        for label, callback in (
+            ("Create", self._create_crescendo_config),
+            ("Save", self._save_crescendo_config),
+            ("Rename", lambda checked=False, combo=selector:
+                self._rename_crescendo_config(combo.currentData())),
+            ("Delete", lambda checked=False, combo=selector:
+                self._delete_crescendo_config(combo.currentData())),
+        ):
+            button = QPushButton(label)
+            button.setEnabled(bool(configurations) or label == "Create")
+            if label == "Delete" and len(configurations) <= 1:
+                button.setEnabled(False)
+            button.clicked.connect(callback)
+            layout.addWidget(button)
+        if self.organ_service.active_profile_id is None:
+            for button in group.findChildren(QPushButton):
+                button.setEnabled(False)
+        self.crescendo_body.addWidget(group)
+
     def _render_combination_controls(self) -> None:
         controls = QGroupBox("Combination Controls")
         layout = QVBoxLayout(controls)
@@ -425,6 +529,10 @@ class MainWindow(QMainWindow):
         number_row.addWidget(QLabel("Active:"))
         self.active_combination_label = QLabel()
         number_row.addWidget(self.active_combination_label)
+        number_row.addSpacing(12)
+        number_row.addWidget(QLabel("Set:"))
+        self.combination_name_label = QLabel()
+        number_row.addWidget(self.combination_name_label)
         number_row.addStretch(1)
         self.combination_set_checkbox = QCheckBox("Set")
         self.combination_set_checkbox.setChecked(self._combination_set_mode)
@@ -433,6 +541,8 @@ class MainWindow(QMainWindow):
         )
         number_row.addWidget(self.combination_set_checkbox)
         layout.addLayout(number_row)
+
+        self._render_combination_config_controls(layout)
 
         general_row = QHBoxLayout()
         for label, callback in (
@@ -497,6 +607,43 @@ class MainWindow(QMainWindow):
         self.combinations_body.addWidget(controls)
         self._update_combination_display()
 
+    def _render_combination_config_controls(self, layout: QVBoxLayout) -> None:
+        group = QGroupBox("Combination sets")
+        controls = QHBoxLayout(group)
+        selector = QComboBox()
+        configurations = self.organ_service.combination_configurations
+        for config in configurations:
+            selector.addItem(config["name"], config["config_id"])
+        selected = selector.findData(self.organ_service.active_combination_id)
+        if selected >= 0:
+            selector.setCurrentIndex(selected)
+        active = self.organ_service.active_profile_id is not None
+        selector.setEnabled(active)
+        controls.addWidget(selector, 1)
+
+        load_button = QPushButton("Load")
+        load_button.setEnabled(bool(configurations) and active)
+        load_button.clicked.connect(
+            lambda checked=False, combo=selector:
+                self._load_combination_config(combo.currentData())
+        )
+        controls.addWidget(load_button)
+        for label, callback in (
+            ("Create", self._create_combination_config),
+            ("Save", self._save_combination_config),
+            ("Rename", lambda checked=False, combo=selector:
+                self._rename_combination_config(combo.currentData())),
+            ("Delete", lambda checked=False, combo=selector:
+                self._delete_combination_config(combo.currentData())),
+        ):
+            button = QPushButton(label)
+            button.setEnabled(active and (bool(configurations) or label == "Create"))
+            if label == "Delete" and len(configurations) <= 1:
+                button.setEnabled(False)
+            button.clicked.connect(callback)
+            controls.addWidget(button)
+        layout.addWidget(group)
+
     def _update_combination_display(self) -> None:
         selected = self.organ_service.state.selected_combination
         self.combination_number_label.setText(f"{selected:04d}")
@@ -504,10 +651,86 @@ class MainWindow(QMainWindow):
         self.active_combination_label.setText(
             f"{active:04d}" if active is not None else "None"
         )
+        active_config = next(
+            (
+                item["name"]
+                for item in self.organ_service.combination_configurations
+                if item["config_id"] == self.organ_service.active_combination_id
+            ),
+            "(none)",
+        )
+        self.combination_name_label.setText(active_config)
         self.combination_number_label.setStyleSheet(
             "font-size: 18px; font-weight: 700; "
             + ("color: #155724;" if active == selected else "color: #856404;")
         )
+
+    def _create_combination_config(self) -> None:
+        name, accepted = QInputDialog.getText(
+            self,
+            "New combination set",
+            "Set name:",
+        )
+        if accepted and self._perform(
+            lambda: self.organ_service.create_combination_config(name)
+        ):
+            self._render_all()
+
+    def _save_combination_config(self) -> None:
+        if self._perform(self.organ_service.save_combination_config):
+            self._application_status_changed("Combination set saved")
+
+    def _load_combination_config(self, config_id: str | None) -> None:
+        if not config_id:
+            return
+        if self._perform(
+            lambda: self.organ_service.load_combination_config(config_id)
+        ):
+            self._render_all()
+
+    def _rename_combination_config(self, config_id: str | None) -> None:
+        if not config_id:
+            return
+        config = next(
+            (
+                item
+                for item in self.organ_service.combination_configurations
+                if item["config_id"] == config_id
+            ),
+            None,
+        )
+        if config is None:
+            return
+        name, accepted = QInputDialog.getText(
+            self,
+            "Rename combination set",
+            "Set name:",
+            text=config["name"],
+        )
+        if accepted and self._perform(
+            lambda: self.organ_service.rename_combination_config(config_id, name)
+        ):
+            self._render_all()
+
+    def _delete_combination_config(self, config_id: str | None) -> None:
+        if not config_id:
+            return
+        config = next(
+            (
+                item
+                for item in self.organ_service.combination_configurations
+                if item["config_id"] == config_id
+            ),
+            None,
+        )
+        if config is None or not confirm_delete(
+            self, config["name"], "combination set"
+        ):
+            return
+        if self._perform(
+            lambda: self.organ_service.delete_combination_config(config_id)
+        ):
+            self._render_all()
 
     def _set_combination_set_mode(self, enabled: bool) -> None:
         self._combination_set_mode = bool(enabled)
@@ -726,6 +949,75 @@ class MainWindow(QMainWindow):
 
     def _add_crescendo_stage(self) -> None:
         if self._perform(self.organ_service.add_crescendo_stage):
+            self._render_all()
+
+    def _create_crescendo_config(self) -> None:
+        name, accepted = QInputDialog.getText(
+            self, "New Crescendo configuration", "Configuration name:"
+        )
+        if accepted and self._perform(
+            lambda: self.organ_service.create_crescendo_config(name)
+        ):
+            self._render_all()
+
+    def _save_crescendo_config(self) -> None:
+        if self._perform(self.organ_service.save_crescendo_config):
+            self._application_status_changed("Crescendo configuration saved")
+
+    def _load_crescendo_config(self, config_id: str | None) -> None:
+        if not config_id:
+            return
+        before = self._crescendo_state_snapshot()
+        if self._perform(
+            lambda: self.organ_service.load_crescendo_config(config_id)
+        ):
+            self._sync_crescendo_outputs(before)
+            self._render_all()
+
+    def _rename_crescendo_config(self, config_id: str | None) -> None:
+        if not config_id:
+            return
+        config = next(
+            (
+                item
+                for item in self.organ_service.crescendo_configurations
+                if item["config_id"] == config_id
+            ),
+            None,
+        )
+        if config is None:
+            return
+        name, accepted = QInputDialog.getText(
+            self,
+            "Rename Crescendo configuration",
+            "Configuration name:",
+            text=config["name"],
+        )
+        if accepted and self._perform(
+            lambda: self.organ_service.rename_crescendo_config(config_id, name)
+        ):
+            self._render_all()
+
+    def _delete_crescendo_config(self, config_id: str | None) -> None:
+        if not config_id:
+            return
+        config = next(
+            (
+                item
+                for item in self.organ_service.crescendo_configurations
+                if item["config_id"] == config_id
+            ),
+            None,
+        )
+        if config is None or not confirm_delete(
+            self, config["name"], "Crescendo configuration"
+        ):
+            return
+        before = self._crescendo_state_snapshot()
+        if self._perform(
+            lambda: self.organ_service.delete_crescendo_config(config_id)
+        ):
+            self._sync_crescendo_outputs(before)
             self._render_all()
 
     def _remove_crescendo_stage(self, stage_id: str) -> None:
@@ -1182,22 +1474,9 @@ class MainWindow(QMainWindow):
         self._render_all()
 
     def _change_keyboard_device(
-        self, keyboard: OrganKeyboard, device_id: str, channel: QSpinBox
+        self, keyboard: OrganKeyboard, device_id: str
     ) -> None:
-        if not device_id:
-            return
-        try:
-            suggested = self.midi_service.suggested_channel(
-                device_id, keyboard.object_id
-            )
-        except ValueError as exc:
-            self._show_error(str(exc))
-            self._render_all()
-            return
-        channel.blockSignals(True)
-        channel.setValue(suggested)
-        channel.blockSignals(False)
-        self._assign_keyboard(keyboard, device_id, suggested)
+        self._assign_keyboard(keyboard, device_id, keyboard.channel)
 
     def _toggle_coupler(self, coupler: Coupler, enabled: bool) -> None:
         was_enabled = coupler.is_enabled
@@ -1626,6 +1905,166 @@ class MainWindow(QMainWindow):
     def _save_configuration(self) -> None:
         if self._perform(self.organ_service.save):
             self._application_status_changed("Configuration saved")
+
+    def _create_profile(self) -> None:
+        name, accepted = QInputDialog.getText(
+            self, "Save as new profile", "Instrument profile name:"
+        )
+        if accepted and self._perform(
+            lambda: self.organ_service.create_profile(name)
+        ):
+            self._render_all()
+            self._application_status_changed(
+                f"Profile '{name.strip()}' created"
+            )
+
+    def _create_empty_profile(self) -> None:
+        state = self.organ_service.state
+        has_current_configuration = bool(
+            self.organ_service.active_profile_id is not None
+            or state.keyboards
+            or state.voices
+            or state.combinations
+            or state.crescendo
+            or state.swells
+            or state.general_swells
+            or state.couplers
+            or state.crescendo_stages
+            or state.combination_presets
+        )
+        if has_current_configuration:
+            answer = QMessageBox.question(
+                self,
+                "Create empty profile",
+                "This creates and loads a blank instrument profile, replacing "
+                "the current instrument configuration. Save the current setup "
+                "as a profile first if you want to keep it. Continue?",
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+
+        name, accepted = QInputDialog.getText(
+            self, "Create empty profile", "Instrument profile name:"
+        )
+        if not accepted:
+            return
+
+        old_voice_states = {
+            voice_id: voice.is_enabled
+            for voice_id, voice in self.organ_service.state.voices.items()
+        }
+        if not self._perform(
+            lambda: self.organ_service.create_empty_profile(name)
+        ):
+            self._render_instrument_profiles()
+            return
+        for voice_id, was_enabled in old_voice_states.items():
+            if was_enabled:
+                self.midi_service.send_voice_state(voice_id, False)
+        self._active_combination = None
+        self._combination_set_mode = False
+        self.midi_service.reload_profile_devices()
+        self._render_all()
+        self._application_status_changed(
+            f"Empty profile '{name.strip()}' created"
+        )
+
+    def _save_profile(self) -> None:
+        if self._perform(self.organ_service.save_profile):
+            self._application_status_changed(
+                f"Profile '{self.organ_service.active_profile_name}' saved"
+            )
+            self._render_instrument_profiles()
+
+    def _load_selected_profile(self) -> None:
+        profile_id = self.profile_selector.currentData()
+        if not profile_id or profile_id == self.organ_service.active_profile_id:
+            return
+        state = self.organ_service.state
+        has_current_configuration = bool(
+            state.keyboards
+            or state.voices
+            or state.combinations
+            or state.crescendo
+            or state.swells
+            or state.general_swells
+            or state.couplers
+            or state.crescendo_stages
+            or state.combination_presets
+        )
+        if (
+            self.organ_service.active_profile_id is not None
+            or has_current_configuration
+        ):
+            answer = QMessageBox.question(
+                self,
+                "Load instrument profile",
+                "Loading this profile replaces the current instrument "
+                "configuration. Save the current configuration as a profile "
+                "first if you want to keep it. Continue?",
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        previous = self._crescendo_state_snapshot()
+        old_voice_states = {
+            voice_id: voice.is_enabled
+            for voice_id, voice in self.organ_service.state.voices.items()
+        }
+        if not self._perform(
+            lambda: self.organ_service.load_profile(profile_id)
+        ):
+            self._render_instrument_profiles()
+            return
+        for voice_id, was_enabled in old_voice_states.items():
+            if was_enabled and voice_id not in self.organ_service.state.voices:
+                self.midi_service.send_voice_state(voice_id, False)
+        self._sync_crescendo_outputs(previous)
+        self._active_combination = None
+        self._combination_set_mode = False
+        self.midi_service.reload_profile_devices()
+        self._render_all()
+        self._application_status_changed(
+            f"Loaded profile '{self.organ_service.active_profile_name}'"
+        )
+
+    def _rename_profile(self) -> None:
+        profile_id = self.profile_selector.currentData()
+        if not profile_id:
+            return
+        name, accepted = QInputDialog.getText(
+            self,
+            "Rename instrument profile",
+            "Profile name:",
+            text=self.profile_selector.currentText(),
+        )
+        if accepted and self._perform(
+            lambda: self.organ_service.rename_profile(profile_id, name)
+        ):
+            self._render_all()
+
+    def _delete_profile(self) -> None:
+        profile_id = self.profile_selector.currentData()
+        if not profile_id:
+            return
+        name = self.profile_selector.currentText()
+        answer = QMessageBox.question(
+            self,
+            "Delete instrument profile",
+            f'Delete profile "{name}" and all of its combinations and Crescendo '
+            "configurations? This cannot be undone.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer == QMessageBox.StandardButton.Yes and self._perform(
+            lambda: self.organ_service.delete_profile(profile_id)
+        ):
+            self._render_all()
 
     def _export_configuration(self) -> None:
         path, _ = QFileDialog.getSaveFileName(

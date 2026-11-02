@@ -311,6 +311,11 @@ class MidiService(QObject):
     def ensure_assigned_devices(self) -> None:
         self._run_auxiliary("register devices", self._register_assigned_devices)
 
+    def reload_profile_devices(self) -> None:
+        with self._lock:
+            self._infos = self.organ_service.device_infos.copy()
+        self.rescan()
+
     def sync_couplers(self, state: OrganState | None = None) -> None:
         current_state = state or self.organ_service.state
         self._run_auxiliary(

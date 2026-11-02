@@ -14,11 +14,22 @@ python -m pip install -r requirements.txt
 python -m organizer.main
 ```
 
-The application stores organ objects and configured MIDI endpoint assignments
-in `%USERPROFILE%\.organizer\organizer.json` on Windows, or in
-`~/.organizer/organizer.json` on other platforms. MIDI backend settings are
-stored alongside it in `midi-backend.json`. Use **File > Export configuration**
-or **File > Import configuration** to move an organ setup.
+The application keeps its legacy/current configuration and configured MIDI
+endpoint assignments in `%USERPROFILE%\.organizer\organizer.json` on Windows,
+or in `~/.organizer/organizer.json` on other platforms. MIDI backend settings
+are stored alongside it in `midi-backend.json`. Named instrument profiles are
+stored as separate versioned JSON files in the sibling `profiles` directory;
+each profile has a file containing its named combination sets and named
+Crescendo configurations, with each combination set storing all 10,000 slots
+(0000–9999) in a separate file. The last-used profile is loaded at startup
+when available.
+
+Use the **Instrument** tab to create, save, load, rename, and delete profiles.
+To migrate an existing configuration, save it as a new profile; the legacy
+`organizer.json` file is retained. Named combination sets and Crescendo
+configurations belong to the active profile. Use **File > Export
+configuration** or **File > Import configuration** to move a legacy/current
+organ setup.
 
 The MIDI driver and device discovery run outside the UI thread. The automatic
 keyboard scan listens on each currently enumerated input endpoint and selects
@@ -60,9 +71,13 @@ toggle. Legacy voices are migrated from their former per-keyboard records,
 preserving names, enabled state, section assignments, and raw bytes as unused
 migration metadata.
 
-The Combinations panel stores up to 10,000 numbered combinations (0000–9999)
-in the organ configuration. Each preset records the active state of every
-voice and coupler by stable ID; an unsaved preset defaults to all inactive.
+The Combinations panel manages named combination sets in the active profile.
+Each set contains all 10,000 numbered slots (0000–9999); create, load, save,
+rename, or delete sets independently. Deleting a set requires confirmation,
+and every profile keeps at least one set. Each preset records the active state
+of every voice and coupler by stable ID; an unsaved slot defaults to all
+inactive. **Set** followed by a digit button saves the current state to that
+slot in the active set.
 Use **Set** followed by a digit button to save the current state to that
 single-digit combination. Digit buttons select without triggering, while
 `T` digit buttons select and trigger. Navigation and truncation controls
@@ -80,6 +95,7 @@ activates its route when checked and deactivates it when unchecked. Voice
 controls show separate user and Crescendo states; either source can keep a
 voice active, and Note On/Off events are sent only when its combined state
 changes. Coupler controls likewise show separate user and Crescendo states;
-either source can keep a coupler active. Stage routes are saved with the organ
-configuration and stay associated with stable voice and coupler identifiers
-as the instrument changes.
+either source can keep a coupler active. Stage routes are saved with named
+Crescendo configurations in the active profile and stay associated with stable
+voice and coupler identifiers. Use the Crescendo configuration controls to
+create, save, load, rename, or delete independent configurations.

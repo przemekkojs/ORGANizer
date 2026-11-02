@@ -1,3 +1,4 @@
+import copy
 import threading
 import uuid
 import logging
@@ -20,6 +21,7 @@ from organizer.models import (
     OrganState,
     Voice,
 )
+from organizer.services.profile_store import ProfileStorageError, ProfileStore
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +41,29 @@ class OrganService:
 
         self._regenerate_couplers()
         self._sync_crescendo_routes()
+        profile_directory = (
+            self._store.path.parent / "profiles"
+            if self._store.path is not None
+            else Path.home() / ".organizer" / "profiles"
+        )
+        self.profile_store = ProfileStore(profile_directory)
+        self.active_profile_id: str | None = None
+        self.active_profile_name: str | None = None
+        self._profile_storage_errors: list[str] = []
+        self._startup_profile_error: str | None = None
+        self._combination_configs: list[dict[str, Any]] = []
+        self.active_combination_id: str | None = None
+        self._crescendo_configs: list[dict[str, Any]] = []
+        self.active_crescendo_id: str | None = None
+        try:
+            last_used_profile_id = self.profile_store.read_last_used_profile()
+            if last_used_profile_id is not None:
+                self.load_profile(last_used_profile_id)
+        except (ProfileStorageError, ValueError, OSError) as exc:
+            self._startup_profile_error = str(exc)
+            self._profile_storage_errors.append(self._startup_profile_error)
+            logger.warning("Could not load the last-used instrument profile: %s", exc)
+        self._profile_storage_errors.extend(self.profile_store.last_errors)
 
     @property
     def config_path(self) -> Path | None:
@@ -257,12 +282,726 @@ class OrganService:
         )
         try:
             self.save()
+            self._save_combination_slots()
         except Exception:
             if previous is None:
                 self.state.combination_presets.pop(number)
             else:
                 self.state.combination_presets[number] = previous
             raise
+
+    @property
+    def profile_storage_errors(self) -> tuple[str, ...]:
+        return tuple(self._profile_storage_errors)
+
+    @property
+    def crescendo_configurations(self) -> tuple[dict[str, str], ...]:
+        return tuple(
+            {"config_id": item["config_id"], "name": item["name"]}
+            for item in self._crescendo_configs
+        )
+
+    @property
+    def combination_configurations(self) -> tuple[dict[str, str], ...]:
+        return tuple(
+            {"config_id": item["config_id"], "name": item["name"]}
+            for item in self._combination_configs
+        )
+
+    def list_profiles(self) -> list[dict[str, str]]:
+        profiles = self.profile_store.list_profiles()
+        errors = list(self.profile_store.last_errors)
+        if self._startup_profile_error is not None:
+            errors.insert(0, self._startup_profile_error)
+        self._profile_storage_errors = list(dict.fromkeys(errors))
+        return profiles
+
+    def create_combination_config(self, name: str) -> str:
+        if self.active_profile_id is None:
+            raise ValueError("Create or load an instrument profile first")
+        name = _required_name(name)
+        self._validate_combination_config_name(name)
+        config_id = uuid.uuid4().hex
+        config = {
+            "config_id": config_id,
+            "name": name,
+            "slots": self._combination_slot_records(),
+        }
+        configurations = [*self._combination_configs, config]
+        self._persist_combination_config_data(configurations, config_id)
+        self._combination_configs = configurations
+        self.active_combination_id = config_id
+        return config_id
+
+    def save_combination_config(self) -> None:
+        config = self._active_combination_config()
+        configurations = [
+            {
+                **item,
+                "slots": (
+                    self._combination_slot_records()
+                    if item["config_id"] == config["config_id"]
+                    else item["slots"]
+                ),
+            }
+            for item in self._combination_configs
+        ]
+        self._persist_combination_config_data(
+            configurations, self.active_combination_id or ""
+        )
+        self._combination_configs = configurations
+
+    def load_combination_config(self, config_id: str) -> None:
+        if self.active_profile_id is None:
+            raise ValueError("Create or load an instrument profile first")
+        config = next(
+            (
+                item
+                for item in self._combination_configs
+                if item["config_id"] == config_id
+            ),
+            None,
+        )
+        if config is None:
+            raise ValueError("Combination set was not found")
+        presets = self._combination_presets_from_slots(config["slots"])
+        self._validate_combination_presets(config["name"], presets)
+        self.profile_store.save_combination_configs(
+            self.active_profile_id, self._combination_configs, config_id
+        )
+        self.state.combination_presets = presets
+        self.active_combination_id = config_id
+
+    def rename_combination_config(self, config_id: str, name: str) -> None:
+        name = _required_name(name)
+        self._validate_combination_config_name(name, excluding_id=config_id)
+        configurations = [
+            {
+                **item,
+                "name": name if item["config_id"] == config_id else item["name"],
+            }
+            for item in self._combination_configs
+        ]
+        if len(configurations) == len(self._combination_configs) and not any(
+            item["config_id"] == config_id for item in self._combination_configs
+        ):
+            raise ValueError("Combination set was not found")
+        self._persist_combination_config_data(
+            configurations, self.active_combination_id or ""
+        )
+        self._combination_configs = configurations
+
+    def delete_combination_config(self, config_id: str) -> None:
+        if self.active_profile_id is None:
+            raise ValueError("Create or load an instrument profile first")
+        if len(self._combination_configs) <= 1:
+            raise ValueError("A profile must keep at least one combination set")
+        configurations = [
+            item
+            for item in self._combination_configs
+            if item["config_id"] != config_id
+        ]
+        if len(configurations) == len(self._combination_configs):
+            raise ValueError("Combination set was not found")
+        was_active = self.active_combination_id == config_id
+        active_id = self.active_combination_id
+        if was_active:
+            active_id = configurations[0]["config_id"]
+        self._persist_combination_config_data(configurations, active_id or "")
+        self._combination_configs = configurations
+        self.active_combination_id = active_id
+        if was_active:
+            self.state.combination_presets = self._combination_presets_from_slots(
+                configurations[0]["slots"]
+            )
+
+    def _active_combination_config(self) -> dict[str, Any]:
+        if self.active_profile_id is None or self.active_combination_id is None:
+            raise ValueError("Create or load an instrument profile first")
+        return next(
+            item
+            for item in self._combination_configs
+            if item["config_id"] == self.active_combination_id
+        )
+
+    def _validate_combination_config_name(
+        self, name: str, *, excluding_id: str | None = None
+    ) -> None:
+        if self.active_profile_id is None:
+            raise ValueError("Create or load an instrument profile first")
+        if any(
+            item["config_id"] != excluding_id
+            and item["name"].casefold() == name.casefold()
+            for item in self._combination_configs
+        ):
+            raise ValueError(f"A combination set named '{name}' already exists")
+
+    def create_profile(self, name: str) -> str:
+        name = _required_name(name)
+        self._sync_crescendo_routes()
+        profile_id = uuid.uuid4().hex
+        current_stages = self.state.to_dict()["crescendo_stages"]
+        if self._crescendo_configs:
+            config_id_mapping = {
+                item["config_id"]: uuid.uuid4().hex
+                for item in self._crescendo_configs
+            }
+            active_source_id = self.active_crescendo_id
+            if active_source_id not in config_id_mapping:
+                active_source_id = self._crescendo_configs[0]["config_id"]
+            configs = [
+                {
+                    "config_id": config_id_mapping[item["config_id"]],
+                    "name": item["name"],
+                    "stages": copy.deepcopy(
+                        current_stages
+                        if item["config_id"] == active_source_id
+                        else item["stages"]
+                    ),
+                }
+                for item in self._crescendo_configs
+            ]
+            config_id = config_id_mapping[active_source_id]
+        else:
+            config_id = uuid.uuid4().hex
+            configs = [
+                {
+                    "config_id": config_id,
+                    "name": "Default",
+                    "stages": current_stages,
+                }
+            ]
+        if self._combination_configs:
+            combination_id_mapping = {
+                item["config_id"]: uuid.uuid4().hex
+                for item in self._combination_configs
+            }
+            active_combination_source_id = self.active_combination_id
+            if active_combination_source_id not in combination_id_mapping:
+                active_combination_source_id = self._combination_configs[0][
+                    "config_id"
+                ]
+            combination_configs = [
+                {
+                    "config_id": combination_id_mapping[item["config_id"]],
+                    "name": item["name"],
+                    "slots": copy.deepcopy(
+                        self._combination_slot_records()
+                        if item["config_id"] == active_combination_source_id
+                        else item["slots"]
+                    ),
+                }
+                for item in self._combination_configs
+            ]
+            active_combination_id = combination_id_mapping[
+                active_combination_source_id
+            ]
+        else:
+            active_combination_id = uuid.uuid4().hex
+            combination_configs = [
+                {
+                    "config_id": active_combination_id,
+                    "name": "Default",
+                    "slots": self._combination_slot_records(),
+                }
+            ]
+        self.profile_store.save_profile(
+            profile_id,
+            name,
+            self.state.to_dict(),
+            combination_configs,
+            active_combination_id,
+            configs,
+            config_id,
+            self._serialize_device_infos(),
+        )
+        self.active_profile_id = profile_id
+        self.active_profile_name = name
+        self._combination_configs = combination_configs
+        self.active_combination_id = active_combination_id
+        self._crescendo_configs = configs
+        self.active_crescendo_id = config_id
+        self.profile_store.set_last_used_profile(profile_id)
+        return profile_id
+
+    def create_empty_profile(self, name: str) -> str:
+        name = _required_name(name)
+        profile_id = uuid.uuid4().hex
+        config_id = uuid.uuid4().hex
+        empty_state = OrganState()
+        configs = [
+            {
+                "config_id": config_id,
+                "name": "Default",
+                "stages": [],
+            }
+        ]
+        combination_id = uuid.uuid4().hex
+        combination_configs = [
+            {
+                "config_id": combination_id,
+                "name": "Default",
+                "slots": [
+                    {
+                        "number": number,
+                        "voice_states": [],
+                        "coupler_states": [],
+                    }
+                    for number in range(MAX_COMBINATIONS)
+                ],
+            }
+        ]
+        self.profile_store.save_profile(
+            profile_id,
+            name,
+            empty_state.to_dict(),
+            combination_configs,
+            combination_id,
+            configs,
+            config_id,
+            [],
+        )
+        try:
+            self.profile_store.set_last_used_profile(profile_id)
+        except Exception:
+            self.profile_store.delete_profile(profile_id)
+            raise
+
+        self.state = empty_state
+        self.device_infos = {}
+        self._combination_configs = combination_configs
+        self.active_combination_id = combination_id
+        self._crescendo_configs = configs
+        self.active_profile_id = profile_id
+        self.active_profile_name = name
+        self.active_crescendo_id = config_id
+        self._profile_storage_errors = []
+        self._startup_profile_error = None
+        return profile_id
+
+    def save_profile(self) -> None:
+        if self.active_profile_id is None or self.active_profile_name is None:
+            raise ValueError("Create or load an instrument profile first")
+        self._persist_active_profile()
+        self.profile_store.set_last_used_profile(self.active_profile_id)
+
+    def load_profile(self, profile_id: str) -> None:
+        data = self.profile_store.load_profile(profile_id)
+        state_data = dict(data["state"])
+        slots = data["slots"]
+        presets = self._combination_presets_from_slots(slots)
+        config_data = data["crescendo_configs"]
+        for config in config_data:
+            OrganState.from_dict({"crescendo_stages": config["stages"]})
+        active_config = next(
+            item
+            for item in config_data
+            if item["config_id"] == data["active_crescendo_id"]
+        )
+        state_data.pop("combination_presets", None)
+        state_data["crescendo_stages"] = active_config["stages"]
+        loaded_state = OrganState.from_dict(state_data)
+        loaded_state.combination_presets = presets
+        known_voice_ids = set(loaded_state.voices)
+        known_coupler_keys = {item.key for item in loaded_state.couplers}
+        for number, preset in loaded_state.combination_presets.items():
+            if not set(preset.voice_states) <= known_voice_ids:
+                raise ValueError(
+                    f"Combination {number} references an unknown voice"
+                )
+            if not set(preset.coupler_states) <= known_coupler_keys:
+                raise ValueError(
+                    f"Combination {number} references an unknown coupler"
+                )
+        for config in data["combination_configs"]:
+            config_presets = self._combination_presets_from_slots(config["slots"])
+            if any(
+                not set(preset.voice_states) <= known_voice_ids
+                or not set(preset.coupler_states) <= known_coupler_keys
+                for preset in config_presets.values()
+            ):
+                raise ValueError(
+                    f"Combination set '{config['name']}' references an unknown voice or coupler"
+                )
+        for config in config_data:
+            config_state = OrganState.from_dict(
+                {"crescendo_stages": config["stages"]}
+            )
+            for stage in config_state.crescendo_stages:
+                if not set(stage.voice_actions) <= known_voice_ids:
+                    raise ValueError(
+                        f"Crescendo configuration '{config['name']}' "
+                        "references an unknown voice"
+                    )
+                if not set(stage.coupler_actions) <= known_coupler_keys:
+                    raise ValueError(
+                        f"Crescendo configuration '{config['name']}' "
+                        "references an unknown coupler"
+                    )
+        loaded_device_infos = self._read_device_infos(data["midi_devices"])
+        self.profile_store.set_last_used_profile(profile_id)
+
+        self.state = loaded_state
+        self.device_infos = loaded_device_infos
+        self._regenerate_couplers()
+        self._sync_crescendo_routes()
+        self._combination_configs = data["combination_configs"]
+        self.active_combination_id = data["active_combination_id"]
+        self._crescendo_configs = config_data
+        self.active_profile_id = data["profile_id"]
+        self.active_profile_name = data["name"]
+        self.active_crescendo_id = data["active_crescendo_id"]
+        self._profile_storage_errors = []
+        self._startup_profile_error = None
+
+    def rename_profile(self, profile_id: str, name: str) -> None:
+        name = _required_name(name)
+        data = self.profile_store.load_profile(profile_id)
+        self.profile_store.save_profile(
+            profile_id,
+            name,
+            data["state"],
+            data["combination_configs"],
+            data["active_combination_id"],
+            data["crescendo_configs"],
+            data["active_crescendo_id"],
+            data["midi_devices"],
+        )
+        if profile_id == self.active_profile_id:
+            self.active_profile_name = name
+
+    def delete_profile(self, profile_id: str) -> None:
+        self.profile_store.delete_profile(profile_id)
+        if profile_id == self.active_profile_id:
+            self.active_profile_id = None
+            self.active_profile_name = None
+            self.active_crescendo_id = None
+            self._crescendo_configs = []
+            self._combination_configs = []
+            self.active_combination_id = None
+
+    def create_crescendo_config(self, name: str) -> str:
+        if self.active_profile_id is None:
+            raise ValueError("Create or load an instrument profile first")
+        name = _required_name(name)
+        self._validate_crescendo_config_name(name)
+        config_id = uuid.uuid4().hex
+        config = {
+            "config_id": config_id,
+            "name": name,
+            "stages": self.state.to_dict()["crescendo_stages"],
+        }
+        configurations = [*self._crescendo_configs, config]
+        self.profile_store.save_crescendo_configs(
+            self.active_profile_id, configurations, config_id
+        )
+        self._crescendo_configs = configurations
+        self.active_crescendo_id = config_id
+        return config_id
+
+    def save_crescendo_config(self) -> None:
+        config = self._active_crescendo_config()
+        configurations = [
+            {
+                **item,
+                "stages": (
+                    self.state.to_dict()["crescendo_stages"]
+                    if item["config_id"] == config["config_id"]
+                    else item["stages"]
+                ),
+            }
+            for item in self._crescendo_configs
+        ]
+        self._persist_crescendo_config_data(configurations)
+        self._crescendo_configs = configurations
+
+    def load_crescendo_config(self, config_id: str) -> None:
+        if self.active_profile_id is None:
+            raise ValueError("Create or load an instrument profile first")
+        config = next(
+            (
+                item
+                for item in self._crescendo_configs
+                if item["config_id"] == config_id
+            ),
+            None,
+        )
+        if config is None:
+            raise ValueError("Crescendo configuration was not found")
+        updated_state = self.state.to_dict()
+        updated_state["crescendo_stages"] = config["stages"]
+        loaded_state = OrganState.from_dict(updated_state)
+        self.profile_store.save_crescendo_configs(
+            self.active_profile_id,
+            self._crescendo_configs,
+            config_id,
+        )
+        self.state = loaded_state
+        self.active_crescendo_id = config_id
+        self._apply_current_crescendo_value()
+        self.save()
+
+    def rename_crescendo_config(self, config_id: str, name: str) -> None:
+        if self.active_profile_id is None:
+            raise ValueError("Create or load an instrument profile first")
+        name = _required_name(name)
+        self._validate_crescendo_config_name(name, excluding_id=config_id)
+        data = self.profile_store.load_profile(self.active_profile_id)
+        configs = data["crescendo_configs"]
+        config = next(
+            (item for item in configs if item["config_id"] == config_id),
+            None,
+        )
+        if config is None:
+            raise ValueError("Crescendo configuration was not found")
+        config["name"] = name
+        self.profile_store.save_profile(
+            data["profile_id"],
+            data["name"],
+            data["state"],
+            data["combination_configs"],
+            data["active_combination_id"],
+            configs,
+            data["active_crescendo_id"],
+            data["midi_devices"],
+        )
+        active_config = next(
+            item for item in self._crescendo_configs if item["config_id"] == config_id
+        )
+        active_config["name"] = name
+
+    def delete_crescendo_config(self, config_id: str) -> None:
+        if self.active_profile_id is None:
+            raise ValueError("Create or load an instrument profile first")
+        if len(self._crescendo_configs) <= 1:
+            raise ValueError("A profile must keep at least one Crescendo configuration")
+        data = self.profile_store.load_profile(self.active_profile_id)
+        configs = [
+            item
+            for item in data["crescendo_configs"]
+            if item["config_id"] != config_id
+        ]
+        if len(configs) == len(data["crescendo_configs"]):
+            raise ValueError("Crescendo configuration was not found")
+        was_active = self.active_crescendo_id == config_id
+        active_id = data["active_crescendo_id"]
+        if active_id == config_id:
+            active_id = configs[0]["config_id"]
+        self.profile_store.save_profile(
+            data["profile_id"],
+            data["name"],
+            data["state"],
+            data["combination_configs"],
+            data["active_combination_id"],
+            configs,
+            active_id,
+            data["midi_devices"],
+        )
+        self._crescendo_configs = configs
+        self.active_crescendo_id = active_id
+        if was_active:
+            selected = next(item for item in configs if item["config_id"] == active_id)
+            updated_state = self.state.to_dict()
+            updated_state["crescendo_stages"] = selected["stages"]
+            self.state = OrganState.from_dict(updated_state)
+            self._apply_current_crescendo_value()
+            self.save()
+
+    def _active_crescendo_config(self) -> dict[str, Any]:
+        if self.active_profile_id is None or self.active_crescendo_id is None:
+            raise ValueError("Create or load an instrument profile first")
+        return next(
+            item
+            for item in self._crescendo_configs
+            if item["config_id"] == self.active_crescendo_id
+        )
+
+    def _validate_crescendo_config_name(
+        self, name: str, *, excluding_id: str | None = None
+    ) -> None:
+        if self.active_profile_id is None:
+            raise ValueError("Create or load an instrument profile first")
+        if any(
+            item["config_id"] != excluding_id
+            and item["name"].casefold() == name.casefold()
+            for item in self._crescendo_configs
+        ):
+            raise ValueError(
+                f"A Crescendo configuration named '{name}' already exists"
+            )
+
+    def _apply_current_crescendo_value(self) -> None:
+        for voice in self.state.voices.values():
+            voice.crescendo_enabled = False
+        for coupler in self.state.couplers:
+            coupler.crescendo_enabled = False
+        controller = self.state.crescendo
+        if controller is not None and controller.active:
+            self._apply_crescendo_transition(-1, controller.value)
+
+    def _persist_crescendo_config_data(
+        self, configurations: list[dict[str, Any]]
+    ) -> None:
+        if self.active_profile_id is None:
+            raise ValueError("Create or load an instrument profile first")
+        self.profile_store.save_crescendo_configs(
+            self.active_profile_id,
+            configurations,
+            self.active_crescendo_id or "",
+        )
+
+    def _persist_active_profile(self) -> None:
+        if self.active_profile_id is None or self.active_profile_name is None:
+            raise ValueError("Create or load an instrument profile first")
+        self._sync_crescendo_routes()
+        state_data = self.state.to_dict()
+        crescendo_configs = [
+            {
+                **item,
+                "stages": (
+                    state_data["crescendo_stages"]
+                    if item["config_id"] == self.active_crescendo_id
+                    else item["stages"]
+                ),
+            }
+            for item in self._crescendo_configs
+        ]
+        combination_configs = [
+            {
+                **item,
+                "slots": (
+                    self._combination_slot_records()
+                    if item["config_id"] == self.active_combination_id
+                    else item["slots"]
+                ),
+            }
+            for item in self._combination_configs
+        ]
+        self.profile_store.save_profile(
+            self.active_profile_id,
+            self.active_profile_name,
+            state_data,
+            combination_configs,
+            self.active_combination_id or "",
+            crescendo_configs,
+            self.active_crescendo_id or "",
+            self._serialize_device_infos(),
+        )
+
+    def _save_combination_slots(self) -> None:
+        if self.active_profile_id is None or self.active_combination_id is None:
+            return
+        configurations = [
+            {
+                **item,
+                "slots": (
+                    self._combination_slot_records()
+                    if item["config_id"] == self.active_combination_id
+                    else item["slots"]
+                ),
+            }
+            for item in self._combination_configs
+        ]
+        self._persist_combination_config_data(
+            configurations, self.active_combination_id
+        )
+        self._combination_configs = configurations
+
+    def _persist_combination_config_data(
+        self, configurations: list[dict[str, Any]], active_id: str
+    ) -> None:
+        if self.active_profile_id is None:
+            raise ValueError("Create or load an instrument profile first")
+        self.profile_store.save_combination_configs(
+            self.active_profile_id, configurations, active_id
+        )
+
+    def _combination_presets_from_slots(
+        self, slots: list[dict[str, Any]]
+    ) -> dict[int, CombinationPreset]:
+        presets: dict[int, CombinationPreset] = {}
+        for slot in slots:
+            voice_states = {
+                item["voice_id"]: item["state"]
+                for item in slot["voice_states"]
+            }
+            coupler_states = {
+                (
+                    item["source_id"],
+                    item["destination_id"],
+                    item["octave_shift"],
+                ): item["state"]
+                for item in slot["coupler_states"]
+            }
+            if voice_states or coupler_states:
+                presets[slot["number"]] = CombinationPreset(
+                    voice_states, coupler_states
+                )
+        return presets
+
+    def _validate_combination_presets(
+        self, name: str, presets: dict[int, CombinationPreset]
+    ) -> None:
+        known_voice_ids = set(self.state.voices)
+        known_coupler_keys = {item.key for item in self.state.couplers}
+        for number, preset in presets.items():
+            if not set(preset.voice_states) <= known_voice_ids:
+                raise ValueError(
+                    f"Combination set '{name}', slot {number} references an unknown voice"
+                )
+            if not set(preset.coupler_states) <= known_coupler_keys:
+                raise ValueError(
+                    f"Combination set '{name}', slot {number} references an unknown coupler"
+                )
+
+    def _combination_slot_records(self) -> list[dict[str, Any]]:
+        presets = self.state.combination_presets
+        slots = []
+        for number in range(MAX_COMBINATIONS):
+            preset = presets.get(number)
+            slots.append(
+                {
+                    "number": number,
+                    "voice_states": (
+                        [
+                            {"voice_id": voice_id, "state": state}
+                            for voice_id, state in sorted(
+                                preset.voice_states.items()
+                            )
+                        ]
+                        if preset is not None
+                        else []
+                    ),
+                    "coupler_states": (
+                        [
+                            {
+                                "source_id": key[0],
+                                "destination_id": key[1],
+                                "octave_shift": key[2],
+                                "state": state,
+                            }
+                            for key, state in sorted(preset.coupler_states.items())
+                        ]
+                        if preset is not None
+                        else []
+                    ),
+                }
+            )
+        return slots
+
+    def _serialize_device_infos(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "device_id": item.device_id,
+                "name": item.name,
+                "input_name": item.input_name,
+                "output_name": item.output_name,
+                "input_id": item.input_id,
+                "output_id": item.output_id,
+                "legacy_port_name": item.legacy_port_name,
+            }
+            for item in self.device_infos.values()
+        ]
 
     def combination_states(
         self, number: int
