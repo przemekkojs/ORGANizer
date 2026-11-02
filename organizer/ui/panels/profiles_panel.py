@@ -1,0 +1,281 @@
+"""Instrument profiles, configuration import/export and MIDI device/connection status.
+
+Mixed into MainWindow; methods operate on the window's state and
+widgets so they stay callable as ``MainWindow.<method>``."""
+
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QMessageBox,
+    QInputDialog,
+)
+from organizer.ui.dialogs.midi_devices_dialog import MidiDevicesDialog
+
+
+class ProfilesPanel:
+    def _render_instrument_profiles(self) -> None:
+        profiles = self.organ_service.list_profiles()
+        self.profile_selector.blockSignals(True)
+        self.profile_selector.clear()
+        for profile in profiles:
+            self.profile_selector.addItem(
+                profile["name"], profile["profile_id"]
+            )
+        selected_index = self.profile_selector.findData(
+            self.organ_service.active_profile_id
+        )
+        if selected_index >= 0:
+            self.profile_selector.setCurrentIndex(selected_index)
+        self.profile_selector.blockSignals(False)
+        self.active_profile_label.setText(
+            self.organ_service.active_profile_name or "None"
+        )
+        selected_profile = self.profile_selector.currentData() is not None
+        self.load_profile_button.setEnabled(selected_profile)
+        active = self.organ_service.active_profile_id is not None
+        self.save_profile_button.setEnabled(active)
+        self.rename_profile_button.setEnabled(selected_profile)
+        self.delete_profile_button.setEnabled(selected_profile)
+        self.profile_error_label.setText(
+            "\n".join(self.organ_service.profile_storage_errors)
+        )
+
+    def _devices_changed(self) -> None:
+        self._render_all()
+        self._update_connection_status()
+
+    def _manage_midi_devices(self) -> None:
+        MidiDevicesDialog(self.midi_service, self).exec()
+
+    def _endpoint_status_text(self, device_id: str) -> str:
+        input_status, output_status = self.midi_service.endpoint_status(device_id)
+        return f"Input: {input_status} | Output: {output_status}"
+
+    def _update_connection_status(self) -> None:
+        available = sum(
+            self.midi_service.is_available(item.device_id)
+            for item in self.midi_service.device_infos
+        )
+        connected = sum(
+            self.midi_service.is_connected(item.device_id)
+            for item in self.midi_service.device_infos
+        )
+        self.connection_status.setText(
+            f"{connected} connected; {available} available"
+        )
+
+    def _scan_state_changed(self, active: bool, kind: str) -> None:
+        self.rescan_button.setEnabled(not active)
+        self.scan_status.setText(kind.capitalize() if active else "Idle")
+        if not active:
+            self._pending_scan_target = None
+
+    def _application_status_changed(self, status: str) -> None:
+        self.application_status.setText(status)
+        self.statusBar().showMessage(status, 5000)
+
+    def _show_service_error(self, message: str) -> None:
+        self.application_status.setText(message)
+        self.statusBar().showMessage(message, 10000)
+
+    def _show_virtual_midi_unavailable(self, detail: str) -> None:
+        QMessageBox.warning(
+            self,
+            "ORGANizer Virtual MIDI port unavailable",
+            "The ORGANizer Virtual MIDI port is missing or unavailable.\n\n"
+            "Create a loopMIDI port named 'ORGANizer' and restart ORGANizer "
+            "to enable virtual MIDI communication.\n\n"
+            f"Details: {detail}",
+        )
+
+    def _create_profile(self) -> None:
+        name, accepted = QInputDialog.getText(
+            self, "Save as new profile", "Instrument profile name:"
+        )
+        if accepted and self._perform(
+            lambda: self.organ_service.create_profile(name)
+        ):
+            self._render_all()
+            self._application_status_changed(
+                f"Profile '{name.strip()}' created"
+            )
+
+    def _create_empty_profile(self) -> None:
+        state = self.organ_service.state
+        has_current_configuration = bool(
+            self.organ_service.active_profile_id is not None
+            or state.keyboards
+            or state.voices
+            or state.combinations
+            or state.crescendo
+            or state.swells
+            or state.general_swells
+            or state.couplers
+            or state.crescendo_stages
+            or state.combination_presets
+            or state.generals
+        )
+        if has_current_configuration:
+            answer = QMessageBox.question(
+                self,
+                "Create empty profile",
+                "This creates and loads a blank instrument profile, replacing "
+                "the current instrument configuration. Save the current setup "
+                "as a profile first if you want to keep it. Continue?",
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+
+        name, accepted = QInputDialog.getText(
+            self, "Create empty profile", "Instrument profile name:"
+        )
+        if not accepted:
+            return
+
+        old_voice_states = {
+            voice_id: voice.is_enabled
+            for voice_id, voice in self.organ_service.state.voices.items()
+        }
+        if not self._perform(
+            lambda: self.organ_service.create_empty_profile(name)
+        ):
+            self._render_instrument_profiles()
+            return
+        for voice_id, was_enabled in old_voice_states.items():
+            if was_enabled:
+                self.midi_service.send_voice_state(voice_id, False)
+        self._active_combination = None
+        self._combination_set_mode = False
+        self.midi_service.reload_profile_devices()
+        self._render_all()
+        self._application_status_changed(
+            f"Empty profile '{name.strip()}' created"
+        )
+
+    def _save_profile(self) -> None:
+        if self._perform(self.organ_service.save_profile):
+            self._application_status_changed(
+                f"Profile '{self.organ_service.active_profile_name}' saved"
+            )
+            self._render_instrument_profiles()
+
+    def _load_selected_profile(self) -> None:
+        profile_id = self.profile_selector.currentData()
+        if not profile_id or profile_id == self.organ_service.active_profile_id:
+            return
+        state = self.organ_service.state
+        has_current_configuration = bool(
+            state.keyboards
+            or state.voices
+            or state.combinations
+            or state.crescendo
+            or state.swells
+            or state.general_swells
+            or state.couplers
+            or state.crescendo_stages
+            or state.combination_presets
+            or state.generals
+        )
+        if (
+            self.organ_service.active_profile_id is not None
+            or has_current_configuration
+        ):
+            answer = QMessageBox.question(
+                self,
+                "Load instrument profile",
+                "Loading this profile replaces the current instrument "
+                "configuration. Save the current configuration as a profile "
+                "first if you want to keep it. Continue?",
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        previous = self._crescendo_state_snapshot()
+        old_voice_states = {
+            voice_id: voice.is_enabled
+            for voice_id, voice in self.organ_service.state.voices.items()
+        }
+        if not self._perform(
+            lambda: self.organ_service.load_profile(profile_id)
+        ):
+            self._render_instrument_profiles()
+            return
+        for voice_id, was_enabled in old_voice_states.items():
+            if was_enabled and voice_id not in self.organ_service.state.voices:
+                self.midi_service.send_voice_state(voice_id, False)
+        self._sync_crescendo_outputs(previous)
+        self._active_combination = None
+        self._combination_set_mode = False
+        self.midi_service.reload_profile_devices()
+        self._render_all()
+        self._application_status_changed(
+            f"Loaded profile '{self.organ_service.active_profile_name}'"
+        )
+
+    def _rename_profile(self) -> None:
+        profile_id = self.profile_selector.currentData()
+        if not profile_id:
+            return
+        name, accepted = QInputDialog.getText(
+            self,
+            "Rename instrument profile",
+            "Profile name:",
+            text=self.profile_selector.currentText(),
+        )
+        if accepted and self._perform(
+            lambda: self.organ_service.rename_profile(profile_id, name)
+        ):
+            self._render_all()
+
+    def _delete_profile(self) -> None:
+        profile_id = self.profile_selector.currentData()
+        if not profile_id:
+            return
+        name = self.profile_selector.currentText()
+        answer = QMessageBox.question(
+            self,
+            "Delete instrument profile",
+            f'Delete profile "{name}" and all of its combinations, Crescendo, '
+            "and General configurations? This cannot be undone.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer == QMessageBox.StandardButton.Yes and self._perform(
+            lambda: self.organ_service.delete_profile(profile_id)
+        ):
+            self._render_all()
+
+    def _export_configuration(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export configuration",
+            "organizer.json",
+            "JSON files (*.json)",
+        )
+        if path and self._perform(
+            lambda: self.organ_service.export_configuration(path)
+        ):
+            self._application_status_changed("Configuration exported")
+
+    def _import_configuration(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import configuration",
+            "",
+            "JSON files (*.json)",
+        )
+        if not path:
+            return
+        if self._perform(lambda: self.midi_service.import_configuration(path)):
+            self._render_all()
+
+    def _open_configuration_folder(self) -> None:
+        path = self.organ_service.config_path
+        if path is not None:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
