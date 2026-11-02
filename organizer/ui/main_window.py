@@ -7,7 +7,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFormLayout,
-    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -17,6 +16,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSlider,
     QSpinBox,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
     QInputDialog,
@@ -102,12 +102,8 @@ class MainWindow(QMainWindow):
         self.master_body.addLayout(master_layout)
         outer_layout.addWidget(self.master_section)
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        content = QWidget()
-        grid = QGridLayout(content)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
+        self.tab_widget = QTabWidget()
+        outer_layout.addWidget(self.tab_widget, 1)
 
         self.keyboard_section, self.keyboard_body = self._make_section(
             "Organ Keyboards", self._add_keyboard
@@ -127,16 +123,28 @@ class MainWindow(QMainWindow):
         )
         self.voices_section, self.voices_body = self._make_section("Voices")
 
-        grid.addWidget(self.keyboard_section, 0, 0, 1, 2)
-        grid.addWidget(self.coupler_section, 1, 0)
-        grid.addWidget(self.voices_section, 1, 1)
-        grid.addWidget(self.combinations_section, 2, 0)
-        grid.addWidget(self.crescendo_section, 2, 1)
-        grid.addWidget(self.swell_section, 3, 0)
-        grid.addWidget(self.general_swell_section, 3, 1)
-        grid.setRowStretch(4, 1)
-        scroll.setWidget(content)
-        outer_layout.addWidget(scroll, 1)
+        self._add_panel_tab(
+            "Keyboards",
+            (self.keyboard_section,),
+        )
+        self._add_panel_tab(
+            "Swells",
+            (self.swell_section, self.general_swell_section),
+        )
+        self._add_panel_tab(
+            "Registers",
+            (self.coupler_section, self.voices_section),
+        )
+        self._add_panel_tab(
+            "Crescendo",
+            (self.crescendo_section,),
+        )
+        self._add_panel_tab(
+            "Combinations",
+            (self.combinations_section,),
+        )
+        self.console_page = QWidget()
+        self.tab_widget.addTab(self.console_page, "Console")
 
         self.setCentralWidget(central)
         self.statusBar().showMessage("Ready")
@@ -149,6 +157,19 @@ class MainWindow(QMainWindow):
             QLabel[role="status"] { padding: 2px 6px; border-radius: 3px; }
             """
         )
+
+    def _add_panel_tab(self, title: str, sections: tuple[QWidget, ...]) -> None:
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(8, 8, 8, 8)
+        for section in sections:
+            layout.addWidget(section)
+        layout.addStretch(1)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(content)
+        self.tab_widget.addTab(scroll, title)
 
     def _build_menu(self) -> None:
         file_menu = self.menuBar().addMenu("&File")
