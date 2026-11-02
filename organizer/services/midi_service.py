@@ -714,6 +714,7 @@ class MidiService(QObject):
             }
             configured_infos = self._infos.copy()
         registered = {item.device_id: item for item in self.driver.devices}
+        assigned_now = self._assigned_device_ids()
 
         for device_id, device in registered.items():
             info = configured_infos.get(device_id)
@@ -750,7 +751,9 @@ class MidiService(QObject):
             self._infos[device_id] = refreshed_info
             device.disconnect()
             try:
-                device.update_info(refreshed_info)
+                device.update_info(
+                    self._effective_info(refreshed_info, assigned_now)
+                )
                 device.connect()
                 self.driver.connection_errors.pop(device_id, None)
                 self._reported_output_failures.discard(device_id)
@@ -915,14 +918,15 @@ class MidiService(QObject):
             info = self._infos.get(device_id)
             if info is None:
                 continue
+            effective = self._effective_info(info, assigned_ids)
             self.driver.save_device_endpoint_assignment(
                 device_id,
-                input_name=info.input_name,
-                output_name=info.output_name,
-                input_id=info.input_id,
-                output_id=info.output_id,
+                input_name=effective.input_name,
+                output_name=effective.output_name,
+                input_id=effective.input_id,
+                output_id=effective.output_id,
             )
-            device = _make_device(info)
+            device = _make_device(effective)
             self._devices[device_id] = device
             try:
                 self.driver.register_device(
@@ -1117,6 +1121,7 @@ class MidiService(QObject):
             and assignment.note == note
             and (
                 assignment.device_ids is None
+                or device_id in assignment.device_ids
                 or device_id in {
                     self._owning_profile_id(item)
                     for item in assignment.device_ids
@@ -1216,15 +1221,17 @@ class MidiService(QObject):
         assignment = self.organ_service.state.midi_assignments.get(control_id)
         if assignment is None or assignment.device_ids is None:
             return []
-        resolved = dict.fromkeys(
-            self._owning_profile_id(device_id)
-            for device_id in assignment.device_ids
-        )
-        return [
-            (device_id, assignment)
-            for device_id in resolved
-            if device_id != exclude_device_id
-        ]
+        targets: dict[str, MidiControlAssignment] = {}
+        for device_id in assignment.device_ids:
+            device = self._output_device(device_id)
+            if device is None or exclude_device_id in {
+                device_id,
+                self._owning_profile_id(device_id),
+                device.device_id,
+            }:
+                continue
+            targets[device.device_id] = assignment
+        return list(targets.items())
 
     def _output_device(self, device_id: str) -> MidiDevice | None:
         """The registered device whose output should answer ``device_id``."""
@@ -1394,19 +1401,46 @@ class MidiService(QObject):
             assigned.add(state.combinations.device_id)
         if state.crescendo is not None:
             assigned.add(state.crescendo.device_id)
+        claimed = set(assigned)
         for assignment in state.midi_assignments.values():
             if assignment.device_ids is None:
-                assigned.update(
-                    self._owning_profile_id(info.device_id)
+                candidates = [
+                    info.device_id
                     for info in tuple(self._infos.values())
                     if info.input_name is not None
-                )
+                ]
             else:
-                assigned.update(
-                    self._owning_profile_id(device_id)
-                    for device_id in assignment.device_ids
+                candidates = assignment.device_ids
+            for device_id in candidates:
+                # An input another consumer already opens stays as it is, so
+                # the same port is never opened by two devices.
+                assigned.add(
+                    device_id
+                    if device_id in claimed
+                    else self._owning_profile_id(device_id)
                 )
         return assigned
+
+    def _effective_info(
+        self, info: MidiDeviceInfo, assigned: set[str]
+    ) -> MidiDeviceInfo:
+        """An input-only device answers through its profile's paired output
+        unless that profile is registered on its own."""
+        if info.output_name is not None:
+            return info
+        owner_id = self._owning_profile_id(info.device_id)
+        if owner_id == info.device_id or owner_id in assigned:
+            return info
+        with self._lock:
+            owner = self._infos.get(owner_id)
+        if owner is None:
+            return info
+        return replace(
+            info,
+            output_name=owner.output_name,
+            output_id=owner.output_id,
+            output_port=owner.output_port,
+        )
 
     def _owning_profile_id(self, device_id: str) -> str:
         """Map an input-only device to the profile that pairs its input with an output."""

@@ -1094,12 +1094,12 @@ IN_ID = "rtmidi:input:Arduino Leonardo 1"
 OUT_ID = "rtmidi:output:Arduino Leonardo 3"
 
 
-def _paired_setup(tmp_path, device_ids=(IN_ID,)):
+def _paired_setup(tmp_path, device_ids=(IN_ID,), keyboard_device="great"):
     """Voice assigned to the scan-recorded input-only device; the profile
     'leonardo' pairs input 'Arduino Leonardo 1' with output '... 3'."""
     app = _qt_app()
     organ_service = OrganService(tmp_path / "organizer.json")
-    keyboard = organ_service.add_keyboard("Great", "Manual", "great")
+    keyboard = organ_service.add_keyboard("Great", "Manual", keyboard_device)
     organ_service.add_keyboard("Pedal", "Pedal", "pedal")
     voice = organ_service.add_voice(keyboard.object_id, "Principal")
     control_id = midi_control_id("voice", voice.voice_id)
@@ -1380,4 +1380,30 @@ def test_scan_of_unpaired_input_reports_input_device(tmp_path):
         assert results[0][1].device_id == "rtmidi:input:Other 2"
     finally:
         setup.midi.cancel_automatic_scan()
+        setup.midi.shutdown()
+
+
+def test_input_shared_with_a_keyboard_is_opened_once_and_still_gets_feedback(
+    tmp_path,
+):
+    setup = _paired_setup(tmp_path, keyboard_device=IN_ID)
+    try:
+        setup.connect()
+        registered = {d.device_id for d in setup.midi.driver.devices}
+        assert IN_ID in registered
+        assert "leonardo" not in registered
+        opened = [
+            item for item in setup.rtmidi.inputs
+            if item.open and item.opened_port == 0
+        ]
+        assert len(opened) == 1
+
+        _fire_in(setup, "Arduino Leonardo 1", [0x91, 60, 100])
+        assert setup.voice.enabled
+        assert _out_sent(setup, "Arduino Leonardo 3") == [[0x91, 60, 100]]
+
+        setup.midi.sync_control_outputs({setup.control_id: True})
+        setup.midi.sync_control_outputs({setup.control_id: False})
+        assert _out_sent(setup, "Arduino Leonardo 3")[-1] == [0x81, 60, 0]
+    finally:
         setup.midi.shutdown()
