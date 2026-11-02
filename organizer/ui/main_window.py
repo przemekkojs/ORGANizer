@@ -31,6 +31,7 @@ from organizer.models import (
     GeneralSwellObject,
     OrganKeyboard,
     Voice,
+    COMBINATION_SET_CONTROL_ID,
     midi_control_id,
 )
 from organizer.services.midi_service import MidiService
@@ -82,7 +83,7 @@ class MainWindow(QMainWindow):
         self._render_all()
         self._message_timer = QTimer(self)
         self._message_timer.setInterval(30)
-        self._message_timer.timeout.connect(self.midi_service.poll_messages)
+        self._message_timer.timeout.connect(self._poll_midi)
         self._message_timer.start()
         QTimer.singleShot(0, self.midi_service.start)
 
@@ -1940,6 +1941,22 @@ class MainWindow(QMainWindow):
             if crescendo_before is not None:
                 self._sync_crescendo_outputs(crescendo_before)
 
+    def _poll_midi(self) -> None:
+        self.midi_service.poll_messages()
+        self._sync_control_outputs()
+
+    def _control_states(self) -> dict[str, bool]:
+        states = self.organ_service.midi_control_states()
+        states[COMBINATION_SET_CONTROL_ID] = self._combination_set_mode
+        return states
+
+    def _sync_control_outputs(
+        self, exclude_device_id: str | None = None
+    ) -> None:
+        self.midi_service.sync_control_outputs(
+            self._control_states(), exclude_device_id
+        )
+
     def _assignment_message_received(
         self,
         device_id: str,
@@ -1965,6 +1982,7 @@ class MainWindow(QMainWindow):
         if changed:
             self._sync_crescendo_outputs(before)
             self._render_all()
+        self._sync_control_outputs(exclude_device_id=device_id)
         if handled:
             self.midi_service.mirror_input_message(device_id, message)
 
