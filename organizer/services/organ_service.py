@@ -28,6 +28,7 @@ from organizer.services.organ_components.controllers import ControllerManager
 from organizer.services.organ_components.voices import VoiceManager
 from organizer.services.organ_components.keyboards import KeyboardManager
 from organizer.services.organ_components.generals import GeneralManager
+from organizer.services.organ_components.profiles import ProfileManager
 from organizer.services.organ_components.crescendo import CrescendoManager
 from organizer.services.organ_components.combinations import CombinationManager
 from organizer.services.organ_components.midi_assignments import MidiAssignmentManager
@@ -52,6 +53,7 @@ class OrganService:
         self._voices = VoiceManager(self._organ_ctx)
         self._keyboards = KeyboardManager(self._organ_ctx)
         self._generals = GeneralManager(self._organ_ctx)
+        self._profiles = ProfileManager(self._organ_ctx)
         self._crescendo = CrescendoManager(self._organ_ctx)
         self._combinations = CombinationManager(self._organ_ctx)
         self._midi_assignments = MidiAssignmentManager(self._organ_ctx)
@@ -211,12 +213,7 @@ class OrganService:
         )
 
     def list_profiles(self) -> list[dict[str, str]]:
-        profiles = self.profile_store.list_profiles()
-        errors = list(self.profile_store.last_errors)
-        if self._startup_profile_error is not None:
-            errors.insert(0, self._startup_profile_error)
-        self._profile_storage_errors = list(dict.fromkeys(errors))
-        return profiles
+        return self._profiles.list_profiles()
 
     def create_combination_config(self, name: str) -> str:
         return self._combinations.create_combination_config(name)
@@ -242,250 +239,22 @@ class OrganService:
         return self._combinations._validate_combination_config_name(name, excluding_id=excluding_id)
 
     def create_profile(self, name: str) -> str:
-        name = _required_name(name)
-        self._sync_crescendo_routes()
-        profile_id = uuid.uuid4().hex
-        current_stages = self.state.to_dict()["crescendo_stages"]
-        if self._crescendo_configs:
-            config_id_mapping = {
-                item["config_id"]: uuid.uuid4().hex
-                for item in self._crescendo_configs
-            }
-            active_source_id = self.active_crescendo_id
-            if active_source_id not in config_id_mapping:
-                active_source_id = self._crescendo_configs[0]["config_id"]
-            configs = [
-                {
-                    "config_id": config_id_mapping[item["config_id"]],
-                    "name": item["name"],
-                    "stages": copy.deepcopy(
-                        current_stages
-                        if item["config_id"] == active_source_id
-                        else item["stages"]
-                    ),
-                }
-                for item in self._crescendo_configs
-            ]
-            config_id = config_id_mapping[active_source_id]
-        else:
-            config_id = uuid.uuid4().hex
-            configs = [
-                {
-                    "config_id": config_id,
-                    "name": "Default",
-                    "stages": current_stages,
-                }
-            ]
-        if self._combination_configs:
-            combination_id_mapping = {
-                item["config_id"]: uuid.uuid4().hex
-                for item in self._combination_configs
-            }
-            active_combination_source_id = self.active_combination_id
-            if active_combination_source_id not in combination_id_mapping:
-                active_combination_source_id = self._combination_configs[0][
-                    "config_id"
-                ]
-            combination_configs = [
-                {
-                    "config_id": combination_id_mapping[item["config_id"]],
-                    "name": item["name"],
-                    "slots": copy.deepcopy(
-                        self._combination_slot_records()
-                        if item["config_id"] == active_combination_source_id
-                        else item["slots"]
-                    ),
-                }
-                for item in self._combination_configs
-            ]
-            active_combination_id = combination_id_mapping[
-                active_combination_source_id
-            ]
-        else:
-            active_combination_id = uuid.uuid4().hex
-            combination_configs = [
-                {
-                    "config_id": active_combination_id,
-                    "name": "Default",
-                    "slots": self._combination_slot_records(),
-                }
-            ]
-        self.profile_store.save_profile(
-            profile_id,
-            name,
-            self.state.to_dict(),
-            combination_configs,
-            active_combination_id,
-            configs,
-            config_id,
-            self._serialize_device_infos(),
-        )
-        self.active_profile_id = profile_id
-        self.active_profile_name = name
-        self._combination_configs = combination_configs
-        self.active_combination_id = active_combination_id
-        self._crescendo_configs = configs
-        self.active_crescendo_id = config_id
-        self.profile_store.set_last_used_profile(profile_id)
-        return profile_id
+        return self._profiles.create_profile(name)
 
     def create_empty_profile(self, name: str) -> str:
-        name = _required_name(name)
-        profile_id = uuid.uuid4().hex
-        config_id = uuid.uuid4().hex
-        empty_state = OrganState()
-        configs = [
-            {
-                "config_id": config_id,
-                "name": "Default",
-                "stages": [],
-            }
-        ]
-        combination_id = uuid.uuid4().hex
-        combination_configs = [
-            {
-                "config_id": combination_id,
-                "name": "Default",
-                "slots": [
-                    {
-                        "number": number,
-                        "voice_states": [],
-                        "coupler_states": [],
-                    }
-                    for number in range(MAX_COMBINATIONS)
-                ],
-            }
-        ]
-        self.profile_store.save_profile(
-            profile_id,
-            name,
-            empty_state.to_dict(),
-            combination_configs,
-            combination_id,
-            configs,
-            config_id,
-            [],
-        )
-        try:
-            self.profile_store.set_last_used_profile(profile_id)
-        except Exception:
-            self.profile_store.delete_profile(profile_id)
-            raise
-
-        self.state = empty_state
-        self.active_general_id = None
-        self.device_infos = {}
-        self._combination_configs = combination_configs
-        self.active_combination_id = combination_id
-        self._crescendo_configs = configs
-        self.active_profile_id = profile_id
-        self.active_profile_name = name
-        self.active_crescendo_id = config_id
-        self._profile_storage_errors = []
-        self._startup_profile_error = None
-        return profile_id
+        return self._profiles.create_empty_profile(name)
 
     def save_profile(self) -> None:
-        if self.active_profile_id is None or self.active_profile_name is None:
-            raise ValueError("Create or load an instrument profile first")
-        self._persist_active_profile()
-        self.profile_store.set_last_used_profile(self.active_profile_id)
+        return self._profiles.save_profile()
 
     def load_profile(self, profile_id: str) -> None:
-        data = self.profile_store.load_profile(profile_id)
-        state_data = dict(data["state"])
-        slots = data["slots"]
-        presets = self._combination_presets_from_slots(slots)
-        config_data = data["crescendo_configs"]
-        for config in config_data:
-            OrganState.from_dict({"crescendo_stages": config["stages"]})
-        active_config = next(
-            item
-            for item in config_data
-            if item["config_id"] == data["active_crescendo_id"]
-        )
-        state_data.pop("combination_presets", None)
-        state_data["crescendo_stages"] = active_config["stages"]
-        loaded_state = OrganState.from_dict(state_data)
-        loaded_state.combination_presets = presets
-        known_voice_ids = set(loaded_state.voices)
-        known_coupler_keys = {item.key for item in loaded_state.couplers}
-        for number, preset in loaded_state.combination_presets.items():
-            if not set(preset.voice_states) <= known_voice_ids:
-                raise ValueError(
-                    f"Combination {number} references an unknown voice"
-                )
-            if not set(preset.coupler_states) <= known_coupler_keys:
-                raise ValueError(
-                    f"Combination {number} references an unknown coupler"
-                )
-        for config in data["combination_configs"]:
-            config_presets = self._combination_presets_from_slots(config["slots"])
-            if any(
-                not set(preset.voice_states) <= known_voice_ids
-                or not set(preset.coupler_states) <= known_coupler_keys
-                for preset in config_presets.values()
-            ):
-                raise ValueError(
-                    f"Combination set '{config['name']}' references an unknown voice or coupler"
-                )
-        for config in config_data:
-            config_state = OrganState.from_dict(
-                {"crescendo_stages": config["stages"]}
-            )
-            for stage in config_state.crescendo_stages:
-                if not set(stage.voice_actions) <= known_voice_ids:
-                    raise ValueError(
-                        f"Crescendo configuration '{config['name']}' "
-                        "references an unknown voice"
-                    )
-                if not set(stage.coupler_actions) <= known_coupler_keys:
-                    raise ValueError(
-                        f"Crescendo configuration '{config['name']}' "
-                        "references an unknown coupler"
-                    )
-        loaded_device_infos = self._read_device_infos(data["midi_devices"])
-        self.profile_store.set_last_used_profile(profile_id)
-
-        self.state = loaded_state
-        self.active_general_id = None
-        self.device_infos = loaded_device_infos
-        self._regenerate_couplers()
-        self._sync_crescendo_routes()
-        self._combination_configs = data["combination_configs"]
-        self.active_combination_id = data["active_combination_id"]
-        self._crescendo_configs = config_data
-        self.active_profile_id = data["profile_id"]
-        self.active_profile_name = data["name"]
-        self.active_crescendo_id = data["active_crescendo_id"]
-        self._profile_storage_errors = []
-        self._startup_profile_error = None
+        return self._profiles.load_profile(profile_id)
 
     def rename_profile(self, profile_id: str, name: str) -> None:
-        name = _required_name(name)
-        data = self.profile_store.load_profile(profile_id)
-        self.profile_store.save_profile(
-            profile_id,
-            name,
-            data["state"],
-            data["combination_configs"],
-            data["active_combination_id"],
-            data["crescendo_configs"],
-            data["active_crescendo_id"],
-            data["midi_devices"],
-        )
-        if profile_id == self.active_profile_id:
-            self.active_profile_name = name
+        return self._profiles.rename_profile(profile_id, name)
 
     def delete_profile(self, profile_id: str) -> None:
-        self.profile_store.delete_profile(profile_id)
-        if profile_id == self.active_profile_id:
-            self.active_profile_id = None
-            self.active_profile_name = None
-            self.active_crescendo_id = None
-            self._crescendo_configs = []
-            self._combination_configs = []
-            self.active_combination_id = None
+        return self._profiles.delete_profile(profile_id)
 
     def create_crescendo_config(self, name: str) -> str:
         return self._crescendo.create_crescendo_config(name)
@@ -519,42 +288,7 @@ class OrganService:
         return self._crescendo._persist_crescendo_config_data(configurations)
 
     def _persist_active_profile(self) -> None:
-        if self.active_profile_id is None or self.active_profile_name is None:
-            raise ValueError("Create or load an instrument profile first")
-        self._sync_crescendo_routes()
-        state_data = self.state.to_dict()
-        crescendo_configs = [
-            {
-                **item,
-                "stages": (
-                    state_data["crescendo_stages"]
-                    if item["config_id"] == self.active_crescendo_id
-                    else item["stages"]
-                ),
-            }
-            for item in self._crescendo_configs
-        ]
-        combination_configs = [
-            {
-                **item,
-                "slots": (
-                    self._combination_slot_records()
-                    if item["config_id"] == self.active_combination_id
-                    else item["slots"]
-                ),
-            }
-            for item in self._combination_configs
-        ]
-        self.profile_store.save_profile(
-            self.active_profile_id,
-            self.active_profile_name,
-            state_data,
-            combination_configs,
-            self.active_combination_id or "",
-            crescendo_configs,
-            self.active_crescendo_id or "",
-            self._serialize_device_infos(),
-        )
+        return self._profiles._persist_active_profile()
 
     def _save_generals(self) -> None:
         self.save()
@@ -583,18 +317,7 @@ class OrganService:
         return self._combinations._combination_slot_records()
 
     def _serialize_device_infos(self) -> list[dict[str, Any]]:
-        return [
-            {
-                "device_id": item.device_id,
-                "name": item.name,
-                "input_name": item.input_name,
-                "output_name": item.output_name,
-                "input_id": item.input_id,
-                "output_id": item.output_id,
-                "legacy_port_name": item.legacy_port_name,
-            }
-            for item in self.device_infos.values()
-        ]
+        return self._profiles._serialize_device_infos()
 
     def combination_states(
         self, number: int
@@ -722,38 +445,10 @@ class OrganService:
         )
 
     def export_configuration(self, path: str | Path) -> None:
-        self._sync_crescendo_routes()
-        ConfigStore(path).save(
-            {
-                "version": 1,
-                "devices": {},
-                "routes": [],
-                "organizer": self.state.to_dict(),
-                "midi_devices": [
-                    {
-                        "device_id": item.device_id,
-                        "name": item.name,
-                        "input_name": item.input_name,
-                        "output_name": item.output_name,
-                        "input_id": item.input_id,
-                        "output_id": item.output_id,
-                        "legacy_port_name": item.legacy_port_name,
-                    }
-                    for item in self.device_infos.values()
-                ],
-            }
-        )
+        return self._profiles.export_configuration(path)
 
     def import_configuration(self, path: str | Path) -> None:
-        data = ConfigStore(path).load()
-        organizer = data.get("organizer", {})
-        if not isinstance(organizer, dict):
-            raise ValueError("Organizer configuration must be a JSON object")
-        self.state = OrganState.from_dict(organizer) if organizer else OrganState()
-        self.active_general_id = None
-        self.device_infos = self._read_device_infos(data.get("midi_devices", []))
-        self._regenerate_couplers()
-        self.save()
+        return self._profiles.import_configuration(path)
 
     def _controller(self, kind: str, object_id: str) -> ControllerObject:
         return self._controllers._controller(kind, object_id)
@@ -809,67 +504,4 @@ class OrganService:
 
     @staticmethod
     def _read_device_infos(value: Any) -> dict[str, MidiDeviceInfo]:
-        if not isinstance(value, list):
-            raise ValueError("MIDI device configuration must be a list")
-        devices = {}
-        for item in value:
-            if not isinstance(item, dict):
-                raise ValueError("Invalid MIDI device configuration")
-            input_name = _optional_string(item.get("input_name"))
-            output_name = _optional_string(item.get("output_name"))
-            if input_name is None and isinstance(item.get("input_port"), str):
-                input_name = item["input_port"]
-            if output_name is None and isinstance(item.get("output_port"), str):
-                output_name = item["output_port"]
-            legacy_value = item.get(
-                "legacy_port_name",
-                item.get("port_name", item.get("port_id", item.get("port"))),
-            )
-            legacy_port_name = (
-                legacy_value if isinstance(legacy_value, str) else None
-            )
-            direction = item.get("direction")
-            if legacy_port_name is not None:
-                if direction == "input" and input_name is None:
-                    input_name = legacy_port_name
-                elif direction == "output" and output_name is None:
-                    output_name = legacy_port_name
-            if (
-                legacy_port_name is not None
-                and input_name is None
-                and output_name is None
-            ):
-                logger.warning(
-                    "Legacy MIDI endpoint '%s' has no direction; leaving it "
-                    "unassigned until an input or output is selected.",
-                    legacy_port_name,
-                )
-            elif (
-                input_name is None
-                and output_name is None
-                and any(
-                    isinstance(item.get(key), int)
-                    and not isinstance(item.get(key), bool)
-                    for key in ("input_port", "output_port", "port")
-                )
-            ):
-                logger.warning(
-                    "Legacy MIDI device '%s' stores runtime port indices only; "
-                    "the endpoint assignments were left unconfigured.",
-                    item.get("name", item.get("device_id", "unknown")),
-                )
-            info = MidiDeviceInfo(
-                device_id=_string(item, "device_id"),
-                name=_string(item, "name"),
-                input_name=input_name,
-                output_name=output_name,
-                input_port=None,
-                output_port=None,
-                input_id=_optional_string(item.get("input_id"))
-                or _stable_endpoint_id("input", input_name),
-                output_id=_optional_string(item.get("output_id"))
-                or _stable_endpoint_id("output", output_name),
-                legacy_port_name=legacy_port_name,
-            )
-            devices[info.device_id] = info
-        return devices
+        return ProfileManager._read_device_infos(value)
