@@ -83,6 +83,12 @@ def test_note_assignments_control_voices_generals_and_mirror_source_device(
     window._render_all = lambda: None
     window._perform = lambda operation: _perform_without_dialog(operation)
     window._combination_set_mode = False
+    window._combination_actions = {}
+    window._apply_combination_control = (
+        lambda control_id, enabled: MainWindow._apply_combination_control(
+            window, control_id, enabled
+        )
+    )
     window._control_states = lambda: MainWindow._control_states(window)
     window._sync_control_outputs = (
         lambda exclude_device_id=None: MainWindow._sync_control_outputs(
@@ -278,6 +284,12 @@ def _controller_setup(
     window._render_all = lambda: None
     window._perform = lambda operation: _perform_without_dialog(operation)
     window._combination_set_mode = False
+    window._combination_actions = {}
+    window._apply_combination_control = (
+        lambda control_id, enabled: MainWindow._apply_combination_control(
+            window, control_id, enabled
+        )
+    )
     window._control_states = lambda: MainWindow._control_states(window)
     window._sync_control_outputs = (
         lambda exclude_device_id=None: MainWindow._sync_control_outputs(
@@ -874,6 +886,145 @@ def test_startup_does_not_send_existing_state(tmp_path):
         window._message_timer.stop()
         window._poll_midi()
         assert _sent(setup, "a") == []
+        window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+def _combo(*parts):
+    return midi_control_id("combination", *parts)
+
+
+def test_every_combination_control_is_assignable_from_the_panel(tmp_path):
+    from PySide6.QtCore import Qt
+
+    from organizer.models import combination_controls
+
+    setup = _window_setup(tmp_path, lambda _setup: {})
+    try:
+        widgets = setup.window._combination_widgets
+        assert set(widgets) == set(combination_controls())
+        assert len(widgets) == 36
+        for widget in widgets.values():
+            assert (
+                widget.contextMenuPolicy()
+                == Qt.ContextMenuPolicy.CustomContextMenu
+            )
+        setup.window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+def test_note_on_presses_trigger_digit_and_note_off_does_nothing(tmp_path):
+    setup = _window_setup(
+        tmp_path,
+        lambda _s: {
+            _combo("trigger-digit", 3): MidiControlAssignment(
+                2, 63, ["controller-a"]
+            )
+        },
+    )
+    try:
+        window = setup.window
+        _fire(setup, "a", [0x91, 63, 100])
+        assert setup.organ.state.selected_combination % 10 == 3
+        assert window._active_combination == setup.organ.state.selected_combination
+
+        setup.organ.set_selected_combination(0)
+        window._active_combination = None
+        _fire(setup, "a", [0x81, 63, 0])
+        setup.midi._recent_mirrors.clear()
+        _fire(setup, "a", [0x91, 63, 0])
+        assert setup.organ.state.selected_combination == 0
+        assert window._active_combination is None
+        assert _sent(setup, "a") == [
+            [0x91, 63, 100], [0x81, 63, 0], [0x91, 63, 0]
+        ]
+        window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+def test_note_on_digit_selects_and_set_mode_saves_slot(tmp_path):
+    setup = _window_setup(
+        tmp_path,
+        lambda _s: {
+            _combo("set"): MidiControlAssignment(2, 70, ["controller-a"]),
+            _combo("digit", 5): MidiControlAssignment(2, 71, ["controller-a"]),
+        },
+    )
+    try:
+        window = setup.window
+        _fire(setup, "a", [0x91, 70, 100])
+        assert window.combination_set_checkbox.isChecked()
+        _fire(setup, "a", [0x91, 71, 100])
+        assert 5 in setup.organ.state.combination_presets
+        assert not window.combination_set_checkbox.isChecked()
+
+        setup.midi._recent_mirrors.clear()
+        _fire(setup, "a", [0x91, 70, 100])
+        assert window.combination_set_checkbox.isChecked()
+        _fire(setup, "a", [0x81, 70, 0])
+        assert not window.combination_set_checkbox.isChecked()
+        window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+def test_mouse_click_on_combination_button_pulses_the_device(tmp_path):
+    setup = _window_setup(
+        tmp_path,
+        lambda _s: {
+            _combo("trigger"): MidiControlAssignment(2, 72, ["controller-a"]),
+            _combo("reset"): MidiControlAssignment(2, 73, None),
+        },
+    )
+    try:
+        window = setup.window
+        window._poll_midi()
+        window._combination_widgets[_combo("trigger")].click()
+        assert _sent(setup, "a") == [[0x91, 72, 127], [0x81, 72, 0]]
+        window._combination_widgets[_combo("reset")].click()
+        assert _sent(setup, "a") == [[0x91, 72, 127], [0x81, 72, 0]]
+        window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+def test_set_checkbox_change_is_sent_to_device(tmp_path):
+    setup = _window_setup(
+        tmp_path,
+        lambda _s: {
+            _combo("set"): MidiControlAssignment(2, 70, ["controller-a"])
+        },
+    )
+    try:
+        window = setup.window
+        window._poll_midi()
+        window.combination_set_checkbox.click()
+        window._poll_midi()
+        assert _sent(setup, "a") == [[0x91, 70, 127]]
+        window.combination_set_checkbox.click()
+        window._poll_midi()
+        assert _sent(setup, "a") == [[0x91, 70, 127], [0x81, 70, 0]]
+        window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+def test_combination_control_works_while_other_tab_is_visible(tmp_path):
+    setup = _window_setup(
+        tmp_path,
+        lambda _s: {
+            _combo("reset"): MidiControlAssignment(2, 73, ["controller-a"])
+        },
+    )
+    try:
+        window = setup.window
+        setup.organ.set_voice_enabled(setup.voice.voice_id, True)
+        window.tab_widget.setCurrentWidget(window.console_page)
+        _fire(setup, "a", [0x91, 73, 100])
+        assert not setup.voice.enabled
         window.close()
     finally:
         setup.midi.shutdown()

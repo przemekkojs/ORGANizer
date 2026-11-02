@@ -1,3 +1,4 @@
+from collections.abc import Callable
 import copy
 
 from PySide6.QtCore import Qt, QTimer, QUrl
@@ -32,6 +33,7 @@ from organizer.models import (
     OrganKeyboard,
     Voice,
     COMBINATION_SET_CONTROL_ID,
+    combination_controls,
     midi_control_id,
 )
 from organizer.services.midi_service import MidiService
@@ -77,6 +79,8 @@ class MainWindow(QMainWindow):
         self._pending_scan_target: tuple[str, object] | None = None
         self._active_combination: int | None = None
         self._combination_set_mode = False
+        self._combination_actions: dict[str, Callable[[], None]] = {}
+        self._combination_widgets: dict[str, QWidget] = {}
         self._build_ui()
         self._build_menu()
         self._connect_services()
@@ -686,6 +690,7 @@ class MainWindow(QMainWindow):
         self.crescendo_body.addWidget(group)
 
     def _render_combination_controls(self) -> None:
+        self._combination_widgets.clear()
         controls = QGroupBox("Combination Controls")
         layout = QVBoxLayout(controls)
 
@@ -711,70 +716,92 @@ class MainWindow(QMainWindow):
             self._set_combination_set_mode
         )
         number_row.addWidget(self.combination_set_checkbox)
+        self._register_combination_widget(
+            self.combination_set_checkbox, COMBINATION_SET_CONTROL_ID
+        )
         layout.addLayout(number_row)
 
         self._render_combination_config_controls(layout)
 
-        general_row = QHBoxLayout()
-        for label, callback in (
-            ("Cancel", self._cancel_combinations),
-            ("Reset", self._reset_combinations),
-            ("Trigger", self._trigger_selected_combination),
-            ("-", lambda: self._adjust_combination(-1, trigger=True)),
-            ("+", lambda: self._adjust_combination(1, trigger=True)),
-        ):
+        names = combination_controls()
+        self._combination_actions.clear()
+
+        def add_button(
+            row: QHBoxLayout, label: str, action: Callable[[], None], *parts
+        ) -> None:
+            control_id = midi_control_id("combination", *parts)
             button = QPushButton(label)
-            button.clicked.connect(callback)
-            general_row.addWidget(button)
+            self._combination_actions[control_id] = action
+            button.clicked.connect(
+                lambda checked=False, identifier=control_id:
+                    self._press_combination_control(identifier)
+            )
+            self._register_combination_widget(button, control_id)
+            row.addWidget(button)
+
+        general_row = QHBoxLayout()
+        for label, part, action in (
+            ("Cancel", "cancel", self._cancel_combinations),
+            ("Reset", "reset", self._reset_combinations),
+            ("Trigger", "trigger", self._trigger_selected_combination),
+            ("-", "previous",
+             lambda: self._adjust_combination(-1, trigger=True)),
+            ("+", "next", lambda: self._adjust_combination(1, trigger=True)),
+        ):
+            add_button(general_row, label, action, part)
         layout.addLayout(general_row)
 
-        for labels, steps in (
-            (("+10", "+100", "+1000"), (10, 100, 1000)),
-            (("-10", "-100", "-1000"), (-10, -100, -1000)),
-        ):
+        for steps in ((10, 100, 1000), (-10, -100, -1000)):
             row = QHBoxLayout()
-            for label, step in zip(labels, steps):
-                button = QPushButton(label)
-                button.clicked.connect(
-                    lambda checked=False, amount=step:
-                        self._adjust_combination(amount, trigger=False)
+            for step in steps:
+                add_button(
+                    row,
+                    f"{step:+d}",
+                    lambda amount=step:
+                        self._adjust_combination(amount, trigger=False),
+                    "step",
+                    step,
                 )
-                row.addWidget(button)
             row.addStretch(1)
             layout.addLayout(row)
 
         truncate_row = QHBoxLayout()
-        for label, digits in (
+        for label, divisor in (
             ("___0", 10),
             ("__0x", 100),
             ("_0xx", 1000),
             ("0xxx", 0),
         ):
-            button = QPushButton(label)
-            button.clicked.connect(
-                lambda checked=False, divisor=digits:
-                    self._truncate_combination(divisor)
+            add_button(
+                truncate_row,
+                label,
+                lambda value=divisor: self._truncate_combination(value),
+                "truncate",
+                divisor,
             )
-            truncate_row.addWidget(button)
         layout.addLayout(truncate_row)
 
         digit_row = QHBoxLayout()
         trigger_row = QHBoxLayout()
         for digit in range(10):
-            button = QPushButton(str(digit))
-            button.clicked.connect(
-                lambda checked=False, value=digit:
-                    self._select_combination_digit(value)
+            add_button(
+                digit_row,
+                str(digit),
+                lambda value=digit: self._select_combination_digit(value),
+                "digit",
+                digit,
             )
-            digit_row.addWidget(button)
-            trigger_button = QPushButton(f"T{digit}")
-            trigger_button.clicked.connect(
-                lambda checked=False, value=digit:
-                    self._select_and_trigger_combination_digit(value)
+            add_button(
+                trigger_row,
+                f"T{digit}",
+                lambda value=digit:
+                    self._select_and_trigger_combination_digit(value),
+                "trigger-digit",
+                digit,
             )
-            trigger_row.addWidget(trigger_button)
         layout.addLayout(digit_row)
         layout.addLayout(trigger_row)
+        assert set(self._combination_widgets) == set(names)
         self.combinations_body.addWidget(controls)
         self._update_combination_display()
 
@@ -1941,6 +1968,31 @@ class MainWindow(QMainWindow):
             if crescendo_before is not None:
                 self._sync_crescendo_outputs(crescendo_before)
 
+    def _register_combination_widget(
+        self, widget: QWidget, control_id: str
+    ) -> None:
+        self._combination_widgets[control_id] = widget
+        self._make_midi_assignable(
+            widget, control_id, combination_controls()[control_id]
+        )
+
+    def _press_combination_control(self, control_id: str) -> None:
+        self._combination_actions[control_id]()
+        self.midi_service.pulse_control_output(control_id)
+
+    def _apply_combination_control(
+        self, control_id: str, enabled: bool
+    ) -> bool:
+        if control_id == COMBINATION_SET_CONTROL_ID:
+            self.combination_set_checkbox.setChecked(enabled)
+            return True
+        action = self._combination_actions.get(control_id)
+        if action is None:
+            return False
+        if enabled:
+            action()
+        return True
+
     def _poll_midi(self) -> None:
         self.midi_service.poll_messages()
         self._sync_control_outputs()
@@ -1968,6 +2020,13 @@ class MainWindow(QMainWindow):
         handled = False
         changed = False
         for control_id in control_ids:
+            if self._apply_combination_control(control_id, enabled):
+                handled = True
+                if enabled and control_id != COMBINATION_SET_CONTROL_ID:
+                    self.midi_service.pulse_control_output(
+                        control_id, exclude_device_id=device_id
+                    )
+                continue
             result: list[bool] = []
             if self._perform(
                 lambda identifier=control_id:
