@@ -57,6 +57,19 @@ toggle. Legacy voices are migrated from their former per-keyboard records,
 preserving names, enabled state, section assignments, and raw bytes as unused
 migration metadata.
 
+The Combinations panel stores up to 10,000 numbered combinations (0000–9999)
+in the organ configuration. Each preset records the active state of every
+voice and coupler by stable ID; an unsaved preset defaults to all inactive.
+Use **Set** followed by a digit button to save the current state to that
+single-digit combination. Digit buttons select without triggering, while
+`T` digit buttons select and trigger. Navigation and truncation controls
+change the selected number without triggering; **Trigger** recalls it,
+**Reset** deactivates all voices and couplers without changing the selection,
+and **Cancel** resets and then recalls combination 0000. The selected and
+active combination numbers are shown separately. Recalling a combination
+overrides Crescendo's current voice and coupler contributions so its stored
+on/off state is applied exactly.
+
 Crescendo stages are numbered from 0 to 127 and apply their configured voice
 and coupler actions as the Crescendo value crosses each stage, in either
 direction, while the Crescendo controller is active. Each stage checkbox

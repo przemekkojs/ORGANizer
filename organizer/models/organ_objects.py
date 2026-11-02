@@ -5,6 +5,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 MAX_ORGAN_KEYBOARDS = 6
+MAX_COMBINATIONS = 10000
 COUPLER_NOTES_PER_DESTINATION = 21
 _COUPLER_SHIFT_NOTE_OFFSETS = {0: 0, 12: 1, -12: 2}
 
@@ -93,6 +94,12 @@ class CrescendoStage:
 
 
 @dataclass
+class CombinationPreset:
+    voice_states: dict[int, bool] = field(default_factory=dict)
+    coupler_states: dict[tuple[str, str, int], bool] = field(default_factory=dict)
+
+
+@dataclass
 class OrganState:
     keyboards: list[OrganKeyboard] = field(default_factory=list)
     voices: dict[int, Voice] = field(default_factory=dict)
@@ -102,6 +109,8 @@ class OrganState:
     general_swells: list[GeneralSwellObject] = field(default_factory=list)
     couplers: list[Coupler] = field(default_factory=list)
     crescendo_stages: list[CrescendoStage] = field(default_factory=list)
+    combination_presets: dict[int, CombinationPreset] = field(default_factory=dict)
+    selected_combination: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -172,6 +181,26 @@ class OrganState:
                 }
                 for stage in self.crescendo_stages
             ],
+            "combination_presets": [
+                {
+                    "number": number,
+                    "voice_states": [
+                        {"voice_id": voice_id, "state": state}
+                        for voice_id, state in preset.voice_states.items()
+                    ],
+                    "coupler_states": [
+                        {
+                            "source_id": key[0],
+                            "destination_id": key[1],
+                            "octave_shift": key[2],
+                            "state": state,
+                        }
+                        for key, state in preset.coupler_states.items()
+                    ],
+                }
+                for number, preset in sorted(self.combination_presets.items())
+            ],
+            "selected_combination": self.selected_combination,
         }
 
     @classmethod
@@ -340,6 +369,19 @@ class OrganState:
         crescendo_stages = _read_crescendo_stages(
             data.get("crescendo_stages", [])
         )
+        combination_presets = _read_combination_presets(
+            data.get("combination_presets", [])
+        )
+        selected_combination = _integer(
+            {
+                "selected_combination": data.get(
+                    "selected_combination", 0
+                )
+            },
+            "selected_combination",
+            minimum=0,
+            maximum=MAX_COMBINATIONS - 1,
+        )
         return cls(
             keyboards=keyboards,
             voices=voice_registry,
@@ -349,6 +391,8 @@ class OrganState:
             general_swells=general_swells,
             couplers=couplers,
             crescendo_stages=crescendo_stages,
+            combination_presets=combination_presets,
+            selected_combination=selected_combination,
         )
 
 
@@ -433,6 +477,49 @@ def _read_crescendo_stages(value: Any) -> list[CrescendoStage]:
             )
         )
     return stages
+
+
+def _read_combination_presets(
+    value: Any,
+) -> dict[int, CombinationPreset]:
+    records = _list_of_dicts(value, "combination_presets")
+    if len(records) > MAX_COMBINATIONS:
+        raise ValueError(
+            f"Configuration cannot contain more than {MAX_COMBINATIONS} combinations"
+        )
+
+    presets: dict[int, CombinationPreset] = {}
+    for item in records:
+        number = _integer(
+            item, "number", minimum=0, maximum=MAX_COMBINATIONS - 1
+        )
+        if number in presets:
+            raise ValueError(f"Duplicate combination number: {number}")
+
+        voice_states: dict[int, bool] = {}
+        for action in _list_of_dicts(
+            item.get("voice_states", []), "combination voice states"
+        ):
+            voice_id = _integer(action, "voice_id", minimum=0, maximum=255)
+            if voice_id in voice_states:
+                raise ValueError(f"Duplicate combination voice ID: {voice_id}")
+            voice_states[voice_id] = _boolean(action, "state", False)
+
+        coupler_states: dict[tuple[str, str, int], bool] = {}
+        for action in _list_of_dicts(
+            item.get("coupler_states", []), "combination coupler states"
+        ):
+            key = (
+                _required_string(action, "source_id"),
+                _required_string(action, "destination_id"),
+                _integer(action, "octave_shift", minimum=-127, maximum=127),
+            )
+            if key in coupler_states:
+                raise ValueError("Duplicate combination coupler route")
+            coupler_states[key] = _boolean(action, "state", False)
+
+        presets[number] = CombinationPreset(voice_states, coupler_states)
+    return presets
 
 
 def _action_state(value: Any) -> bool:

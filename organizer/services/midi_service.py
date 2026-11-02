@@ -4,6 +4,7 @@ import threading
 import time
 from collections import defaultdict, deque
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Any
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
@@ -12,6 +13,7 @@ from midi import DeviceConnectionError, MidiDevice, MidiDeviceInfo, MidiDriver
 from midi.constants import (
     COUPLER_LOGICAL_CHANNEL,
     COMBINATION_LOGICAL_CHANNEL,
+    CONTROL_CHANGE,
     DEVICE_LOGICAL_CHANNELS,
     NOTE_OFF,
     NOTE_ON,
@@ -57,6 +59,13 @@ class _Task(QRunnable):
         self.signals.completed.emit(self.kind, result, error)
 
 
+@dataclass
+class _SynchronousSend:
+    operation: Callable[[], None]
+    completed: threading.Event = field(default_factory=threading.Event)
+    error: Exception | None = None
+
+
 class MidiService(QObject):
     scan_state_changed = Signal(bool, str)
     devices_changed = Signal()
@@ -95,7 +104,7 @@ class MidiService(QObject):
         self._available_ids: set[str] = set()
         self._managed_routes: set[tuple[str, str, int]] = set()
         self._send_queue: queue.Queue[
-            tuple[str, int, int] | tuple[int, bool] | None
+            tuple[str, int, int] | tuple[int, bool] | _SynchronousSend | None
         ] = queue.Queue()
         self._send_thread = threading.Thread(
             target=self._send_messages,
@@ -197,6 +206,10 @@ class MidiService(QObject):
             "update couplers", lambda: self._apply_couplers(current_state)
         )
 
+    def sync_couplers_and_wait(self, state: OrganState | None = None) -> None:
+        current_state = state or self.organ_service.state
+        self._with_lock(lambda: self._apply_couplers(current_state))
+
     def set_midi_through(self, enabled: bool) -> None:
         self._manual_midi_through = bool(enabled)
         self._run_auxiliary(
@@ -291,6 +304,30 @@ class MidiService(QObject):
         ):
             raise ValueError("Voice ID must be between 0 and 255")
         self._send_queue.put((voice_id, bool(enabled)))
+
+    def send_voice_state_and_wait(self, voice_id: int, enabled: bool) -> None:
+        if (
+            not isinstance(voice_id, int)
+            or isinstance(voice_id, bool)
+            or not 0 <= voice_id <= 255
+        ):
+            raise ValueError("Voice ID must be between 0 and 255")
+        self._send_and_wait(
+            lambda: self._send_voice_state(voice_id, bool(enabled))
+        )
+
+    def send_coupler_state_and_wait(self, note: int, enabled: bool) -> None:
+        if (
+            not isinstance(note, int)
+            or isinstance(note, bool)
+            or not 0 <= note <= 127
+        ):
+            raise ValueError("Coupler MIDI note must be between 0 and 127")
+        self._send_and_wait(
+            lambda: self._send_note_state(
+                COUPLER_LOGICAL_CHANNEL, note, bool(enabled)
+            )
+        )
 
     def poll_messages(self) -> None:
         for device in tuple(self._devices.values()):
@@ -631,6 +668,21 @@ class MidiService(QObject):
                 self.voice_state_received.emit(voice_id, enabled)
             return
         if logical_channel == COMBINATION_LOGICAL_CHANNEL:
+            if command != CONTROL_CHANGE:
+                return
+            controller_device_ids = self._cc_controller_device_ids()
+            device_id = next(
+                (
+                    device_id
+                    for device_id, channel in self.driver.assignments.items()
+                    if channel == logical_channel
+                    and device_id in controller_device_ids
+                ),
+                None,
+            )
+            if device_id is None:
+                return
+            self.message_received.emit(device_id, message.copy())
             return
         device_id = next(
             (
@@ -652,6 +704,16 @@ class MidiService(QObject):
             request = self._send_queue.get()
             if request is None:
                 return
+            if isinstance(request, _SynchronousSend):
+                try:
+                    request.operation()
+                except Exception as exc:
+                    logger.exception("Could not send MIDI message")
+                    request.error = exc
+                    self.error_occurred.emit(str(exc))
+                finally:
+                    request.completed.set()
+                continue
             try:
                 if isinstance(request[0], str):
                     device_id, cc, value = request
@@ -662,6 +724,21 @@ class MidiService(QObject):
             except Exception as exc:
                 logger.exception("Could not send MIDI message")
                 self.error_occurred.emit(str(exc))
+
+    def _send_and_wait(self, operation: Callable[[], None]) -> None:
+        if not self._send_thread.is_alive():
+            raise RuntimeError("MIDI output thread is not running")
+        request = _SynchronousSend(operation)
+        self._send_queue.put(request)
+        request.completed.wait()
+        if request.error is not None:
+            if isinstance(
+                request.error, (ValueError, OSError, RuntimeError)
+            ):
+                raise request.error
+            raise RuntimeError(
+                f"Could not send MIDI message: {request.error}"
+            ) from request.error
 
     def _assigned_device_ids(self) -> set[str]:
         state = self.organ_service.state
@@ -679,15 +756,27 @@ class MidiService(QObject):
         combination_device_id = (
             combination.device_id if combination is not None else None
         )
+        controller_device_ids = self._cc_controller_device_ids()
         for device_id, channel in self.driver.reserved_channels.items():
             if channel not in RESERVED_LOGICAL_CHANNELS:
                 continue
             if (
-                device_id == combination_device_id
-                and channel == COMBINATION_LOGICAL_CHANNEL
+                channel == COMBINATION_LOGICAL_CHANNEL
+                and (
+                    device_id == combination_device_id
+                    or device_id in controller_device_ids
+                )
             ):
                 continue
             self.driver.clear_channel_reservation(device_id)
+
+    def _cc_controller_device_ids(self) -> set[str]:
+        state = self.organ_service.state
+        devices = {item.device_id for item in state.swells}
+        devices.update(item.device_id for item in state.general_swells)
+        if state.crescendo is not None:
+            devices.add(state.crescendo.device_id)
+        return devices
 
     def _preferred_channel(self, device_id: str) -> int | None:
         keyboard = next(
@@ -703,19 +792,10 @@ class MidiService(QObject):
             combination is not None
             and combination.device_id == device_id
         ):
-            other_controller_devices = {
-                item.device_id
-                for item in (
-                    self.organ_service.state.crescendo,
-                    *self.organ_service.state.swells,
-                    *self.organ_service.state.general_swells,
-                )
-                if item is not None
-            }
-            if keyboard is not None or device_id in other_controller_devices:
+            if keyboard is not None:
                 raise InvalidChannelAssignment(
                     "A Combinations device cannot share a MIDI endpoint with "
-                    "a keyboard or another controller"
+                    "a keyboard"
                 )
             return COMBINATION_LOGICAL_CHANNEL
         if keyboard is not None:
@@ -728,6 +808,11 @@ class MidiService(QObject):
 
         saved_channel = self.driver.reserved_channels.get(device_id)
         if saved_channel in DEVICE_LOGICAL_CHANNELS:
+            return saved_channel
+        if (
+            saved_channel == COMBINATION_LOGICAL_CHANNEL
+            and device_id in self._cc_controller_device_ids()
+        ):
             return saved_channel
         if saved_channel in RESERVED_LOGICAL_CHANNELS:
             logger.warning(
@@ -784,6 +869,19 @@ class MidiService(QObject):
                 if not pending:
                     self._pending_voice_echoes.pop(echo_key, None)
             raise
+
+    def _send_note_state(
+        self, logical_channel: int, note: int, enabled: bool
+    ) -> None:
+        if not self.driver.virtual_output_available:
+            raise DeviceConnectionError(
+                "ORGANizer Virtual MIDI output is unavailable"
+            )
+        command = NOTE_ON if enabled else NOTE_OFF
+        velocity = 100 if enabled else 0
+        self.driver.send_virtual_message(
+            [command | (logical_channel - 1), note, velocity]
+        )
 
     def _consume_voice_echo(
         self, channel: int, note: int, enabled: bool

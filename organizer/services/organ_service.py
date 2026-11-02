@@ -8,10 +8,12 @@ from midi.constants import DEVICE_LOGICAL_CHANNELS, RESERVED_LOGICAL_CHANNELS
 from midi.device import MidiDeviceInfo
 from organizer.models import (
     CrescendoStage,
+    CombinationPreset,
     ControllerObject,
     Coupler,
     GeneralSwellObject,
     MAX_CRESCENDO_STAGES,
+    MAX_COMBINATIONS,
     MAX_ORGAN_KEYBOARDS,
     OrganKeyboard,
     OrganState,
@@ -68,7 +70,7 @@ class OrganService:
                 f"Logical channels {', '.join(map(str, sorted(RESERVED_LOGICAL_CHANNELS)))} "
                 "are reserved"
             )
-        self._validate_non_combination_device(device_id)
+        self._validate_keyboard_device(device_id)
         self._validate_channel_assignment(device_id, channel)
         keyboard = OrganKeyboard(
             object_id=_new_id(),
@@ -116,7 +118,7 @@ class OrganService:
                 f"Logical channels {', '.join(map(str, sorted(RESERVED_LOGICAL_CHANNELS)))} "
                 "are reserved"
             )
-        self._validate_non_combination_device(device_id)
+        self._validate_keyboard_device(device_id)
         self._validate_channel_assignment(device_id, channel, object_id)
         keyboard = self._keyboard(object_id)
         keyboard.device_id = device_id
@@ -190,6 +192,110 @@ class OrganService:
             enabled,
         )
         return coupler
+
+    def set_combination_states(
+        self,
+        voice_states: dict[int, bool],
+        coupler_states: dict[tuple[str, str, int], bool],
+    ) -> None:
+        voices = {
+            voice_id: self._voice(voice_id) for voice_id in voice_states
+        }
+        couplers_by_key = {
+            coupler.key: coupler for coupler in self.state.couplers
+        }
+        couplers = {}
+        for key in coupler_states:
+            coupler = couplers_by_key.get(key)
+            if coupler is None:
+                raise ValueError("Coupler was not found")
+            couplers[key] = coupler
+        previous_voices = {
+            voice_id: (voice.enabled, voice.crescendo_enabled)
+            for voice_id, voice in voices.items()
+        }
+        previous_couplers = {
+            key: (coupler.enabled, coupler.crescendo_enabled)
+            for key, coupler in couplers.items()
+        }
+        for voice_id, enabled in voice_states.items():
+            voice = voices[voice_id]
+            voice.enabled = enabled
+            voice.crescendo_enabled = False
+        for key, enabled in coupler_states.items():
+            coupler = couplers[key]
+            coupler.enabled = enabled
+            coupler.crescendo_enabled = False
+        try:
+            self.save()
+        except Exception:
+            for voice_id, (enabled, crescendo_enabled) in previous_voices.items():
+                voice = voices[voice_id]
+                voice.enabled = enabled
+                voice.crescendo_enabled = crescendo_enabled
+            for key, (enabled, crescendo_enabled) in previous_couplers.items():
+                coupler = couplers[key]
+                coupler.enabled = enabled
+                coupler.crescendo_enabled = crescendo_enabled
+            raise
+
+    def save_combination(self, number: int) -> None:
+        _validate_combination_number(number)
+        previous = self.state.combination_presets.get(number)
+        self.state.combination_presets[number] = CombinationPreset(
+            voice_states={
+                voice_id: voice.is_enabled
+                for voice_id, voice in self.state.voices.items()
+            },
+            coupler_states={
+                coupler.key: coupler.is_enabled
+                for coupler in self.state.couplers
+            },
+        )
+        try:
+            self.save()
+        except Exception:
+            if previous is None:
+                self.state.combination_presets.pop(number)
+            else:
+                self.state.combination_presets[number] = previous
+            raise
+
+    def combination_states(
+        self, number: int
+    ) -> CombinationPreset:
+        _validate_combination_number(number)
+        preset = self.state.combination_presets.get(number)
+        return CombinationPreset(
+            voice_states={
+                voice_id: (
+                    preset.voice_states.get(voice_id, False)
+                    if preset is not None
+                    else False
+                )
+                for voice_id in self.state.voices
+            },
+            coupler_states={
+                coupler.key: (
+                    preset.coupler_states.get(coupler.key, False)
+                    if preset is not None
+                    else False
+                )
+                for coupler in self.state.couplers
+            },
+        )
+
+    def set_selected_combination(self, number: int) -> None:
+        _validate_combination_number(number)
+        if self.state.selected_combination == number:
+            return
+        previous = self.state.selected_combination
+        self.state.selected_combination = number
+        try:
+            self.save()
+        except Exception:
+            self.state.selected_combination = previous
+            raise
 
     def add_crescendo_stage(self) -> CrescendoStage:
         if len(self.state.crescendo_stages) >= MAX_CRESCENDO_STAGES:
@@ -285,13 +391,11 @@ class OrganService:
             controller = ControllerObject(_new_id(), name, device_id, cc)
             self.state.combinations = controller
         elif kind == "Crescendo":
-            self._validate_non_combination_device(device_id)
             if self.state.crescendo is not None:
                 raise ValueError("Only one Crescendo object can exist")
             controller = ControllerObject(_new_id(), name, device_id, cc)
             self.state.crescendo = controller
         elif kind == "Swell":
-            self._validate_non_combination_device(device_id)
             controller = ControllerObject(_new_id(), name, device_id, cc)
             self.state.swells.append(controller)
         else:
@@ -305,7 +409,6 @@ class OrganService:
         name = _required_name(name)
         if not 0 <= cc <= 127:
             raise ValueError("MIDI CC must be between 0 and 127")
-        self._validate_non_combination_device(device_id)
         item = GeneralSwellObject(_new_id(), name, device_id, cc)
         self.state.general_swells.append(item)
         self.save()
@@ -354,8 +457,6 @@ class OrganService:
         if device_id is not None:
             if kind == "Combinations":
                 self._validate_combinations_device(device_id)
-            else:
-                self._validate_non_combination_device(device_id)
         if name is not None:
             controller.name = _required_name(name)
         if device_id is not None:
@@ -604,26 +705,24 @@ class OrganService:
         for voice_id in voice_ids:
             if voice_id not in referenced:
                 self.state.voices.pop(voice_id, None)
+                for preset in self.state.combination_presets.values():
+                    preset.voice_states.pop(voice_id, None)
 
-    def _validate_non_combination_device(self, device_id: str) -> None:
+    def _validate_keyboard_device(self, device_id: str) -> None:
         combination = self.state.combinations
         if combination is not None and combination.device_id == device_id:
             raise ValueError(
-                "The Combinations device must use its reserved logical channel 13"
+                "A keyboard cannot share a MIDI endpoint with the Combinations device"
             )
 
     def _validate_combinations_device(self, device_id: str) -> None:
         assigned_devices = {
             keyboard.device_id for keyboard in self.state.keyboards
         }
-        assigned_devices.update(item.device_id for item in self.state.swells)
-        assigned_devices.update(item.device_id for item in self.state.general_swells)
-        if self.state.crescendo is not None:
-            assigned_devices.add(self.state.crescendo.device_id)
         if device_id in assigned_devices:
             raise ValueError(
                 "The Combinations device cannot share a MIDI endpoint with "
-                "keyboards or other controllers"
+                "keyboards"
             )
 
     def _validate_channel_assignment(
@@ -722,6 +821,17 @@ class OrganService:
 
 def _new_id() -> str:
     return str(uuid.uuid4())
+
+
+def _validate_combination_number(number: int) -> None:
+    if (
+        not isinstance(number, int)
+        or isinstance(number, bool)
+        or not 0 <= number < MAX_COMBINATIONS
+    ):
+        raise ValueError(
+            f"Combination number must be between 0 and {MAX_COMBINATIONS - 1}"
+        )
 
 
 def _required_name(name: str) -> str:

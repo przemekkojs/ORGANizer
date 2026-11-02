@@ -269,3 +269,66 @@ def test_combination_endpoint_uses_its_reserved_virtual_channel(tmp_path):
         assert service.driver.reserved_channels == {"replacement-device": 13}
     finally:
         service.shutdown()
+
+
+def test_cc_controllers_share_combination_channel_13(tmp_path):
+    app = QCoreApplication.instance() or QCoreApplication([])
+    organ_service = OrganService(tmp_path / "organizer.json")
+    device_id = "controller-device"
+    organ_service.add_controller("Combinations", "Combinations", device_id)
+    crescendo = organ_service.add_controller(
+        "Crescendo", "Crescendo", device_id, 12
+    )
+    swell = organ_service.add_controller("Swell", "Swell", device_id, 7)
+    general_swell = organ_service.add_general_swell(
+        "General Swell", device_id, 11
+    )
+    info = MidiDeviceInfo(device_id, "Device", "Device", "Device", 0, 0)
+    organ_service.set_device_infos([info])
+    service = MidiService(
+        organ_service, rtmidi_module=FakeRtMidi(["Device"])
+    )
+    received = []
+    service.message_received.connect(
+        lambda source_id, message: received.extend(
+            organ_service.update_from_midi(source_id, message)
+        )
+    )
+
+    try:
+        assert service.driver.assignments == {device_id: 13}
+
+        service._host_message_received([0xBC, 12, 64])
+        service._host_message_received([0xBC, 7, 80])
+        service._host_message_received([0xBC, 11, 90])
+        service._host_message_received([0x9C, 64, 100])
+        app.processEvents()
+
+        assert crescendo.value == 64
+        assert swell.value == 80
+        assert general_swell.value == 90
+        assert received == [crescendo, swell, general_swell]
+    finally:
+        service.shutdown()
+
+
+def test_cc_controller_can_use_channel_13_without_combinations(tmp_path):
+    organ_service = OrganService(tmp_path / "organizer.json")
+    organ_service.add_controller("Crescendo", "Crescendo", "device")
+    info = MidiDeviceInfo("device", "Device", "Device", "Device", 0, 0)
+    organ_service.set_device_infos([info])
+    (tmp_path / "midi-backend.json").write_text(
+        json.dumps(
+            {"version": 1, "devices": {"device": {"channel": 13}}}
+        ),
+        encoding="utf-8",
+    )
+    service = MidiService(
+        organ_service, rtmidi_module=FakeRtMidi(["Device"])
+    )
+
+    try:
+        assert service.driver.assignments == {"device": 13}
+        assert service._preferred_channel("device") == 13
+    finally:
+        service.shutdown()

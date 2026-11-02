@@ -185,6 +185,19 @@ def test_singleton_controllers_and_general_swell_state_persist(tmp_path):
     assert restored.state.general_swells[0].value == 80
 
 
+def test_cc_controllers_can_share_combination_endpoint_but_not_keyboards(
+    tmp_path,
+):
+    service = OrganService(tmp_path / "organizer.json")
+    service.add_controller("Combinations", "Combinations", "device")
+    service.add_controller("Crescendo", "Crescendo", "device")
+    service.add_controller("Swell", "Swell", "device")
+    service.add_general_swell("General Swell", "device")
+
+    with pytest.raises(ValueError, match="cannot share a MIDI endpoint"):
+        service.add_keyboard("Great", "Manual", "device")
+
+
 def test_only_one_pedal_keyboard_can_be_added(tmp_path):
     service = OrganService(tmp_path / "organizer.json")
     service.add_keyboard("Pedal", "Pedal", "pedal")

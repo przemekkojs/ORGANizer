@@ -1,10 +1,12 @@
 from organizer.models.organ_objects import (
     CrescendoStage,
+    CombinationPreset,
     ControllerObject,
     Coupler,
     COUPLER_NOTES_PER_DESTINATION,
     GeneralSwellObject,
     MAX_CRESCENDO_STAGES,
+    MAX_COMBINATIONS,
     MAX_ORGAN_KEYBOARDS,
     OrganKeyboard,
     OrganState,
@@ -14,11 +16,13 @@ from organizer.models.organ_objects import (
 
 __all__ = [
     "CrescendoStage",
+    "CombinationPreset",
     "ControllerObject",
     "Coupler",
     "COUPLER_NOTES_PER_DESTINATION",
     "GeneralSwellObject",
     "MAX_CRESCENDO_STAGES",
+    "MAX_COMBINATIONS",
     "MAX_ORGAN_KEYBOARDS",
     "OrganKeyboard",
     "OrganState",
