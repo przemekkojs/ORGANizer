@@ -89,6 +89,22 @@ that return on the input within a short window are discarded so loops cannot
 re-trigger controls. The same channel and note cannot be assigned to two
 controls whose authorized devices overlap.
 
+The link works both ways. When a control changes in the app (a mouse click,
+a combination recall, or a change made by another device), ORGANizer sends
+Note On (velocity 127) or Note Off to the devices listed for that control on
+its assigned channel and note, skipping the device the change came from. A
+control assigned to "any connected device" sends nothing, because the target
+would be ambiguous. Nothing is sent for state that already exists at startup or
+when a profile is loaded before the first change, and a missing or unplugged
+output is ignored quietly.
+
+Every control in the Combinations panel (Cancel, Reset, Trigger, -, +, the
++/-10/100/1000 steps, the truncation buttons, digits 0-9, T0-T9 and Set) can be
+assigned. A Note On presses a one-shot button exactly like a mouse click; Note
+Off and Note On with velocity 0 do nothing. Set is a checkbox and follows Note
+On/Off. Pressing a one-shot button in the app sends Note On followed by Note
+Off to its assigned devices.
+
 Assignments are stored under `state.midi_assignments` in the instrument
 profile, keyed by stable control IDs, and are kept when a device is
 disconnected. Profiles without the key load with no assignments. Assignments
