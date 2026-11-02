@@ -358,3 +358,108 @@ def test_dialog_close_cancels_scan_and_disconnects(tmp_path):
         assert dialog.detected_label.text() == before
     finally:
         setup.midi.shutdown()
+
+
+def _voice_on_device_a(tmp_path, **kwargs):
+    setup = _controller_setup(tmp_path, **kwargs)
+    setup.control_id = midi_control_id("voice", setup.voice.voice_id)
+    setup.organ.set_midi_assignment(
+        setup.control_id, MidiControlAssignment(2, 60, ["controller-a"])
+    )
+    setup.connect()
+    setup.received = []
+    setup.midi.assignment_message_received.connect(
+        lambda *args: setup.received.append(args)
+    )
+    return setup
+
+
+def test_repeated_note_on_mirrors_but_changes_state_once(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    changes = []
+    original = setup.organ.set_voice_enabled
+
+    def counting(voice_id, enabled):
+        changed = original(voice_id, enabled)
+        changes.append(changed)
+        return changed
+
+    setup.organ.set_voice_enabled = counting
+    try:
+        _fire(setup, "a", [0x91, 60, 100])
+        setup.midi._recent_mirrors.clear()
+        _fire(setup, "a", [0x91, 60, 101])
+        assert setup.voice.enabled
+        assert changes.count(True) == 1
+        assert _sent(setup, "a") == [[0x91, 60, 100], [0x91, 60, 101]]
+    finally:
+        setup.midi.shutdown()
+
+
+def test_note_on_velocity_zero_is_note_off(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    try:
+        _fire(setup, "a", [0x91, 60, 100])
+        assert setup.voice.enabled
+        setup.midi._recent_mirrors.clear()
+        _fire(setup, "a", [0x91, 60, 0])
+        assert not setup.voice.enabled
+        assert _sent(setup, "a")[-1] == [0x91, 60, 0]
+        setup.midi._recent_mirrors.clear()
+        _fire(setup, "a", [0x91, 60, 0])
+        assert not setup.voice.enabled
+    finally:
+        setup.midi.shutdown()
+
+
+def test_non_note_messages_are_ignored(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    try:
+        for message in (
+            [0xB1, 60, 127], [0xC1, 5], [0xE1, 0, 64], [0xA1, 60, 90],
+            [0x91, 60], [0x91, 61, 100], [0x90, 60, 100],
+        ):
+            _fire(setup, "a", message)
+        assert not setup.voice.enabled
+        assert setup.received == []
+        assert _sent(setup, "a") == []
+    finally:
+        setup.midi.shutdown()
+
+
+def test_mirrored_message_looped_back_is_not_reprocessed(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    try:
+        _fire(setup, "a", [0x91, 60, 100])
+        echo = list(_sent(setup, "a")[-1])
+        _fire(setup, "a", echo)
+        assert setup.voice.enabled
+        assert len(setup.received) == 1
+        assert len(_sent(setup, "a")) == 1
+    finally:
+        setup.midi.shutdown()
+
+
+def test_fast_on_off_on_is_not_swallowed_as_echo(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    try:
+        _fire(setup, "a", [0x91, 60, 100])
+        _fire(setup, "a", [0x81, 60, 0])
+        _fire(setup, "a", [0x91, 60, 100])
+        assert setup.voice.enabled
+        assert len(setup.received) == 3
+        assert len(_sent(setup, "a")) == 3
+    finally:
+        setup.midi.shutdown()
+
+
+def test_unconnected_output_still_applies_state(tmp_path):
+    setup = _voice_on_device_a(tmp_path, with_output=False)
+    errors = []
+    setup.midi.error_occurred.connect(errors.append)
+    try:
+        _fire(setup, "a", [0x91, 60, 100])
+        assert setup.voice.enabled
+        assert len(errors) == 1
+    finally:
+        setup.midi.shutdown()

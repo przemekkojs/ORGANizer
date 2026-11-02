@@ -1948,6 +1948,7 @@ class MainWindow(QMainWindow):
         control_ids: list[str],
     ) -> None:
         before = self._crescendo_state_snapshot()
+        handled = False
         changed = False
         for control_id in control_ids:
             result: list[bool] = []
@@ -1959,12 +1960,13 @@ class MainWindow(QMainWindow):
                         )
                     )
             ) and result:
+                handled = True
                 changed = result[0] or changed
-        if not changed:
-            return
-        self._sync_crescendo_outputs(before)
-        self._render_all()
-        self.midi_service.mirror_input_message(device_id, message)
+        if changed:
+            self._sync_crescendo_outputs(before)
+            self._render_all()
+        if handled:
+            self.midi_service.mirror_input_message(device_id, message)
 
     def _make_midi_assignable(
         self, widget: QWidget, control_id: str, control_name: str

@@ -37,6 +37,8 @@ from organizer.services.organ_service import OrganService
 
 logger = logging.getLogger(__name__)
 
+MIRROR_ECHO_WINDOW_SECONDS = 0.15
+
 
 class _TaskSignals(QObject):
     completed = Signal(str, object, object)
@@ -121,6 +123,10 @@ class MidiService(QObject):
         self._reported_output_failures: set[str] = set()
         self._managed_routes: set[tuple[str, str, int]] = set()
         self._assignment_scan_control_id: str | None = None
+        # (device_id, wire channel, note) -> (mirrored packet, expiry)
+        self._recent_mirrors: dict[
+            tuple[str, int, int], tuple[tuple[int, ...], float]
+        ] = {}
         self._send_queue: queue.Queue[
             tuple[str, int, int] | tuple[int, bool] | _SynchronousSend | None
         ] = queue.Queue()
@@ -515,9 +521,23 @@ class MidiService(QObject):
                 "is not connected."
             )
             return False
+        echo_key = _echo_key(device_id, message)
+        if echo_key is not None:
+            now = time.monotonic()
+            self._recent_mirrors = {
+                key: item
+                for key, item in self._recent_mirrors.items()
+                if item[1] > now
+            }
+            self._recent_mirrors[echo_key] = (
+                tuple(message),
+                now + MIRROR_ECHO_WINDOW_SECONDS,
+            )
         try:
             device.send_message(message)
         except Exception as exc:
+            if echo_key is not None:
+                self._recent_mirrors.pop(echo_key, None)
             logger.exception("Could not mirror MIDI input to %s", device_id)
             self.error_occurred.emit(
                 f"Could not mirror MIDI input to '{device.name}': {exc}"
@@ -1080,6 +1100,8 @@ class MidiService(QObject):
             return
         if len(message) < 3 or not 0x80 <= message[0] < 0xF0:
             return
+        if self._is_mirror_echo(device_id, message):
+            return
         command = message[0] & 0xF0
         if command not in {NOTE_ON, NOTE_OFF}:
             return
@@ -1087,11 +1109,12 @@ class MidiService(QObject):
         note, velocity = message[1], message[2]
         if not 0 <= note <= 127 or not 0 <= velocity <= 127:
             return
+        valid_control_ids = self.organ_service.midi_control_ids()
         matching = [
             control_id
             for control_id, assignment
             in self.organ_service.state.midi_assignments.items()
-            if self.organ_service.has_midi_control(control_id)
+            if control_id in valid_control_ids
             and assignment.channel == channel
             and assignment.note == note
             and (
@@ -1106,6 +1129,17 @@ class MidiService(QObject):
                 command == NOTE_ON and velocity > 0,
                 matching,
             )
+
+    def _is_mirror_echo(self, device_id: str, message: list[int]) -> bool:
+        key = _echo_key(device_id, message)
+        if key is None:
+            return False
+        mirrored = self._recent_mirrors.get(key)
+        if mirrored is None:
+            return False
+        del self._recent_mirrors[key]
+        packet, expiry = mirrored
+        return packet == tuple(message) and expiry > time.monotonic()
 
     def _send_cc(self, device_id: str, cc: int, value: int) -> None:
         with self._lock:
@@ -1479,3 +1513,11 @@ def _matches_scan(message: list[int], message_kind: str) -> bool:
             and 0 <= message[2] <= 127
         )
     return False
+
+
+def _echo_key(
+    device_id: str, message: list[int]
+) -> tuple[str, int, int] | None:
+    if len(message) < 3 or message[0] & 0xF0 not in {NOTE_ON, NOTE_OFF}:
+        return None
+    return (device_id, message[0] & 0x0F, message[1])
