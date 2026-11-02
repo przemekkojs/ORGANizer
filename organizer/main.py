@@ -1,3 +1,4 @@
+import logging
 import sys
 
 from PySide6.QtWidgets import QApplication
@@ -5,7 +6,19 @@ from PySide6.QtWidgets import QApplication
 from organizer.ui.main_window import MainWindow
 
 
+def configure_logging() -> None:
+    """Send log records, including the MIDI traffic log, to the terminal."""
+    if logging.getLogger().handlers:
+        return
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s.%(msecs)03d %(levelname)s %(name)s %(message)s",
+        datefmt="%H:%M:%S",
+    )
+
+
 def main() -> int:
+    configure_logging()
     application = QApplication(sys.argv)
     application.setApplicationName("ORGANizer")
     application.setOrganizationName("ORGANizer")

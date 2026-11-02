@@ -71,6 +71,24 @@ toggle. Legacy voices are migrated from their former per-keyboard records,
 preserving names, enabled state, section assignments, and raw bytes as unused
 migration metadata.
 
+## MIDI traffic log
+
+Every MIDI message the app receives or sends is printed to the terminal it was
+started from, one line each, through the `midi.traffic` logger:
+
+```
+12:01:03.120 INFO midi.traffic RX Controller A [controller-a], port "Controller A" -> ORGANizer | Note On ch2 note 60 (C4) vel 100 | 91 3C 64
+12:01:03.121 INFO midi.traffic TX ORGANizer -> Leonardo [leonardo], port "Arduino Leonardo 3" | Note On ch2 note 60 (C4) vel 100 | 91 3C 64
+12:01:03.125 INFO midi.traffic ROUTE a -> b | Note On ch1 note 72 (C5) vel 100 | 90 48 64
+```
+
+`RX` is a message coming in (from a device, the virtual host port, or the
+temporary listener used by Scan), `TX` a message going out, and `ROUTE` a
+message forwarded between devices. A send the port refuses logs one warning
+with `FAILED:` and the reason. Timing Clock and Active Sensing are logged only
+at DEBUG because they arrive constantly. To silence the log, set the
+`midi.traffic` logger to `WARNING` in code.
+
 ## MIDI control assignment
 
 Right-click any voice, coupler, General, or controller **Active** checkbox

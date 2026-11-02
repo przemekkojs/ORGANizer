@@ -321,3 +321,51 @@ def test_disabled_route_logs_nothing(caplog):
 
     assert router.process_message("a", [0x90, 60, 100]) == 0
     assert _records(caplog) == []
+
+
+# --- Task 4: startup configuration --------------------------------------------
+
+from organizer.main import configure_logging
+
+
+@pytest.fixture()
+def clean_root_logger():
+    """Yield a function that empties the root logger (pytest re-adds its own
+    capture handlers during each test phase, so it must run inside the test)."""
+    root = logging.getLogger()
+    saved_handlers, saved_level = root.handlers[:], root.level
+
+    def clear():
+        for handler in root.handlers[:]:
+            root.removeHandler(handler)
+        return root
+
+    try:
+        yield clear
+    finally:
+        for handler in root.handlers[:]:
+            root.removeHandler(handler)
+        for handler in saved_handlers:
+            root.addHandler(handler)
+        root.setLevel(saved_level)
+
+
+def test_configure_logging_installs_one_handler_once(clean_root_logger):
+    root = clean_root_logger()
+    configure_logging()
+    configure_logging()
+    assert len(root.handlers) == 1
+    assert root.level == logging.INFO
+    assert "%(name)s" in root.handlers[0].formatter._fmt
+
+
+def test_configure_logging_keeps_existing_configuration(clean_root_logger):
+    root = clean_root_logger()
+    existing = logging.NullHandler()
+    root.addHandler(existing)
+    root.setLevel(logging.WARNING)
+
+    configure_logging()
+
+    assert root.handlers == [existing]
+    assert root.level == logging.WARNING
