@@ -36,6 +36,7 @@ from midi.traffic import describe_endpoint, log_rx
 from organizer.models import MidiControlAssignment, OrganState
 from organizer.services.midi_components.channels import ChannelPlanner
 from organizer.services.midi_components.context import MidiContext
+from organizer.services.midi_components.endpoints import EndpointManager
 from organizer.services.midi_components.organ_output import OrganOutput
 from organizer.services.midi_components.helpers import (
     echo_key as _echo_key,
@@ -106,6 +107,21 @@ class MidiService(QObject):
             send_cc=lambda device_id, cc, value: self._send_cc(
                 device_id, cc, value
             ),
+            report_error=lambda message: self.error_occurred.emit(message),
+        )
+        self._endpoints = EndpointManager(
+            self._ctx,
+            preferred_channel=lambda device_id: self._preferred_channel(
+                device_id
+            ),
+            cc_controller_device_ids=lambda: self._cc_controller_device_ids(),
+            effective_info=lambda info, assigned: self._effective_info(
+                info, assigned
+            ),
+            owning_profile_id=lambda device_id: self._owning_profile_id(
+                device_id
+            ),
+            apply_couplers=lambda state: self._apply_couplers(state),
             report_error=lambda message: self.error_occurred.emit(message),
         )
         self._status = "Idle"
@@ -221,59 +237,25 @@ class MidiService(QObject):
             return tuple(self._output_endpoints.values())
 
     def is_connected(self, device_id: str) -> bool:
-        with self._lock:
-            device = self._devices.get(device_id)
-            return bool(device and device.connected)
+        return self._endpoints.is_connected(device_id)
 
     def is_input_connected(self, device_id: str) -> bool:
-        with self._lock:
-            device = self._devices.get(device_id)
-            return bool(device and device.input_connected)
+        return self._endpoints.is_input_connected(device_id)
 
     def is_output_connected(self, device_id: str) -> bool:
-        with self._lock:
-            device = self._devices.get(device_id)
-            return bool(device and device.output_connected)
+        return self._endpoints.is_output_connected(device_id)
 
     def is_registered(self, device_id: str) -> bool:
-        with self._lock:
-            return device_id in self._devices
+        return self._endpoints.is_registered(device_id)
 
     def endpoint_status(self, device_id: str) -> tuple[str, str]:
-        with self._lock:
-            info = self._infos.get(device_id)
-            device = self._devices.get(device_id)
-        input_status = (
-            "Not configured"
-            if info is None or info.input_name is None
-            else "Connected"
-            if device is not None and device.input_connected
-            else "Disconnected"
-        )
-        output_status = (
-            "Not configured"
-            if info is None or info.output_name is None
-            else "Connected"
-            if device is not None and device.output_connected
-            else "Disconnected"
-        )
-        return input_status, output_status
+        return self._endpoints.endpoint_status(device_id)
 
     def is_available(self, device_id: str) -> bool:
-        with self._lock:
-            return device_id in self._available_ids
+        return self._endpoints.is_available(device_id)
 
     def device_status(self, device_id: str) -> str:
-        if self.is_connected(device_id):
-            return "Connected"
-        if (
-            device_id in self.driver.connection_errors
-            or device_id in self._devices
-        ):
-            return "Offline"
-        if self.is_available(device_id):
-            return "Available"
-        return "Offline"
+        return self._endpoints.device_status(device_id)
 
     def add_device_profile(self, name: str) -> MidiDeviceInfo:
         name = name.strip()
@@ -737,172 +719,6 @@ class MidiService(QObject):
         self._apply_couplers(self.organ_service.state)
         return infos
 
-    def _configure_device_endpoints(
-        self,
-        device_id: str,
-        input_endpoint_id: str | None,
-        output_endpoint_id: str | None,
-    ) -> None:
-        with self._endpoint_config_lock:
-            with self._lock:
-                current = self._infos.get(device_id)
-                if current is None:
-                    raise MissingDeviceError(
-                        f"MIDI device '{device_id}' is not configured"
-                    )
-                input_endpoint = (
-                    self._input_endpoints.get(input_endpoint_id)
-                    if input_endpoint_id is not None
-                    else None
-                )
-                output_endpoint = (
-                    self._output_endpoints.get(output_endpoint_id)
-                    if output_endpoint_id is not None
-                    else None
-                )
-                if input_endpoint_id is not None and input_endpoint is None:
-                    raise ValueError(
-                        "The selected MIDI input endpoint is unavailable"
-                    )
-                if output_endpoint_id is not None and output_endpoint is None:
-                    raise ValueError(
-                        "The selected MIDI output endpoint is unavailable"
-                    )
-                updated = replace(
-                    current,
-                    input_name=input_endpoint.name if input_endpoint else None,
-                    output_name=output_endpoint.name if output_endpoint else None,
-                    input_port=(
-                        input_endpoint.port_index if input_endpoint else None
-                    ),
-                    output_port=(
-                        output_endpoint.port_index if output_endpoint else None
-                    ),
-                    input_id=input_endpoint.stable_id if input_endpoint else None,
-                    output_id=(
-                        output_endpoint.stable_id if output_endpoint else None
-                    ),
-                )
-                self._infos[device_id] = updated
-                device = self._devices.get(device_id)
-                saved_infos = list(self._infos.values())
-
-            self.organ_service.set_device_infos(saved_infos)
-            self.driver.save_device_endpoint_assignment(
-                device_id,
-                input_name=updated.input_name,
-                output_name=updated.output_name,
-                input_id=updated.input_id,
-                output_id=updated.output_id,
-            )
-            if device is not None:
-                try:
-                    device.update_info(updated)
-                except DeviceConnectionError as exc:
-                    self.driver.connection_errors[device_id] = exc
-                    raise
-                else:
-                    if (
-                        (updated.input_name is None or device.input_connected)
-                        and (updated.output_name is None or device.output_connected)
-                    ):
-                        self.driver.connection_errors.pop(device_id, None)
-                        self._reported_output_failures.discard(device_id)
-
-    def _set_endpoint_connection(
-        self, device_id: str, direction: str, connected: bool
-    ) -> None:
-        if direction not in {"input", "output"}:
-            raise ValueError("MIDI endpoint direction must be 'input' or 'output'")
-        with self._lock:
-            info = self._infos.get(device_id)
-            device = self._devices.get(device_id)
-        if info is None or device is None:
-            raise MissingDeviceError(
-                f"MIDI device '{device_id}' is not registered"
-            )
-        endpoint_name = info.input_name if direction == "input" else info.output_name
-        if connected:
-            if endpoint_name is None:
-                raise DeviceConnectionError(
-                    f"MIDI {direction} endpoint is not configured for '{info.name}'"
-                )
-            if direction == "input":
-                device.connect_input()
-            else:
-                device.connect_output()
-            self.driver.connection_errors.pop(device_id, None)
-            self._reported_output_failures.discard(device_id)
-            return
-        if direction == "input":
-            device.disconnect_input()
-        else:
-            device.disconnect_output()
-
-    @staticmethod
-    def _resolve_endpoint(
-        endpoints: dict[str, MidiEndpointInfo],
-        stable_id: str | None,
-        name: str | None,
-    ) -> MidiEndpointInfo | None:
-        if stable_id is not None:
-            endpoint = endpoints.get(stable_id)
-            if endpoint is not None:
-                return endpoint
-        if name is None:
-            return None
-        return next(
-            (endpoint for endpoint in endpoints.values() if endpoint.name == name),
-            None,
-        )
-
-    def _register_assigned_devices(
-        self, infos: list[MidiDeviceInfo] | None = None
-    ) -> None:
-        if infos is not None:
-            for item in infos:
-                self._infos.setdefault(item.device_id, item)
-        assigned_ids = self._assigned_device_ids()
-        registered_ids = {item.device_id for item in self.driver.devices}
-        for device_id in registered_ids - assigned_ids:
-            self.driver.unregister_device(device_id)
-            self._devices.pop(device_id, None)
-        self._clear_reserved_channel_reservations()
-        registered_ids = {item.device_id for item in self.driver.devices}
-        for device_id in assigned_ids & registered_ids:
-            channel = self._preferred_channel(device_id)
-            if (
-                channel is not None
-                and self.driver.assignments.get(device_id) != channel
-            ):
-                self.driver.assign_channel(device_id, channel)
-        for device_id in assigned_ids - registered_ids:
-            info = self._infos.get(device_id)
-            if info is None:
-                continue
-            effective = self._effective_info(info, assigned_ids)
-            self.driver.save_device_endpoint_assignment(
-                device_id,
-                input_name=effective.input_name,
-                output_name=effective.output_name,
-                input_id=effective.input_id,
-                output_id=effective.output_id,
-            )
-            device = _make_device(effective)
-            self._devices[device_id] = device
-            try:
-                self.driver.register_device(
-                    device, channel=self._preferred_channel(device_id)
-                )
-            except (DeviceConnectionError, InvalidChannelAssignment) as exc:
-                logger.warning("Could not register MIDI device %s: %s", device_id, exc)
-                self.error_occurred.emit(
-                    f"Could not register MIDI device {info.name}: {exc}"
-                )
-                if isinstance(exc, DeviceConnectionError):
-                    self.driver.connection_errors[device_id] = exc
-        self._apply_couplers(self.organ_service.state)
-
     def _emit_assignment_message(
         self, device_id: str, message: list[int]
     ) -> None:
@@ -1073,23 +889,6 @@ class MidiService(QObject):
             return False
         return True
 
-    def _send_cc(self, device_id: str, cc: int, value: int) -> None:
-        with self._lock:
-            device = self._devices.get(device_id)
-            channel = self.driver.assignments.get(device_id)
-            if channel is None:
-                raise MissingDeviceError(
-                    f"MIDI device '{device_id}' has no logical channel assignment"
-                )
-            message = [0xB0 | (channel - 1), cc, value]
-        self.driver.send_virtual_message(message)
-        if device is None or not device.output_connected:
-            raise DeviceConnectionError(
-                f"MIDI output endpoint for '{device_id}' is offline"
-            )
-        self.driver.process_external_message(message)
-        self._reported_output_failures.discard(device_id)
-
     def _host_message_received(self, message: list[int]) -> None:
         if len(message) < 3 or not 0x80 <= message[0] < 0xF0:
             return
@@ -1147,35 +946,6 @@ class MidiService(QObject):
         with self._lock:
             return operation()
 
-    def _assigned_device_ids(self) -> set[str]:
-        state = self.organ_service.state
-        assigned = {item.device_id for item in state.keyboards}
-        assigned.update(item.device_id for item in state.swells)
-        assigned.update(item.device_id for item in state.general_swells)
-        if state.combinations is not None:
-            assigned.add(state.combinations.device_id)
-        if state.crescendo is not None:
-            assigned.add(state.crescendo.device_id)
-        claimed = set(assigned)
-        for assignment in state.midi_assignments.values():
-            if assignment.device_ids is None:
-                candidates = [
-                    info.device_id
-                    for info in tuple(self._infos.values())
-                    if info.input_name is not None
-                ]
-            else:
-                candidates = assignment.device_ids
-            for device_id in candidates:
-                # An input another consumer already opens stays as it is, so
-                # the same port is never opened by two devices.
-                assigned.add(
-                    device_id
-                    if device_id in claimed
-                    else self._owning_profile_id(device_id)
-                )
-        return assigned
-
     def _effective_info(
         self, info: MidiDeviceInfo, assigned: set[str]
     ) -> MidiDeviceInfo:
@@ -1221,24 +991,36 @@ class MidiService(QObject):
             )
         return owners[0] if owners else device_id
 
-    def _clear_reserved_channel_reservations(self) -> None:
-        combination = self.organ_service.state.combinations
-        combination_device_id = (
-            combination.device_id if combination is not None else None
+    def _configure_device_endpoints(
+        self,
+        device_id: str,
+        input_endpoint_id: str | None,
+        output_endpoint_id: str | None,
+    ) -> None:
+        self._endpoints._configure_device_endpoints(
+            device_id, input_endpoint_id, output_endpoint_id
         )
-        controller_device_ids = self._cc_controller_device_ids()
-        for device_id, channel in self.driver.reserved_channels.items():
-            if channel not in RESERVED_LOGICAL_CHANNELS:
-                continue
-            if (
-                channel == COMBINATION_LOGICAL_CHANNEL
-                and (
-                    device_id == combination_device_id
-                    or device_id in controller_device_ids
-                )
-            ):
-                continue
-            self.driver.clear_channel_reservation(device_id)
+
+    def _set_endpoint_connection(
+        self, device_id: str, direction: str, connected: bool
+    ) -> None:
+        self._endpoints._set_endpoint_connection(device_id, direction, connected)
+
+    _resolve_endpoint = staticmethod(EndpointManager._resolve_endpoint)
+
+    def _register_assigned_devices(
+        self, infos: list[MidiDeviceInfo] | None = None
+    ) -> None:
+        self._endpoints._register_assigned_devices(infos)
+
+    def _send_cc(self, device_id: str, cc: int, value: int) -> None:
+        self._endpoints._send_cc(device_id, cc, value)
+
+    def _assigned_device_ids(self) -> set[str]:
+        return self._endpoints._assigned_device_ids()
+
+    def _clear_reserved_channel_reservations(self) -> None:
+        self._endpoints._clear_reserved_channel_reservations()
 
     @property
     def _send_queue(self):
