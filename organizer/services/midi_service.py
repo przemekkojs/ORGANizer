@@ -1112,7 +1112,10 @@ class MidiService(QObject):
             and assignment.note == note
             and (
                 assignment.device_ids is None
-                or device_id in assignment.device_ids
+                or device_id in {
+                    self._owning_profile_id(item)
+                    for item in assignment.device_ids
+                }
             )
         ]
         if matching:
@@ -1377,13 +1380,40 @@ class MidiService(QObject):
         for assignment in state.midi_assignments.values():
             if assignment.device_ids is None:
                 assigned.update(
-                    info.device_id
-                    for info in self._infos.values()
+                    self._owning_profile_id(info.device_id)
+                    for info in tuple(self._infos.values())
                     if info.input_name is not None
                 )
             else:
-                assigned.update(assignment.device_ids)
+                assigned.update(
+                    self._owning_profile_id(device_id)
+                    for device_id in assignment.device_ids
+                )
         return assigned
+
+    def _owning_profile_id(self, device_id: str) -> str:
+        """Map an input-only device to the profile that pairs its input with an output."""
+        with self._lock:
+            info = self._infos.get(device_id)
+            if info is None or info.output_name is not None:
+                return device_id
+            owners = sorted(
+                candidate.device_id
+                for candidate in self._infos.values()
+                if candidate.device_id != device_id
+                and candidate.output_name is not None
+                and (
+                    (
+                        candidate.input_id is not None
+                        and candidate.input_id == info.input_id
+                    )
+                    or (
+                        candidate.input_name is not None
+                        and candidate.input_name == info.input_name
+                    )
+                )
+            )
+        return owners[0] if owners else device_id
 
     def _clear_reserved_channel_reservations(self) -> None:
         combination = self.organ_service.state.combinations

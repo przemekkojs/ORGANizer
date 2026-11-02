@@ -1088,3 +1088,149 @@ def test_profile_load_does_not_send_notes_for_changed_states(tmp_path):
         window.close()
     finally:
         setup.midi.shutdown()
+
+
+IN_ID = "rtmidi:input:Arduino Leonardo 1"
+OUT_ID = "rtmidi:output:Arduino Leonardo 3"
+
+
+def _paired_setup(tmp_path, device_ids=(IN_ID,)):
+    """Voice assigned to the scan-recorded input-only device; the profile
+    'leonardo' pairs input 'Arduino Leonardo 1' with output '... 3'."""
+    app = _qt_app()
+    organ_service = OrganService(tmp_path / "organizer.json")
+    keyboard = organ_service.add_keyboard("Great", "Manual", "great")
+    organ_service.add_keyboard("Pedal", "Pedal", "pedal")
+    voice = organ_service.add_voice(keyboard.object_id, "Principal")
+    control_id = midi_control_id("voice", voice.voice_id)
+    organ_service.set_device_infos(
+        [
+            MidiDeviceInfo(
+                "leonardo", "Leonardo", "Arduino Leonardo 1",
+                "Arduino Leonardo 3", 0, 0,
+                input_id=IN_ID, output_id=OUT_ID,
+            )
+        ]
+    )
+    organ_service.set_midi_assignment(
+        control_id,
+        MidiControlAssignment(
+            2, 60, list(device_ids) if device_ids is not None else None
+        ),
+    )
+    rtmidi = FakeRtMidi(
+        ["Arduino Leonardo 1", "Other 2", "ORGANizer"],
+        ["Arduino Leonardo 3", "Other 2", "ORGANizer"],
+    )
+    midi_service = MidiService(organ_service, rtmidi_module=rtmidi)
+    window = type("MIDIWindowHarness", (), {})()
+    window.organ_service = organ_service
+    window.midi_service = midi_service
+    window._crescendo_state_snapshot = lambda: MainWindow._crescendo_state_snapshot(
+        window
+    )
+    window._sync_crescendo_outputs = lambda _before: None
+    window._render_all = lambda: None
+    window._perform = lambda operation: _perform_without_dialog(operation)
+    window._combination_set_mode = False
+    window._combination_actions = {}
+    window._apply_combination_control = (
+        lambda cid, enabled: MainWindow._apply_combination_control(
+            window, cid, enabled
+        )
+    )
+    window._control_states = lambda: MainWindow._control_states(window)
+    window._sync_control_outputs = (
+        lambda exclude_device_id=None, exclude_control_ids=None:
+            MainWindow._sync_control_outputs(
+                window, exclude_device_id, exclude_control_ids
+            )
+    )
+    midi_service.assignment_message_received.connect(
+        lambda *args: _dispatch_assignment(window, *args)
+    )
+    setup = type("PairedSetup", (), {})()
+    setup.app = app
+    setup.organ = organ_service
+    setup.midi = midi_service
+    setup.rtmidi = rtmidi
+    setup.voice = voice
+    setup.control_id = control_id
+    setup.received = []
+    midi_service.assignment_message_received.connect(
+        lambda *args: setup.received.append(args)
+    )
+    setup.connect = midi_service._rescan
+    return setup
+
+
+def _out_sent(setup, port_name):
+    index = setup.rtmidi.output_ports.index(port_name)
+    for out in setup.rtmidi.outputs:
+        if out.open and out.opened_port == index:
+            return out.sent
+    return []
+
+
+def _fire_in(setup, port_name, message):
+    index = setup.rtmidi.input_ports.index(port_name)
+    port = next(
+        item for item in setup.rtmidi.inputs
+        if item.open and item.opened_port == index and item.callback
+    )
+    port.fire(message)
+    setup.midi.poll_messages()
+    setup.app.processEvents()
+
+
+def test_owning_profile_resolution(tmp_path):
+    setup = _paired_setup(tmp_path)
+    try:
+        setup.connect()
+        resolve = setup.midi._owning_profile_id
+        assert resolve(IN_ID) == "leonardo"
+        assert resolve("leonardo") == "leonardo"
+        assert resolve("rtmidi:input:Other 2") == "rtmidi:input:Other 2"
+        assert resolve("unknown-device") == "unknown-device"
+        setup.midi._infos["aardvark"] = MidiDeviceInfo(
+            "aardvark", "Aardvark", "Arduino Leonardo 1", "Other 2", 0, 1,
+            input_id=IN_ID, output_id="rtmidi:output:Other 2",
+        )
+        assert resolve(IN_ID) == "aardvark"
+    finally:
+        setup.midi.shutdown()
+
+
+def test_assignment_on_input_port_is_dispatched_via_owning_profile(tmp_path):
+    setup = _paired_setup(tmp_path)
+    try:
+        setup.connect()
+        _fire_in(setup, "Arduino Leonardo 1", [0x91, 60, 100])
+        assert setup.voice.enabled
+        assert [item[0] for item in setup.received] == ["leonardo"]
+    finally:
+        setup.midi.shutdown()
+
+
+def test_input_only_device_and_its_profile_are_not_both_registered(tmp_path):
+    for name, device_ids in (("explicit", (IN_ID,)), ("any", None)):
+        (tmp_path / name).mkdir()
+        setup = _paired_setup(tmp_path / name, device_ids)
+        try:
+            setup.connect()
+            registered = {d.device_id for d in setup.midi.driver.devices}
+            assert "leonardo" in registered
+            assert IN_ID not in registered
+        finally:
+            setup.midi.shutdown()
+
+
+def test_deleted_profile_falls_back_to_input_only(tmp_path):
+    setup = _paired_setup(tmp_path)
+    try:
+        setup.connect()
+        del setup.midi._infos["leonardo"]
+        assert setup.midi._owning_profile_id(IN_ID) == IN_ID
+        setup.midi.poll_messages()
+    finally:
+        setup.midi.shutdown()
