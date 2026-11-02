@@ -1,0 +1,275 @@
+"""Crescendo configuration controls, stages, routes and output sync.
+
+Mixed into MainWindow; methods operate on the window's state and
+widgets so they stay callable as ``MainWindow.<method>``."""
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QComboBox,
+    QGroupBox,
+    QHBoxLayout,
+    QPushButton,
+    QInputDialog,
+)
+from organizer.models import (
+    Coupler,
+    Voice,
+)
+from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
+from organizer.ui.panels.keyboards_panel import _coupler_label
+
+
+class CrescendoPanel:
+    def _render_crescendo_config_controls(self) -> None:
+        group = QGroupBox("Crescendo configurations")
+        layout = QHBoxLayout(group)
+        selector = QComboBox()
+        configurations = self.organ_service.crescendo_configurations
+        for config in configurations:
+            selector.addItem(config["name"], config["config_id"])
+        selected = selector.findData(self.organ_service.active_crescendo_id)
+        if selected >= 0:
+            selector.setCurrentIndex(selected)
+        selector.setEnabled(self.organ_service.active_profile_id is not None)
+        layout.addWidget(selector, 1)
+
+        load_button = QPushButton("Load")
+        load_button.setEnabled(bool(configurations))
+        load_button.clicked.connect(
+            lambda checked=False, combo=selector:
+                self._load_crescendo_config(combo.currentData())
+        )
+        layout.addWidget(load_button)
+        for label, callback in (
+            ("Create", self._create_crescendo_config),
+            ("Save", self._save_crescendo_config),
+            ("Rename", lambda checked=False, combo=selector:
+                self._rename_crescendo_config(combo.currentData())),
+            ("Delete", lambda checked=False, combo=selector:
+                self._delete_crescendo_config(combo.currentData())),
+        ):
+            button = QPushButton(label)
+            button.setEnabled(bool(configurations) or label == "Create")
+            if label == "Delete" and len(configurations) <= 1:
+                button.setEnabled(False)
+            button.clicked.connect(callback)
+            layout.addWidget(button)
+        if self.organ_service.active_profile_id is None:
+            for button in group.findChildren(QPushButton):
+                button.setEnabled(False)
+        self.crescendo_body.addWidget(group)
+
+    def _crescendo_voice_sections(self) -> list[tuple[str, list[Voice]]]:
+        state = self.organ_service.state
+        assigned: set[int] = set()
+        sections = []
+        for keyboard in state.keyboards:
+            voices = []
+            for voice_id in keyboard.voice_ids or []:
+                voice = state.voices.get(voice_id)
+                if voice is not None and voice_id not in assigned:
+                    voices.append(voice)
+                    assigned.add(voice_id)
+            sections.append((keyboard.name, voices))
+        return sections
+
+    def _crescendo_unassigned_voices(self) -> list[Voice]:
+        assigned = {
+            voice_id
+            for keyboard in self.organ_service.state.keyboards
+            for voice_id in keyboard.voice_ids or []
+        }
+        return [
+            voice
+            for voice_id, voice in self.organ_service.state.voices.items()
+            if voice_id not in assigned
+        ]
+
+    def _crescendo_couplers(self) -> list[tuple[Coupler, str]]:
+        keyboards = {
+            keyboard.object_id: keyboard
+            for keyboard in self.organ_service.state.keyboards
+        }
+        return [
+            (
+                coupler,
+                _coupler_label(
+                    keyboards[coupler.source_id],
+                    keyboards[coupler.destination_id],
+                    coupler.octave_shift,
+                ),
+            )
+            for coupler in self.organ_service.state.couplers
+            if coupler.source_id in keyboards
+            and coupler.destination_id in keyboards
+        ]
+
+    def _add_crescendo_stage(self) -> None:
+        if self._perform(self.organ_service.add_crescendo_stage):
+            self._render_all()
+
+    def _create_crescendo_config(self) -> None:
+        name, accepted = QInputDialog.getText(
+            self, "New Crescendo configuration", "Configuration name:"
+        )
+        if accepted and self._perform(
+            lambda: self.organ_service.create_crescendo_config(name)
+        ):
+            self._render_all()
+
+    def _save_crescendo_config(self) -> None:
+        if self._perform(self.organ_service.save_crescendo_config):
+            self._application_status_changed("Crescendo configuration saved")
+
+    def _load_crescendo_config(self, config_id: str | None) -> None:
+        if not config_id:
+            return
+        before = self._crescendo_state_snapshot()
+        if self._perform(
+            lambda: self.organ_service.load_crescendo_config(config_id)
+        ):
+            self._sync_crescendo_outputs(before)
+            self._render_all()
+
+    def _rename_crescendo_config(self, config_id: str | None) -> None:
+        if not config_id:
+            return
+        config = next(
+            (
+                item
+                for item in self.organ_service.crescendo_configurations
+                if item["config_id"] == config_id
+            ),
+            None,
+        )
+        if config is None:
+            return
+        name, accepted = QInputDialog.getText(
+            self,
+            "Rename Crescendo configuration",
+            "Configuration name:",
+            text=config["name"],
+        )
+        if accepted and self._perform(
+            lambda: self.organ_service.rename_crescendo_config(config_id, name)
+        ):
+            self._render_all()
+
+    def _delete_crescendo_config(self, config_id: str | None) -> None:
+        if not config_id:
+            return
+        config = next(
+            (
+                item
+                for item in self.organ_service.crescendo_configurations
+                if item["config_id"] == config_id
+            ),
+            None,
+        )
+        if config is None or not confirm_delete(
+            self, config["name"], "Crescendo configuration"
+        ):
+            return
+        before = self._crescendo_state_snapshot()
+        if self._perform(
+            lambda: self.organ_service.delete_crescendo_config(config_id)
+        ):
+            self._sync_crescendo_outputs(before)
+            self._render_all()
+
+    def _remove_crescendo_stage(self, stage_id: str) -> None:
+        stage_index = next(
+            (
+                index
+                for index, stage in enumerate(
+                    self.organ_service.state.crescendo_stages
+                )
+                if stage.stage_id == stage_id
+            ),
+            None,
+        )
+        if stage_index is None:
+            self._show_error("Crescendo stage was not found.")
+            return
+        if not confirm_delete(self, f"Stage {stage_index}", "Crescendo stage"):
+            return
+        if self._perform(
+            lambda: self.organ_service.remove_crescendo_stage(stage_id)
+        ):
+            self._render_all()
+
+    def _set_crescendo_route(
+        self,
+        stage_id: str,
+        route_kind: str,
+        route_id: int | tuple[str, str, int],
+        check_state: int,
+    ) -> None:
+        action_state = check_state == int(Qt.CheckState.Checked.value)
+        if check_state not in {
+            int(Qt.CheckState.Unchecked.value),
+            int(Qt.CheckState.Checked.value),
+        }:
+            self._show_error("Invalid Crescendo checkbox state.")
+            self._render_all()
+            return
+        if self._perform(
+            lambda: self.organ_service.set_crescendo_route(
+                stage_id, route_kind, route_id, action_state
+            )
+        ):
+            return
+        self._render_all()
+
+    def _crescendo_state_snapshot(
+        self,
+    ) -> tuple[
+        dict[int, bool],
+        dict[int, bool],
+        dict[tuple[str, str, int], bool],
+    ]:
+        state = self.organ_service.state
+        return (
+            {
+                voice_id: voice.is_enabled
+                for voice_id, voice in state.voices.items()
+            },
+            {
+                voice_id: voice.crescendo_enabled
+                for voice_id, voice in state.voices.items()
+            },
+            {coupler.key: coupler.is_enabled for coupler in state.couplers},
+        )
+
+    def _sync_crescendo_outputs(
+        self,
+        before: tuple[
+            dict[int, bool],
+            dict[int, bool],
+            dict[tuple[str, str, int], bool],
+        ],
+    ) -> None:
+        previous_voices, previous_crescendo_voices, previous_couplers = before
+        state = self.organ_service.state
+        for voice_id, voice in state.voices.items():
+            if previous_voices.get(voice_id) != voice.is_enabled:
+                self.midi_service.send_voice_state(voice_id, voice.is_enabled)
+                if getattr(self, "_active_combination", None) is not None:
+                    self._mark_combination_modified()
+            if (
+                previous_crescendo_voices.get(voice_id)
+                != voice.crescendo_enabled
+                or previous_voices.get(voice_id) != voice.is_enabled
+            ):
+                self._sync_voice_toggles(voice_id)
+        changed_couplers = [
+            coupler
+            for coupler in state.couplers
+            if previous_couplers.get(coupler.key) != coupler.is_enabled
+        ]
+        if changed_couplers:
+            self.midi_service.sync_couplers()
+            if getattr(self, "_active_combination", None) is not None:
+                self._mark_combination_modified()
+        for coupler in state.couplers:
+            self._sync_coupler_toggles(coupler)
