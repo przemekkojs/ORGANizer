@@ -34,47 +34,22 @@ from midi.exceptions import (
 )
 from midi.traffic import describe_endpoint, log_rx
 from organizer.models import MidiControlAssignment, OrganState
+from organizer.services.midi_components.helpers import (
+    echo_key as _echo_key,
+    make_device as _make_device,
+    matches_scan as _matches_scan,
+    note_enabled as _note_enabled,
+)
+from organizer.services.midi_components.jobs import (
+    SynchronousSend as _SynchronousSend,
+    Task as _Task,
+    TaskSignals as _TaskSignals,
+)
 from organizer.services.organ_service import OrganService
 
 logger = logging.getLogger(__name__)
 
 MIRROR_ECHO_WINDOW_SECONDS = 0.15
-
-
-class _TaskSignals(QObject):
-    completed = Signal(str, object, object)
-    progress = Signal(str)
-
-
-class _Task(QRunnable):
-    def __init__(
-        self,
-        kind: str,
-        operation: Callable[[], Any],
-        signals: _TaskSignals,
-    ) -> None:
-        super().__init__()
-        self.kind = kind
-        self.operation = operation
-        self.signals = signals
-
-    @Slot()
-    def run(self) -> None:
-        result = None
-        error = None
-        try:
-            result = self.operation()
-        except Exception as exc:
-            logger.exception("MIDI background operation failed")
-            error = str(exc)
-        self.signals.completed.emit(self.kind, result, error)
-
-
-@dataclass
-class _SynchronousSend:
-    operation: Callable[[], None]
-    completed: threading.Event = field(default_factory=threading.Event)
-    error: Exception | None = None
 
 
 class MidiService(QObject):
@@ -1666,48 +1641,3 @@ class MidiService(QObject):
     def _set_status(self, status: str) -> None:
         self._status = status
         self.status_changed.emit(status)
-
-
-def _make_device(info: MidiDeviceInfo) -> MidiDevice:
-    return MidiDevice(
-        info.name,
-        info.device_id,
-        input_name=info.input_name,
-        output_name=info.output_name,
-        input_port=info.input_port,
-        output_port=info.output_port,
-        input_id=info.input_id,
-        output_id=info.output_id,
-        input_enabled=info.input_name is not None,
-        output_enabled=info.output_name is not None,
-    )
-
-
-def _matches_scan(message: list[int], message_kind: str) -> bool:
-    if message_kind == "any":
-        return bool(message)
-    if len(message) < 3:
-        return False
-    status = message[0] & 0xF0
-    if message_kind == "cc":
-        return status == 0xB0
-    if message_kind == "note":
-        return (
-            status in {NOTE_ON, NOTE_OFF}
-            and 0 <= message[0] & 0x0F <= 15
-            and 0 <= message[1] <= 127
-            and 0 <= message[2] <= 127
-        )
-    return False
-
-
-def _echo_key(
-    device_id: str, message: list[int]
-) -> tuple[str, int, int] | None:
-    if len(message) < 3 or message[0] & 0xF0 not in {NOTE_ON, NOTE_OFF}:
-        return None
-    return (device_id, message[0] & 0x0F, message[1])
-
-
-def _note_enabled(message: list[int]) -> bool:
-    return message[0] & 0xF0 == NOTE_ON and message[2] > 0
