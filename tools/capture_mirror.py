@@ -41,6 +41,14 @@ def main() -> None:
     parser.add_argument("--cc-channel", type=int, default=None)
     parser.add_argument("--cc", type=int, default=7)
     parser.add_argument("--wait", type=float, default=1.5)
+    parser.add_argument(
+        "--note-test", action="append", default=[], metavar="WIRE_CH:NOTE",
+        help="Note On+Off probe on a 0-based wire channel; repeatable",
+    )
+    parser.add_argument(
+        "--cc-test", action="append", default=[], metavar="WIRE_CH:CC[:V,V..]",
+        help="CC probe on a 0-based wire channel, values default 64,100; repeatable",
+    )
     args = parser.parse_args()
 
     events: list = []
@@ -52,12 +60,24 @@ def main() -> None:
     out = rtmidi.MidiOut()
     out.open_port(find(out.get_ports(), OUTPUT_NAME))
 
-    sends = [
-        ("Note On", [0x90 | (args.channel - 1), args.note, 100]),
-        ("Note Off", [0x80 | (args.channel - 1), args.note, 0]),
-    ]
-    if args.cc_channel is not None:
-        sends.append(("CC", [0xB0 | (args.cc_channel - 1), args.cc, 64]))
+    sends = []
+    for spec in args.note_test:
+        channel, note = (int(part) for part in spec.split(":"))
+        sends.append((f"Note On  (wire ch {channel})", [0x90 | channel, note, 100]))
+        sends.append((f"Note Off (wire ch {channel})", [0x80 | channel, note, 0]))
+    for spec in args.cc_test:
+        parts = spec.split(":")
+        channel, cc = int(parts[0]), int(parts[1])
+        values = [int(v) for v in parts[2].split(",")] if len(parts) > 2 else [64, 100]
+        for value in values:
+            sends.append((f"CC {cc}={value} (wire ch {channel})", [0xB0 | channel, cc, value]))
+    if not sends:
+        sends = [
+            ("Note On", [0x90 | (args.channel - 1), args.note, 100]),
+            ("Note Off", [0x80 | (args.channel - 1), args.note, 0]),
+        ]
+        if args.cc_channel is not None:
+            sends.append(("CC", [0xB0 | (args.cc_channel - 1), args.cc, 64]))
     for label, message in sends:
         t0[0] = time.perf_counter()
         events.clear()
