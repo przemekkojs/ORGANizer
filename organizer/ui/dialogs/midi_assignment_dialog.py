@@ -32,6 +32,7 @@ class MidiAssignmentDialog(QDialog):
         self._channel = assignment.channel if assignment is not None else None
         self._note = assignment.note if assignment is not None else None
         self._clear_requested = False
+        self._scanning = False
         self.setWindowTitle("MIDI Control Assignment")
         self.setMinimumWidth(420)
 
@@ -58,7 +59,7 @@ class MidiAssignmentDialog(QDialog):
             | QDialogButtonBox.StandardButton.Cancel
         )
         buttons.accepted.connect(self._save_assignment)
-        buttons.rejected.connect(self._cancel)
+        buttons.rejected.connect(self.reject)
 
         layout = QVBoxLayout(self)
         layout.addWidget(self.control_label)
@@ -138,6 +139,9 @@ class MidiAssignmentDialog(QDialog):
             self.detected_label.setText(
                 "Could not start scanning. Another MIDI operation may be active."
             )
+            return
+        self._scanning = True
+        self.detected_label.setText("Listening for a MIDI note...")
 
     @Slot(str, object, object)
     def _assignment_scan_result(
@@ -174,9 +178,8 @@ class MidiAssignmentDialog(QDialog):
     @Slot(bool, str)
     def _scan_state_changed(self, active: bool, kind: str) -> None:
         if kind == "control assignment scan":
+            self._scanning = active
             self.scan_button.setEnabled(not active)
-            if not active:
-                self.scan_button.setEnabled(True)
 
     def _save_assignment(self) -> None:
         assignment = self.assignment()
@@ -200,6 +203,16 @@ class MidiAssignmentDialog(QDialog):
         self._clear_requested = True
         self.accept()
 
-    def _cancel(self) -> None:
-        self.midi_service.cancel_automatic_scan()
-        self.reject()
+    def done(self, result: int) -> None:
+        if self._scanning:
+            self.midi_service.cancel_automatic_scan()
+        for signal, slot in (
+            (self.midi_service.assignment_scan_result,
+             self._assignment_scan_result),
+            (self.midi_service.scan_state_changed, self._scan_state_changed),
+        ):
+            try:
+                signal.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
+        super().done(result)

@@ -28,6 +28,7 @@ from midi.exceptions import (
     MissingDeviceError,
 )
 from midi.router import MidiRouter
+from midi.traffic import log_rx, log_tx
 
 logger = logging.getLogger(__name__)
 
@@ -847,6 +848,7 @@ class MidiDriver:
             return
         if packet:
             self._external_messages.put(packet)
+            log_rx(self._virtual_endpoint_label(), "ORGANizer", packet)
 
     def _send_routed_message(self, device_id: str, message: list[int]) -> None:
         with self._lock:
@@ -1033,6 +1035,10 @@ class MidiDriver:
         with self._virtual_output_lock:
             if self._virtual_output is not None:
                 self._virtual_output.send_message(message)
+                log_tx("ORGANizer", self._virtual_endpoint_label(), message)
+
+    def _virtual_endpoint_label(self) -> str:
+        return f'host, virtual port "{self.virtual_port_name}"'
 
     def _save_configuration(self) -> None:
         with self._lock:

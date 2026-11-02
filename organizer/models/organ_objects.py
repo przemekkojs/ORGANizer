@@ -674,6 +674,49 @@ def midi_control_id(kind: str, *parts: object) -> str:
     return f"{kind}:{json.dumps(parts, separators=(',', ':'), ensure_ascii=True)}"
 
 
+COMBINATION_SET_CONTROL_ID = midi_control_id("combination", "set")
+
+_COMBINATION_TRUNCATIONS = (
+    (10, "___0"),
+    (100, "__0x"),
+    (1000, "_0xx"),
+    (0, "0xxx"),
+)
+
+
+def combination_controls() -> dict[str, str]:
+    """Ordered {control_id: display name} of every Combinations panel control."""
+    controls: dict[str, str] = {}
+    for part, label in (
+        ("cancel", "Cancel"),
+        ("reset", "Reset"),
+        ("trigger", "Trigger"),
+        ("previous", "-"),
+        ("next", "+"),
+    ):
+        controls[midi_control_id("combination", part)] = (
+            f"Combinations: {label}"
+        )
+    for step in (10, 100, 1000, -10, -100, -1000):
+        controls[midi_control_id("combination", "step", step)] = (
+            f"Combinations: {step:+d}"
+        )
+    for divisor, label in _COMBINATION_TRUNCATIONS:
+        controls[midi_control_id("combination", "truncate", divisor)] = (
+            f"Combinations: {label}"
+        )
+    for digit in range(10):
+        controls[midi_control_id("combination", "digit", digit)] = (
+            f"Combinations: {digit}"
+        )
+    for digit in range(10):
+        controls[midi_control_id("combination", "trigger-digit", digit)] = (
+            f"Combinations: T{digit}"
+        )
+    controls[COMBINATION_SET_CONTROL_ID] = "Combinations: Set"
+    return controls
+
+
 def _read_midi_assignments(
     value: Any,
 ) -> dict[str, MidiControlAssignment]:

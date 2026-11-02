@@ -22,6 +22,7 @@ from organizer.models import (
     OrganState,
     RegisterGeneral,
     Voice,
+    combination_controls,
     midi_control_id,
 )
 from organizer.services.profile_store import ProfileStorageError, ProfileStore
@@ -89,7 +90,7 @@ class OrganService:
         control_id: str,
         assignment: MidiControlAssignment | None,
     ) -> None:
-        if control_id not in self._midi_control_ids():
+        if control_id not in self.midi_control_ids():
             raise ValueError("Instrument control was not found")
         if assignment is not None:
             if (
@@ -108,6 +109,21 @@ class OrganService:
             ):
                 raise ValueError("Invalid MIDI assignment device identifiers")
 
+            valid_control_ids = self.midi_control_ids()
+            for other_id, other in self.state.midi_assignments.items():
+                if (
+                    other_id != control_id
+                    and other_id in valid_control_ids
+                    and other.channel == assignment.channel
+                    and other.note == assignment.note
+                    and _device_scopes_overlap(
+                        other.device_ids, assignment.device_ids
+                    )
+                ):
+                    raise ValueError(
+                        "MIDI note is already assigned to another control"
+                    )
+
         previous = self.state.midi_assignments.get(control_id)
         if assignment is None:
             self.state.midi_assignments.pop(control_id, None)
@@ -125,7 +141,7 @@ class OrganService:
             raise
 
     def has_midi_control(self, control_id: str) -> bool:
-        return control_id in self._midi_control_ids()
+        return control_id in self.midi_control_ids()
 
     def set_midi_control_state(self, control_id: str, enabled: bool) -> bool:
         enabled = bool(enabled)
@@ -252,9 +268,15 @@ class OrganService:
         if previous_active_id == general_id:
             self.active_general_id = None
         self._apply_active_general()
+        removed_assignments = {
+            control_id: assignment
+            for control_id, assignment in self.state.midi_assignments.items()
+            if control_id == midi_control_id("general", general_id)
+        }
         try:
             self._save_generals()
         except Exception:
+            self.state.midi_assignments.update(removed_assignments)
             self.state.generals.insert(index, general)
             self.active_general_id = previous_active_id
             self._apply_active_general()
@@ -1559,7 +1581,14 @@ class OrganService:
         self.device_infos = {item.device_id: item for item in device_infos}
         self.save()
 
+    def _prune_midi_assignments(self) -> None:
+        valid = self.midi_control_ids()
+        for control_id in list(self.state.midi_assignments):
+            if control_id not in valid:
+                del self.state.midi_assignments[control_id]
+
     def save(self) -> None:
+        self._prune_midi_assignments()
         self._sync_crescendo_routes()
         self._store.save(
             {
@@ -1649,7 +1678,7 @@ class OrganService:
             raise ValueError("General was not found")
         return general
 
-    def _midi_control_ids(self) -> set[str]:
+    def midi_control_ids(self) -> set[str]:
         control_ids = {
             midi_control_id("voice", voice_id)
             for voice_id in self.state.voices
@@ -1671,7 +1700,38 @@ class OrganService:
             )
             if controller is not None
         )
+        control_ids.update(combination_controls())
         return control_ids
+
+    def midi_control_states(self) -> dict[str, bool]:
+        states = {
+            midi_control_id("voice", voice_id): voice.enabled
+            for voice_id, voice in self.state.voices.items()
+        }
+        states.update(
+            (midi_control_id("coupler", *coupler.key), coupler.enabled)
+            for coupler in self.state.couplers
+        )
+        states.update(
+            (
+                midi_control_id("general", general.general_id),
+                general.general_id == self.active_general_id,
+            )
+            for general in self.state.generals
+        )
+        states.update(
+            (
+                midi_control_id("controller-active", kind, controller.object_id),
+                controller.active,
+            )
+            for kind, controller in (
+                [("Crescendo", self.state.crescendo)]
+                + [("Swell", item) for item in self.state.swells]
+                + [("General Swell", item) for item in self.state.general_swells]
+            )
+            if controller is not None
+        )
+        return states
 
     def _apply_active_general(self) -> None:
         active = (
@@ -1921,3 +1981,9 @@ def _optional_string(value: Any) -> str | None:
     if value is not None and not isinstance(value, str):
         raise ValueError("Invalid MIDI port name")
     return value
+
+
+def _device_scopes_overlap(
+    first: list[str] | None, second: list[str] | None
+) -> bool:
+    return first is None or second is None or bool(set(first) & set(second))

@@ -71,6 +71,70 @@ toggle. Legacy voices are migrated from their former per-keyboard records,
 preserving names, enabled state, section assignments, and raw bytes as unused
 migration metadata.
 
+## MIDI traffic log
+
+Every MIDI message the app receives or sends is printed to the terminal it was
+started from, one line each, through the `midi.traffic` logger:
+
+```
+12:01:03.120 INFO midi.traffic RX Controller A [controller-a], port "Controller A" -> ORGANizer | Note On ch2 note 60 (C4) vel 100 | 91 3C 64
+12:01:03.121 INFO midi.traffic TX ORGANizer -> Leonardo [leonardo], port "Arduino Leonardo 3" | Note On ch2 note 60 (C4) vel 100 | 91 3C 64
+12:01:03.125 INFO midi.traffic ROUTE a -> b | Note On ch1 note 72 (C5) vel 100 | 90 48 64
+```
+
+`RX` is a message coming in (from a device, the virtual host port, or the
+temporary listener used by Scan), `TX` a message going out, and `ROUTE` a
+message forwarded between devices. A send the port refuses logs one warning
+with `FAILED:` and the reason. Timing Clock and Active Sensing are logged only
+at DEBUG because they arrive constantly. To silence the log, set the
+`midi.traffic` logger to `WARNING` in code.
+
+## MIDI control assignment
+
+Right-click any voice, coupler, General, or controller **Active** checkbox
+(Crescendo, Swell, General Swell) to open the assignment dialog. It shows the
+control, its current channel and note (or "Unassigned"), and the authorized
+input devices. **Scan** listens on every connected input, not only the device
+that was used before, and reports the channel, note, and source of the first
+Note On/Off it hears; **Save** confirms it and **Clear assignment** removes it.
+Controls never fire while a scan is running, and closing the dialog cancels it.
+
+Note On activates the control and Note Off (or Note On with velocity 0)
+deactivates it, using the same state as the checkbox, so it works from any tab.
+Other message types are ignored. Every recognized message is mirrored back to
+the device that sent it through that device's MIDI output; mirrored packets
+that return on the input within a short window are discarded so loops cannot
+re-trigger controls. The same channel and note cannot be assigned to two
+controls whose authorized devices overlap.
+
+The link works both ways. When a control changes in the app (a mouse click,
+a combination recall, or a change made by another device), ORGANizer sends
+Note On (velocity 127) or Note Off to the devices listed for that control on
+its assigned channel and note, skipping the device the change came from. A
+control assigned to "any connected device" sends nothing, because the target
+would be ambiguous. Nothing is sent for state that already exists at startup or
+when a profile is loaded before the first change, and a missing or unplugged
+output is ignored quietly.
+
+Every control in the Combinations panel (Cancel, Reset, Trigger, -, +, the
++/-10/100/1000 steps, the truncation buttons, digits 0-9, T0-T9 and Set) can be
+assigned. A Note On presses a one-shot button exactly like a mouse click; Note
+Off and Note On with velocity 0 do nothing. Set is a checkbox and follows Note
+On/Off. Pressing a one-shot button in the app sends Note On followed by Note
+Off to its assigned devices.
+
+Feedback and mirroring always go out through the Output Port paired with the
+input in **MIDI > Manage MIDI Device Endpoints**: a scan that hears an input
+records its device profile, and assignments stored for the bare input port are
+resolved to that profile when they are used. An input that no profile pairs
+with an output cannot receive feedback.
+
+Assignments are stored under `state.midi_assignments` in the instrument
+profile, keyed by stable control IDs, and are kept when a device is
+disconnected. Profiles without the key load with no assignments. Assignments
+are removed when their control is deleted. Crescendo stage matrix cells are
+configuration and have no assignments of their own.
+
 The Combinations panel manages named combination sets in the active profile.
 Each set contains all 10,000 numbered slots (0000–9999); create, load, save,
 rename, or delete sets independently. Deleting a set requires confirmation,

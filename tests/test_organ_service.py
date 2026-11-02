@@ -679,3 +679,148 @@ def test_redundant_voice_note_events_do_not_change_voice_state(tmp_path):
     MainWindow._voice_state_received(window, voice.voice_id, False)
     assert not voice.enabled
     assert synced_voice_ids == [voice.voice_id, voice.voice_id]
+
+
+def test_duplicate_note_on_overlapping_devices_is_rejected(tmp_path):
+    from organizer.models import MidiControlAssignment, midi_control_id
+
+    service = OrganService(tmp_path / "organizer.json")
+    keyboard = service.add_keyboard("Great", "Manual", "great")
+    first = midi_control_id(
+        "voice", service.add_voice(keyboard.object_id, "Principal").voice_id
+    )
+    second = midi_control_id(
+        "voice", service.add_voice(keyboard.object_id, "Flute").voice_id
+    )
+
+    service.set_midi_assignment(first, MidiControlAssignment(1, 60, None))
+    with pytest.raises(ValueError, match="already assigned"):
+        service.set_midi_assignment(
+            second, MidiControlAssignment(1, 60, ["x"])
+        )
+    service.set_midi_assignment(first, MidiControlAssignment(1, 60, ["x"]))
+    service.set_midi_assignment(second, MidiControlAssignment(1, 60, ["y"]))
+    service.set_midi_assignment(second, MidiControlAssignment(1, 60, ["y"]))
+    assert second in service.state.midi_assignments
+
+
+def test_removing_controls_prunes_their_assignments(tmp_path):
+    from organizer.models import MidiControlAssignment, midi_control_id
+
+    service = OrganService(tmp_path / "organizer.json")
+    keyboard = service.add_keyboard("Great", "Manual", "great")
+    other = service.add_keyboard("Swell", "Manual", "swell")
+    voice = service.add_voice(keyboard.object_id, "Principal")
+    kept = service.add_voice(other.object_id, "Flute")
+    general = service.create_general("Full")
+    swell = service.add_controller("Swell", "Expr", "swell", 11)
+    coupler = next(
+        item for item in service.state.couplers
+        if item.source_id == keyboard.object_id
+    )
+    ids = {
+        "voice": midi_control_id("voice", voice.voice_id),
+        "general": midi_control_id("general", general.general_id),
+        "swell": midi_control_id(
+            "controller-active", "Swell", swell.object_id
+        ),
+        "coupler": midi_control_id("coupler", *coupler.key),
+        "kept": midi_control_id("voice", kept.voice_id),
+    }
+    for note, control_id in enumerate(ids.values()):
+        service.set_midi_assignment(
+            control_id, MidiControlAssignment(1, note, None)
+        )
+
+    service.remove_voice(keyboard.object_id, voice.voice_id)
+    service.delete_general(general.general_id)
+    service.remove_controller("Swell", swell.object_id)
+    service.remove_keyboard(keyboard.object_id)
+
+    assert set(service.state.midi_assignments) == {ids["kept"]}
+
+
+def test_stale_assignment_does_not_block_new_assignment(tmp_path):
+    from organizer.models import MidiControlAssignment, midi_control_id
+
+    service = OrganService(tmp_path / "organizer.json")
+    keyboard = service.add_keyboard("Great", "Manual", "great")
+    voice = service.add_voice(keyboard.object_id, "Principal")
+    service.state.midi_assignments["voice:[999]"] = MidiControlAssignment(
+        1, 60, None
+    )
+    service.set_midi_assignment(
+        midi_control_id("voice", voice.voice_id),
+        MidiControlAssignment(1, 60, None),
+    )
+
+
+def test_combination_controls_are_unique_and_complete():
+    from organizer.models import (
+        COMBINATION_SET_CONTROL_ID,
+        combination_controls,
+        midi_control_id,
+    )
+
+    controls = combination_controls()
+    assert len(controls) == 36
+    assert len(set(controls)) == 36
+    assert midi_control_id("combination", "digit", 3) in controls
+    assert controls[midi_control_id("combination", "trigger-digit", 3)] == (
+        "Combinations: T3"
+    )
+    assert COMBINATION_SET_CONTROL_ID in controls
+    assert all(name.startswith("Combinations: ") for name in controls.values())
+
+
+def test_combination_assignment_is_accepted_and_survives_save_prune(tmp_path):
+    from organizer.models import MidiControlAssignment, midi_control_id
+
+    service = OrganService(tmp_path / "organizer.json")
+    trigger = midi_control_id("combination", "trigger")
+    reset = midi_control_id("combination", "reset")
+    service.set_midi_assignment(trigger, MidiControlAssignment(1, 60, None))
+    service.save()
+    assert trigger in service.state.midi_assignments
+    with pytest.raises(ValueError, match="already assigned"):
+        service.set_midi_assignment(reset, MidiControlAssignment(1, 60, None))
+
+
+def test_midi_control_states_reflects_voice_coupler_general_and_controller(
+    tmp_path,
+):
+    from organizer.models import midi_control_id
+
+    service = OrganService(tmp_path / "organizer.json")
+    keyboard = service.add_keyboard("Great", "Manual", "great")
+    voice = service.add_voice(keyboard.object_id, "Principal")
+    coupler = next(
+        item for item in service.state.couplers
+        if item.source_id == keyboard.object_id
+    )
+    general = service.create_general("Full")
+    swell = service.add_controller("Swell", "Expr", "swell", 11)
+    ids = {
+        "voice": midi_control_id("voice", voice.voice_id),
+        "coupler": midi_control_id("coupler", *coupler.key),
+        "general": midi_control_id("general", general.general_id),
+        "swell": midi_control_id("controller-active", "Swell", swell.object_id),
+    }
+
+    states = service.midi_control_states()
+    assert {ids[key]: states[ids[key]] for key in ids} == {
+        ids["voice"]: False,
+        ids["coupler"]: False,
+        ids["general"]: False,
+        ids["swell"]: swell.active,
+    }
+    assert not any(key.startswith("combination:") for key in states)
+
+    service.set_voice_enabled(voice.voice_id, True)
+    service.set_coupler(*coupler.key, True)
+    service.set_general_active(general.general_id, True)
+    service.update_controller("Swell", swell.object_id, active=not swell.active)
+    states = service.midi_control_states()
+    assert states[ids["voice"]] and states[ids["coupler"]]
+    assert states[ids["general"]]
+    assert states[ids["swell"]] == swell.active

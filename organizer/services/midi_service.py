@@ -4,7 +4,7 @@ import threading
 import time
 import uuid
 from collections import defaultdict, deque
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -32,10 +32,13 @@ from midi.exceptions import (
     InvalidChannelAssignment,
     MissingDeviceError,
 )
+from midi.traffic import describe_endpoint, log_rx
 from organizer.models import MidiControlAssignment, OrganState
 from organizer.services.organ_service import OrganService
 
 logger = logging.getLogger(__name__)
+
+MIRROR_ECHO_WINDOW_SECONDS = 0.15
 
 
 class _TaskSignals(QObject):
@@ -121,6 +124,12 @@ class MidiService(QObject):
         self._reported_output_failures: set[str] = set()
         self._managed_routes: set[tuple[str, str, int]] = set()
         self._assignment_scan_control_id: str | None = None
+        # (device_id, wire channel, note) -> [(sent on/off state, expiry), ...]
+        self._recent_mirrors: dict[
+            tuple[str, int, int], list[tuple[bool, float]]
+        ] = {}
+        self._control_baseline: dict[str, bool] | None = None
+        self._baseline_state: object | None = None
         self._send_queue: queue.Queue[
             tuple[str, int, int] | tuple[int, bool] | _SynchronousSend | None
         ] = queue.Queue()
@@ -325,6 +334,7 @@ class MidiService(QObject):
     def cancel_automatic_scan(self) -> None:
         if self._auto_scan_cancel is not None:
             self._auto_scan_cancel.set()
+            self._assignment_scan_control_id = None
             self.status_changed.emit("Cancelling automatic MIDI scan...")
 
     def ensure_assigned_devices(self) -> None:
@@ -508,15 +518,22 @@ class MidiService(QObject):
                 f"Cannot mirror MIDI input: device '{device_id}' is not registered."
             )
             return False
-        if not device.output_connected:
+        paired = self._output_device(device_id)
+        if paired is None:
             self.error_occurred.emit(
                 f"Cannot mirror MIDI input to '{device.name}': its MIDI output "
                 "is not connected."
             )
             return False
+        device = paired
+        echo_key = _echo_key(device.device_id, message)
+        if echo_key is not None:
+            self._record_echo(echo_key, _note_enabled(message))
         try:
             device.send_message(message)
         except Exception as exc:
+            if echo_key is not None:
+                self._forget_echo(echo_key)
             logger.exception("Could not mirror MIDI input to %s", device_id)
             self.error_occurred.emit(
                 f"Could not mirror MIDI input to '{device.name}': {exc}"
@@ -606,7 +623,10 @@ class MidiService(QObject):
                     saved_infos = list(self._infos.values())
                 self._available_ids.add(info.device_id)
                 self.organ_service.set_device_infos(saved_infos)
-                self.assignment_scan_result.emit(control_id, info, message)
+                owner_id = self._owning_profile_id(info.device_id)
+                with self._lock:
+                    owner = self._infos.get(owner_id, info)
+                self.assignment_scan_result.emit(control_id, owner, message)
                 self._set_status(f"Detected MIDI note from {info.name}")
         self.scan_state_changed.emit(False, kind)
 
@@ -695,6 +715,7 @@ class MidiService(QObject):
             }
             configured_infos = self._infos.copy()
         registered = {item.device_id: item for item in self.driver.devices}
+        assigned_now = self._assigned_device_ids()
 
         for device_id, device in registered.items():
             info = configured_infos.get(device_id)
@@ -731,7 +752,9 @@ class MidiService(QObject):
             self._infos[device_id] = refreshed_info
             device.disconnect()
             try:
-                device.update_info(refreshed_info)
+                device.update_info(
+                    self._effective_info(refreshed_info, assigned_now)
+                )
                 device.connect()
                 self.driver.connection_errors.pop(device_id, None)
                 self._reported_output_failures.discard(device_id)
@@ -896,14 +919,15 @@ class MidiService(QObject):
             info = self._infos.get(device_id)
             if info is None:
                 continue
+            effective = self._effective_info(info, assigned_ids)
             self.driver.save_device_endpoint_assignment(
                 device_id,
-                input_name=info.input_name,
-                output_name=info.output_name,
-                input_id=info.input_id,
-                output_id=info.output_id,
+                input_name=effective.input_name,
+                output_name=effective.output_name,
+                input_id=effective.input_id,
+                output_id=effective.output_id,
             )
-            device = _make_device(info)
+            device = _make_device(effective)
             self._devices[device_id] = device
             try:
                 self.driver.register_device(
@@ -988,6 +1012,13 @@ class MidiService(QObject):
             except (TypeError, ValueError):
                 logger.warning("Ignoring malformed MIDI scan message")
                 return
+            log_rx(
+                describe_endpoint(
+                    endpoint.name, endpoint.device_id, endpoint.input_name
+                ),
+                "ORGANizer (scan)",
+                packet,
+            )
             record_message(endpoint, packet)
 
         try:
@@ -1075,7 +1106,11 @@ class MidiService(QObject):
     def _emit_assignment_message(
         self, device_id: str, message: list[int]
     ) -> None:
+        if self._assignment_scan_control_id is not None:
+            return
         if len(message) < 3 or not 0x80 <= message[0] < 0xF0:
+            return
+        if self._is_mirror_echo(device_id, message):
             return
         command = message[0] & 0xF0
         if command not in {NOTE_ON, NOTE_OFF}:
@@ -1084,16 +1119,21 @@ class MidiService(QObject):
         note, velocity = message[1], message[2]
         if not 0 <= note <= 127 or not 0 <= velocity <= 127:
             return
+        valid_control_ids = self.organ_service.midi_control_ids()
         matching = [
             control_id
             for control_id, assignment
             in self.organ_service.state.midi_assignments.items()
-            if self.organ_service.has_midi_control(control_id)
+            if control_id in valid_control_ids
             and assignment.channel == channel
             and assignment.note == note
             and (
                 assignment.device_ids is None
                 or device_id in assignment.device_ids
+                or device_id in {
+                    self._owning_profile_id(item)
+                    for item in assignment.device_ids
+                }
             )
         ]
         if matching:
@@ -1103,6 +1143,135 @@ class MidiService(QObject):
                 command == NOTE_ON and velocity > 0,
                 matching,
             )
+
+    def _record_echo(
+        self, key: tuple[str, int, int], enabled: bool
+    ) -> None:
+        now = time.monotonic()
+        self._recent_mirrors = {
+            existing: live
+            for existing, entries in self._recent_mirrors.items()
+            if (live := [item for item in entries if item[1] > now])
+        }
+        self._recent_mirrors.setdefault(key, []).append(
+            (enabled, now + MIRROR_ECHO_WINDOW_SECONDS)
+        )
+
+    def _forget_echo(self, key: tuple[str, int, int]) -> None:
+        entries = self._recent_mirrors.get(key)
+        if entries:
+            entries.pop()
+            if not entries:
+                del self._recent_mirrors[key]
+
+    def _is_mirror_echo(self, device_id: str, message: list[int]) -> bool:
+        key = _echo_key(device_id, message)
+        if key is None:
+            return False
+        now = time.monotonic()
+        entries = [
+            item for item in self._recent_mirrors.pop(key, []) if item[1] > now
+        ]
+        enabled = _note_enabled(message)
+        for index, (mirrored, _expiry) in enumerate(entries):
+            if mirrored == enabled:
+                del entries[index]
+                if entries:
+                    self._recent_mirrors[key] = entries
+                return True
+        return False
+
+    def sync_control_outputs(
+        self,
+        states: dict[str, bool],
+        exclude_device_id: str | None = None,
+        exclude_control_ids: Collection[str] | None = None,
+    ) -> None:
+        """Send Note On/Off for assigned controls whose state changed.
+
+        ``exclude_device_id`` is skipped for the controls in
+        ``exclude_control_ids`` (all controls when it is None), because that
+        device caused those changes and already receives the mirror.
+        A different state object (profile load/import) only re-baselines.
+        """
+        previous = self._control_baseline
+        if self._baseline_state is not self.organ_service.state:
+            previous = None
+            self._baseline_state = self.organ_service.state
+        self._control_baseline = dict(states)
+        if previous is None:
+            return
+        for control_id, enabled in states.items():
+            if control_id in previous and previous[control_id] != enabled:
+                skip = (
+                    exclude_device_id
+                    if exclude_control_ids is None
+                    or control_id in exclude_control_ids
+                    else None
+                )
+                for device_id, assignment in self._output_targets(
+                    control_id, skip
+                ):
+                    self._send_control_note(device_id, assignment, enabled)
+
+    def pulse_control_output(
+        self, control_id: str, exclude_device_id: str | None = None
+    ) -> None:
+        for device_id, assignment in self._output_targets(
+            control_id, exclude_device_id
+        ):
+            self._send_control_note(device_id, assignment, True)
+            self._send_control_note(device_id, assignment, False)
+
+    def _output_targets(
+        self, control_id: str, exclude_device_id: str | None
+    ) -> list[tuple[str, MidiControlAssignment]]:
+        assignment = self.organ_service.state.midi_assignments.get(control_id)
+        if assignment is None or assignment.device_ids is None:
+            return []
+        targets: dict[str, MidiControlAssignment] = {}
+        for device_id in assignment.device_ids:
+            device = self._output_device(device_id)
+            if device is None or exclude_device_id in {
+                device_id,
+                self._owning_profile_id(device_id),
+                device.device_id,
+            }:
+                continue
+            targets[device.device_id] = assignment
+        return list(targets.items())
+
+    def _output_device(self, device_id: str) -> MidiDevice | None:
+        """The registered device whose output should answer ``device_id``."""
+        for candidate in (device_id, self._owning_profile_id(device_id)):
+            with self._lock:
+                device = self._devices.get(candidate)
+            if device is not None and device.output_connected:
+                return device
+        return None
+
+    def _send_control_note(
+        self,
+        device_id: str,
+        assignment: MidiControlAssignment,
+        enabled: bool,
+    ) -> bool:
+        device = self._output_device(device_id)
+        if device is None:
+            return False
+        status = (NOTE_ON if enabled else NOTE_OFF) | (assignment.channel - 1)
+        message = [status, assignment.note, 127 if enabled else 0]
+        key = _echo_key(device.device_id, message)
+        self._record_echo(key, enabled)
+        try:
+            device.send_message(message)
+        except Exception:
+            self._forget_echo(key)
+            logger.warning(
+                "Could not send MIDI feedback to %s", device_id, exc_info=True
+            )
+            return False
+        return True
 
     def _send_cc(self, device_id: str, cc: int, value: int) -> None:
         with self._lock:
@@ -1240,16 +1409,70 @@ class MidiService(QObject):
             assigned.add(state.combinations.device_id)
         if state.crescendo is not None:
             assigned.add(state.crescendo.device_id)
+        claimed = set(assigned)
         for assignment in state.midi_assignments.values():
             if assignment.device_ids is None:
-                assigned.update(
+                candidates = [
                     info.device_id
-                    for info in self._infos.values()
+                    for info in tuple(self._infos.values())
                     if info.input_name is not None
-                )
+                ]
             else:
-                assigned.update(assignment.device_ids)
+                candidates = assignment.device_ids
+            for device_id in candidates:
+                # An input another consumer already opens stays as it is, so
+                # the same port is never opened by two devices.
+                assigned.add(
+                    device_id
+                    if device_id in claimed
+                    else self._owning_profile_id(device_id)
+                )
         return assigned
+
+    def _effective_info(
+        self, info: MidiDeviceInfo, assigned: set[str]
+    ) -> MidiDeviceInfo:
+        """An input-only device answers through its profile's paired output
+        unless that profile is registered on its own."""
+        if info.output_name is not None:
+            return info
+        owner_id = self._owning_profile_id(info.device_id)
+        if owner_id == info.device_id or owner_id in assigned:
+            return info
+        with self._lock:
+            owner = self._infos.get(owner_id)
+        if owner is None:
+            return info
+        return replace(
+            info,
+            output_name=owner.output_name,
+            output_id=owner.output_id,
+            output_port=owner.output_port,
+        )
+
+    def _owning_profile_id(self, device_id: str) -> str:
+        """Map an input-only device to the profile that pairs its input with an output."""
+        with self._lock:
+            info = self._infos.get(device_id)
+            if info is None or info.output_name is not None:
+                return device_id
+            owners = sorted(
+                candidate.device_id
+                for candidate in self._infos.values()
+                if candidate.device_id != device_id
+                and candidate.output_name is not None
+                and (
+                    (
+                        candidate.input_id is not None
+                        and candidate.input_id == info.input_id
+                    )
+                    or (
+                        candidate.input_name is not None
+                        and candidate.input_name == info.input_name
+                    )
+                )
+            )
+        return owners[0] if owners else device_id
 
     def _clear_reserved_channel_reservations(self) -> None:
         combination = self.organ_service.state.combinations
@@ -1476,3 +1699,15 @@ def _matches_scan(message: list[int], message_kind: str) -> bool:
             and 0 <= message[2] <= 127
         )
     return False
+
+
+def _echo_key(
+    device_id: str, message: list[int]
+) -> tuple[str, int, int] | None:
+    if len(message) < 3 or message[0] & 0xF0 not in {NOTE_ON, NOTE_OFF}:
+        return None
+    return (device_id, message[0] & 0x0F, message[1])
+
+
+def _note_enabled(message: list[int]) -> bool:
+    return message[0] & 0xF0 == NOTE_ON and message[2] > 0

@@ -82,6 +82,20 @@ def test_note_assignments_control_voices_generals_and_mirror_source_device(
     window._sync_crescendo_outputs = lambda _before: None
     window._render_all = lambda: None
     window._perform = lambda operation: _perform_without_dialog(operation)
+    window._combination_set_mode = False
+    window._combination_actions = {}
+    window._apply_combination_control = (
+        lambda control_id, enabled: MainWindow._apply_combination_control(
+            window, control_id, enabled
+        )
+    )
+    window._control_states = lambda: MainWindow._control_states(window)
+    window._sync_control_outputs = (
+        lambda exclude_device_id=None, exclude_control_ids=None:
+            MainWindow._sync_control_outputs(
+                window, exclude_device_id, exclude_control_ids
+            )
+    )
     midi_service.assignment_message_received.connect(
         lambda *args: _dispatch_assignment(window, *args)
     )
@@ -226,3 +240,1170 @@ def _perform_without_dialog(operation):
     except (ValueError, OSError, RuntimeError):
         return False
     return True
+
+
+def _controller_setup(
+    tmp_path, names=("a", "b", "c"), with_output=True, harness=True
+):
+    """OrganService + MidiService with fake controllers a/b/c connected."""
+    app = _qt_app()
+    organ_service = OrganService(tmp_path / "organizer.json")
+    keyboard = organ_service.add_keyboard("Great", "Manual", "great")
+    organ_service.add_keyboard("Pedal", "Pedal", "pedal")
+    voice = organ_service.add_voice(keyboard.object_id, "Principal")
+    flute = organ_service.add_voice(keyboard.object_id, "Flute")
+    coupler = next(
+        item
+        for item in organ_service.state.couplers
+        if item.source_id == keyboard.object_id
+        and item.destination_id == keyboard.object_id
+        and item.octave_shift == 0
+    )
+    general = organ_service.create_general("Full")
+    port_names = [f"Controller {name.upper()}" for name in names]
+    infos = [
+        MidiDeviceInfo(
+            f"controller-{name}", port_names[index], port_names[index],
+            port_names[index] if with_output else None, index,
+            index if with_output else None,
+        )
+        for index, name in enumerate(names)
+    ]
+    organ_service.set_device_infos(infos)
+    rtmidi = FakeRtMidi(
+        port_names + ["ORGANizer"],
+        (port_names if with_output else []) + ["ORGANizer"],
+    )
+    midi_service = MidiService(organ_service, rtmidi_module=rtmidi)
+    window = type("MIDIWindowHarness", (), {})()
+    window.organ_service = organ_service
+    window.midi_service = midi_service
+    window._crescendo_state_snapshot = lambda: MainWindow._crescendo_state_snapshot(
+        window
+    )
+    window._sync_crescendo_outputs = lambda _before: None
+    window._render_all = lambda: None
+    window._perform = lambda operation: _perform_without_dialog(operation)
+    window._combination_set_mode = False
+    window._combination_actions = {}
+    window._apply_combination_control = (
+        lambda control_id, enabled: MainWindow._apply_combination_control(
+            window, control_id, enabled
+        )
+    )
+    window._control_states = lambda: MainWindow._control_states(window)
+    window._sync_control_outputs = (
+        lambda exclude_device_id=None, exclude_control_ids=None:
+            MainWindow._sync_control_outputs(
+                window, exclude_device_id, exclude_control_ids
+            )
+    )
+    if harness:
+        midi_service.assignment_message_received.connect(
+            lambda *args: _dispatch_assignment(window, *args)
+        )
+    setup = type("Setup", (), {})()
+    setup.app = app
+    setup.organ = organ_service
+    setup.midi = midi_service
+    setup.rtmidi = rtmidi
+    setup.window = window
+    setup.voice = voice
+    setup.flute = flute
+    setup.coupler = coupler
+    setup.general = general
+    setup.names = names
+    setup.devices = {}
+
+    def connect():
+        midi_service._rescan()
+        setup.devices = {
+            name: midi_service._devices[f"controller-{name}"]
+            for name in names
+            if f"controller-{name}" in midi_service._devices
+        }
+
+    setup.connect = connect
+    return setup
+
+
+def _fire(setup, name, message):
+    setup.devices[name].input_endpoint._port.fire(message)
+    setup.midi.poll_messages()
+    setup.app.processEvents()
+
+
+def _sent(setup, name):
+    device = setup.devices.get(name)
+    return [] if device is None else device.output_endpoint._port.sent
+
+
+def test_controls_do_not_fire_while_learning(tmp_path):
+    setup = _controller_setup(tmp_path)
+    received = []
+    setup.midi.assignment_message_received.connect(
+        lambda *args: received.append(args)
+    )
+    try:
+        setup.organ.set_midi_assignment(
+            midi_control_id("voice", setup.voice.voice_id),
+            MidiControlAssignment(2, 60, ["controller-a"]),
+        )
+        setup.connect()
+        assert setup.midi.scan_for_control_assignment(
+            midi_control_id("voice", setup.flute.voice_id)
+        )
+        _fire(setup, "a", [0x91, 60, 100])
+        assert received == []
+        assert not setup.voice.enabled
+    finally:
+        setup.midi.cancel_automatic_scan()
+        setup.midi.shutdown()
+
+
+def test_dialog_close_cancels_scan_and_disconnects(tmp_path):
+    from organizer.ui.dialogs.midi_assignment_dialog import (
+        MidiAssignmentDialog,
+    )
+
+    setup = _controller_setup(tmp_path)
+    try:
+        setup.connect()
+        control_id = midi_control_id("voice", setup.voice.voice_id)
+        dialog = MidiAssignmentDialog(
+            control_id, "Principal", None, setup.midi
+        )
+        dialog.scan_button.click()
+        assert setup.midi.scanning
+        dialog.reject()
+        deadline = time.monotonic() + 2
+        while setup.midi.scanning and time.monotonic() < deadline:
+            setup.app.processEvents()
+            time.sleep(0.005)
+        assert not setup.midi.scanning
+        before = dialog.detected_label.text()
+        setup.midi.assignment_scan_result.emit(
+            control_id,
+            MidiDeviceInfo("x", "X", "X", None, 0, None),
+            [0x92, 61, 100],
+        )
+        assert dialog.detected_label.text() == before
+    finally:
+        setup.midi.shutdown()
+
+
+def _voice_on_device_a(tmp_path, **kwargs):
+    setup = _controller_setup(tmp_path, **kwargs)
+    setup.control_id = midi_control_id("voice", setup.voice.voice_id)
+    setup.organ.set_midi_assignment(
+        setup.control_id, MidiControlAssignment(2, 60, ["controller-a"])
+    )
+    setup.connect()
+    setup.received = []
+    setup.midi.assignment_message_received.connect(
+        lambda *args: setup.received.append(args)
+    )
+    return setup
+
+
+def test_repeated_note_on_mirrors_but_changes_state_once(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    changes = []
+    original = setup.organ.set_voice_enabled
+
+    def counting(voice_id, enabled):
+        changed = original(voice_id, enabled)
+        changes.append(changed)
+        return changed
+
+    setup.organ.set_voice_enabled = counting
+    try:
+        _fire(setup, "a", [0x91, 60, 100])
+        setup.midi._recent_mirrors.clear()
+        _fire(setup, "a", [0x91, 60, 101])
+        assert setup.voice.enabled
+        assert changes.count(True) == 1
+        assert _sent(setup, "a") == [[0x91, 60, 100], [0x91, 60, 101]]
+    finally:
+        setup.midi.shutdown()
+
+
+def test_note_on_velocity_zero_is_note_off(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    try:
+        _fire(setup, "a", [0x91, 60, 100])
+        assert setup.voice.enabled
+        setup.midi._recent_mirrors.clear()
+        _fire(setup, "a", [0x91, 60, 0])
+        assert not setup.voice.enabled
+        assert _sent(setup, "a")[-1] == [0x91, 60, 0]
+        setup.midi._recent_mirrors.clear()
+        _fire(setup, "a", [0x91, 60, 0])
+        assert not setup.voice.enabled
+    finally:
+        setup.midi.shutdown()
+
+
+def test_non_note_messages_are_ignored(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    try:
+        for message in (
+            [0xB1, 60, 127], [0xC1, 5], [0xE1, 0, 64], [0xA1, 60, 90],
+            [0x91, 60], [0x91, 61, 100], [0x90, 60, 100],
+        ):
+            _fire(setup, "a", message)
+        assert not setup.voice.enabled
+        assert setup.received == []
+        assert _sent(setup, "a") == []
+    finally:
+        setup.midi.shutdown()
+
+
+def test_mirrored_message_looped_back_is_not_reprocessed(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    try:
+        _fire(setup, "a", [0x91, 60, 100])
+        echo = list(_sent(setup, "a")[-1])
+        _fire(setup, "a", echo)
+        assert setup.voice.enabled
+        assert len(setup.received) == 1
+        assert len(_sent(setup, "a")) == 1
+    finally:
+        setup.midi.shutdown()
+
+
+def test_fast_on_off_on_is_not_swallowed_as_echo(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    try:
+        _fire(setup, "a", [0x91, 60, 100])
+        _fire(setup, "a", [0x81, 60, 0])
+        _fire(setup, "a", [0x91, 60, 100])
+        assert setup.voice.enabled
+        assert len(setup.received) == 3
+        assert len(_sent(setup, "a")) == 3
+    finally:
+        setup.midi.shutdown()
+
+
+def test_unconnected_output_still_applies_state(tmp_path):
+    setup = _voice_on_device_a(tmp_path, with_output=False)
+    errors = []
+    setup.midi.error_occurred.connect(errors.append)
+    try:
+        _fire(setup, "a", [0x91, 60, 100])
+        assert setup.voice.enabled
+        assert len(errors) == 1
+    finally:
+        setup.midi.shutdown()
+
+
+def test_coupler_assigned_for_any_device_is_controlled_by_a_third_device(
+    tmp_path,
+):
+    from organizer.ui.dialogs.midi_assignment_dialog import (
+        MidiAssignmentDialog,
+    )
+
+    setup = _controller_setup(tmp_path)
+    try:
+        control_id = midi_control_id("coupler", *setup.coupler.key)
+        dialog = MidiAssignmentDialog(control_id, "Coupler", None, setup.midi)
+        dialog._assignment_scan_result(
+            control_id,
+            MidiDeviceInfo(
+                "controller-a", "Controller A", "Controller A",
+                "Controller A", 0, 0,
+            ),
+            [0x93, 62, 100],
+        )
+        assignment = dialog.assignment()
+        assert (assignment.channel, assignment.note) == (4, 62)
+        assert assignment.device_ids is None
+        setup.organ.set_midi_assignment(control_id, assignment)
+        setup.connect()
+
+        _fire(setup, "c", [0x93, 62, 100])
+
+        assert setup.coupler.enabled
+        assert _sent(setup, "c") == [[0x93, 62, 100]]
+        assert _sent(setup, "a") == []
+        assert _sent(setup, "b") == []
+    finally:
+        setup.midi.shutdown()
+
+
+def test_two_devices_control_different_components_independently(tmp_path):
+    setup = _controller_setup(tmp_path)
+    try:
+        general_id = midi_control_id("general", setup.general.general_id)
+        setup.organ.set_midi_assignment(
+            midi_control_id("voice", setup.voice.voice_id),
+            MidiControlAssignment(2, 60, ["controller-a"]),
+        )
+        setup.organ.set_midi_assignment(
+            general_id, MidiControlAssignment(3, 61, ["controller-b"])
+        )
+        setup.organ.set_midi_assignment(
+            midi_control_id("coupler", *setup.coupler.key),
+            MidiControlAssignment(4, 62, ["controller-c"]),
+        )
+        setup.connect()
+
+        _fire(setup, "b", [0x91, 60, 100])
+        _fire(setup, "a", [0x92, 61, 100])
+        assert not setup.voice.enabled
+        assert setup.organ.active_general_id is None
+
+        _fire(setup, "a", [0x91, 60, 100])
+        _fire(setup, "b", [0x92, 61, 100])
+        _fire(setup, "c", [0x93, 62, 100])
+
+        assert setup.voice.enabled
+        assert setup.organ.active_general_id == setup.general.general_id
+        assert setup.coupler.enabled
+        assert _sent(setup, "a") == [[0x91, 60, 100]]
+        assert _sent(setup, "b") == [[0x92, 61, 100]]
+        assert _sent(setup, "c") == [[0x93, 62, 100]]
+    finally:
+        setup.midi.shutdown()
+
+
+def test_general_checkbox_follows_active_state_from_any_source(tmp_path):
+    _qt_app()
+    organ_service = OrganService(tmp_path / "organizer.json")
+    general = organ_service.create_general("Full")
+
+    def checkbox_state():
+        matrix = GeneralsMatrix()
+        matrix.render(
+            [], [], [], [general], set(), set(), organ_service.active_general_id
+        )
+        return matrix.findChild(QCheckBox).isChecked()
+
+    assert not checkbox_state()
+    organ_service.set_midi_control_state(
+        midi_control_id("general", general.general_id), True
+    )
+    assert checkbox_state()
+    organ_service.set_midi_control_state(
+        midi_control_id("general", general.general_id), False
+    )
+    assert not checkbox_state()
+
+
+def test_midi_updates_checkbox_while_tab_is_hidden(tmp_path):
+    setup = _controller_setup(tmp_path, harness=False)
+    setup.midi.start = lambda: None
+    try:
+        control_id = midi_control_id("voice", setup.voice.voice_id)
+        setup.organ.set_midi_assignment(
+            control_id, MidiControlAssignment(2, 60, ["controller-a"])
+        )
+        setup.connect()
+        window = MainWindow(setup.organ, setup.midi)
+        window._message_timer.stop()
+        window.tab_widget.setCurrentWidget(window.console_page)
+        assert not window._voice_toggles[setup.voice.voice_id][0].isChecked()
+
+        _fire(setup, "a", [0x91, 60, 100])
+
+        assert window._voice_toggles[setup.voice.voice_id][0].isChecked()
+        assert _sent(setup, "a") == [[0x91, 60, 100]]
+        window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+def test_assignment_survives_device_disconnect_and_reconnect(tmp_path):
+    setup = _controller_setup(tmp_path)
+    try:
+        control_id = midi_control_id("voice", setup.voice.voice_id)
+        profile_id = setup.organ.create_profile("House")
+        setup.organ.set_midi_assignment(
+            control_id, MidiControlAssignment(2, 60, ["controller-a"])
+        )
+        setup.organ.save_profile()
+        setup.connect()
+        ports = list(setup.rtmidi.input_ports)
+
+        setup.rtmidi.input_ports = [p for p in ports if p != "Controller A"]
+        setup.rtmidi.output_ports = [
+            p for p in setup.rtmidi.output_ports if p != "Controller A"
+        ]
+        setup.midi._rescan()
+        assert not setup.midi.is_input_connected("controller-a")
+        assert setup.organ.state.midi_assignments[control_id].device_ids == [
+            "controller-a"
+        ]
+        setup.organ.load_profile(profile_id)
+        assert setup.organ.state.midi_assignments[control_id].device_ids == [
+            "controller-a"
+        ]
+
+        setup.rtmidi.input_ports = ports
+        setup.rtmidi.output_ports = ports + ["ORGANizer"]
+        setup.connect()
+        _fire(setup, "a", [0x91, 60, 100])
+        assert setup.organ.state.voices[setup.voice.voice_id].enabled
+    finally:
+        setup.midi.shutdown()
+
+
+def test_velocity_zero_note_on_echo_of_a_note_off_is_suppressed(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    try:
+        _fire(setup, "a", [0x91, 60, 100])
+        setup.midi._recent_mirrors.clear()
+        _fire(setup, "a", [0x81, 60, 0])
+        assert len(setup.received) == 2
+        _fire(setup, "a", [0x91, 60, 0])
+        assert len(setup.received) == 2
+        assert len(_sent(setup, "a")) == 2
+    finally:
+        setup.midi.shutdown()
+
+
+def _voice_cid(setup):
+    return midi_control_id("voice", setup.voice.voice_id)
+
+
+def test_first_sync_sets_baseline_without_sending(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    try:
+        setup.midi.sync_control_outputs({setup.control_id: True})
+        assert _sent(setup, "a") == []
+    finally:
+        setup.midi.shutdown()
+
+
+def test_state_change_is_sent_to_authorized_device_only(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    try:
+        setup.midi.sync_control_outputs({setup.control_id: False})
+        setup.midi.sync_control_outputs({setup.control_id: True})
+        assert _sent(setup, "a") == [[0x91, 60, 127]]
+        setup.midi.sync_control_outputs({setup.control_id: True})
+        assert _sent(setup, "a") == [[0x91, 60, 127]]
+        setup.midi.sync_control_outputs({setup.control_id: False})
+        assert _sent(setup, "a") == [[0x91, 60, 127], [0x81, 60, 0]]
+        assert _sent(setup, "b") == [] and _sent(setup, "c") == []
+    finally:
+        setup.midi.shutdown()
+
+
+def test_any_device_assignment_sends_nothing(tmp_path):
+    setup = _controller_setup(tmp_path)
+    try:
+        cid = _voice_cid(setup)
+        setup.organ.set_midi_assignment(cid, MidiControlAssignment(2, 60, None))
+        setup.connect()
+        setup.midi.sync_control_outputs({cid: False})
+        setup.midi.sync_control_outputs({cid: True})
+        assert all(_sent(setup, name) == [] for name in "abc")
+    finally:
+        setup.midi.shutdown()
+
+
+def test_origin_device_is_excluded_but_other_authorized_devices_get_it(
+    tmp_path,
+):
+    setup = _controller_setup(tmp_path)
+    try:
+        cid = _voice_cid(setup)
+        setup.organ.set_midi_assignment(
+            cid, MidiControlAssignment(2, 60, ["controller-a", "controller-b"])
+        )
+        setup.connect()
+        setup.midi.sync_control_outputs({cid: False})
+        setup.midi.sync_control_outputs(
+            {cid: True}, exclude_device_id="controller-a"
+        )
+        assert _sent(setup, "a") == []
+        assert _sent(setup, "b") == [[0x91, 60, 127]]
+    finally:
+        setup.midi.shutdown()
+
+
+def test_unassigned_control_change_sends_nothing(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    try:
+        other = midi_control_id("voice", setup.flute.voice_id)
+        setup.midi.sync_control_outputs({other: False})
+        setup.midi.sync_control_outputs({other: True})
+        assert all(_sent(setup, name) == [] for name in "abc")
+    finally:
+        setup.midi.shutdown()
+
+
+def test_missing_output_is_silent(tmp_path):
+    setup = _voice_on_device_a(tmp_path, with_output=False)
+    errors = []
+    setup.midi.error_occurred.connect(errors.append)
+    try:
+        setup.midi.sync_control_outputs({setup.control_id: False})
+        setup.midi.sync_control_outputs({setup.control_id: True})
+        setup.midi.pulse_control_output(setup.control_id)
+        assert errors == []
+    finally:
+        setup.midi.shutdown()
+
+
+def test_pulse_sends_note_on_then_note_off(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    try:
+        setup.midi.pulse_control_output(setup.control_id)
+        assert _sent(setup, "a") == [[0x91, 60, 127], [0x81, 60, 0]]
+        setup.midi.pulse_control_output(
+            setup.control_id, exclude_device_id="controller-a"
+        )
+        assert len(_sent(setup, "a")) == 2
+    finally:
+        setup.midi.shutdown()
+
+
+def test_outbound_note_echoed_back_is_dropped(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    try:
+        setup.midi.sync_control_outputs({setup.control_id: False})
+        setup.midi.sync_control_outputs({setup.control_id: True})
+        _fire(setup, "a", list(_sent(setup, "a")[-1]))
+        assert setup.received == []
+        assert not setup.voice.enabled
+    finally:
+        setup.midi.shutdown()
+
+
+def test_pulse_echo_on_and_off_are_both_dropped(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    try:
+        setup.midi.pulse_control_output(setup.control_id)
+        for packet in list(_sent(setup, "a")):
+            _fire(setup, "a", packet)
+        assert setup.received == []
+        assert len(_sent(setup, "a")) == 2
+    finally:
+        setup.midi.shutdown()
+
+
+def _window_setup(tmp_path, assignments, **kwargs):
+    """Real MainWindow with controllers a/b/c; assignments: {cid_fn: (ch, note, devs)}."""
+    setup = _controller_setup(tmp_path, harness=False, **kwargs)
+    setup.midi.start = lambda: None
+    for control_id, assignment in assignments(setup).items():
+        setup.organ.set_midi_assignment(control_id, assignment)
+    setup.connect()
+    setup.window = MainWindow(setup.organ, setup.midi)
+    setup.window._message_timer.stop()
+    setup.received = []
+    setup.midi.assignment_message_received.connect(
+        lambda *args: setup.received.append(args)
+    )
+    return setup
+
+
+def _voice_a(setup):
+    return {
+        midi_control_id("voice", setup.voice.voice_id): MidiControlAssignment(
+            2, 60, ["controller-a"]
+        )
+    }
+
+
+def test_ticking_voice_checkbox_sends_note_on_to_assigned_device(tmp_path):
+    setup = _window_setup(tmp_path, _voice_a)
+    try:
+        window = setup.window
+        window._poll_midi()
+        window._voice_toggles[setup.voice.voice_id][0].click()
+        window._poll_midi()
+        assert _sent(setup, "a") == [[0x91, 60, 127]]
+        window._voice_toggles[setup.voice.voice_id][0].click()
+        window._poll_midi()
+        assert _sent(setup, "a") == [[0x91, 60, 127], [0x81, 60, 0]]
+        window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+def test_combination_recall_sends_one_note_per_assigned_voice(tmp_path):
+    def assignments(setup):
+        return {
+            midi_control_id("voice", setup.voice.voice_id): MidiControlAssignment(
+                2, 60, ["controller-a"]
+            ),
+            midi_control_id("voice", setup.flute.voice_id): MidiControlAssignment(
+                2, 61, ["controller-a"]
+            ),
+        }
+
+    setup = _window_setup(tmp_path, assignments)
+    try:
+        window = setup.window
+        keyboard = setup.organ.state.keyboards[0]
+        third = setup.organ.add_voice(keyboard.object_id, "Mixture")
+        window._render_all()
+        voices = [setup.voice, setup.flute, third]
+        for voice in voices:
+            setup.organ.set_voice_enabled(voice.voice_id, True)
+        setup.organ.save_combination(1)
+        for voice in voices:
+            setup.organ.set_voice_enabled(voice.voice_id, False)
+        window._poll_midi()
+
+        window._trigger_combination(1)
+        window._poll_midi()
+        window._poll_midi()
+
+        assert sorted(_sent(setup, "a")) == [[0x91, 60, 127], [0x91, 61, 127]]
+        window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+def test_device_originated_change_is_not_sent_twice_to_origin(tmp_path):
+    setup = _window_setup(tmp_path, _voice_a)
+    try:
+        window = setup.window
+        window._poll_midi()
+        _fire(setup, "a", [0x91, 60, 100])
+        window._poll_midi()
+        assert setup.voice.enabled
+        assert _sent(setup, "a") == [[0x91, 60, 100]]
+        window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+def test_startup_does_not_send_existing_state(tmp_path):
+    setup = _controller_setup(tmp_path, harness=False)
+    setup.midi.start = lambda: None
+    try:
+        setup.organ.set_midi_assignment(
+            midi_control_id("voice", setup.voice.voice_id),
+            MidiControlAssignment(2, 60, ["controller-a"]),
+        )
+        setup.organ.set_voice_enabled(setup.voice.voice_id, True)
+        setup.connect()
+        window = MainWindow(setup.organ, setup.midi)
+        window._message_timer.stop()
+        window._poll_midi()
+        assert _sent(setup, "a") == []
+        window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+def _combo(*parts):
+    return midi_control_id("combination", *parts)
+
+
+def test_every_combination_control_is_assignable_from_the_panel(tmp_path):
+    from PySide6.QtCore import Qt
+
+    from organizer.models import combination_controls
+
+    setup = _window_setup(tmp_path, lambda _setup: {})
+    try:
+        widgets = setup.window._combination_widgets
+        assert set(widgets) == set(combination_controls())
+        assert len(widgets) == 36
+        for widget in widgets.values():
+            assert (
+                widget.contextMenuPolicy()
+                == Qt.ContextMenuPolicy.CustomContextMenu
+            )
+        setup.window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+def test_note_on_presses_trigger_digit_and_note_off_does_nothing(tmp_path):
+    setup = _window_setup(
+        tmp_path,
+        lambda _s: {
+            _combo("trigger-digit", 3): MidiControlAssignment(
+                2, 63, ["controller-a"]
+            )
+        },
+    )
+    try:
+        window = setup.window
+        _fire(setup, "a", [0x91, 63, 100])
+        assert setup.organ.state.selected_combination % 10 == 3
+        assert window._active_combination == setup.organ.state.selected_combination
+
+        setup.organ.set_selected_combination(0)
+        window._active_combination = None
+        _fire(setup, "a", [0x81, 63, 0])
+        setup.midi._recent_mirrors.clear()
+        _fire(setup, "a", [0x91, 63, 0])
+        assert setup.organ.state.selected_combination == 0
+        assert window._active_combination is None
+        assert _sent(setup, "a") == [
+            [0x91, 63, 100], [0x81, 63, 0], [0x91, 63, 0]
+        ]
+        window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+def test_note_on_digit_selects_and_set_mode_saves_slot(tmp_path):
+    setup = _window_setup(
+        tmp_path,
+        lambda _s: {
+            _combo("set"): MidiControlAssignment(2, 70, ["controller-a"]),
+            _combo("digit", 5): MidiControlAssignment(2, 71, ["controller-a"]),
+        },
+    )
+    try:
+        window = setup.window
+        _fire(setup, "a", [0x91, 70, 100])
+        assert window.combination_set_checkbox.isChecked()
+        _fire(setup, "a", [0x91, 71, 100])
+        assert 5 in setup.organ.state.combination_presets
+        assert not window.combination_set_checkbox.isChecked()
+
+        setup.midi._recent_mirrors.clear()
+        _fire(setup, "a", [0x91, 70, 100])
+        assert window.combination_set_checkbox.isChecked()
+        _fire(setup, "a", [0x81, 70, 0])
+        assert not window.combination_set_checkbox.isChecked()
+        window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+def test_mouse_click_on_combination_button_pulses_the_device(tmp_path):
+    setup = _window_setup(
+        tmp_path,
+        lambda _s: {
+            _combo("trigger"): MidiControlAssignment(2, 72, ["controller-a"]),
+            _combo("reset"): MidiControlAssignment(2, 73, None),
+        },
+    )
+    try:
+        window = setup.window
+        window._poll_midi()
+        window._combination_widgets[_combo("trigger")].click()
+        assert _sent(setup, "a") == [[0x91, 72, 127], [0x81, 72, 0]]
+        window._combination_widgets[_combo("reset")].click()
+        assert _sent(setup, "a") == [[0x91, 72, 127], [0x81, 72, 0]]
+        window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+def test_set_checkbox_change_is_sent_to_device(tmp_path):
+    setup = _window_setup(
+        tmp_path,
+        lambda _s: {
+            _combo("set"): MidiControlAssignment(2, 70, ["controller-a"])
+        },
+    )
+    try:
+        window = setup.window
+        window._poll_midi()
+        window.combination_set_checkbox.click()
+        window._poll_midi()
+        assert _sent(setup, "a") == [[0x91, 70, 127]]
+        window.combination_set_checkbox.click()
+        window._poll_midi()
+        assert _sent(setup, "a") == [[0x91, 70, 127], [0x81, 70, 0]]
+        window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+def test_combination_control_works_while_other_tab_is_visible(tmp_path):
+    setup = _window_setup(
+        tmp_path,
+        lambda _s: {
+            _combo("reset"): MidiControlAssignment(2, 73, ["controller-a"])
+        },
+    )
+    try:
+        window = setup.window
+        setup.organ.set_voice_enabled(setup.voice.voice_id, True)
+        window.tab_widget.setCurrentWidget(window.console_page)
+        _fire(setup, "a", [0x91, 73, 100])
+        assert not setup.voice.enabled
+        window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+def test_other_controls_changed_by_a_device_message_still_reach_that_device(
+    tmp_path,
+):
+    holder = {}
+
+    def assignments(setup):
+        holder["second"] = setup.organ.create_general("Two")
+        return {
+            midi_control_id("general", setup.general.general_id): (
+                MidiControlAssignment(2, 60, ["controller-a"])
+            ),
+            midi_control_id("general", holder["second"].general_id): (
+                MidiControlAssignment(2, 61, ["controller-a"])
+            ),
+        }
+
+    setup = _window_setup(tmp_path, assignments)
+    try:
+        window = setup.window
+        window._poll_midi()
+        setup.organ.set_general_active(setup.general.general_id, True)
+        window._poll_midi()
+        assert _sent(setup, "a") == [[0x91, 60, 127]]
+
+        _fire(setup, "a", [0x91, 61, 100])
+        window._poll_midi()
+
+        assert setup.organ.active_general_id == holder["second"].general_id
+        assert sorted(_sent(setup, "a")) == sorted(
+            [[0x91, 60, 127], [0x81, 60, 0], [0x91, 61, 100]]
+        )
+        window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+def test_profile_load_does_not_send_notes_for_changed_states(tmp_path):
+    setup = _window_setup(tmp_path, _voice_a)
+    try:
+        window = setup.window
+        voice_id = setup.voice.voice_id
+        setup.organ.set_voice_enabled(voice_id, True)
+        profile_id = setup.organ.create_profile("House")
+        setup.organ.save_profile()
+        setup.organ.set_voice_enabled(voice_id, False)
+        window._poll_midi()
+
+        setup.organ.load_profile(profile_id)
+        assert setup.organ.state.voices[voice_id].enabled
+        window._poll_midi()
+        window._poll_midi()
+
+        assert _sent(setup, "a") == []
+        window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+IN_ID = "rtmidi:input:Arduino Leonardo 1"
+OUT_ID = "rtmidi:output:Arduino Leonardo 3"
+
+
+def _paired_setup(tmp_path, device_ids=(IN_ID,), keyboard_device="great"):
+    """Voice assigned to the scan-recorded input-only device; the profile
+    'leonardo' pairs input 'Arduino Leonardo 1' with output '... 3'."""
+    app = _qt_app()
+    organ_service = OrganService(tmp_path / "organizer.json")
+    keyboard = organ_service.add_keyboard("Great", "Manual", keyboard_device)
+    organ_service.add_keyboard("Pedal", "Pedal", "pedal")
+    voice = organ_service.add_voice(keyboard.object_id, "Principal")
+    control_id = midi_control_id("voice", voice.voice_id)
+    organ_service.set_device_infos(
+        [
+            MidiDeviceInfo(
+                "leonardo", "Leonardo", "Arduino Leonardo 1",
+                "Arduino Leonardo 3", 0, 0,
+                input_id=IN_ID, output_id=OUT_ID,
+            )
+        ]
+    )
+    organ_service.set_midi_assignment(
+        control_id,
+        MidiControlAssignment(
+            2, 60, list(device_ids) if device_ids is not None else None
+        ),
+    )
+    rtmidi = FakeRtMidi(
+        ["Arduino Leonardo 1", "Other 2", "ORGANizer"],
+        ["Arduino Leonardo 3", "Other 2", "ORGANizer"],
+    )
+    midi_service = MidiService(organ_service, rtmidi_module=rtmidi)
+    window = type("MIDIWindowHarness", (), {})()
+    window.organ_service = organ_service
+    window.midi_service = midi_service
+    window._crescendo_state_snapshot = lambda: MainWindow._crescendo_state_snapshot(
+        window
+    )
+    window._sync_crescendo_outputs = lambda _before: None
+    window._render_all = lambda: None
+    window._perform = lambda operation: _perform_without_dialog(operation)
+    window._combination_set_mode = False
+    window._combination_actions = {}
+    window._apply_combination_control = (
+        lambda cid, enabled: MainWindow._apply_combination_control(
+            window, cid, enabled
+        )
+    )
+    window._control_states = lambda: MainWindow._control_states(window)
+    window._sync_control_outputs = (
+        lambda exclude_device_id=None, exclude_control_ids=None:
+            MainWindow._sync_control_outputs(
+                window, exclude_device_id, exclude_control_ids
+            )
+    )
+    midi_service.assignment_message_received.connect(
+        lambda *args: _dispatch_assignment(window, *args)
+    )
+    setup = type("PairedSetup", (), {})()
+    setup.app = app
+    setup.organ = organ_service
+    setup.midi = midi_service
+    setup.rtmidi = rtmidi
+    setup.voice = voice
+    setup.control_id = control_id
+    setup.received = []
+    midi_service.assignment_message_received.connect(
+        lambda *args: setup.received.append(args)
+    )
+    setup.connect = midi_service._rescan
+    return setup
+
+
+def _out_sent(setup, port_name):
+    index = setup.rtmidi.output_ports.index(port_name)
+    for out in setup.rtmidi.outputs:
+        if out.open and out.opened_port == index:
+            return out.sent
+    return []
+
+
+def _fire_in(setup, port_name, message):
+    index = setup.rtmidi.input_ports.index(port_name)
+    port = next(
+        item for item in setup.rtmidi.inputs
+        if item.open and item.opened_port == index and item.callback
+    )
+    port.fire(message)
+    setup.midi.poll_messages()
+    setup.app.processEvents()
+
+
+def test_owning_profile_resolution(tmp_path):
+    setup = _paired_setup(tmp_path)
+    try:
+        setup.connect()
+        resolve = setup.midi._owning_profile_id
+        assert resolve(IN_ID) == "leonardo"
+        assert resolve("leonardo") == "leonardo"
+        assert resolve("rtmidi:input:Other 2") == "rtmidi:input:Other 2"
+        assert resolve("unknown-device") == "unknown-device"
+        setup.midi._infos["aardvark"] = MidiDeviceInfo(
+            "aardvark", "Aardvark", "Arduino Leonardo 1", "Other 2", 0, 1,
+            input_id=IN_ID, output_id="rtmidi:output:Other 2",
+        )
+        assert resolve(IN_ID) == "aardvark"
+    finally:
+        setup.midi.shutdown()
+
+
+def test_assignment_on_input_port_is_dispatched_via_owning_profile(tmp_path):
+    setup = _paired_setup(tmp_path)
+    try:
+        setup.connect()
+        _fire_in(setup, "Arduino Leonardo 1", [0x91, 60, 100])
+        assert setup.voice.enabled
+        assert [item[0] for item in setup.received] == ["leonardo"]
+    finally:
+        setup.midi.shutdown()
+
+
+def test_input_only_device_and_its_profile_are_not_both_registered(tmp_path):
+    for name, device_ids in (("explicit", (IN_ID,)), ("any", None)):
+        (tmp_path / name).mkdir()
+        setup = _paired_setup(tmp_path / name, device_ids)
+        try:
+            setup.connect()
+            registered = {d.device_id for d in setup.midi.driver.devices}
+            assert "leonardo" in registered
+            assert IN_ID not in registered
+        finally:
+            setup.midi.shutdown()
+
+
+def test_deleted_profile_falls_back_to_input_only(tmp_path):
+    setup = _paired_setup(tmp_path)
+    try:
+        setup.connect()
+        del setup.midi._infos["leonardo"]
+        assert setup.midi._owning_profile_id(IN_ID) == IN_ID
+        setup.midi.poll_messages()
+    finally:
+        setup.midi.shutdown()
+
+
+def test_feedback_goes_to_paired_output_port(tmp_path):
+    setup = _paired_setup(tmp_path)
+    try:
+        setup.connect()
+        setup.midi.sync_control_outputs({setup.control_id: False})
+        setup.midi.sync_control_outputs({setup.control_id: True})
+        assert _out_sent(setup, "Arduino Leonardo 3") == [[0x91, 60, 127]]
+        assert _out_sent(setup, "Other 2") == []
+    finally:
+        setup.midi.shutdown()
+
+
+def test_pulse_goes_to_paired_output_port(tmp_path):
+    setup = _paired_setup(tmp_path)
+    try:
+        setup.connect()
+        setup.midi.pulse_control_output(setup.control_id)
+        assert _out_sent(setup, "Arduino Leonardo 3") == [
+            [0x91, 60, 127], [0x81, 60, 0]
+        ]
+    finally:
+        setup.midi.shutdown()
+
+
+def test_mirror_goes_to_paired_output_port(tmp_path):
+    setup = _paired_setup(tmp_path)
+    errors = []
+    try:
+        setup.connect()
+        setup.midi.error_occurred.connect(errors.append)
+        _fire_in(setup, "Arduino Leonardo 1", [0x91, 60, 100])
+        assert _out_sent(setup, "Arduino Leonardo 3") == [[0x91, 60, 100]]
+        assert errors == []
+    finally:
+        setup.midi.shutdown()
+
+
+def test_feedback_echo_on_profile_input_is_dropped(tmp_path):
+    setup = _paired_setup(tmp_path)
+    try:
+        setup.connect()
+        setup.midi.sync_control_outputs({setup.control_id: False})
+        setup.midi.sync_control_outputs({setup.control_id: True})
+        _fire_in(
+            setup, "Arduino Leonardo 1",
+            list(_out_sent(setup, "Arduino Leonardo 3")[-1]),
+        )
+        assert setup.received == []
+        assert not setup.voice.enabled
+    finally:
+        setup.midi.shutdown()
+
+
+def test_origin_exclusion_uses_resolved_device(tmp_path):
+    setup = _paired_setup(tmp_path)
+    try:
+        setup.connect()
+        setup.midi.sync_control_outputs({setup.control_id: False})
+        setup.midi.sync_control_outputs(
+            {setup.control_id: True}, exclude_device_id="leonardo"
+        )
+        assert _out_sent(setup, "Arduino Leonardo 3") == []
+    finally:
+        setup.midi.shutdown()
+
+
+def test_unpaired_input_feedback_is_silent(tmp_path):
+    setup = _paired_setup(tmp_path, device_ids=("rtmidi:input:Other 2",))
+    errors = []
+    try:
+        setup.connect()
+        setup.midi.error_occurred.connect(errors.append)
+        setup.midi.sync_control_outputs({setup.control_id: False})
+        setup.midi.sync_control_outputs({setup.control_id: True})
+        setup.midi.pulse_control_output(setup.control_id)
+        assert errors == []
+        assert _out_sent(setup, "Other 2") == []
+        assert _out_sent(setup, "Arduino Leonardo 3") == []
+    finally:
+        setup.midi.shutdown()
+
+
+def test_unplugged_paired_output_is_silent(tmp_path):
+    setup = _paired_setup(tmp_path)
+    errors = []
+    try:
+        setup.connect()
+        setup.rtmidi.output_ports = ["Other 2", "ORGANizer"]
+        setup.connect()
+        setup.midi.error_occurred.connect(errors.append)
+        setup.midi.sync_control_outputs({setup.control_id: False})
+        setup.midi.sync_control_outputs({setup.control_id: True})
+        assert errors == []
+    finally:
+        setup.midi.shutdown()
+
+
+def _scan_result_for(setup, port_name, message):
+    results = []
+    setup.midi.assignment_scan_result.connect(lambda *r: results.append(r))
+    assert setup.midi.scan_for_control_assignment(setup.control_id)
+    index = setup.rtmidi.input_ports.index(port_name)
+    deadline = time.monotonic() + 2
+    port = None
+    while time.monotonic() < deadline and port is None:
+        port = next(
+            (
+                item for item in setup.rtmidi.inputs
+                if item.open and item.opened_port == index and item.callback
+            ),
+            None,
+        )
+        time.sleep(0.005)
+    assert port is not None
+    port.fire(message)
+    deadline = time.monotonic() + 2
+    while not results and time.monotonic() < deadline:
+        setup.app.processEvents()
+        time.sleep(0.005)
+    return results
+
+
+def test_scan_result_reports_the_owning_profile(tmp_path):
+    setup = _paired_setup(tmp_path, device_ids=("rtmidi:input:Other 2",))
+    try:
+        results = _scan_result_for(setup, "Arduino Leonardo 1", [0x92, 67, 110])
+        assert results
+        _control_id, info, message = results[0]
+        assert info.device_id == "leonardo"
+        assert info.name == "Leonardo"
+        assert message == [0x92, 67, 110]
+    finally:
+        setup.midi.cancel_automatic_scan()
+        setup.midi.shutdown()
+
+
+def test_scan_of_unpaired_input_reports_input_device(tmp_path):
+    setup = _paired_setup(tmp_path)
+    try:
+        results = _scan_result_for(setup, "Other 2", [0x92, 67, 110])
+        assert results
+        assert results[0][1].device_id == "rtmidi:input:Other 2"
+    finally:
+        setup.midi.cancel_automatic_scan()
+        setup.midi.shutdown()
+
+
+def test_input_shared_with_a_keyboard_is_opened_once_and_still_gets_feedback(
+    tmp_path,
+):
+    setup = _paired_setup(tmp_path, keyboard_device=IN_ID)
+    try:
+        setup.connect()
+        registered = {d.device_id for d in setup.midi.driver.devices}
+        assert IN_ID in registered
+        assert "leonardo" not in registered
+        opened = [
+            item for item in setup.rtmidi.inputs
+            if item.open and item.opened_port == 0
+        ]
+        assert len(opened) == 1
+
+        _fire_in(setup, "Arduino Leonardo 1", [0x91, 60, 100])
+        assert setup.voice.enabled
+        assert _out_sent(setup, "Arduino Leonardo 3") == [[0x91, 60, 100]]
+
+        setup.midi.sync_control_outputs({setup.control_id: True})
+        setup.midi.sync_control_outputs({setup.control_id: False})
+        assert _out_sent(setup, "Arduino Leonardo 3")[-1] == [0x81, 60, 0]
+    finally:
+        setup.midi.shutdown()

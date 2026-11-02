@@ -6,6 +6,7 @@ from typing import Any
 from midi.device import MidiDevice
 from midi.exceptions import RoutingError
 from midi.route import MidiRoute
+from midi.traffic import log_route
 
 
 class MidiRouter:
@@ -210,6 +211,7 @@ class MidiRouter:
                 visited.add(state)
                 pending.append(state)
                 self._sender(destination_id, forwarded_packet)
+                log_route(current, destination_id, forwarded_packet)
                 forwarded += 1
         return forwarded
 
