@@ -1,6 +1,4 @@
-import copy
 import threading
-import uuid
 import logging
 from pathlib import Path
 from typing import Any
@@ -13,15 +11,11 @@ from organizer.models import (
     ControllerObject,
     Coupler,
     GeneralSwellObject,
-    MAX_CRESCENDO_STAGES,
-    MAX_COMBINATIONS,
     MidiControlAssignment,
     OrganKeyboard,
     OrganState,
     RegisterGeneral,
     Voice,
-    combination_controls,
-    midi_control_id,
 )
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.controllers import ControllerManager
@@ -32,15 +26,6 @@ from organizer.services.organ_components.profiles import ProfileManager
 from organizer.services.organ_components.crescendo import CrescendoManager
 from organizer.services.organ_components.combinations import CombinationManager
 from organizer.services.organ_components.midi_assignments import MidiAssignmentManager
-from organizer.services.organ_components.helpers import (
-    new_id as _new_id,
-    stable_endpoint_id as _stable_endpoint_id,
-    validate_combination_number as _validate_combination_number,
-    required_name as _required_name,
-    string as _string,
-    optional_string as _optional_string,
-    device_scopes_overlap as _device_scopes_overlap,
-)
 from organizer.services.profile_store import ProfileStorageError, ProfileStore
 
 logger = logging.getLogger(__name__)

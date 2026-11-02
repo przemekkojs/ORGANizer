@@ -1,5 +1,5 @@
 """Register generals: create/rename/edit/trigger/delete and route sync."""
-from organizer.models import Coupler, RegisterGeneral, midi_control_id
+from organizer.models import RegisterGeneral, midi_control_id
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import new_id, required_name
 

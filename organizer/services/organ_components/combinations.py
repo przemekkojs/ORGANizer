@@ -2,7 +2,7 @@
 import uuid
 from typing import Any
 
-from organizer.models import CombinationPreset, Coupler, MAX_COMBINATIONS
+from organizer.models import CombinationPreset, MAX_COMBINATIONS
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import validate_combination_number, required_name
 
