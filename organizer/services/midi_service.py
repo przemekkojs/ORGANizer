@@ -325,6 +325,7 @@ class MidiService(QObject):
     def cancel_automatic_scan(self) -> None:
         if self._auto_scan_cancel is not None:
             self._auto_scan_cancel.set()
+            self._assignment_scan_control_id = None
             self.status_changed.emit("Cancelling automatic MIDI scan...")
 
     def ensure_assigned_devices(self) -> None:
@@ -1075,6 +1076,8 @@ class MidiService(QObject):
     def _emit_assignment_message(
         self, device_id: str, message: list[int]
     ) -> None:
+        if self._assignment_scan_control_id is not None:
+            return
         if len(message) < 3 or not 0x80 <= message[0] < 0xF0:
             return
         command = message[0] & 0xF0

@@ -226,3 +226,135 @@ def _perform_without_dialog(operation):
     except (ValueError, OSError, RuntimeError):
         return False
     return True
+
+
+def _controller_setup(tmp_path, names=("a", "b", "c"), with_output=True):
+    """OrganService + MidiService with fake controllers a/b/c connected."""
+    app = _qt_app()
+    organ_service = OrganService(tmp_path / "organizer.json")
+    keyboard = organ_service.add_keyboard("Great", "Manual", "great")
+    organ_service.add_keyboard("Pedal", "Pedal", "pedal")
+    voice = organ_service.add_voice(keyboard.object_id, "Principal")
+    flute = organ_service.add_voice(keyboard.object_id, "Flute")
+    coupler = next(
+        item
+        for item in organ_service.state.couplers
+        if item.source_id == keyboard.object_id
+        and item.destination_id == keyboard.object_id
+        and item.octave_shift == 0
+    )
+    general = organ_service.create_general("Full")
+    port_names = [f"Controller {name.upper()}" for name in names]
+    infos = [
+        MidiDeviceInfo(
+            f"controller-{name}", port_names[index], port_names[index],
+            port_names[index] if with_output else None, index,
+            index if with_output else None,
+        )
+        for index, name in enumerate(names)
+    ]
+    organ_service.set_device_infos(infos)
+    rtmidi = FakeRtMidi(
+        port_names + ["ORGANizer"],
+        (port_names if with_output else []) + ["ORGANizer"],
+    )
+    midi_service = MidiService(organ_service, rtmidi_module=rtmidi)
+    window = type("MIDIWindowHarness", (), {})()
+    window.organ_service = organ_service
+    window.midi_service = midi_service
+    window._crescendo_state_snapshot = lambda: MainWindow._crescendo_state_snapshot(
+        window
+    )
+    window._sync_crescendo_outputs = lambda _before: None
+    window._render_all = lambda: None
+    window._perform = lambda operation: _perform_without_dialog(operation)
+    midi_service.assignment_message_received.connect(
+        lambda *args: _dispatch_assignment(window, *args)
+    )
+    setup = type("Setup", (), {})()
+    setup.app = app
+    setup.organ = organ_service
+    setup.midi = midi_service
+    setup.rtmidi = rtmidi
+    setup.window = window
+    setup.voice = voice
+    setup.flute = flute
+    setup.coupler = coupler
+    setup.general = general
+    setup.names = names
+    setup.devices = {}
+
+    def connect():
+        midi_service._rescan()
+        setup.devices = {
+            name: midi_service._devices[f"controller-{name}"]
+            for name in names
+            if f"controller-{name}" in midi_service._devices
+        }
+
+    setup.connect = connect
+    return setup
+
+
+def _fire(setup, name, message):
+    setup.devices[name].input_endpoint._port.fire(message)
+    setup.midi.poll_messages()
+    setup.app.processEvents()
+
+
+def _sent(setup, name):
+    return setup.devices[name].output_endpoint._port.sent
+
+
+def test_controls_do_not_fire_while_learning(tmp_path):
+    setup = _controller_setup(tmp_path)
+    received = []
+    setup.midi.assignment_message_received.connect(
+        lambda *args: received.append(args)
+    )
+    try:
+        setup.organ.set_midi_assignment(
+            midi_control_id("voice", setup.voice.voice_id),
+            MidiControlAssignment(2, 60, ["controller-a"]),
+        )
+        setup.connect()
+        assert setup.midi.scan_for_control_assignment(
+            midi_control_id("voice", setup.flute.voice_id)
+        )
+        _fire(setup, "a", [0x91, 60, 100])
+        assert received == []
+        assert not setup.voice.enabled
+    finally:
+        setup.midi.cancel_automatic_scan()
+        setup.midi.shutdown()
+
+
+def test_dialog_close_cancels_scan_and_disconnects(tmp_path):
+    from organizer.ui.dialogs.midi_assignment_dialog import (
+        MidiAssignmentDialog,
+    )
+
+    setup = _controller_setup(tmp_path)
+    try:
+        setup.connect()
+        control_id = midi_control_id("voice", setup.voice.voice_id)
+        dialog = MidiAssignmentDialog(
+            control_id, "Principal", None, setup.midi
+        )
+        dialog.scan_button.click()
+        assert setup.midi.scanning
+        dialog.reject()
+        deadline = time.monotonic() + 2
+        while setup.midi.scanning and time.monotonic() < deadline:
+            setup.app.processEvents()
+            time.sleep(0.005)
+        assert not setup.midi.scanning
+        before = dialog.detected_label.text()
+        setup.midi.assignment_scan_result.emit(
+            control_id,
+            MidiDeviceInfo("x", "X", "X", None, 0, None),
+            [0x92, 61, 100],
+        )
+        assert dialog.detected_label.text() == before
+    finally:
+        setup.midi.shutdown()
