@@ -1,0 +1,187 @@
+"""Controllers and general swells."""
+from organizer.models import ControllerObject, GeneralSwellObject
+from organizer.services.organ_components.context import OrganContext
+from organizer.services.organ_components.helpers import new_id, required_name
+
+
+class ControllerManager:
+    def __init__(self, ctx: OrganContext) -> None:
+        self._ctx = ctx
+
+    def add_controller(
+        self,
+        kind: str,
+        name: str,
+        device_id: str,
+        cc: int = 11,
+    ) -> ControllerObject:
+        name = required_name(name)
+        if kind != "Combinations" and not 0 <= cc <= 127:
+            raise ValueError("MIDI CC must be between 0 and 127")
+        if kind == "Combinations":
+            self._ctx.host._validate_combinations_device(device_id)
+            if self._ctx.state.combinations is not None:
+                raise ValueError("Only one Combinations object can exist")
+            controller = ControllerObject(new_id(), name, device_id, cc)
+            self._ctx.state.combinations = controller
+        elif kind == "Crescendo":
+            if self._ctx.state.crescendo is not None:
+                raise ValueError("Only one Crescendo object can exist")
+            controller = ControllerObject(new_id(), name, device_id, cc)
+            self._ctx.state.crescendo = controller
+        elif kind == "Swell":
+            controller = ControllerObject(new_id(), name, device_id, cc)
+            self._ctx.state.swells.append(controller)
+        else:
+            raise ValueError(f"Unknown controller type: {kind}")
+        self._ctx.host.save()
+        return controller
+
+    def add_general_swell(
+        self, name: str, device_id: str, cc: int = 11
+    ) -> GeneralSwellObject:
+        name = required_name(name)
+        if not 0 <= cc <= 127:
+            raise ValueError("MIDI CC must be between 0 and 127")
+        item = GeneralSwellObject(new_id(), name, device_id, cc)
+        self._ctx.state.general_swells.append(item)
+        self._ctx.host.save()
+        return item
+
+    def remove_controller(self, kind: str, object_id: str) -> None:
+        if kind == "Combinations":
+            if self._ctx.state.combinations and self._ctx.state.combinations.object_id == object_id:
+                self._ctx.state.combinations = None
+        elif kind == "Crescendo":
+            if self._ctx.state.crescendo and self._ctx.state.crescendo.object_id == object_id:
+                self._ctx.state.crescendo = None
+        elif kind == "Swell":
+            self._ctx.state.swells = [
+                item for item in self._ctx.state.swells if item.object_id != object_id
+            ]
+            for general in self._ctx.state.general_swells:
+                general.swell_ids = [
+                    swell_id for swell_id in general.swell_ids if swell_id != object_id
+                ]
+        elif kind == "General Swell":
+            self._ctx.state.general_swells = [
+                item
+                for item in self._ctx.state.general_swells
+                if item.object_id != object_id
+            ]
+        else:
+            raise ValueError(f"Unknown controller type: {kind}")
+        self._ctx.host.save()
+
+    def update_controller(
+        self,
+        kind: str,
+        object_id: str,
+        *,
+        name: str | None = None,
+        device_id: str | None = None,
+        cc: int | None = None,
+        value: int | None = None,
+        active: bool | None = None,
+        inverted: bool | None = None,
+    ) -> None:
+        if kind == "Combinations" and cc is not None:
+            raise ValueError("Combinations use MIDI notes, not CCs")
+        controller = self._controller(kind, object_id)
+        if device_id is not None:
+            if kind == "Combinations":
+                self._ctx.host._validate_combinations_device(device_id)
+        if name is not None:
+            controller.name = required_name(name)
+        if device_id is not None:
+            controller.device_id = device_id
+        if cc is not None:
+            if not 0 <= cc <= 127:
+                raise ValueError("MIDI CC must be between 0 and 127")
+            controller.cc = cc
+        if value is not None:
+            if not 0 <= value <= 127:
+                raise ValueError("MIDI value must be between 0 and 127")
+            controller.value = value
+        if active is not None:
+            controller.active = bool(active)
+        if inverted is not None:
+            controller.inverted = bool(inverted)
+        self._ctx.host.save()
+
+    def assign_general_swell(
+        self, object_id: str, swell_id: str, assigned: bool
+    ) -> None:
+        general = next(
+            item
+            for item in self._ctx.state.general_swells
+            if item.object_id == object_id
+        )
+        if not any(item.object_id == swell_id for item in self._ctx.state.swells):
+            raise ValueError("Swell object was not found")
+        if assigned and swell_id not in general.swell_ids:
+            general.swell_ids.append(swell_id)
+        elif not assigned and swell_id in general.swell_ids:
+            general.swell_ids.remove(swell_id)
+        self._ctx.host.save()
+
+    def set_value(self, kind: str, object_id: str, value: int) -> list[ControllerObject]:
+        if not 0 <= value <= 127:
+            raise ValueError("MIDI value must be between 0 and 127")
+        controller = self._controller(kind, object_id)
+        previous_value = controller.value
+        controller.value = value
+        changed = [controller]
+        if kind == "Crescendo" and controller.active:
+            self._ctx.host._apply_crescendo_transition(previous_value, value)
+        if kind == "General Swell" and isinstance(controller, GeneralSwellObject):
+            for swell_id in controller.swell_ids:
+                swell = self._controller("Swell", swell_id)
+                if swell.value != value:
+                    swell.value = value
+                    changed.append(swell)
+        elif kind == "Swell":
+            for general in self._ctx.state.general_swells:
+                if object_id in general.swell_ids and general.value != value:
+                    general.value = value
+                    changed.append(general)
+        self._ctx.host.save()
+        return changed
+
+    def update_from_midi(self, device_id: str, message: list[int]) -> list[ControllerObject]:
+        if len(message) < 3:
+            return []
+        status = message[0] & 0xF0
+        if status == 0xB0:
+            cc, midi_value = message[1], message[2]
+            matches = [
+                (kind, item)
+                for kind, items in (
+                    ("Crescendo", [self._ctx.state.crescendo] if self._ctx.state.crescendo else []),
+                    ("Swell", self._ctx.state.swells),
+                    ("General Swell", self._ctx.state.general_swells),
+                )
+                for item in items
+                if item.device_id == device_id and item.cc == cc
+            ]
+            changed = []
+            for kind, item in matches:
+                value = 127 - midi_value if item.inverted else midi_value
+                if item.value != value:
+                    changed.extend(self.set_value(kind, item.object_id, value))
+            return changed
+
+        return []
+
+    def _controller(self, kind: str, object_id: str) -> ControllerObject:
+        if kind == "Combinations":
+            candidates = [self._ctx.state.combinations] if self._ctx.state.combinations else []
+        elif kind == "Crescendo":
+            candidates = [self._ctx.state.crescendo] if self._ctx.state.crescendo else []
+        elif kind == "Swell":
+            candidates = self._ctx.state.swells
+        elif kind == "General Swell":
+            candidates = self._ctx.state.general_swells
+        else:
+            raise ValueError(f"Unknown controller type: {kind}")
+        return next(item for item in candidates if item.object_id == object_id)

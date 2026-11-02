@@ -1,0 +1,155 @@
+"""Register generals: create/rename/edit/trigger/delete and route sync."""
+from organizer.models import RegisterGeneral, midi_control_id
+from organizer.services.organ_components.context import OrganContext
+from organizer.services.organ_components.helpers import new_id, required_name
+
+
+class GeneralManager:
+    def __init__(self, ctx: OrganContext) -> None:
+        self._ctx = ctx
+
+    def create_general(self, name: str = "General") -> RegisterGeneral:
+        general = RegisterGeneral(
+            general_id=new_id(),
+            name=required_name(name),
+            voice_states={voice_id: False for voice_id in self._ctx.state.voices},
+            coupler_states={coupler.key: False for coupler in self._ctx.state.couplers},
+        )
+        self._ctx.state.generals.append(general)
+        try:
+            self._ctx.host._save_generals()
+        except Exception:
+            self._ctx.state.generals.remove(general)
+            raise
+        return general
+
+    def rename_general(self, general_id: str, name: str) -> None:
+        general = self._general(general_id)
+        previous_name = general.name
+        general.name = required_name(name)
+        try:
+            self._ctx.host._save_generals()
+        except Exception:
+            general.name = previous_name
+            raise
+
+    def set_general_voice_state(
+        self, general_id: str, voice_id: int, enabled: bool
+    ) -> None:
+        general = self._general(general_id)
+        self._ctx.host._voice(voice_id)
+        had_state = voice_id in general.voice_states
+        previous = general.voice_states.get(voice_id, False)
+        general.voice_states[voice_id] = bool(enabled)
+        try:
+            self._ctx.host._save_generals()
+        except Exception:
+            if had_state:
+                general.voice_states[voice_id] = previous
+            else:
+                general.voice_states.pop(voice_id, None)
+            raise
+
+    def set_general_coupler_state(
+        self,
+        general_id: str,
+        key: tuple[str, str, int],
+        enabled: bool,
+    ) -> None:
+        general = self._general(general_id)
+        if not any(coupler.key == key for coupler in self._ctx.state.couplers):
+            raise ValueError("Coupler was not found")
+        had_state = key in general.coupler_states
+        previous = general.coupler_states.get(key, False)
+        general.coupler_states[key] = bool(enabled)
+        try:
+            self._ctx.host._save_generals()
+        except Exception:
+            if had_state:
+                general.coupler_states[key] = previous
+            else:
+                general.coupler_states.pop(key, None)
+            raise
+
+    def trigger_general(self, general_id: str) -> str | None:
+        self.set_general_active(general_id, self._ctx.active_general_id != general_id)
+        return self._ctx.active_general_id
+
+    def set_general_active(self, general_id: str, enabled: bool) -> bool:
+        if enabled:
+            self._general(general_id)
+            new_active_id = general_id
+        else:
+            new_active_id = (
+                None if self._ctx.active_general_id == general_id
+                else self._ctx.active_general_id
+            )
+        if new_active_id == self._ctx.active_general_id:
+            return False
+        self._ctx.active_general_id = new_active_id
+        self._apply_active_general()
+        return True
+
+    def delete_general(self, general_id: str) -> None:
+        general = self._general(general_id)
+        index = self._ctx.state.generals.index(general)
+        previous_active_id = self._ctx.active_general_id
+        self._ctx.state.generals.pop(index)
+        if previous_active_id == general_id:
+            self._ctx.active_general_id = None
+        self._apply_active_general()
+        removed_assignments = {
+            control_id: assignment
+            for control_id, assignment in self._ctx.state.midi_assignments.items()
+            if control_id == midi_control_id("general", general_id)
+        }
+        try:
+            self._ctx.host._save_generals()
+        except Exception:
+            self._ctx.state.midi_assignments.update(removed_assignments)
+            self._ctx.state.generals.insert(index, general)
+            self._ctx.active_general_id = previous_active_id
+            self._apply_active_general()
+            raise
+
+    def _general(self, general_id: str) -> RegisterGeneral:
+        general = next(
+            (item for item in self._ctx.state.generals if item.general_id == general_id),
+            None,
+        )
+        if general is None:
+            raise ValueError("General was not found")
+        return general
+
+    def _apply_active_general(self) -> None:
+        active = (
+            self._general(self._ctx.active_general_id)
+            if self._ctx.active_general_id is not None
+            else None
+        )
+        for voice_id, voice in self._ctx.state.voices.items():
+            voice.general_enabled = (
+                active.voice_states.get(voice_id, False)
+                if active is not None
+                else None
+            )
+        for coupler in self._ctx.state.couplers:
+            coupler.general_enabled = (
+                active.coupler_states.get(coupler.key, False)
+                if active is not None
+                else None
+            )
+
+    def _sync_general_routes(self) -> None:
+        voice_ids = set(self._ctx.state.voices)
+        coupler_keys = {coupler.key for coupler in self._ctx.state.couplers}
+        for general in self._ctx.state.generals:
+            general.voice_states = {
+                voice_id: general.voice_states.get(voice_id, False)
+                for voice_id in voice_ids
+            }
+            general.coupler_states = {
+                key: general.coupler_states.get(key, False)
+                for key in coupler_keys
+            }
+        self._apply_active_general()

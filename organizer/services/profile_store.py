@@ -1,14 +1,17 @@
-import json
-import os
 import re
-import tempfile
 import uuid
 from pathlib import Path
 from typing import Any
 
-
-class ProfileStorageError(ValueError):
-    pass
+from organizer.services import profile_io, profile_validation
+from organizer.services.profile_io import (
+    is_related_filename as _is_related_filename,
+    safe_stem as _safe_stem,
+)
+from organizer.services.profile_validation import (
+    ProfileStorageError,
+    required_name as _required_name,
+)
 
 
 class ProfileStore:
@@ -514,258 +517,47 @@ class ProfileStore:
         path.unlink()
         if last_used_profile_id == profile_id:
             self.set_last_used_profile(None)
-
     def _find_profile(self, profile_id: str) -> tuple[Path, dict[str, Any]]:
-        self._validate_id(profile_id, "profile")
-        errors: list[str] = []
-        if self.directory.exists():
-            for path in self.directory.glob("*.json"):
-                if path.name.startswith(".") or _is_related_filename(path.name):
-                    continue
-                try:
-                    data = self._read_json(path)
-                except ProfileStorageError as exc:
-                    errors.append(f"{path.name}: {exc}")
-                    continue
-                if data.get("profile_id") == profile_id:
-                    if "state" not in data or not {
-                        "combination_file",
-                        "combination_configs",
-                    } & data.keys():
-                        raise ProfileStorageError("Invalid profile structure")
-                    if data.get("version") != self.VERSION:
-                        raise ProfileStorageError("Unsupported profile version")
-                    return path, data
-        if errors:
-            raise ProfileStorageError(
-                "Could not safely read profile files: " + "; ".join(errors)
-            )
-        raise ProfileStorageError("Profile was not found")
+        return profile_io.find_profile(self, profile_id)
 
     def _ensure_unique_profile_name(self, name: str, profile_id: str) -> None:
-        for profile in self.list_profiles():
-            if (
-                profile["profile_id"] != profile_id
-                and profile["name"].casefold() == name.casefold()
-            ):
-                raise ProfileStorageError(
-                    f"A profile named '{name}' already exists"
-                )
-        if self.last_errors:
-            raise ProfileStorageError(
-                "Could not safely check profile names: "
-                + "; ".join(self.last_errors)
-            )
+        return profile_io.ensure_unique_profile_name(self, name, profile_id)
 
     def _profile_path(self, name: str) -> Path:
-        stem = _safe_stem(name)
-        if _is_related_filename(f"{stem}.json"):
-            raise ProfileStorageError(
-                "The profile name conflicts with a reserved storage filename"
-            )
-        return self.directory / f"{stem}.json"
+        return profile_io.profile_path(self, name)
 
     def _combination_path(
         self, profile_name: str, name: str, config_id: str
     ) -> Path:
-        return self.directory / (
-            f"{_safe_stem(profile_name)}-COMB-{_safe_stem(name)}-"
-            f"{config_id[:8]}.json"
-        )
+        return profile_io.combination_path(self, profile_name, name, config_id)
 
     def _crescendo_path(self, profile_name: str, name: str, config_id: str) -> Path:
-        return self.directory / (
-            f"{_safe_stem(profile_name)}-CR-{_safe_stem(name)}-{config_id[:8]}.json"
-        )
+        return profile_io.crescendo_path(self, profile_name, name, config_id)
 
     def _related_path(
         self, profile_path: Path, filename: Any, suffix: str
     ) -> Path:
-        if (
-            not isinstance(filename, str)
-            or Path(filename).name != filename
-            or filename != f"{profile_path.stem}{suffix}"
-        ):
-            raise ProfileStorageError("Invalid profile data filename")
-        return self.directory / filename
+        return profile_io.related_path(self, profile_path, filename, suffix)
 
     def _referenced_paths(
         self, profile_path: Path, profile: dict[str, Any]
     ) -> set[Path]:
-        paths: set[Path] = set()
-        combination_records = profile.get("combination_configs")
-        if combination_records is None:
-            paths.add(
-                self._related_path(
-                    profile_path,
-                    profile.get("combination_file"),
-                    "-COMB-Slots.json",
-                )
-            )
-        elif isinstance(combination_records, list):
-            for record in combination_records:
-                if not isinstance(record, dict):
-                    raise ProfileStorageError("Invalid combination set list")
-                config_id = self._required_id(record, "config_id")
-                name = self._required_string(record, "name")
-                expected = self._combination_path(
-                    profile_path.stem, name, config_id
-                ).name
-                if record.get("file") != expected:
-                    raise ProfileStorageError("Invalid combination set filename")
-                paths.add(self.directory / expected)
-        else:
-            raise ProfileStorageError("Invalid combination set list")
-        config_records = profile.get("crescendo_configs")
-        if not isinstance(config_records, list):
-            raise ProfileStorageError("Invalid Crescendo configuration list")
-        for record in config_records:
-            if not isinstance(record, dict):
-                raise ProfileStorageError("Invalid Crescendo configuration list")
-            config_id = self._required_id(record, "config_id")
-            name = self._required_string(record, "name")
-            expected = self._crescendo_path(
-                profile_path.stem, name, config_id
-            ).name
-            if record.get("file") != expected:
-                raise ProfileStorageError("Invalid Crescendo data filename")
-            paths.add(self.directory / expected)
-        return paths
+        return profile_io.referenced_paths(self, profile_path, profile)
 
     def _validate_combination_file(
         self, data: dict[str, Any], profile_id: str
     ) -> None:
-        if data.get("version") != self.VERSION or data.get("profile_id") != profile_id:
-            raise ProfileStorageError(
-                "Combination data belongs to another profile or version"
-            )
-        self._validate_slots(data.get("slots"))
+        return profile_validation.validate_combination_file(self, data, profile_id)
 
     def _validate_slots(self, slots: Any) -> None:
-        if (
-            not isinstance(slots, list)
-            or len(slots) != self.COMBINATION_COUNT
-        ):
-            raise ProfileStorageError(
-                f"Combination data must contain exactly "
-                f"{self.COMBINATION_COUNT} slots"
-            )
-        for number, slot in enumerate(slots):
-            if (
-                not isinstance(slot, dict)
-                or type(slot.get("number")) is not int
-                or slot["number"] != number
-                or not isinstance(slot.get("voice_states"), list)
-                or not isinstance(slot.get("coupler_states"), list)
-            ):
-                raise ProfileStorageError(
-                    f"Invalid combination slot at index {number}"
-                )
-            for voice in slot["voice_states"]:
-                if (
-                    not isinstance(voice, dict)
-                    or type(voice.get("voice_id")) is not int
-                    or not 0 <= voice["voice_id"] <= 255
-                    or not isinstance(voice.get("state"), bool)
-                ):
-                    raise ProfileStorageError(
-                        f"Invalid voice state in combination slot {number}"
-                    )
-            for coupler in slot["coupler_states"]:
-                if (
-                    not isinstance(coupler, dict)
-                    or not isinstance(coupler.get("source_id"), str)
-                    or not isinstance(coupler.get("destination_id"), str)
-                    or type(coupler.get("octave_shift")) is not int
-                    or not -127 <= coupler["octave_shift"] <= 127
-                    or not isinstance(coupler.get("state"), bool)
-                ):
-                    raise ProfileStorageError(
-                        f"Invalid coupler state in combination slot {number}"
-                    )
+        return profile_validation.validate_slots(self, slots)
 
     def _read_json(self, path: Path) -> dict[str, Any]:
-        try:
-            value = json.loads(path.read_text(encoding="utf-8"))
-        except FileNotFoundError as exc:
-            raise ProfileStorageError(f"File not found: {path.name}") from exc
-        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-            raise ProfileStorageError(f"Could not read {path.name}: {exc}") from exc
-        if not isinstance(value, dict):
-            raise ProfileStorageError(f"{path.name} must contain a JSON object")
-        return value
+        return profile_io.read_json(self, path)
 
     def _write_json(self, path: Path, value: dict[str, Any]) -> None:
-        temporary_path: Path | None = None
-        try:
-            self.directory.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=self.directory,
-                prefix=f".{path.name}.",
-                suffix=".tmp",
-                delete=False,
-            ) as file:
-                temporary_path = Path(file.name)
-                json.dump(value, file, ensure_ascii=False, indent=2)
-                file.write("\n")
-                file.flush()
-                os.fsync(file.fileno())
-            os.replace(temporary_path, path)
-        except (OSError, TypeError, ValueError) as exc:
-            if temporary_path is not None:
-                try:
-                    temporary_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
-            raise ProfileStorageError(f"Could not save {path.name}: {exc}") from exc
+        return profile_io.write_json(self, path, value)
 
-    @staticmethod
-    def _required_id(data: dict[str, Any], key: str) -> str:
-        value = data.get(key)
-        if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{32}", value):
-            raise ProfileStorageError(f"Invalid {key}")
-        return value
-
-    @staticmethod
-    def _required_string(data: dict[str, Any], key: str) -> str:
-        value = data.get(key)
-        if not isinstance(value, str) or not value.strip():
-            raise ProfileStorageError(f"Invalid {key}")
-        return value
-
-    @staticmethod
-    def _validate_id(value: str, kind: str) -> None:
-        if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{32}", value):
-            raise ProfileStorageError(f"Invalid {kind} identifier")
-
-
-def _safe_stem(value: str) -> str:
-    stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", value.strip())
-    stem = stem.strip(" .").lstrip(".")[:80].rstrip(" .")
-    if not stem:
-        stem = "Profile"
-    if stem.split(".", 1)[0].upper() in {
-        "CON",
-        "PRN",
-        "AUX",
-        "NUL",
-        *(f"COM{index}" for index in range(1, 10)),
-        *(f"LPT{index}" for index in range(1, 10)),
-    }:
-        stem = f"_{stem}"
-    return stem
-
-
-def _is_related_filename(name: str) -> bool:
-    stem = Path(name).stem
-    return stem.endswith("-COMB-Slots") or bool(
-        re.search(r"-(?:COMB|CR)-.+-[0-9a-f]{8}$", stem)
-    )
-
-
-def _required_name(value: Any, kind: str) -> str:
-    if not isinstance(value, str) or not value.strip():
-        raise ProfileStorageError(f"A {kind} name is required")
-    return value.strip()
+    _required_id = staticmethod(profile_validation.required_id)
+    _required_string = staticmethod(profile_validation.required_string)
+    _validate_id = staticmethod(profile_validation.validate_id)

@@ -1,0 +1,87 @@
+"""Validation helpers for ProfileStore (no file access, no Qt)."""
+
+import re
+from typing import Any
+
+
+class ProfileStorageError(ValueError):
+    pass
+
+
+def validate_combination_file(
+    store: Any, data: dict[str, Any], profile_id: str
+) -> None:
+    if data.get("version") != store.VERSION or data.get("profile_id") != profile_id:
+        raise ProfileStorageError(
+            "Combination data belongs to another profile or version"
+        )
+    store._validate_slots(data.get("slots"))
+
+
+def validate_slots(store: Any, slots: Any) -> None:
+    if (
+        not isinstance(slots, list)
+        or len(slots) != store.COMBINATION_COUNT
+    ):
+        raise ProfileStorageError(
+            f"Combination data must contain exactly "
+            f"{store.COMBINATION_COUNT} slots"
+        )
+    for number, slot in enumerate(slots):
+        if (
+            not isinstance(slot, dict)
+            or type(slot.get("number")) is not int
+            or slot["number"] != number
+            or not isinstance(slot.get("voice_states"), list)
+            or not isinstance(slot.get("coupler_states"), list)
+        ):
+            raise ProfileStorageError(
+                f"Invalid combination slot at index {number}"
+            )
+        for voice in slot["voice_states"]:
+            if (
+                not isinstance(voice, dict)
+                or type(voice.get("voice_id")) is not int
+                or not 0 <= voice["voice_id"] <= 255
+                or not isinstance(voice.get("state"), bool)
+            ):
+                raise ProfileStorageError(
+                    f"Invalid voice state in combination slot {number}"
+                )
+        for coupler in slot["coupler_states"]:
+            if (
+                not isinstance(coupler, dict)
+                or not isinstance(coupler.get("source_id"), str)
+                or not isinstance(coupler.get("destination_id"), str)
+                or type(coupler.get("octave_shift")) is not int
+                or not -127 <= coupler["octave_shift"] <= 127
+                or not isinstance(coupler.get("state"), bool)
+            ):
+                raise ProfileStorageError(
+                    f"Invalid coupler state in combination slot {number}"
+                )
+
+
+def required_id(data: dict[str, Any], key: str) -> str:
+    value = data.get(key)
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{32}", value):
+        raise ProfileStorageError(f"Invalid {key}")
+    return value
+
+
+def required_string(data: dict[str, Any], key: str) -> str:
+    value = data.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise ProfileStorageError(f"Invalid {key}")
+    return value
+
+
+def validate_id(value: str, kind: str) -> None:
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{32}", value):
+        raise ProfileStorageError(f"Invalid {kind} identifier")
+
+
+def required_name(value: Any, kind: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ProfileStorageError(f"A {kind} name is required")
+    return value.strip()
