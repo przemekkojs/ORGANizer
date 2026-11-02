@@ -34,6 +34,8 @@ from midi.exceptions import (
 )
 from midi.traffic import describe_endpoint, log_rx
 from organizer.models import MidiControlAssignment, OrganState
+from organizer.services.midi_components.channels import ChannelPlanner
+from organizer.services.midi_components.context import MidiContext
 from organizer.services.midi_components.helpers import (
     echo_key as _echo_key,
     make_device as _make_device,
@@ -82,8 +84,14 @@ class MidiService(QObject):
         )
         self._pool = QThreadPool.globalInstance()
         self._busy_kind: str | None = None
-        self._lock = threading.RLock()
-        self._endpoint_config_lock = threading.Lock()
+        self._ctx = MidiContext(
+            organ_service=organ_service,
+            driver=self.driver,
+            lock=threading.RLock(),
+            endpoint_config_lock=threading.Lock(),
+            manual_midi_through=self.driver.router.midi_through,
+        )
+        self._channels = ChannelPlanner(self._ctx)
         self._pending_voice_echoes: dict[tuple[int, int, bool], deque[float]] = (
             defaultdict(deque)
         )
@@ -92,12 +100,6 @@ class MidiService(QObject):
         )
         self._auto_scan_cancel: threading.Event | None = None
         self._infos = organ_service.device_infos.copy()
-        self._input_endpoints: dict[str, MidiEndpointInfo] = {}
-        self._output_endpoints: dict[str, MidiEndpointInfo] = {}
-        self._devices: dict[str, MidiDevice] = {}
-        self._available_ids: set[str] = set()
-        self._reported_output_failures: set[str] = set()
-        self._managed_routes: set[tuple[str, str, int]] = set()
         self._assignment_scan_control_id: str | None = None
         # (device_id, wire channel, note) -> [(sent on/off state, expiry), ...]
         self._recent_mirrors: dict[
@@ -114,7 +116,6 @@ class MidiService(QObject):
             daemon=True,
         )
         self._send_thread.start()
-        self._manual_midi_through = self.driver.router.midi_through
         self._status = "Idle"
 
         self._clear_reserved_channel_reservations()
@@ -136,6 +137,73 @@ class MidiService(QObject):
                 )
             except InvalidChannelAssignment:
                 logger.warning("Could not restore channel for %s", info.device_id)
+
+    # Shared state lives in the MidiContext; these keep the legacy names.
+    @property
+    def _lock(self) -> threading.RLock:
+        return self._ctx.lock
+
+    @property
+    def _endpoint_config_lock(self) -> threading.Lock:
+        return self._ctx.endpoint_config_lock
+
+    @property
+    def _infos(self) -> dict[str, MidiDeviceInfo]:
+        return self._ctx.infos
+
+    @_infos.setter
+    def _infos(self, value: dict[str, MidiDeviceInfo]) -> None:
+        self._ctx.infos = value
+
+    @property
+    def _input_endpoints(self) -> dict[str, MidiEndpointInfo]:
+        return self._ctx.input_endpoints
+
+    @_input_endpoints.setter
+    def _input_endpoints(self, value: dict[str, MidiEndpointInfo]) -> None:
+        self._ctx.input_endpoints = value
+
+    @property
+    def _output_endpoints(self) -> dict[str, MidiEndpointInfo]:
+        return self._ctx.output_endpoints
+
+    @_output_endpoints.setter
+    def _output_endpoints(self, value: dict[str, MidiEndpointInfo]) -> None:
+        self._ctx.output_endpoints = value
+
+    @property
+    def _devices(self) -> dict[str, MidiDevice]:
+        return self._ctx.devices
+
+    @property
+    def _available_ids(self) -> set[str]:
+        return self._ctx.available_ids
+
+    @_available_ids.setter
+    def _available_ids(self, value: set[str]) -> None:
+        self._ctx.available_ids = value
+
+    @property
+    def _reported_output_failures(self) -> set[str]:
+        return self._ctx.reported_output_failures
+
+    @property
+    def _managed_routes(self) -> set[tuple[str, str, int]]:
+        return self._ctx.managed_routes
+
+    @property
+    def _manual_midi_through(self) -> bool:
+        return self._ctx.manual_midi_through
+
+    @_manual_midi_through.setter
+    def _manual_midi_through(self, value: bool) -> None:
+        self._ctx.manual_midi_through = value
+
+    def _cc_controller_device_ids(self) -> set[str]:
+        return self._channels._cc_controller_device_ids()
+
+    def _preferred_channel(self, device_id: str) -> int | None:
+        return self._channels._preferred_channel(device_id)
 
     @property
     def status(self) -> str:
@@ -379,60 +447,10 @@ class MidiService(QObject):
     def suggested_channel(
         self, device_id: str, excluding_keyboard_id: str | None = None
     ) -> int:
-        same_device = next(
-            (
-                item.channel
-                for item in self.organ_service.state.keyboards
-                if item.device_id == device_id
-                and item.object_id != excluding_keyboard_id
-            ),
-            None,
-        )
-        if same_device is not None:
-            return same_device
-        reservations = self.driver.reserved_channels
-        if device_id in reservations:
-            reserved = reservations[device_id]
-            if reserved in RESERVED_LOGICAL_CHANNELS:
-                raise ValueError(
-                    f"Logical channel {reserved} is reserved for another system"
-                )
-            return reserved
-        occupied = {
-            channel
-            for channel in reservations.values()
-            if channel in DEVICE_LOGICAL_CHANNELS
-        }
-        occupied.update(
-            item.channel
-            for item in self.organ_service.state.keyboards
-            if item.object_id != excluding_keyboard_id
-        )
-        available = next(
-            (
-                channel
-                for channel in DEVICE_LOGICAL_CHANNELS
-                if channel not in occupied
-            ),
-            None,
-        )
-        if available is None:
-            raise ValueError("All non-reserved logical MIDI channels are assigned")
-        return available
+        return self._channels.suggested_channel(device_id, excluding_keyboard_id)
 
     def validate_channel_assignment(self, device_id: str, channel: int) -> None:
-        if (
-            not isinstance(channel, int)
-            or isinstance(channel, bool)
-            or channel not in DEVICE_LOGICAL_CHANNELS
-        ):
-            raise ValueError(
-                f"Logical channels {', '.join(map(str, sorted(RESERVED_LOGICAL_CHANNELS)))} "
-                "are reserved"
-            )
-        for assigned_device, assigned_channel in self.driver.reserved_channels.items():
-            if assigned_device != device_id and assigned_channel == channel:
-                raise ValueError(f"Logical channel {channel} is already assigned")
+        self._channels.validate_channel_assignment(device_id, channel)
 
     def shutdown(self) -> None:
         self.cancel_automatic_scan()
@@ -1467,80 +1485,6 @@ class MidiService(QObject):
             ):
                 continue
             self.driver.clear_channel_reservation(device_id)
-
-    def _cc_controller_device_ids(self) -> set[str]:
-        state = self.organ_service.state
-        devices = {item.device_id for item in state.swells}
-        devices.update(item.device_id for item in state.general_swells)
-        if state.crescendo is not None:
-            devices.add(state.crescendo.device_id)
-        return devices
-
-    def _preferred_channel(self, device_id: str) -> int | None:
-        keyboard = next(
-            (
-                item
-                for item in self.organ_service.state.keyboards
-                if item.device_id == device_id
-            ),
-            None,
-        )
-        combination = self.organ_service.state.combinations
-        if (
-            combination is not None
-            and combination.device_id == device_id
-        ):
-            if keyboard is not None:
-                raise InvalidChannelAssignment(
-                    "A Combinations device cannot share a MIDI endpoint with "
-                    "a keyboard"
-                )
-            return COMBINATION_LOGICAL_CHANNEL
-        if keyboard is not None:
-            if keyboard.channel not in DEVICE_LOGICAL_CHANNELS:
-                raise InvalidChannelAssignment(
-                    f"Keyboard '{keyboard.name}' uses reserved logical channel "
-                    f"{keyboard.channel}"
-                )
-            return keyboard.channel
-
-        saved_channel = self.driver.reserved_channels.get(device_id)
-        if saved_channel in DEVICE_LOGICAL_CHANNELS:
-            return saved_channel
-        if (
-            saved_channel == COMBINATION_LOGICAL_CHANNEL
-            and device_id in self._cc_controller_device_ids()
-        ):
-            return saved_channel
-        if saved_channel in RESERVED_LOGICAL_CHANNELS:
-            logger.warning(
-                "Ignoring saved MIDI channel %s for %s because it is reserved",
-                saved_channel,
-                device_id,
-            )
-        occupied = {
-            channel
-            for other_id, channel in self.driver.reserved_channels.items()
-            if other_id != device_id and channel in DEVICE_LOGICAL_CHANNELS
-        }
-        occupied.update(
-            channel
-            for other_id, channel in self.driver.assignments.items()
-            if other_id != device_id and channel in DEVICE_LOGICAL_CHANNELS
-        )
-        available = next(
-            (
-                channel
-                for channel in DEVICE_LOGICAL_CHANNELS
-                if channel not in occupied
-            ),
-            None,
-        )
-        if available is None:
-            raise InvalidChannelAssignment(
-                "All non-reserved logical MIDI channels are assigned"
-            )
-        return available
 
     def _send_voice_state(self, voice_id: int, enabled: bool) -> None:
         if not self.driver.virtual_output_available:
