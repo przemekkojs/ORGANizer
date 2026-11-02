@@ -28,6 +28,7 @@ from organizer.services.organ_components.controllers import ControllerManager
 from organizer.services.organ_components.voices import VoiceManager
 from organizer.services.organ_components.keyboards import KeyboardManager
 from organizer.services.organ_components.generals import GeneralManager
+from organizer.services.organ_components.combinations import CombinationManager
 from organizer.services.organ_components.midi_assignments import MidiAssignmentManager
 from organizer.services.organ_components.helpers import (
     new_id as _new_id,
@@ -50,6 +51,7 @@ class OrganService:
         self._voices = VoiceManager(self._organ_ctx)
         self._keyboards = KeyboardManager(self._organ_ctx)
         self._generals = GeneralManager(self._organ_ctx)
+        self._combinations = CombinationManager(self._organ_ctx)
         self._midi_assignments = MidiAssignmentManager(self._organ_ctx)
         if config_path is None:
             config_path = Path.home() / ".organizer" / "organizer.json"
@@ -183,69 +185,10 @@ class OrganService:
         voice_states: dict[int, bool],
         coupler_states: dict[tuple[str, str, int], bool],
     ) -> None:
-        voices = {
-            voice_id: self._voice(voice_id) for voice_id in voice_states
-        }
-        couplers_by_key = {
-            coupler.key: coupler for coupler in self.state.couplers
-        }
-        couplers = {}
-        for key in coupler_states:
-            coupler = couplers_by_key.get(key)
-            if coupler is None:
-                raise ValueError("Coupler was not found")
-            couplers[key] = coupler
-        previous_voices = {
-            voice_id: (voice.enabled, voice.crescendo_enabled)
-            for voice_id, voice in voices.items()
-        }
-        previous_couplers = {
-            key: (coupler.enabled, coupler.crescendo_enabled)
-            for key, coupler in couplers.items()
-        }
-        for voice_id, enabled in voice_states.items():
-            voice = voices[voice_id]
-            voice.enabled = enabled
-            voice.crescendo_enabled = False
-        for key, enabled in coupler_states.items():
-            coupler = couplers[key]
-            coupler.enabled = enabled
-            coupler.crescendo_enabled = False
-        try:
-            self.save()
-        except Exception:
-            for voice_id, (enabled, crescendo_enabled) in previous_voices.items():
-                voice = voices[voice_id]
-                voice.enabled = enabled
-                voice.crescendo_enabled = crescendo_enabled
-            for key, (enabled, crescendo_enabled) in previous_couplers.items():
-                coupler = couplers[key]
-                coupler.enabled = enabled
-                coupler.crescendo_enabled = crescendo_enabled
-            raise
+        return self._combinations.set_combination_states(voice_states, coupler_states)
 
     def save_combination(self, number: int) -> None:
-        _validate_combination_number(number)
-        previous = self.state.combination_presets.get(number)
-        self.state.combination_presets[number] = CombinationPreset(
-            voice_states={
-                voice_id: voice.is_enabled
-                for voice_id, voice in self.state.voices.items()
-            },
-            coupler_states={
-                coupler.key: coupler.is_enabled
-                for coupler in self.state.couplers
-            },
-        )
-        try:
-            self.save()
-            self._save_combination_slots()
-        except Exception:
-            if previous is None:
-                self.state.combination_presets.pop(number)
-            else:
-                self.state.combination_presets[number] = previous
-            raise
+        return self._combinations.save_combination(number)
 
     @property
     def profile_storage_errors(self) -> tuple[str, ...]:
@@ -274,124 +217,27 @@ class OrganService:
         return profiles
 
     def create_combination_config(self, name: str) -> str:
-        if self.active_profile_id is None:
-            raise ValueError("Create or load an instrument profile first")
-        name = _required_name(name)
-        self._validate_combination_config_name(name)
-        config_id = uuid.uuid4().hex
-        config = {
-            "config_id": config_id,
-            "name": name,
-            "slots": self._combination_slot_records(),
-        }
-        configurations = [*self._combination_configs, config]
-        self._persist_combination_config_data(configurations, config_id)
-        self._combination_configs = configurations
-        self.active_combination_id = config_id
-        return config_id
+        return self._combinations.create_combination_config(name)
 
     def save_combination_config(self) -> None:
-        config = self._active_combination_config()
-        configurations = [
-            {
-                **item,
-                "slots": (
-                    self._combination_slot_records()
-                    if item["config_id"] == config["config_id"]
-                    else item["slots"]
-                ),
-            }
-            for item in self._combination_configs
-        ]
-        self._persist_combination_config_data(
-            configurations, self.active_combination_id or ""
-        )
-        self._combination_configs = configurations
+        return self._combinations.save_combination_config()
 
     def load_combination_config(self, config_id: str) -> None:
-        if self.active_profile_id is None:
-            raise ValueError("Create or load an instrument profile first")
-        config = next(
-            (
-                item
-                for item in self._combination_configs
-                if item["config_id"] == config_id
-            ),
-            None,
-        )
-        if config is None:
-            raise ValueError("Combination set was not found")
-        presets = self._combination_presets_from_slots(config["slots"])
-        self._validate_combination_presets(config["name"], presets)
-        self.profile_store.save_combination_configs(
-            self.active_profile_id, self._combination_configs, config_id
-        )
-        self.state.combination_presets = presets
-        self.active_combination_id = config_id
+        return self._combinations.load_combination_config(config_id)
 
     def rename_combination_config(self, config_id: str, name: str) -> None:
-        name = _required_name(name)
-        self._validate_combination_config_name(name, excluding_id=config_id)
-        configurations = [
-            {
-                **item,
-                "name": name if item["config_id"] == config_id else item["name"],
-            }
-            for item in self._combination_configs
-        ]
-        if len(configurations) == len(self._combination_configs) and not any(
-            item["config_id"] == config_id for item in self._combination_configs
-        ):
-            raise ValueError("Combination set was not found")
-        self._persist_combination_config_data(
-            configurations, self.active_combination_id or ""
-        )
-        self._combination_configs = configurations
+        return self._combinations.rename_combination_config(config_id, name)
 
     def delete_combination_config(self, config_id: str) -> None:
-        if self.active_profile_id is None:
-            raise ValueError("Create or load an instrument profile first")
-        if len(self._combination_configs) <= 1:
-            raise ValueError("A profile must keep at least one combination set")
-        configurations = [
-            item
-            for item in self._combination_configs
-            if item["config_id"] != config_id
-        ]
-        if len(configurations) == len(self._combination_configs):
-            raise ValueError("Combination set was not found")
-        was_active = self.active_combination_id == config_id
-        active_id = self.active_combination_id
-        if was_active:
-            active_id = configurations[0]["config_id"]
-        self._persist_combination_config_data(configurations, active_id or "")
-        self._combination_configs = configurations
-        self.active_combination_id = active_id
-        if was_active:
-            self.state.combination_presets = self._combination_presets_from_slots(
-                configurations[0]["slots"]
-            )
+        return self._combinations.delete_combination_config(config_id)
 
     def _active_combination_config(self) -> dict[str, Any]:
-        if self.active_profile_id is None or self.active_combination_id is None:
-            raise ValueError("Create or load an instrument profile first")
-        return next(
-            item
-            for item in self._combination_configs
-            if item["config_id"] == self.active_combination_id
-        )
+        return self._combinations._active_combination_config()
 
     def _validate_combination_config_name(
         self, name: str, *, excluding_id: str | None = None
     ) -> None:
-        if self.active_profile_id is None:
-            raise ValueError("Create or load an instrument profile first")
-        if any(
-            item["config_id"] != excluding_id
-            and item["name"].casefold() == name.casefold()
-            for item in self._combination_configs
-        ):
-            raise ValueError(f"A combination set named '{name}' already exists")
+        return self._combinations._validate_combination_config_name(name, excluding_id=excluding_id)
 
     def create_profile(self, name: str) -> str:
         name = _required_name(name)
@@ -853,105 +699,25 @@ class OrganService:
             self._persist_active_profile()
 
     def _save_combination_slots(self) -> None:
-        if self.active_profile_id is None or self.active_combination_id is None:
-            return
-        configurations = [
-            {
-                **item,
-                "slots": (
-                    self._combination_slot_records()
-                    if item["config_id"] == self.active_combination_id
-                    else item["slots"]
-                ),
-            }
-            for item in self._combination_configs
-        ]
-        self._persist_combination_config_data(
-            configurations, self.active_combination_id
-        )
-        self._combination_configs = configurations
+        return self._combinations._save_combination_slots()
 
     def _persist_combination_config_data(
         self, configurations: list[dict[str, Any]], active_id: str
     ) -> None:
-        if self.active_profile_id is None:
-            raise ValueError("Create or load an instrument profile first")
-        self.profile_store.save_combination_configs(
-            self.active_profile_id, configurations, active_id
-        )
+        return self._combinations._persist_combination_config_data(configurations, active_id)
 
     def _combination_presets_from_slots(
         self, slots: list[dict[str, Any]]
     ) -> dict[int, CombinationPreset]:
-        presets: dict[int, CombinationPreset] = {}
-        for slot in slots:
-            voice_states = {
-                item["voice_id"]: item["state"]
-                for item in slot["voice_states"]
-            }
-            coupler_states = {
-                (
-                    item["source_id"],
-                    item["destination_id"],
-                    item["octave_shift"],
-                ): item["state"]
-                for item in slot["coupler_states"]
-            }
-            if voice_states or coupler_states:
-                presets[slot["number"]] = CombinationPreset(
-                    voice_states, coupler_states
-                )
-        return presets
+        return self._combinations._combination_presets_from_slots(slots)
 
     def _validate_combination_presets(
         self, name: str, presets: dict[int, CombinationPreset]
     ) -> None:
-        known_voice_ids = set(self.state.voices)
-        known_coupler_keys = {item.key for item in self.state.couplers}
-        for number, preset in presets.items():
-            if not set(preset.voice_states) <= known_voice_ids:
-                raise ValueError(
-                    f"Combination set '{name}', slot {number} references an unknown voice"
-                )
-            if not set(preset.coupler_states) <= known_coupler_keys:
-                raise ValueError(
-                    f"Combination set '{name}', slot {number} references an unknown coupler"
-                )
+        return self._combinations._validate_combination_presets(name, presets)
 
     def _combination_slot_records(self) -> list[dict[str, Any]]:
-        presets = self.state.combination_presets
-        slots = []
-        for number in range(MAX_COMBINATIONS):
-            preset = presets.get(number)
-            slots.append(
-                {
-                    "number": number,
-                    "voice_states": (
-                        [
-                            {"voice_id": voice_id, "state": state}
-                            for voice_id, state in sorted(
-                                preset.voice_states.items()
-                            )
-                        ]
-                        if preset is not None
-                        else []
-                    ),
-                    "coupler_states": (
-                        [
-                            {
-                                "source_id": key[0],
-                                "destination_id": key[1],
-                                "octave_shift": key[2],
-                                "state": state,
-                            }
-                            for key, state in sorted(preset.coupler_states.items())
-                        ]
-                        if preset is not None
-                        else []
-                    ),
-                }
-            )
-        return slots
+        return self._combinations._combination_slot_records()
 
     def _serialize_device_infos(self) -> list[dict[str, Any]]:
         return [
@@ -970,38 +736,10 @@ class OrganService:
     def combination_states(
         self, number: int
     ) -> CombinationPreset:
-        _validate_combination_number(number)
-        preset = self.state.combination_presets.get(number)
-        return CombinationPreset(
-            voice_states={
-                voice_id: (
-                    preset.voice_states.get(voice_id, False)
-                    if preset is not None
-                    else False
-                )
-                for voice_id in self.state.voices
-            },
-            coupler_states={
-                coupler.key: (
-                    preset.coupler_states.get(coupler.key, False)
-                    if preset is not None
-                    else False
-                )
-                for coupler in self.state.couplers
-            },
-        )
+        return self._combinations.combination_states(number)
 
     def set_selected_combination(self, number: int) -> None:
-        _validate_combination_number(number)
-        if self.state.selected_combination == number:
-            return
-        previous = self.state.selected_combination
-        self.state.selected_combination = number
-        try:
-            self.save()
-        except Exception:
-            self.state.selected_combination = previous
-            raise
+        return self._combinations.set_selected_combination(number)
 
     def add_crescendo_stage(self) -> CrescendoStage:
         if len(self.state.crescendo_stages) >= MAX_CRESCENDO_STAGES:
@@ -1247,14 +985,7 @@ class OrganService:
         return self._keyboards._validate_keyboard_device(device_id)
 
     def _validate_combinations_device(self, device_id: str) -> None:
-        assigned_devices = {
-            keyboard.device_id for keyboard in self.state.keyboards
-        }
-        if device_id in assigned_devices:
-            raise ValueError(
-                "The Combinations device cannot share a MIDI endpoint with "
-                "keyboards"
-            )
+        return self._combinations._validate_combinations_device(device_id)
 
     def _validate_channel_assignment(
         self,
