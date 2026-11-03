@@ -414,3 +414,78 @@ def test_cc_controller_can_use_channel_13_without_combinations(tmp_path):
         assert service._preferred_channel("device") == 13
     finally:
         service.shutdown()
+
+
+def _voice_engine_setup(tmp_path):
+    from organizer.services.midi_components.engine_adapter import EngineAdapter
+    from tests.fakes import FakeEngine
+
+    QCoreApplication.instance() or QCoreApplication([])
+    organ = OrganService(tmp_path / "organizer.json")
+    keyboard = organ.add_keyboard("Great", "Manual", "great-device")
+    organ.add_voice(keyboard.object_id, "Principal")
+    voice = organ.add_voice(keyboard.object_id, "Octave")
+    engine = FakeEngine()
+    adapter = EngineAdapter(engine, organ)
+    return organ, voice, engine, adapter
+
+
+def test_voice_toggle_requests_change_and_state_unchanged_until_apply(tmp_path):
+    from midi.messages import ControlKey
+
+    organ, voice, engine, _adapter = _voice_engine_setup(tmp_path)
+
+    assert organ.set_voice_enabled(voice.voice_id, True) is False
+
+    key = ControlKey("note", 14, voice.voice_id)
+    assert engine.requests == [(key, 1, 0)]
+    assert engine.resolver(key) == {"host"}
+    assert organ.state.voices[voice.voice_id].enabled is False
+
+
+def test_voice_state_applied_on_change_applied_signal(tmp_path):
+    from organizer.models import midi_control_id
+
+    organ, voice, engine, adapter = _voice_engine_setup(tmp_path)
+    applied = []
+    adapter.change_applied.connect(lambda cid, value: applied.append((cid, value)))
+    organ.set_voice_enabled(voice.voice_id, True)
+    key = engine.requests[-1][0]
+
+    engine.on_apply(key, 1)
+
+    assert applied == [(midi_control_id("voice", voice.voice_id), 1)]
+    assert organ.state.voices[voice.voice_id].enabled is True
+
+
+def test_timeout_leaves_state_and_emits_error(tmp_path):
+    from organizer.models import midi_control_id
+
+    organ, voice, engine, adapter = _voice_engine_setup(tmp_path)
+    timed_out, errors = [], []
+    adapter.change_timed_out.connect(lambda cid, value: timed_out.append((cid, value)))
+    adapter.midi_error.connect(errors.append)
+    organ.set_voice_enabled(voice.voice_id, True)
+
+    engine.on_timeout(engine.requests[-1][0], 1)
+
+    assert timed_out == [(midi_control_id("voice", voice.voice_id), 1)]
+    assert len(errors) == 1 and "Octave" in errors[0]
+    assert organ.state.voices[voice.voice_id].enabled is False
+
+
+def test_external_hauptwerk_voice_change_updates_state(tmp_path):
+    from midi.messages import ControlKey
+
+    organ, voice, engine, adapter = _voice_engine_setup(tmp_path)
+    external = []
+    adapter.external_change.connect(lambda cid, value: external.append(value))
+    organ.state.voices[voice.voice_id].crescendo_enabled = False
+
+    engine.on_external(ControlKey("note", 14, voice.voice_id), 1)
+    assert organ.state.voices[voice.voice_id].enabled is True
+    engine.on_external(ControlKey("note", 14, voice.voice_id), 0)
+
+    assert organ.state.voices[voice.voice_id].enabled is False
+    assert external == [1, 0]
+    assert engine.requests == []

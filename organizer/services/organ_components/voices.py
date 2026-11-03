@@ -1,5 +1,5 @@
 """Voices: add/enable/assign/remove/update and lookup."""
-from organizer.models import Voice
+from organizer.models import Voice, midi_control_id
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import required_name
 
@@ -79,6 +79,10 @@ class VoiceManager:
         voice = self._voice(voice_id)
         enabled = bool(enabled)
         if voice.enabled == enabled:
+            return False
+        if voice.is_enabled != enabled and self._ctx.host._request_change(
+            midi_control_id("voice", voice_id), int(enabled), int(voice.is_enabled)
+        ):
             return False
         voice.enabled = enabled
         self._ctx.host.save()

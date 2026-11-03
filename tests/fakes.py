@@ -100,3 +100,29 @@ class FakeRtMidi:
         assert ports, f"no open MidiIn on port {name!r}"
         for port in ports:
             port.fire(message)
+
+
+class FakeEngine:
+    """Stands in for ``MidiCommunicationDriver``'s confirmation API."""
+
+    def __init__(self) -> None:
+        self.requests: list[tuple[object, int, int | None]] = []
+        self.resolver = lambda key: set()
+        self.on_apply = self.on_timeout = self.on_external = None
+        self.on_error = None
+
+    def set_control_confirmers(self, resolver) -> None:
+        self.resolver = resolver
+
+    def set_callbacks(self, on_apply, on_timeout, on_external, on_error) -> None:
+        self.on_apply = on_apply
+        self.on_timeout = on_timeout
+        self.on_external = on_external
+        self.on_error = on_error
+
+    def request_change(self, key, value, previous) -> None:
+        self.requests.append((key, value, previous))
+
+    def flush_controls(self, items) -> None:
+        for key, value, previous in items:
+            self.request_change(key, value, previous)

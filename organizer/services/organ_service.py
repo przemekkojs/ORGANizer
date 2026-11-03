@@ -26,6 +26,7 @@ from organizer.services.organ_components.profiles import ProfileManager
 from organizer.services.organ_components.crescendo import CrescendoManager
 from organizer.services.organ_components.combinations import CombinationManager
 from organizer.services.organ_components.midi_assignments import MidiAssignmentManager
+from organizer.services.organ_components.requests import ChangeRequestManager
 from organizer.services.profile_store import ProfileStorageError, ProfileStore
 
 logger = logging.getLogger(__name__)
@@ -42,6 +43,7 @@ class OrganService:
         self._crescendo = CrescendoManager(self._organ_ctx)
         self._combinations = CombinationManager(self._organ_ctx)
         self._midi_assignments = MidiAssignmentManager(self._organ_ctx)
+        self._requests = ChangeRequestManager(self._organ_ctx)
         if config_path is None:
             config_path = Path.home() / ".organizer" / "organizer.json"
         self._store = ConfigStore(config_path)
@@ -391,6 +393,34 @@ class OrganService:
 
     def set_voice_enabled(self, voice_id: int, enabled: bool) -> bool:
         return self._voices.set_voice_enabled(voice_id, enabled)
+
+    # -- request/apply flow (confirming MIDI engine) --------------------
+
+    def set_change_requester(self, requester: Any) -> None:
+        """Attach an ``EngineAdapter``-like requester (``None`` detaches)."""
+        self._requests.requester = requester
+
+    def apply_midi_change(
+        self, control_id: str, value: int, external: bool = False
+    ) -> None:
+        self._requests.apply_midi_change(control_id, value, external)
+
+    def midi_change_timed_out(self, control_id: str, value: int) -> None:
+        self._requests.timed_out(control_id, value)
+
+    def _request_change(
+        self,
+        control_id: str,
+        value: int,
+        previous: int | None,
+        origin: str = "user",
+    ) -> bool:
+        return self._requests.request(control_id, value, previous, origin)
+
+    def _apply_assigned_midi_change(
+        self, control_id: str, kind: str, parts: list[Any], value: int
+    ) -> None:
+        return None
 
     def set_value(self, kind: str, object_id: str, value: int) -> list[ControllerObject]:
         return self._controllers.set_value(kind, object_id, value)
