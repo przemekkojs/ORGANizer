@@ -26,6 +26,7 @@ from organizer.models import (
 )
 from organizer.services.midi_service import MidiService
 from organizer.services.organ_service import OrganService
+from organizer.services.combination_controller import CombinationController
 from organizer.ui.dialogs.midi_assignment_dialog import MidiAssignmentDialog
 from organizer.ui.panels.voices_panel import VoicesPanel
 from organizer.ui.panels.generals_panel import GeneralsPanel
@@ -73,7 +74,14 @@ class MainWindow(
         ] = {}
         self._add_buttons: dict[str, QPushButton] = {}
         self._pending_scan_target: tuple[str, object] | None = None
-        self._active_combination: int | None = None
+        self._combination_controller = CombinationController(
+            self.organ_service,
+            self._sync_combination_toggles,
+            lambda action: self._perform(action),
+        )
+        self._combination_controller.add_listener(
+            lambda: self._update_combination_display()
+        )
         self._combination_set_mode = False
         self._combination_actions: dict[str, Callable[[], None]] = {}
         self._combination_widgets: dict[str, QWidget] = {}
@@ -467,6 +475,14 @@ class MainWindow(
 
     def _show_error(self, message: str) -> None:
         QMessageBox.warning(self, "ORGANizer", message)
+
+    @property
+    def _active_combination(self) -> int | None:
+        return self._combination_controller.active
+
+    @_active_combination.setter
+    def _active_combination(self, value: int | None) -> None:
+        self._combination_controller.active = value
 
     def _perform(self, action) -> bool:
         try:
