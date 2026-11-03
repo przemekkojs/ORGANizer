@@ -14,6 +14,55 @@ python -m pip install -r requirements.txt
 python -m organizer.main
 ```
 
+## loopMIDI setup
+
+ORGANizer talks to Hauptwerk through two loopMIDI ports, which replace the old
+single `ORGANizer` port. Create both in loopMIDI before starting the app:
+
+| Port | Direction | Used by |
+|---|---|---|
+| `ORGANizer-Output` | ORGANizer -> Hauptwerk | ORGANizer only writes to it; set it as a MIDI input in Hauptwerk |
+| `ORGANizer-Input` | Hauptwerk -> ORGANizer | ORGANizer only reads it; set it as a MIDI output in Hauptwerk |
+
+Hauptwerk must **mirror** every control message it receives: when it gets a Note
+On/Off or Control Change from ORGANizer it must send exactly the same message
+(same channel, note or CC number, and value) back on `ORGANizer-Input`. Changes
+made inside Hauptwerk are sent on the same port and update ORGANizer. If a port
+is missing the app starts anyway, reports which port is unavailable, and changes
+that need Hauptwerk are refused with an error. An old configuration naming the
+single `ORGANizer` port is migrated to the two new names; there is no
+single-port fallback.
+
+## Confirmation model
+
+A change made in the app (click, combination recall, Hauptwerk or device
+press) is a request: ORGANizer sends it to every endpoint that must confirm it
+and changes its own state only after all of them have mirrored it back.
+
+| Control | Confirmed by | State changes |
+|---|---|---|
+| Couplers | Hauptwerk, plus assigned devices whose assignment uses the coupler's channel and note | after all confirm |
+| Swell, General Swell (value) | Hauptwerk (CC on the controller's channel); only the last value sent is awaited | after it confirms |
+| Voices | Hauptwerk, plus assigned devices using the voice's channel and note | after all confirm |
+| Generals, Crescendo/Swell/General Swell Active, Combination buttons | assigned devices (plus Hauptwerk when the assignment says so) | after they confirm |
+| Keyboards | none | immediately (fast path, nothing awaited) |
+| Controls with no confirmers (for example a manual voice while a General is active, or an unassigned General) | none | model only, nothing sent |
+
+The timeout is 1 second. If any confirmer does not mirror in time, the state
+stays unchanged, the app shows an error, and the previous value is sent to the
+endpoints that did confirm so everything ends on one state. A device that is
+disconnected or has no input drops out of the wait. Hauptwerk cannot be
+detected, so it never drops out: with Hauptwerk absent, its controls time out.
+A combination recall is a set of independent requests, each confirmed or failed
+on its own.
+
+Assigned devices that do not echo (most hardware controllers) will time out and
+show an error for requests they must confirm, so a device assigned to such a
+control must mirror exactly what it receives.
+
+Note Off always means off and Note On always means on, for every control;
+Note On with velocity 0 is not treated as Off.
+
 The application keeps its legacy/current configuration and configured MIDI
 endpoint assignments in `%USERPROFILE%\.organizer\organizer.json` on Windows,
 or in `~/.organizer/organizer.json` on other platforms. MIDI backend settings
@@ -44,9 +93,9 @@ Change from any physical input and update both the selected device and detected
 CC number.
 
 Controller values can be inverted or disabled for output while still receiving
-MIDI updates. Host MIDI arriving through the ORGANizer virtual input updates
-the matching controller, and changes made in the UI are sent to both the
-assigned device and the virtual output.
+MIDI updates. Host MIDI arriving on `ORGANizer-Input` updates the matching
+controller, and changes made in the UI are sent to the virtual output and
+confirmed as described above.
 
 Organ couplers route MIDI events to the virtual port on the receiving
 keyboard's logical channel. An A/B coupler is directional: playing B sends
@@ -99,31 +148,43 @@ that was used before, and reports the channel, note, and source of the first
 Note On/Off it hears; **Save** confirms it and **Clear assignment** removes it.
 Controls never fire while a scan is running, and closing the dialog cancels it.
 
-Note On activates the control and Note Off (or Note On with velocity 0)
-deactivates it, using the same state as the checkbox, so it works from any tab.
-Other message types are ignored. Every recognized message is mirrored back to
-the device that sent it through that device's MIDI output; mirrored packets
-that return on the input within a short window are discarded so loops cannot
+Note On activates the control and Note Off deactivates it, using the same state as the checkbox, so it works from any tab.
+Other message types are ignored. A device press is a change from outside: the
+app applies it and forwards it to the other confirmers of that control (for
+example Hauptwerk). Messages ORGANizer sent itself and whose echo is expected
+are absorbed instead of being treated as new presses, so loops cannot
 re-trigger controls. The same channel and note cannot be assigned to two
-controls whose authorized devices overlap.
+controls whose authorized devices overlap, and an assignment that collides with
+a voice's or coupler's protocol note is rejected or reported and ignored.
 
-The link works both ways. When a control changes in the app (a mouse click,
-a combination recall, or a change made by another device), ORGANizer sends
-Note On (velocity 127) or Note Off to the devices listed for that control on
-its assigned channel and note, skipping the device the change came from. A
-control assigned to "any connected device" sends nothing, because the target
-would be ambiguous. Nothing is sent for state that already exists at startup or
-when a profile is loaded before the first change, and a missing or unplugged
-output is ignored quietly.
+The link works both ways. When a control changes in the app, ORGANizer sends
+Note On or Note Off to the devices listed for that control on its assigned
+channel and note, as part of the confirmation flow above. For voices and
+couplers whose assignment uses a different channel or note than the protocol
+one, the device is not a confirmer; it receives the resulting state as
+unconfirmed Note On (velocity 127) or Note Off after each change. A control
+assigned to "any connected device" sends nothing, because the target would be
+ambiguous. Nothing is sent for state that already exists at startup or when a
+profile is loaded before the first change, and a missing or unplugged output is
+ignored quietly.
+
+Generals are exclusive. Activating a General (from the UI, a device, or
+Hauptwerk) switches the previously active General off and sends its Off to that
+General's devices, without waiting for a confirmation, so a device that does not
+echo does not cause an error for it.
+
+Voices and couplers can also change silently: for example a manual voice change
+while a General is active updates the app only and sends nothing. When the
+General is left, the difference is sent through the normal confirmation flow.
 
 Every control in the Combinations panel (Cancel, Reset, Trigger, -, +, the
 +/-10/100/1000 steps, the truncation buttons, digits 0-9, T0-T9 and Set) can be
 assigned. A Note On presses a one-shot button exactly like a mouse click; Note
-Off and Note On with velocity 0 do nothing. Set is a checkbox and follows Note
-On/Off. Pressing a one-shot button in the app sends Note On followed by Note
-Off to its assigned devices.
+Off does nothing. Set is a checkbox and follows Note On/Off. Pressing a
+one-shot button in the app requests Note On followed by Note Off on its assigned
+devices (velocity 100).
 
-Feedback and mirroring always go out through the Output Port paired with the
+Device output always goes out through the Output Port paired with the
 input in **MIDI > Manage MIDI Device Endpoints**: a scan that hears an input
 records its device profile, and assignments stored for the bare input port are
 resolved to that profile when they are used. An input that no profile pairs
