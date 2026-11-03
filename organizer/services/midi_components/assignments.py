@@ -6,6 +6,7 @@ and no output polling here.
 """
 import logging
 import threading
+import time
 from collections.abc import Callable
 
 from midi import MidiDevice
@@ -36,6 +37,7 @@ class AssignmentFeedback:
         engine_confirmers: Callable[[str], frozenset[str] | None] = (
             lambda control_id: None
         ),
+        feedback_echo_timeout: float = 1.0,
     ) -> None:
         self._ctx = context
         self._get_assignment_scan_control_id = assignment_scan_control_id
@@ -43,6 +45,12 @@ class AssignmentFeedback:
         self._assignment_message_received = assignment_message_received
         self._report_error = report_error
         self._engine_confirmers = engine_confirmers
+        self._feedback_echo_timeout = feedback_echo_timeout
+        # Untracked state feedback awaiting its possible echo:
+        # (device, wire channel, note) -> [(enabled, deadline), ...]
+        self._expected_feedback: dict[
+            tuple[str, int, int], list[tuple[bool, float]]
+        ] = {}
 
     @property
     def organ_service(self):
@@ -78,6 +86,8 @@ class AssignmentFeedback:
             return
         command = message[0] & 0xF0
         if command not in {NOTE_ON, NOTE_OFF}:
+            return
+        if self._consume_feedback_echo(device_id, message):
             return
         channel = (message[0] & 0x0F) + 1
         note, velocity = message[1], message[2]
@@ -149,9 +159,11 @@ class AssignmentFeedback:
             if device is None or device.device_id in sent:
                 continue
             sent.add(device.device_id)
+            self._expect_feedback_echo(device.device_id, message)
             try:
                 device.send_message(message)
             except Exception:
+                self._consume_feedback_echo(device.device_id, message)
                 logger.warning(
                     "Could not send MIDI feedback to %s", device_id, exc_info=True
                 )
@@ -173,4 +185,59 @@ class AssignmentFeedback:
             if device is not None and device.output_connected:
                 return device
         return None
+
+    # -- absorbing echoes of our own state feedback ---------------------------
+    #
+    # State feedback goes to devices that are not engine confirmers, so the
+    # engine cannot absorb their echo. Each sent message is expected once,
+    # until the confirmation timeout: an input equal to it (same device, wire
+    # channel, note and on/off) is consumed instead of dispatched. Only
+    # messages we actually sent are matched; an input of the other value
+    # drops the key's expectations (the device evidently does not echo), so
+    # a real press is never eaten after a press in between. A repeated press
+    # equal to the state just fed back is absorbed, which is a no-op anyway.
+
+    def _feedback_key(self, device_id: str, message: list[int]) -> tuple[str, int, int]:
+        return (self._owning_profile_id(device_id), message[0] & 0x0F, message[1])
+
+    @staticmethod
+    def _is_on(message: list[int]) -> bool:
+        return message[0] & 0xF0 == NOTE_ON and message[2] > 0
+
+    def _expect_feedback_echo(self, device_id: str, message: list[int]) -> None:
+        now = time.monotonic()
+        with self._lock:
+            self._prune_feedback(now)
+            self._expected_feedback.setdefault(
+                self._feedback_key(device_id, message), []
+            ).append((self._is_on(message), now + self._feedback_echo_timeout))
+
+    def _consume_feedback_echo(self, device_id: str, message: list[int]) -> bool:
+        key = self._feedback_key(device_id, message)
+        enabled = self._is_on(message)
+        with self._lock:
+            self._prune_feedback(time.monotonic())
+            entries = self._expected_feedback.get(key)
+            if not entries:
+                return False
+            for index, (expected, _deadline) in enumerate(entries):
+                if expected == enabled:
+                    del entries[index]
+                    if not entries:
+                        del self._expected_feedback[key]
+                    return True
+            # A different value is a real press: the device is not echoing
+            # these, so stop expecting them (a later press must not be eaten).
+            del self._expected_feedback[key]
+        return False
+
+    def _prune_feedback(self, now: float) -> None:
+        for key in [
+            key
+            for key, entries in self._expected_feedback.items()
+            if not any(deadline > now for _value, deadline in entries)
+        ]:
+            del self._expected_feedback[key]
+        for key, entries in self._expected_feedback.items():
+            entries[:] = [item for item in entries if item[1] > now]
 

@@ -624,3 +624,20 @@ def test_combination_button_pulses_via_engine(tmp_path):
         assert engine.resolver(key) == {"panel"}
     finally:
         service.shutdown()
+
+
+def test_redundant_host_voice_event_is_a_no_op(tmp_path):
+    from tests.fakes import wait_until
+
+    organ = OrganService(tmp_path / "organizer.json")
+    keyboard = organ.add_keyboard("Great", "Manual", "great")
+    voice = organ.add_voice(keyboard.object_id, "Principal")
+    organ, rtmidi, service, changes = _engine_service(tmp_path, organ)
+    try:
+        service.driver.start()
+        rtmidi.fire_port("ORGANizer-Input", [0x8D, voice.voice_id, 0])
+        assert wait_until(lambda: len(changes) == 1)
+        assert not voice.enabled and not voice.crescendo_enabled
+        assert service.driver._virtual_output.sent == []
+    finally:
+        service.shutdown()

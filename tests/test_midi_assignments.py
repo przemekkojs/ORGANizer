@@ -420,9 +420,9 @@ def test_repeated_note_on_changes_state_once(tmp_path):
         _fire(setup, "a", [0x91, 60, 100])
         _fire(setup, "a", [0x91, 60, 101])
         assert setup.voice.enabled
-        # The first press is a request (applied on confirmation), the
-        # repeat finds the model already on.
-        assert changes == [False, False]
+        # The first press is a request (applied on confirmation); the repeat
+        # equals the state just fed back and is absorbed like its echo.
+        assert changes == [False]
         assert _sent(setup, "a") == [[0x91, 60, 127]]
     finally:
         setup.midi.shutdown()
@@ -1508,3 +1508,59 @@ def test_route_collision_between_assignments_is_reported(tmp_path):
     adapter.refresh()
 
     assert len(errors) == 1 and "B" in errors[0]
+
+
+def test_late_echo_of_state_feedback_does_not_flip_state(tmp_path):
+    setup = _voice_on_device_a(tmp_path)
+    try:
+        setup.organ.set_voice_enabled(setup.voice.voice_id, True)
+        _settle(setup.app)
+        setup.organ.set_voice_enabled(setup.voice.voice_id, False)
+        _settle(setup.app)
+        assert _sent(setup, "a") == [[0x91, 60, 127], [0x81, 60, 0]]
+        host_sent = len(setup.midi.driver._virtual_output.sent)
+
+        _fire(setup, "a", [0x91, 60, 127])  # late echo of the On feedback
+        _fire(setup, "a", [0x81, 60, 0])  # echo of the Off feedback
+
+        assert not setup.voice.enabled
+        assert setup.received == []
+        assert len(setup.midi.driver._virtual_output.sent) == host_sent
+        assert _sent(setup, "a") == [[0x91, 60, 127], [0x81, 60, 0]]
+
+        _fire(setup, "a", [0x91, 60, 100])  # a real press still works
+        assert setup.voice.enabled
+    finally:
+        setup.midi.shutdown()
+
+
+def test_state_feedback_skips_confirmers_and_sends_once_per_device(tmp_path):
+    setup = _controller_setup(tmp_path)
+    try:
+        setup.organ.set_midi_assignment(
+            _voice_cid(setup),
+            MidiControlAssignment(
+                2, 60, ["controller-a", "controller-b"]
+            ),
+        )
+        # "c" uses the protocol key, so it is an engine confirmer.
+        setup.organ.set_midi_assignment(
+            midi_control_id("voice", setup.flute.voice_id),
+            MidiControlAssignment(14, setup.flute.voice_id % 128, ["controller-c"]),
+        )
+        setup.connect()
+        setup.midi.refresh_engine_routes()
+        assert "controller-c" in setup.midi.engine_adapter.confirmers_of(
+            midi_control_id("voice", setup.flute.voice_id)
+        )
+        setup.voice.enabled = True
+        setup.flute.enabled = True
+        setup.midi._feedback.send_state_feedback(_voice_cid(setup))
+        setup.midi._feedback.send_state_feedback(
+            midi_control_id("voice", setup.flute.voice_id)
+        )
+        assert _sent(setup, "a") == [[0x91, 60, 127]]
+        assert _sent(setup, "b") == [[0x91, 60, 127]]
+        assert _sent(setup, "c") == []
+    finally:
+        setup.midi.shutdown()

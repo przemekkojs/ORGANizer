@@ -404,12 +404,12 @@ class MainWindow(
         enabled: bool,
         control_ids: list[str],
     ) -> None:
+        # ``device_id``/``message`` are part of the signal; feedback to the
+        # device is the engine's (and send_state_feedback's) job.
         before = self._crescendo_state_snapshot()
-        handled = False
         changed = False
         for control_id in control_ids:
             if self._apply_combination_control(control_id, enabled):
-                handled = True
                 if enabled and control_id != COMBINATION_SET_CONTROL_ID:
                     self.midi_service.pulse_control_output(control_id)
                 continue
@@ -422,12 +422,10 @@ class MainWindow(
                         )
                     )
             ) and result:
-                handled = True
                 changed = result[0] or changed
         if changed:
             self._sync_crescendo_outputs(before)
             self._render_all()
-        del message, handled  # feedback/echo handling is the engine's job
 
     def _make_midi_assignable(
         self, widget: QWidget, control_id: str, control_name: str
