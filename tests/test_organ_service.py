@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from organizer.models import OrganState, Voice
+from organizer.models import OrganState, Voice, midi_control_id
 from organizer.ui.main_window import MainWindow
 from organizer.services.organ_service import OrganService
 
@@ -873,4 +873,81 @@ def test_combination_recall_creates_independent_requests_and_partial_failure_kee
 
     assert organ.state.voices[first.voice_id].enabled is True
     assert organ.state.voices[second.voice_id].enabled is False
+    assert coupler.enabled is True
+
+
+def test_silent_update_sends_nothing_and_flush_sends_difference_through_confirmation(
+    tmp_path,
+):
+    from midi.messages import ControlKey
+
+    organ, (first, second), engine, _adapter = _engine_organ(tmp_path)
+    first_key = ControlKey("note", 14, first.voice_id)
+    second_key = ControlKey("note", 14, second.voice_id)
+
+    organ.set_voice_enabled_silently(first.voice_id, True)
+    organ.set_voice_enabled_silently(second.voice_id, True)
+    organ.set_voice_enabled_silently(second.voice_id, False)
+
+    assert engine.requests == []
+    assert organ.state.voices[first.voice_id].enabled is True
+
+    assert organ.flush_suppressed("voices") == [
+        midi_control_id("voice", first.voice_id)
+    ]
+    assert engine.requests == [(first_key, 1, 0)]
+    engine.on_apply(first_key, 1)
+    assert organ.state.voices[first.voice_id].enabled is True
+    assert organ.flush_suppressed("voices") == []
+
+    # A whole group can be suppressed; its normal setters become silent.
+    organ.suppress("voices")
+    assert organ.set_voice_enabled(second.voice_id, True) is True
+    assert len(engine.requests) == 1
+    organ.flush_suppressed("voices")
+    assert engine.requests[-1] == (second_key, 1, 0)
+    # A flushed change that is not confirmed restores the confirmed state.
+    engine.on_timeout(second_key, 1)
+    assert organ.state.voices[second.voice_id].enabled is False
+    organ.set_voice_enabled(second.voice_id, True)
+    assert engine.requests[-1] == (second_key, 1, 0)
+    assert organ.state.voices[second.voice_id].enabled is False
+
+
+def test_manual_voice_while_general_active_is_model_only(tmp_path):
+    from midi.messages import ControlKey
+
+    organ, (first, _second), engine, _adapter = _engine_organ(tmp_path)
+    general = organ.create_general("Empty")
+    assert organ.set_general_active(general.general_id, True) is True
+    engine.requests.clear()
+
+    assert organ.set_voice_enabled(first.voice_id, True) is True
+
+    assert engine.requests == []
+    voice = organ.state.voices[first.voice_id]
+    assert voice.enabled is True and voice.is_enabled is False
+
+    # Leaving the General sends the then-current difference.
+    organ.set_general_active(general.general_id, False)
+    assert engine.requests == [(ControlKey("note", 14, first.voice_id), 1, 0)]
+
+
+def test_silent_coupler_update_is_flushed_per_group(tmp_path):
+    from midi.messages import ControlKey
+
+    organ, _voices, engine, _adapter = _engine_organ(tmp_path)
+    coupler = organ.state.couplers[1]
+
+    organ.set_coupler_silently(*coupler.key, True)
+
+    assert coupler.enabled is True and engine.requests == []
+    assert organ.flush_suppressed("voices") == []
+    assert organ.flush_suppressed("couplers") == [
+        midi_control_id("coupler", *coupler.key)
+    ]
+    assert engine.requests == [(ControlKey("note", 12, coupler.midi_note), 1, 0)]
+    # Not suppressed any more: the next change is a normal request.
+    organ.set_coupler(*coupler.key, False)
+    assert engine.requests[-1] == (ControlKey("note", 12, coupler.midi_note), 0, 1)
     assert coupler.enabled is True

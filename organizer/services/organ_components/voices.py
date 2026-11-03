@@ -80,10 +80,29 @@ class VoiceManager:
         enabled = bool(enabled)
         if voice.enabled == enabled:
             return False
-        if voice.is_enabled != enabled and self._ctx.host._request_change(
-            midi_control_id("voice", voice_id), int(enabled), int(voice.is_enabled)
+        if self._ctx.host._requests.is_suppressed("voices"):
+            return self.set_voice_enabled_silently(voice_id, enabled)
+        if (
+            voice.general_enabled is None  # manual voice under a General: model-only
+            and voice.is_enabled != enabled
+            and self._ctx.host._request_change(
+                midi_control_id("voice", voice_id), int(enabled), int(voice.is_enabled)
+            )
         ):
             return False
+        voice.enabled = enabled
+        self._ctx.host.save()
+        return True
+
+    def set_voice_enabled_silently(self, voice_id: int, enabled: bool) -> bool:
+        """Change the model only; ``flush_suppressed("voices")`` sends it later."""
+        voice = self._voice(voice_id)
+        enabled = bool(enabled)
+        if voice.enabled == enabled:
+            return False
+        self._ctx.host._requests.note_silent(
+            "voices", midi_control_id("voice", voice_id), int(voice.is_enabled)
+        )
         voice.enabled = enabled
         self._ctx.host.save()
         return True

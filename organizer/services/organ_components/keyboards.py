@@ -138,8 +138,17 @@ class KeyboardManager:
         if coupler is None:
             raise ValueError("Coupler was not found")
         enabled = bool(enabled)
-        if (
+        if coupler.enabled != enabled and self._ctx.host._requests.is_suppressed(
+            "couplers"
+        ):
+            self._ctx.host._requests.note_silent(
+                "couplers",
+                midi_control_id("coupler", *coupler.key),
+                int(coupler.is_enabled),
+            )
+        elif (
             coupler.enabled != enabled
+            and coupler.general_enabled is None
             and coupler.is_enabled != enabled
             and self._ctx.host._request_change(
                 midi_control_id("coupler", *coupler.key),

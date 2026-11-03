@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import json
 from collections import deque
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from organizer.models import midi_control_id
@@ -30,6 +32,60 @@ class ChangeRequestManager:
         self.requester: Any = None
         # control_id -> FIFO of (value, origin, baseline)
         self._pending: dict[str, deque[tuple[int, str, int | None]]] = {}
+        # Silent updates: group -> {control_id: last confirmed/sent value}
+        self._suppressed: dict[str, dict[str, int]] = {}
+        self._suppressed_groups: set[str] = set()
+
+    # -- silent (suppressed) updates ------------------------------------------
+
+    def is_suppressed(self, group: str) -> bool:
+        return group in self._suppressed_groups
+
+    def suppress(self, group: str) -> None:
+        self._suppressed_groups.add(group)
+
+    @contextmanager
+    def silenced(self, group: str) -> Iterator[None]:
+        """Suppress ``group`` for one call without flushing afterwards."""
+        already = group in self._suppressed_groups
+        self._suppressed_groups.add(group)
+        try:
+            yield
+        finally:
+            if not already:
+                self._suppressed_groups.discard(group)
+
+    def note_silent(self, group: str, control_id: str, baseline: int) -> None:
+        """Remember the last sent value before a silent model change."""
+        self._suppressed.setdefault(group, {}).setdefault(control_id, int(baseline))
+
+    def flush_suppressed(self, group: str) -> list[str]:
+        self._suppressed_groups.discard(group)
+        baselines = self._suppressed.pop(group, {})
+        items = []
+        for control_id, baseline in baselines.items():
+            current = self._current_value(control_id)
+            if current is not None and current != baseline:
+                items.append((control_id, current, baseline))
+        return self.flush(items)
+
+    def _current_value(self, control_id: str) -> int | None:
+        kind, _, rest = control_id.partition(":")
+        parts = json.loads(rest) if rest else []
+        state = self._ctx.state
+        if kind == "voice":
+            voice = state.voices.get(parts[0])
+            return None if voice is None else int(voice.is_enabled)
+        if kind == "coupler":
+            key = tuple(parts)
+            coupler = next((c for c in state.couplers if c.key == key), None)
+            return None if coupler is None else int(coupler.is_enabled)
+        if kind == "controller-value":
+            try:
+                return self._ctx.host._controller(parts[0], parts[1]).value
+            except (ValueError, StopIteration):
+                return None
+        return None
 
     # -- requests ----------------------------------------------------------
 

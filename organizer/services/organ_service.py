@@ -408,6 +408,23 @@ class OrganService:
     def midi_change_timed_out(self, control_id: str, value: int) -> None:
         self._requests.timed_out(control_id, value)
 
+    def set_voice_enabled_silently(self, voice_id: int, enabled: bool) -> bool:
+        return self._voices.set_voice_enabled_silently(voice_id, enabled)
+
+    def set_coupler_silently(
+        self, source_id: str, destination_id: str, octave_shift: int, enabled: bool
+    ) -> None:
+        with self._requests.silenced("couplers"):
+            self._keyboards.set_coupler(source_id, destination_id, octave_shift, enabled)
+
+    def suppress(self, group: str) -> None:
+        """Make ``group`` ("voices", "couplers") silent until flushed."""
+        self._requests.suppress(group)
+
+    def flush_suppressed(self, group: str) -> list[str]:
+        """Send the group's silent changes through confirmation; unsuppress."""
+        return self._requests.flush_suppressed(group)
+
     def _request_change(
         self,
         control_id: str,
