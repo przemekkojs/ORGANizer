@@ -75,7 +75,9 @@ class MidiCommunicationDriver(MidiDriver):
         self._input_queue: queue.Queue[tuple[str, Any, list[int]] | None] = (
             queue.Queue(maxsize=input_queue_size)
         )
-        self._output_queue: queue.Queue[list[int] | None] = queue.Queue(
+        self._output_queue: queue.Queue[
+            tuple[list[int], Callable[[str], None] | None] | None
+        ] = queue.Queue(
             maxsize=output_queue_size
         )
         self._input_overflow_count = 0
@@ -142,6 +144,7 @@ class MidiCommunicationDriver(MidiDriver):
 
     def register_device(self, device: MidiDevice, channel: int | None = None) -> None:
         device._set_driver_sink(self._enqueue_device_message)
+        device._set_connection_listener(self._on_device_connection_change)
         try:
             super().register_device(device, channel)
         except Exception:
@@ -149,6 +152,7 @@ class MidiCommunicationDriver(MidiDriver):
                 registered = self._devices.get(device.device_id) is device
             if not registered:
                 device._set_driver_sink(None)
+                device._set_connection_listener(None)
             raise
 
     def unregister_device(
@@ -159,6 +163,7 @@ class MidiCommunicationDriver(MidiDriver):
         super().unregister_device(device, disconnect=disconnect)
         if registered is not None:
             registered._set_driver_sink(None)
+            registered._set_connection_listener(None)
             self.drop_confirmer(registered.device_id)
 
     # -- lifecycle ------------------------------------------------------
@@ -196,6 +201,7 @@ class MidiCommunicationDriver(MidiDriver):
         timer_thread.start()
         for device_id, device in devices:
             device._set_driver_sink(self._enqueue_device_message)
+            device._set_connection_listener(self._on_device_connection_change)
             try:
                 device.connect()
                 self.connection_errors.pop(device_id, None)
@@ -229,6 +235,7 @@ class MidiCommunicationDriver(MidiDriver):
         MidiDevice._close_port(virtual_input, cancel_callback=True)
         for device in devices:
             device._set_driver_sink(None)
+            device._set_connection_listener(None)
             device.disconnect()
         if input_thread is not None:
             self._input_queue.put(None)
@@ -329,12 +336,23 @@ class MidiCommunicationDriver(MidiDriver):
 
     # -- output ---------------------------------------------------------
 
-    def _send_virtual_message(self, message: list[int]) -> None:
+    def _send_virtual_message(
+        self,
+        message: list[int],
+        on_failure: Callable[[str], None] | None = None,
+    ) -> None:
+        """Queue ``message`` for the Output port.
+
+        ``on_failure`` (if given) is called with a reason when the message is
+        dropped or the port send fails in the output thread.
+        """
         if not self._virtual_output_available:
+            if on_failure is not None:
+                on_failure(f"loopMIDI output port '{self.output_port_name}' is unavailable")
             return
-        packet = list(message)
+        item = (list(message), on_failure)
         try:
-            self._output_queue.put_nowait(packet)
+            self._output_queue.put_nowait(item)
             return
         except queue.Full:
             self._output_overflow_count += 1
@@ -343,25 +361,32 @@ class MidiCommunicationDriver(MidiDriver):
         # Re-checks availability so a sender never outlives stop().
         while self._virtual_output_available:
             try:
-                self._output_queue.put(packet, timeout=0.05)
+                self._output_queue.put(item, timeout=0.05)
                 return
             except queue.Full:
                 continue
+        if on_failure is not None:
+            on_failure("message dropped: output port closed while queue was full")
 
     def _output_loop(self) -> None:
         while True:
-            message = self._output_queue.get()
-            if message is None:
+            item = self._output_queue.get()
+            if item is None:
                 return
+            message, on_failure = item
             with self._virtual_output_lock:
                 port = self._virtual_output
             if port is None:
+                if on_failure is not None:
+                    _run_callback(on_failure, "output port closed")
                 continue
             try:
                 port.send_message(message)
             except Exception as exc:
                 log_tx_failed("ORGANizer", self._virtual_endpoint_label(), message, str(exc))
                 logger.exception("Could not send to virtual output port")
+                if on_failure is not None:
+                    _run_callback(on_failure, str(exc))
             else:
                 log_tx("ORGANizer", self._virtual_endpoint_label(), message)
 
@@ -466,6 +491,11 @@ class MidiCommunicationDriver(MidiDriver):
     def request_change(
         self, key: ControlKey, value: int, previous: int | None
     ) -> None:
+        """Send ``value`` to every confirmer of ``key`` and await mirrors.
+
+        Calls for the same key must come from a single thread: concurrent
+        calls may register pendings and send messages in different orders.
+        """
         confirmers = set(self._confirmer_resolver(key))
         if HOST_CONFIRMER in confirmers:
             missing = [
@@ -522,6 +552,11 @@ class MidiCommunicationDriver(MidiDriver):
     ) -> None:
         for key, value, previous in items:
             self.request_change(key, value, previous)
+
+    def _on_device_connection_change(self, device: MidiDevice) -> None:
+        # A device without an input can no longer confirm.
+        if not device.input_connected:
+            self.drop_confirmer(device.device_id)
 
     def drop_confirmer(self, confirmer: ConfirmerId) -> None:
         """A device became unavailable; the host is never dropped."""
@@ -583,20 +618,29 @@ class MidiCommunicationDriver(MidiDriver):
         with self._confirm_lock:
             self._tracker.expect_echo(key, value, set(confirmers))
         message = _encode(key, value)
+
+        def report(error: str) -> None:
+            text = f"MIDI {purpose} of {_describe(key)} failed: {error}"
+            logger.warning("%s", text)
+            self._post_callback(self._on_error, text)
+
         for confirmer in sorted(confirmers):
-            error = self._send_to_confirmer(confirmer, message)
+            error = self._send_to_confirmer(confirmer, message, report)
             if error is not None:
-                text = f"MIDI {purpose} of {_describe(key)} failed: {error}"
-                logger.warning("%s", text)
-                _run_callback(self._on_error, text)
+                report(error)
 
     def _send_to_confirmer(
-        self, confirmer: ConfirmerId, message: list[int]
+        self,
+        confirmer: ConfirmerId,
+        message: list[int],
+        on_host_failure: Callable[[str], None] | None = None,
     ) -> str | None:
+        """Return an error found while sending, or None. A host send that
+        fails later in the output thread is reported to ``on_host_failure``."""
         if confirmer == HOST_CONFIRMER:
             if not self._virtual_output_available:
                 return f"loopMIDI output port '{self.output_port_name}' is unavailable"
-            self._send_virtual_message(message)
+            self._send_virtual_message(message, on_host_failure)
             return None
         with self._lock:
             device = self._devices.get(confirmer)

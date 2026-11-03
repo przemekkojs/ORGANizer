@@ -100,6 +100,32 @@ class ConfirmationTracker:
         self._tombstones: dict[
             ControlKey, list[tuple[int, set[ConfirmerId], bool]]
         ] = {}
+        # (deadline, key, tombstone entry) for expect_echo entries.
+        self._echo_deadlines: list[
+            tuple[float, ControlKey, tuple[int, set[ConfirmerId], bool]]
+        ] = []
+
+    def _prune_echoes(self) -> None:
+        """Forget echo entries that were consumed or cleared meanwhile."""
+        self._echo_deadlines = [
+            item
+            for item in self._echo_deadlines
+            if item[2][1]
+            and any(s is item[2] for s in self._tombstones.get(item[1], ()))
+        ]
+
+    def _expire_echoes(self, now: float) -> None:
+        self._prune_echoes()
+        keep = []
+        for deadline, key, stone in self._echo_deadlines:
+            if deadline > now:
+                keep.append((deadline, key, stone))
+                continue
+            stones = self._tombstones.get(key, [])
+            stones[:] = [s for s in stones if s is not stone]
+            if not stones:
+                self._tombstones.pop(key, None)
+        self._echo_deadlines = keep
 
     def _add_tombstone(self, pending: Pending, superseded: bool = False) -> None:
         confirmers = pending.awaiting | pending.confirmed
@@ -136,6 +162,11 @@ class ConfirmationTracker:
         if confirmers:
             self._tombstones.setdefault(key, []).append(
                 (value, set(confirmers), False)
+            )
+            # Bounded lifetime: an echo that never arrives must not swallow a
+            # genuine same-value change forever.
+            self._echo_deadlines.append(
+                (self._clock() + self._timeout, key, self._tombstones[key][-1])
             )
 
     def request(
@@ -196,6 +227,7 @@ class ConfirmationTracker:
 
     def expire(self) -> list[Outcome]:
         now = self._clock()
+        self._expire_echoes(now)
         outcomes: list[Outcome] = []
         for queue in list(self._queues.values()):
             for pending in list(queue):
@@ -211,7 +243,9 @@ class ConfirmationTracker:
         return outcomes
 
     def next_deadline(self) -> float | None:
+        self._prune_echoes()
         deadlines = [p.deadline for q in self._queues.values() for p in q]
+        deadlines.extend(item[0] for item in self._echo_deadlines)
         return min(deadlines) if deadlines else None
 
     def _complete_if_done(self, pending: Pending) -> list[Outcome]:

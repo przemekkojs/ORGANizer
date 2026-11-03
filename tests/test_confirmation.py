@@ -162,6 +162,16 @@ def test_expect_echo_absorbs_one_mirror_per_confirmer() -> None:
     assert t.confirm("host", NOTE, 0, {"host"}) == [External(NOTE, 0, set())]
 
 
+def test_expected_echo_expires_after_timeout() -> None:
+    t, clock = make()
+    t.expect_echo(NOTE, 0, {"host"})
+    assert t.next_deadline() == clock.now + 1.0
+    clock.now += 1.0
+    assert t.expire() == []
+    assert t.next_deadline() is None
+    assert t.confirm("host", NOTE, 0, {"host"}) == [External(NOTE, 0, set())]
+
+
 def test_wrong_value_mirror_with_pending_is_external() -> None:
     t, clock = make()
     t.request(NOTE, 1, 0, {"host", "dev"})

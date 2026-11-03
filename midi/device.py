@@ -142,6 +142,8 @@ class MidiDevice:
         # (called on the rtmidi callback thread; must only enqueue) instead
         # of the polled ``_driver_messages`` queue.
         self._driver_sink: Callable[["MidiDevice", list[int]], None] | None = None
+        # Called (with this device) after an endpoint disconnects or is lost.
+        self._connection_listener: Callable[["MidiDevice"], None] | None = None
 
     @property
     def input_connected(self) -> bool:
@@ -457,6 +459,7 @@ class MidiDevice:
             raise
         except Exception as exc:
             log_tx_failed("ORGANizer", target, packet, str(exc))
+            self._notify_connection_change()  # endpoint dropped its port
             logger.warning(
                 "MIDI output '%s' became unavailable while sending to '%s': %s",
                 self.output_name,
@@ -498,15 +501,32 @@ class MidiDevice:
         except Exception:
             logger.exception("Error closing a MIDI port")
 
+    def _set_connection_listener(
+        self, listener: Callable[["MidiDevice"], None] | None
+    ) -> None:
+        self._connection_listener = listener
+
+    def _notify_connection_change(self) -> None:
+        listener = self._connection_listener
+        if listener is None:
+            return
+        try:
+            listener(self)
+        except Exception:
+            logger.exception("MIDI connection listener failed")
+
     def disconnect_input(self) -> None:
         self.input_endpoint.disconnect()
+        self._notify_connection_change()
 
     def disconnect_output(self) -> None:
         self.output_endpoint.disconnect()
+        self._notify_connection_change()
 
     def disconnect(self) -> None:
-        self.disconnect_input()
-        self.disconnect_output()
+        self.input_endpoint.disconnect()
+        self.output_endpoint.disconnect()
+        self._notify_connection_change()
 
     close = disconnect
 

@@ -173,7 +173,7 @@ def test_disconnected_device_drops_out_and_pending_completes(tmp_path):
         rtmidi.fire_port(INPUT, [0x9B, 5, 100])
         settle(driver)
         assert rec.applied == []
-        driver.drop_confirmer(DEV)
+        driver._devices[DEV].disconnect()  # real disconnect, no drop_confirmer
         assert wait_for(lambda: rec.applied == [(COUPLER, 1)])
         # Host is never dropped.
         driver.request_change(VOICE, 1, 0)
@@ -272,6 +272,25 @@ def test_rollback_send_failure_is_logged_and_reported_via_on_error(tmp_path, cap
             assert wait_for(lambda: len(rec.errors) == 1)
         assert "rollback" in rec.errors[0].lower()
         assert any("rollback" in r.getMessage().lower() for r in caplog.records)
+    finally:
+        driver.stop()
+
+
+def test_host_rollback_send_failure_reported_via_on_error(tmp_path):
+    rtmidi, clock, driver, rec = setup(tmp_path, {COUPLER: {HOST, DEV}})
+    try:
+        driver.request_change(COUPLER, 1, 0)
+        rtmidi.fire_port(INPUT, [0x9B, 5, 100])
+        settle(driver)
+
+        def boom(message):
+            raise OSError("loopMIDI gone")
+
+        host_out(rtmidi).send_message = boom
+        expire(driver, clock)
+        assert wait_for(lambda: rec.timeouts == [(COUPLER, 1)])
+        assert wait_for(lambda: len(rec.errors) == 1)
+        assert "rollback" in rec.errors[0].lower()
     finally:
         driver.stop()
 
