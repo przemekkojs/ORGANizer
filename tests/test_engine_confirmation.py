@@ -304,6 +304,8 @@ def test_rollback_send_failure_is_logged_and_reported_via_on_error(tmp_path, cap
     rtmidi, clock, driver, rec = setup(tmp_path, {COUPLER: {HOST, DEV}})
     try:
         driver.request_change(COUPLER, 1, 0)
+        # Device sends run on the output thread: let the On go out first.
+        assert wait_for(lambda: [0x9B, 5, 100] in dev_out(rtmidi).sent)
         rtmidi.fire_port("Keys", [0x9B, 5, 100])
         settle(driver)
 
