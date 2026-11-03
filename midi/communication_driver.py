@@ -670,6 +670,16 @@ class MidiCommunicationDriver(MidiDriver):
         return self._confirm(HOST_CONFIRMER, packet)
 
     def _confirm_from_device(self, device: MidiDevice, packet: list[int]) -> bool:
+        # Controller (CC) routes are keyed on the device's logical channel,
+        # while the device speaks its own physical one (the mapping
+        # process_device_message applies). Note assignments are configured on
+        # the physical channel, so they stay as received.
+        if packet[0] & 0xF0 == 0xB0:
+            try:
+                with self._lock:
+                    packet = self._map_to_logical(device.device_id, packet)
+            except Exception:
+                logger.debug("No channel mapping for %s", device.device_id)
         return self._confirm(device.device_id, packet)
 
     def _confirm(self, confirmer: ConfirmerId, packet: list[int]) -> bool:
@@ -782,6 +792,11 @@ class MidiCommunicationDriver(MidiDriver):
             return None
         with self._lock:
             device = self._devices.get(confirmer)
+            if device is not None and message[0] & 0xF0 == 0xB0:
+                try:
+                    message = self._map_to_physical(confirmer, message, None)
+                except Exception:
+                    logger.debug("No channel mapping for %s", confirmer)
         if device is None or not device.output_connected:
             return f"MIDI device '{confirmer}' output is unavailable"
 

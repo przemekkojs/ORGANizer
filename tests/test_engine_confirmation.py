@@ -512,3 +512,20 @@ def test_swell_route_awaits_host_only_with_host_confirms():
         by_key, _, _ = build_routes(state, channel_for_device=lambda d: 1)
         (route,) = by_key.values()
         assert route.unawaited == expected
+
+
+def test_device_cc_on_physical_channel_matches_its_logical_route(tmp_path):
+    # The device is assigned logical channel 2 but sends on channel 1; the
+    # route is keyed on the logical channel, and the reply goes out on the
+    # device's physical channel.
+    logical = ControlKey("cc", 2, 21)
+    rtmidi, clock, driver, rec = setup(tmp_path, {logical: {HOST, DEV}}, device=False)
+    driver.register_device(MidiDevice("Keys", DEV, rtmidi_module=rtmidi), channel=2)
+    driver.set_unawaited_confirmers(lambda key: {HOST})
+    try:
+        rtmidi.fire_port("Keys", [0xB0, 21, 10])
+        assert wait_for(lambda: rec.applied == [(logical, 10)])
+        assert wait_for(lambda: [0xB1, 21, 10] in host_out(rtmidi).sent)
+        assert wait_for(lambda: [0xB0, 21, 10] in dev_out(rtmidi).sent)
+    finally:
+        driver.stop()
