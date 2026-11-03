@@ -34,10 +34,9 @@ def pace(start, index, rate):
         remaining = due - time.perf_counter()
         if remaining <= 0:
             return
-        # sleep(0) yields the GIL every iteration: a pure busy-wait would hold
-        # it for the 5 ms switch interval and starve the engine threads, which
-        # measures the test's scheduling, not the engine's latency.
-        time.sleep(remaining - 0.001 if remaining > 0.002 else 0)
+        # Real sleeps keep the core idle and the GIL free for the engine
+        # threads; only the final sub-0.5 ms is a GIL-yielding spin.
+        time.sleep(0.0005 if remaining > 0.0005 else 0)
 
 
 def test_no_loss_at_1000_msgs_per_second_mixed(tmp_path):
@@ -111,7 +110,7 @@ def test_keyboard_path_p99_under_2ms(tmp_path):
         assert len(enqueued) == count and len(sent_at) == count  # all measured
 
         latencies = sorted(s - e for s, e in zip(sent_at, (enqueued[i] for i in range(count))))
-        p99 = latencies[int(count * 0.99) - 1]
+        p99 = latencies[int(count * 0.99)]
         assert p99 < 0.002, f"p99={p99 * 1000:.3f} ms, max={latencies[-1] * 1000:.3f} ms"
         assert driver.output_overflow_count == 0
     finally:
