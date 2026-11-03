@@ -144,13 +144,9 @@ class OrganState:
     selected_combination: int = 0
     generals: list[RegisterGeneral] = field(default_factory=list)
     midi_assignments: dict[str, MidiControlAssignment] = field(default_factory=dict)
-    # Physical devices (profile IDs) that mirror what they receive and so
-    # confirm changes; all others get unconfirmed sends (no timeouts).
-    echoing_device_ids: set[str] = field(default_factory=set)
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "echoing_device_ids": sorted(self.echoing_device_ids),
             "midi_assignments": {
                 control_id: assignment.to_dict()
                 for control_id, assignment in self.midi_assignments.items()
@@ -452,13 +448,7 @@ class OrganState:
         midi_assignments = _read_midi_assignments(
             data.get("midi_assignments", {})
         )
-        echoing = data.get("echoing_device_ids", [])  # absent: none echo
-        if not isinstance(echoing, list) or not all(
-            isinstance(item, str) for item in echoing
-        ):
-            raise ValueError("Invalid echoing MIDI device list")
         return cls(
-            echoing_device_ids=set(echoing),
             keyboards=keyboards,
             voices=voice_registry,
             combinations=combinations,
