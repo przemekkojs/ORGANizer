@@ -93,15 +93,19 @@ class ConfirmationTracker:
         self._clock = clock
         self._timeout = timeout
         self._queues: dict[ControlKey, deque[Pending]] = {}
-        # Per key: (value, confirmers whose late mirror is still expected) for
-        # expired or superseded pendings. Cleared by any new request for the key.
-        self._tombstones: dict[ControlKey, list[tuple[int, set[ConfirmerId]]]] = {}
+        # Per key: (value, confirmers whose late mirror is still expected,
+        # superseded) for expired/superseded pendings and expected echoes.
+        # A new request for the key clears all but superseded entries, which
+        # belong to the still in-flight burst (their mirrors may lag).
+        self._tombstones: dict[
+            ControlKey, list[tuple[int, set[ConfirmerId], bool]]
+        ] = {}
 
-    def _add_tombstone(self, pending: Pending) -> None:
+    def _add_tombstone(self, pending: Pending, superseded: bool = False) -> None:
         confirmers = pending.awaiting | pending.confirmed
         if confirmers:
             self._tombstones.setdefault(pending.key, []).append(
-                (pending.value, set(confirmers))
+                (pending.value, set(confirmers), superseded)
             )
 
     def _consume_tombstone(
@@ -110,7 +114,7 @@ class ConfirmationTracker:
         stones = self._tombstones.get(key)
         if not stones:
             return False
-        for i, (stone_value, confirmers) in enumerate(stones):
+        for i, (stone_value, confirmers, _superseded) in enumerate(stones):
             if stone_value == value and confirmer in confirmers:
                 confirmers.discard(confirmer)
                 if not confirmers:
@@ -119,6 +123,20 @@ class ConfirmationTracker:
                     del self._tombstones[key]
                 return True
         return False
+
+    def expect_echo(
+        self, key: ControlKey, value: int, confirmers: set[ConfirmerId]
+    ) -> None:
+        """Absorb one future mirror of ``value`` from each of ``confirmers``.
+
+        Used for messages sent without a confirmation round (rollbacks,
+        forwarded external changes) so their echoes are not reported as
+        external changes. Cleared, like tombstones, by a new request.
+        """
+        if confirmers:
+            self._tombstones.setdefault(key, []).append(
+                (value, set(confirmers), False)
+            )
 
     def request(
         self,
@@ -138,11 +156,13 @@ class ConfirmationTracker:
         )
         queue = self._queues.setdefault(key, deque())
         before = list(queue)
-        self._tombstones.pop(key, None)
+        kept = [s for s in self._tombstones.pop(key, ()) if s[2]]
+        if kept:
+            self._tombstones[key] = kept
         self._policy_for(key).on_request(queue, pending)
         for old in before:
             if not any(item is old for item in queue):
-                self._add_tombstone(old)
+                self._add_tombstone(old, superseded=True)
         return pending
 
     def confirm(

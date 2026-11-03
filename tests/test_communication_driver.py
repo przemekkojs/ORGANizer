@@ -153,7 +153,7 @@ def test_stop_joins_threads(tmp_path):
     driver = make_driver(rtmidi, tmp_path)
     driver.start()
     threads = driver._engine_threads()
-    assert len(threads) == 2 and all(thread.is_alive() for thread in threads)
+    assert len(threads) == 3 and all(thread.is_alive() for thread in threads)
     assert driver.running
     driver.stop()
     assert not any(thread.is_alive() for thread in threads)

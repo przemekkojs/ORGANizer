@@ -17,9 +17,22 @@ import queue
 import re
 import threading
 from pathlib import Path
-from typing import Any, Callable
+import time
+from typing import Any, Callable, Iterable
 
+from midi.confirmation import (
+    Apply,
+    ConfirmationTracker,
+    ConfirmerId,
+    External,
+    FifoPolicy,
+    LastValueWinsPolicy,
+    Outcome,
+    PendingPolicy,
+    Timeout,
+)
 from midi.device import MidiDevice
+from midi.messages import ControlKey, decode, encode_cc, encode_note
 from midi.driver import MidiDriver
 from midi.exceptions import DeviceConnectionError, MissingDeviceError
 from midi.traffic import log_rx, log_tx, log_tx_failed
@@ -29,9 +42,12 @@ logger = logging.getLogger(__name__)
 DEFAULT_INPUT_PORT_NAME = "ORGANizer-Input"
 DEFAULT_OUTPUT_PORT_NAME = "ORGANizer-Output"
 DEFAULT_QUEUE_SIZE = 10000
+DEFAULT_CONFIRMATION_TIMEOUT = 1.0
+HOST_CONFIRMER: ConfirmerId = "host"
 
 _SOURCE_DEVICE = "device"
 _SOURCE_INPUT_PORT = "input_port"
+_SOURCE_CALLBACK = "callback"
 _INDEX_SUFFIX = re.compile(r" \d+$")
 
 
@@ -49,6 +65,8 @@ class MidiCommunicationDriver(MidiDriver):
         output_port_name: str = DEFAULT_OUTPUT_PORT_NAME,
         input_queue_size: int = DEFAULT_QUEUE_SIZE,
         output_queue_size: int = DEFAULT_QUEUE_SIZE,
+        confirmation_timeout: float = DEFAULT_CONFIRMATION_TIMEOUT,
+        clock: Callable[[], float] | None = None,
         **kwargs: Any,
     ) -> None:
         # Set before the base constructor: it loads (and may migrate) config.
@@ -67,8 +85,26 @@ class MidiCommunicationDriver(MidiDriver):
         self.input_thread_name = "MidiCommunicationDriver-Input"
         self.output_thread_name = "MidiCommunicationDriver-Output"
         # Confirmation hook: called on the input thread for every external
-        # message on the Input port, before process_external_message.
-        self.on_input_message: Callable[[list[int]], None] = _noop
+        # message on the Input port, before process_external_message. A
+        # truthy return means the message was a confirmed control and is not
+        # forwarded by process_external_message.
+        self.on_input_message: Callable[[list[int]], Any] = self._confirm_from_host
+        self._clock: Callable[[], float] = clock or time.monotonic
+        self._confirm_lock = threading.Lock()
+        self._timer_condition = threading.Condition(self._confirm_lock)
+        self._timer_stop = False
+        self._timer_thread: threading.Thread | None = None
+        self.timer_thread_name = "MidiCommunicationDriver-Timer"
+        self._tracker = ConfirmationTracker(
+            _policy_for, self._clock, confirmation_timeout
+        )
+        self._confirmer_resolver: Callable[[ControlKey], set[ConfirmerId]] = (
+            lambda key: set()
+        )
+        self._on_apply: Callable[[ControlKey, int], None] = _ignore
+        self._on_timeout: Callable[[ControlKey, int], None] = _ignore
+        self._on_external: Callable[[ControlKey, int], None] = _ignore
+        self._on_error: Callable[[str], None] = _ignore
         super().__init__(config_path, **kwargs)
 
     # -- status ---------------------------------------------------------
@@ -98,7 +134,7 @@ class MidiCommunicationDriver(MidiDriver):
     def _engine_threads(self) -> tuple[threading.Thread, ...]:
         return tuple(
             thread
-            for thread in (self._input_thread, self._output_thread)
+            for thread in (self._input_thread, self._output_thread, self._timer_thread)
             if thread is not None
         )
 
@@ -123,6 +159,7 @@ class MidiCommunicationDriver(MidiDriver):
         super().unregister_device(device, disconnect=disconnect)
         if registered is not None:
             registered._set_driver_sink(None)
+            self.drop_confirmer(registered.device_id)
 
     # -- lifecycle ------------------------------------------------------
 
@@ -145,11 +182,18 @@ class MidiCommunicationDriver(MidiDriver):
         output_thread = threading.Thread(
             target=self._output_loop, name=self.output_thread_name, daemon=True
         )
+        timer_thread = threading.Thread(
+            target=self._timer_loop, name=self.timer_thread_name, daemon=True
+        )
+        with self._confirm_lock:
+            self._timer_stop = False
         with self._lock:
             self._input_thread = input_thread
             self._output_thread = output_thread
+            self._timer_thread = timer_thread
         input_thread.start()
         output_thread.start()
+        timer_thread.start()
         for device_id, device in devices:
             device._set_driver_sink(self._enqueue_device_message)
             try:
@@ -164,8 +208,15 @@ class MidiCommunicationDriver(MidiDriver):
         with self._lock:
             input_thread = self._input_thread
             output_thread = self._output_thread
+            timer_thread = self._timer_thread
         if input_thread is None and output_thread is None:
             return
+        if timer_thread is not None:
+            with self._timer_condition:
+                self._timer_stop = True
+                self._timer_condition.notify_all()
+            if timer_thread is not threading.current_thread():
+                timer_thread.join()
         with self._lock:
             virtual_input = self._virtual_input
             self._virtual_input = None
@@ -189,6 +240,7 @@ class MidiCommunicationDriver(MidiDriver):
         with self._lock:
             self._input_thread = None
             self._output_thread = None
+            self._timer_thread = None
         with self._virtual_output_lock:
             virtual_output = self._virtual_output
             self._virtual_output = None
@@ -327,6 +379,9 @@ class MidiCommunicationDriver(MidiDriver):
 
     def _handle_input_item(self, item: tuple[str, Any, Any]) -> None:
         source, device, raw = item
+        if source == _SOURCE_CALLBACK:
+            _run_callback(device, *raw)
+            return
         try:
             packet = [int(value) for value in raw]
         except (TypeError, ValueError):
@@ -348,6 +403,11 @@ class MidiCommunicationDriver(MidiDriver):
 
     def _dispatch_device_message(self, device: MidiDevice, packet: list[int]) -> None:
         try:
+            if self._confirm_from_device(device, packet):
+                return
+        except Exception:
+            logger.exception("MIDI device confirmation failed")
+        try:
             self.process_device_message(device, packet)
         except (DeviceConnectionError, MissingDeviceError):
             logger.exception("Could not process MIDI input from %s", device)
@@ -356,8 +416,9 @@ class MidiCommunicationDriver(MidiDriver):
 
     def _dispatch_input_port_message(self, packet: list[int]) -> None:
         log_rx(self._virtual_endpoint_label(input_side=True), "ORGANizer", packet)
+        handled = False
         try:
-            self.on_input_message(packet.copy())
+            handled = bool(self.on_input_message(packet.copy()))
         except Exception:
             logger.exception("MIDI input confirmation hook failed")
         with self._external_listener_lock:
@@ -367,6 +428,10 @@ class MidiCommunicationDriver(MidiDriver):
                 listener(packet.copy())
             except Exception:
                 logger.exception("External MIDI message listener failed")
+        if handled:
+            # Confirmed control: forwarding to devices is the confirmation
+            # layer's job (External.forward_to), not keyboard routing.
+            return
         try:
             self.process_external_message(packet)
         except DeviceConnectionError:
@@ -378,6 +443,230 @@ class MidiCommunicationDriver(MidiDriver):
         name = self.input_port_name if input_side else self.output_port_name
         return f'host, virtual port "{name}"'
 
+    # -- confirmation ---------------------------------------------------
 
-def _noop(message: list[int]) -> None:
+    def set_control_confirmers(
+        self, resolver: Callable[[ControlKey], set[ConfirmerId]]
+    ) -> None:
+        """``resolver`` is called from engine threads; it must be thread-safe."""
+        self._confirmer_resolver = resolver
+
+    def set_callbacks(
+        self,
+        on_apply: Callable[[ControlKey, int], None],
+        on_timeout: Callable[[ControlKey, int], None],
+        on_external: Callable[[ControlKey, int], None],
+        on_error: Callable[[str], None],
+    ) -> None:
+        self._on_apply = on_apply
+        self._on_timeout = on_timeout
+        self._on_external = on_external
+        self._on_error = on_error
+
+    def request_change(
+        self, key: ControlKey, value: int, previous: int | None
+    ) -> None:
+        confirmers = set(self._confirmer_resolver(key))
+        if HOST_CONFIRMER in confirmers:
+            missing = [
+                name
+                for name, available in (
+                    (self.output_port_name, self._virtual_output_available),
+                    (self.input_port_name, self._virtual_input_available),
+                )
+                if not available
+            ]
+            if missing:
+                self._post_callback(
+                    self._on_error,
+                    f"Cannot change {_describe(key)}: loopMIDI port(s) "
+                    f"{', '.join(repr(n) for n in missing)} unavailable",
+                )
+                return
+        with self._lock:
+            devices = {
+                c: self._devices.get(c) for c in confirmers if c != HOST_CONFIRMER
+            }
+        targets: list[ConfirmerId] = []
+        awaiting: set[ConfirmerId] = set()
+        for confirmer in confirmers:
+            if confirmer == HOST_CONFIRMER:
+                targets.append(confirmer)
+                awaiting.add(confirmer)
+                continue
+            device = devices.get(confirmer)
+            if device is None or not device.output_connected:
+                continue  # unavailable confirmer drops out
+            targets.append(confirmer)
+            if device.input_connected:
+                awaiting.add(confirmer)
+        with self._timer_condition:
+            pending = self._tracker.request(key, value, previous, awaiting)
+            self._timer_condition.notify_all()
+        if pending is None:
+            self._post_callback(self._on_apply, key, value)
+        message = _encode(key, value)
+        failed: list[str] = []
+        for confirmer in targets:
+            error = self._send_to_confirmer(confirmer, message)
+            if error is not None:
+                failed.append(confirmer)
+                logger.warning("%s", error)
+                self._post_callback(self._on_error, error)
+        for confirmer in failed:
+            if confirmer != HOST_CONFIRMER:
+                self.drop_confirmer(confirmer)
+
+    def flush_controls(
+        self, items: Iterable[tuple[ControlKey, int, int | None]]
+    ) -> None:
+        for key, value, previous in items:
+            self.request_change(key, value, previous)
+
+    def drop_confirmer(self, confirmer: ConfirmerId) -> None:
+        """A device became unavailable; the host is never dropped."""
+        if confirmer == HOST_CONFIRMER:
+            return
+        with self._confirm_lock:
+            outcomes = self._tracker.drop_confirmer(confirmer)
+        if outcomes:
+            self._post_callback(self._handle_outcomes, outcomes)
+
+    def _confirm_from_host(self, packet: list[int]) -> bool:
+        return self._confirm(HOST_CONFIRMER, packet)
+
+    def _confirm_from_device(self, device: MidiDevice, packet: list[int]) -> bool:
+        return self._confirm(device.device_id, packet)
+
+    def _confirm(self, confirmer: ConfirmerId, packet: list[int]) -> bool:
+        """Runs on the input thread; returns True when ``packet`` is a control."""
+        decoded = decode(packet)
+        if decoded is None:
+            return False
+        key, value = decoded
+        confirmers = set(self._confirmer_resolver(key))
+        if confirmer not in confirmers:
+            return False
+        with self._confirm_lock:
+            outcomes = self._tracker.confirm(confirmer, key, value, confirmers)
+        self._handle_outcomes(outcomes)
+        return True
+
+    def _handle_outcomes(self, outcomes: list[Outcome]) -> None:
+        """Runs on an engine thread, outside the engine lock."""
+        for outcome in outcomes:
+            if isinstance(outcome, Apply):
+                _run_callback(self._on_apply, outcome.key, outcome.value)
+            elif isinstance(outcome, External):
+                self._send_unconfirmed(
+                    outcome.key, outcome.value, outcome.forward_to, "forward"
+                )
+                _run_callback(self._on_external, outcome.key, outcome.value)
+            elif isinstance(outcome, Timeout):
+                by_value: dict[int, set[ConfirmerId]] = {}
+                for confirmer, value in outcome.rollback_to.items():
+                    by_value.setdefault(value, set()).add(confirmer)
+                for value, confirmers in by_value.items():
+                    self._send_unconfirmed(outcome.key, value, confirmers, "rollback")
+                _run_callback(self._on_timeout, outcome.key, outcome.value)
+
+    def _send_unconfirmed(
+        self,
+        key: ControlKey,
+        value: int,
+        confirmers: set[ConfirmerId],
+        purpose: str,
+    ) -> None:
+        """Best-effort send without a confirmation round; echoes are absorbed."""
+        if not confirmers:
+            return
+        with self._confirm_lock:
+            self._tracker.expect_echo(key, value, set(confirmers))
+        message = _encode(key, value)
+        for confirmer in sorted(confirmers):
+            error = self._send_to_confirmer(confirmer, message)
+            if error is not None:
+                text = f"MIDI {purpose} of {_describe(key)} failed: {error}"
+                logger.warning("%s", text)
+                _run_callback(self._on_error, text)
+
+    def _send_to_confirmer(
+        self, confirmer: ConfirmerId, message: list[int]
+    ) -> str | None:
+        if confirmer == HOST_CONFIRMER:
+            if not self._virtual_output_available:
+                return f"loopMIDI output port '{self.output_port_name}' is unavailable"
+            self._send_virtual_message(message)
+            return None
+        with self._lock:
+            device = self._devices.get(confirmer)
+        if device is None or not device.output_connected:
+            return f"MIDI device '{confirmer}' output is unavailable"
+        try:
+            device.send_message(message)
+        except Exception as exc:
+            return f"could not send to MIDI device '{confirmer}': {exc}"
+        return None
+
+    def _post_callback(self, callback: Callable[..., Any], *args: Any) -> None:
+        """Run ``callback`` on the input thread (inline when not running)."""
+        thread = self._input_thread
+        if thread is not None and thread.is_alive():
+            if threading.current_thread() is thread:
+                _run_callback(callback, *args)
+                return
+            try:
+                self._input_queue.put((_SOURCE_CALLBACK, callback, args), timeout=1.0)
+                return
+            except queue.Full:
+                self._input_overflow_count += 1
+        _run_callback(callback, *args)
+
+    def _notify_timer(self) -> None:
+        with self._timer_condition:
+            self._timer_condition.notify_all()
+
+    def _timer_loop(self) -> None:
+        while True:
+            with self._timer_condition:
+                outcomes: list[Outcome] = []
+                while not self._timer_stop:
+                    deadline = self._tracker.next_deadline()
+                    now = self._clock()
+                    if deadline is not None and deadline <= now:
+                        outcomes = self._tracker.expire()
+                        break
+                    self._timer_condition.wait(
+                        None if deadline is None else deadline - now
+                    )
+                if self._timer_stop:
+                    return
+            try:
+                self._handle_outcomes(outcomes)
+            except Exception:
+                logger.exception("Unexpected error in MIDI confirmation timer")
+
+
+def _policy_for(key: ControlKey) -> PendingPolicy:
+    return LastValueWinsPolicy() if key.kind == "cc" else FifoPolicy()
+
+
+def _encode(key: ControlKey, value: int) -> list[int]:
+    if key.kind == "cc":
+        return encode_cc(key.channel, key.number, value)
+    return encode_note(key.channel, key.number, bool(value))
+
+
+def _describe(key: ControlKey) -> str:
+    return f"{key.kind} {key.number} on channel {key.channel}"
+
+
+def _run_callback(callback: Callable[..., Any], *args: Any) -> None:
+    try:
+        callback(*args)
+    except Exception:
+        logger.exception("MIDI engine callback failed")
+
+
+def _ignore(*args: Any) -> None:
     return None

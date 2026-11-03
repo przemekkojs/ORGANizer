@@ -145,6 +145,23 @@ def test_new_request_clears_tombstone() -> None:
     ]
 
 
+def test_cc_burst_keeps_tombstones_of_all_superseded_values() -> None:
+    t, clock = make()
+    t.request(CC, 10, 0, {"host"})
+    t.request(CC, 20, 10, {"host"})
+    t.request(CC, 30, 20, {"host"})
+    assert t.confirm("host", CC, 10, {"host"}) == []
+    assert t.confirm("host", CC, 20, {"host"}) == []
+    assert t.confirm("host", CC, 30, {"host"}) == [Apply(CC, 30)]
+
+
+def test_expect_echo_absorbs_one_mirror_per_confirmer() -> None:
+    t, clock = make()
+    t.expect_echo(NOTE, 0, {"host"})
+    assert t.confirm("host", NOTE, 0, {"host"}) == []
+    assert t.confirm("host", NOTE, 0, {"host"}) == [External(NOTE, 0, set())]
+
+
 def test_wrong_value_mirror_with_pending_is_external() -> None:
     t, clock = make()
     t.request(NOTE, 1, 0, {"host", "dev"})
