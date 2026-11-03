@@ -83,6 +83,7 @@ class MainWindow(
             lambda: self._update_combination_display()
         )
         self._combination_set_mode = False
+        self._widgets_stale = False
         self._combination_actions: dict[str, Callable[[], None]] = {}
         self._combination_widgets: dict[str, QWidget] = {}
         self._build_ui()
@@ -220,6 +221,7 @@ class MainWindow(
         )
         self.console_page = QWidget()
         self.tab_widget.addTab(self.console_page, "Console")
+        self.tab_widget.currentChanged.connect(self._on_tab_changed)
 
         self.setCentralWidget(central)
         self.statusBar().showMessage("Ready")
@@ -311,8 +313,32 @@ class MainWindow(
         layout.addLayout(body)
         return section, body
 
-    def _render_all(self) -> None:
+    def _console_active(self) -> bool:
+        return self.tab_widget.currentWidget() is self.console_page
+
+    def _refresh_non_ui(self) -> None:
+        """Side effects of a render that are not widget work."""
         self.midi_service.refresh_engine_routes()
+
+    def _on_tab_changed(self, _index: int) -> None:
+        if self._console_active():
+            self._console_show()
+        elif self._widgets_stale:
+            self._widgets_stale = False
+            self._render_widgets()
+
+    def _console_show(self) -> None:
+        pass
+
+    def _render_all(self) -> None:
+        self._refresh_non_ui()
+        if self._console_active():
+            self._widgets_stale = True
+            return
+        self._widgets_stale = False
+        self._render_widgets()
+
+    def _render_widgets(self) -> None:
         self._clear_layout(self.keyboard_body)
         self._clear_layout(self.coupler_body)
         self._clear_layout(self.combinations_body)
