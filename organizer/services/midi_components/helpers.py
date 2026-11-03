@@ -33,15 +33,3 @@ def matches_scan(message: list[int], message_kind: str) -> bool:
             and 0 <= message[2] <= 127
         )
     return False
-
-
-def echo_key(
-    device_id: str, message: list[int]
-) -> tuple[str, int, int] | None:
-    if len(message) < 3 or message[0] & 0xF0 not in {NOTE_ON, NOTE_OFF}:
-        return None
-    return (device_id, message[0] & 0x0F, message[1])
-
-
-def note_enabled(message: list[int]) -> bool:
-    return message[0] & 0xF0 == NOTE_ON and message[2] > 0
