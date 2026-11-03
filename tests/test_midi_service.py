@@ -615,6 +615,7 @@ def test_combination_button_pulses_via_engine(tmp_path):
     organ.set_midi_assignment(
         control_id, MidiControlAssignment(2, 70, ["panel"])
     )
+    organ.set_device_echoes("panel", True)
     engine = FakeEngine()
     try:
         service.attach_engine(engine)
@@ -639,5 +640,68 @@ def test_redundant_host_voice_event_is_a_no_op(tmp_path):
         assert wait_until(lambda: len(changes) == 1)
         assert not voice.enabled and not voice.crescendo_enabled
         assert service.driver._virtual_output.sent == []
+    finally:
+        service.shutdown()
+
+
+def _general_on_panel(tmp_path, echoes):
+    from organizer.models import MidiControlAssignment, midi_control_id
+    from organizer.services.midi_components.engine_adapter import EngineAdapter
+    from tests.fakes import FakeEngine, qt_app
+
+    qt_app()
+    organ = OrganService(tmp_path / "organizer.json")
+    general = organ.create_general("Full")
+    cid = midi_control_id("general", general.general_id)
+    organ.set_midi_assignment(cid, MidiControlAssignment(2, 60, ["panel"], False))
+    organ.set_device_echoes("panel", echoes)
+    engine = FakeEngine()
+    adapter = EngineAdapter(engine, organ)
+    return organ, general, cid, engine, adapter
+
+
+def test_non_echoing_device_control_is_model_only_and_sent_unconfirmed(tmp_path):
+    from midi.messages import ControlKey
+
+    organ, general, cid, engine, adapter = _general_on_panel(tmp_path, False)
+    key = ControlKey("note", 2, 60)
+    assert engine.resolver(key) == set()
+    assert organ.set_general_active(general.general_id, True) is True
+    assert organ.active_general_id == general.general_id
+    assert engine.requests == []
+    assert engine.unconfirmed == [(key, 1, {"panel"})]
+
+
+def test_echoing_device_control_waits_for_its_confirmation(tmp_path):
+    from midi.messages import ControlKey
+
+    organ, general, cid, engine, _adapter = _general_on_panel(tmp_path, True)
+    key = ControlKey("note", 2, 60)
+    assert engine.resolver(key) == {"panel"}
+    assert organ.set_general_active(general.general_id, True) is False
+    assert organ.active_general_id is None
+    assert engine.requests == [(key, 1, 0)]
+    assert engine.unconfirmed == []
+    engine.on_apply(key, 1)
+    assert organ.active_general_id == general.general_id
+
+
+def test_pulse_to_non_echoing_device_is_unconfirmed(tmp_path):
+    from midi.messages import ControlKey
+    from organizer.models import MidiControlAssignment, combination_controls
+    from tests.fakes import FakeEngine, qt_app
+
+    qt_app()
+    organ = OrganService(tmp_path / "organizer.json")
+    service = MidiService(organ, rtmidi_module=FakeRtMidi([]))
+    control_id = next(iter(combination_controls()))
+    organ.set_midi_assignment(control_id, MidiControlAssignment(2, 70, ["panel"]))
+    engine = FakeEngine()
+    try:
+        service.attach_engine(engine)
+        assert service.pulse_control_output(control_id)
+        key = ControlKey("note", 2, 70)
+        assert engine.requests == []
+        assert engine.unconfirmed == [(key, 1, {"panel"}), (key, 0, {"panel"})]
     finally:
         service.shutdown()

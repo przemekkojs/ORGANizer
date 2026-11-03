@@ -1,5 +1,6 @@
 from PySide6.QtCore import Slot
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -26,6 +27,7 @@ class MidiDevicesDialog(QDialog):
         self.setMinimumSize(720, 420)
         self._statuses: dict[str, tuple[QLabel, QLabel]] = {}
         self._endpoint_controls: dict[str, tuple[QComboBox, QComboBox, QPushButton]] = {}
+        self._echo_toggles: dict[str, QCheckBox] = {}
 
         self.name_input = QLineEdit()
         self.name_input.setPlaceholderText("Logical device name")
@@ -60,6 +62,7 @@ class MidiDevicesDialog(QDialog):
                 widget.deleteLater()
         self._statuses.clear()
         self._endpoint_controls.clear()
+        self._echo_toggles.clear()
 
         for info in self.midi_service.device_infos:
             row = QFormLayout()
@@ -122,6 +125,22 @@ class MidiDevicesDialog(QDialog):
             apply_button.setProperty("endpoint_device_id", info.device_id)
             apply_button.clicked.connect(self._apply_button_clicked)
             row.addRow("", apply_button)
+            echoes = QCheckBox("Echoes MIDI back (confirms changes)")
+            echoes.setToolTip(
+                "Tick only if this device sends back every message it "
+                "receives. Changes then wait for its echo; otherwise they "
+                "are sent to it without confirmation."
+            )
+            echoes.setChecked(
+                self.midi_service.organ_service.device_echoes(info.device_id)
+            )
+            echoes.toggled.connect(
+                lambda checked, device_id=info.device_id: self._set_echoes(
+                    device_id, checked
+                )
+            )
+            row.addRow("", echoes)
+            self._echo_toggles[info.device_id] = echoes
             group = QWidget()
             group.setLayout(row)
             self.device_layout.addWidget(group)
@@ -137,6 +156,14 @@ class MidiDevicesDialog(QDialog):
                 QLabel("No MIDI device profiles yet. Add one or rescan MIDI.")
             )
         self.device_layout.addStretch(1)
+
+    def _set_echoes(self, device_id: str, echoes: bool) -> None:
+        try:
+            self.midi_service.organ_service.set_device_echoes(device_id, echoes)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "ORGANizer", str(exc))
+            return
+        self.midi_service.refresh_engine_routes()
 
     @staticmethod
     def _endpoint_combo(

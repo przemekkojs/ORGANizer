@@ -948,6 +948,7 @@ def test_host_switch_of_general_notifies_replaced_general_off(tmp_path):
             midi_control_id("general", general.general_id),
             MidiControlAssignment(2, note, ["panel"], True),
         )
+    service.set_device_echoes("panel", True)
     engine = _attach_fake_engine(service)
     service.set_general_active(first.general_id, True)
     engine.on_apply(ControlKey("note", 2, 60), 1)

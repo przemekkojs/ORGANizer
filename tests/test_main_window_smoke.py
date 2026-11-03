@@ -77,3 +77,26 @@ def test_main_window_poll_does_not_sync_outputs(tmp_path):
         if window is not None:
             window.close()
         midi.shutdown()
+
+
+def test_device_dialog_toggles_echoes_flag(tmp_path):
+    from midi.device import MidiDeviceInfo
+    from organizer.ui.dialogs.midi_devices_dialog import MidiDevicesDialog
+
+    _app()
+    organ = OrganService(tmp_path / "organizer.json")
+    organ.set_device_infos(
+        [MidiDeviceInfo("panel", "Panel", "Panel", "Panel", 0, 0)]
+    )
+    midi = MidiService(organ, rtmidi_module=FakeRtMidi(["Panel"]))
+    try:
+        dialog = MidiDevicesDialog(midi)
+        checkbox = dialog._echo_toggles["panel"]
+        assert not checkbox.isChecked()
+        checkbox.click()
+        assert organ.device_echoes("panel") is True
+        checkbox.click()
+        assert organ.device_echoes("panel") is False
+        dialog.close()
+    finally:
+        midi.shutdown()
