@@ -3,10 +3,20 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QPainter, QPen
+from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from organizer.ui.console_layout import MIN_TOGGLE
+
+# Main toggle: hand register (green). Cubes: Crescendo (orange), General (blue,
+# dimmed when the General would set the register but is not the active one).
+HAND_COLOR = QColor(46, 160, 67)
+CUBE_COLORS = {
+    "reed": QColor(150, 150, 150),
+    "mixture": QColor(150, 150, 150),
+    "crescendo": QColor(230, 140, 20),
+    "general": QColor(40, 110, 220),
+}
 
 
 class _Indicator(QWidget):
@@ -19,27 +29,40 @@ class _Indicator(QWidget):
         self.setProperty("checked", False)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setFixedSize(10, 10)
+        self.setProperty("hint", False)
         self._checked = False
+        self._hint = False
 
     def isChecked(self) -> bool:
         return self._checked
 
-    def set_checked(self, value: bool) -> None:
+    def isHint(self) -> bool:
+        return self._hint
+
+    def set_checked(self, value: bool, hint: bool = False) -> None:
         value = bool(value)
-        if value == self._checked:
+        hint = bool(hint) and not value
+        if value == self._checked and hint == self._hint:
             return
         self._checked = value
+        self._hint = hint
         self.setProperty("checked", value)
+        self.setProperty("hint", hint)
         self.style().unpolish(self)
         self.style().polish(self)
         self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
-        painter.setPen(QPen(self.palette().windowText().color(), 1))
-        painter.setBrush(
-            self.palette().highlight() if self._checked else Qt.BrushStyle.NoBrush
-        )
+        color = QColor(CUBE_COLORS.get(self.property("kind"), HAND_COLOR))
+        painter.setPen(QPen(color, 1))
+        if self._checked:
+            painter.setBrush(color)
+        elif self._hint:
+            color.setAlpha(80)
+            painter.setBrush(color)
+        else:
+            painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRect(0, 0, self.width() - 1, self.height() - 1)
 
 
@@ -67,13 +90,25 @@ class IndicatorRow(QWidget):
         layout.addStretch(1)
 
     def set_states(
-        self, reed: bool, mixture: bool, crescendo: bool, generals: list[bool]
+        self,
+        reed: bool,
+        mixture: bool,
+        crescendo: bool,
+        generals: list[bool],
+        general_hints: list[bool] | None = None,
     ) -> None:
         self.reed.set_checked(reed)
         self.mixture.set_checked(mixture)
         self.crescendo.set_checked(crescendo)
         for index, item in enumerate(self.generals):
-            item.set_checked(generals[index] if index < len(generals) else False)
+            hint = (
+                general_hints[index]
+                if general_hints is not None and index < len(general_hints)
+                else False
+            )
+            item.set_checked(
+                generals[index] if index < len(generals) else False, hint
+            )
 
     def set_indicator_size(self, size: int) -> None:
         for item in self.indicators:
@@ -137,6 +172,6 @@ class ConsoleToggle(QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
         palette = self.palette()
-        painter.setBrush(palette.highlight() if self._checked else palette.button())
+        painter.setBrush(HAND_COLOR if self._checked else palette.button())
         painter.setPen(palette.windowText().color())
         painter.drawRoundedRect(0, 0, self.width() - 1, self.height() - 1, 6, 6)

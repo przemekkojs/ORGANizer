@@ -121,6 +121,7 @@ class ConsolePanel:
         self._console_scroll.setWidget(content)
         self._console_fingerprint_value = self._console_fingerprint()
         self._console_built = True
+        self._console_update_states()
         self._console_apply_scale()
 
     def _console_build_combinations(self) -> QWidget:
@@ -416,31 +417,39 @@ class ConsolePanel:
         if self._console_fingerprint() != self._console_fingerprint_value:
             self._console_build()
             return
+        self._console_update_states()
+
+    def _console_update_states(self) -> None:
         organ = self.organ_service
         state = organ.state
         generals = list(state.generals)
+        active_id = organ.active_general_id
         for voice_id, toggles in self._console_voice_toggles.items():
             voice = state.voices.get(voice_id)
             if voice is None:
                 continue
-            flags = [g.voice_states.get(voice_id, False) for g in generals]
+            includes = [g.voice_states.get(voice_id, False) for g in generals]
+            lit = [f and g.general_id == active_id for f, g in zip(includes, generals)]
+            hints = [f and not on for f, on in zip(includes, lit)]
             for toggle in toggles:
                 toggle.set_checked(voice.enabled)
                 toggle.indicators.set_states(
-                    False, False, voice.crescendo_enabled, flags
+                    False, False, voice.crescendo_enabled, lit, hints
                 )
         couplers = {c.key: c for c in state.couplers}
         for key, toggles in self._console_coupler_toggles.items():
             coupler = couplers.get(key)
             if coupler is None:
                 continue
-            flags = [g.coupler_states.get(key, False) for g in generals]
+            includes = [g.coupler_states.get(key, False) for g in generals]
+            lit = [f and g.general_id == active_id for f, g in zip(includes, generals)]
+            hints = [f and not on for f, on in zip(includes, lit)]
             for toggle in toggles:
                 toggle.set_checked(coupler.enabled)
                 toggle.indicators.set_states(
-                    False, False, coupler.crescendo_enabled, flags
+                    False, False, coupler.crescendo_enabled, lit, hints
                 )
-        active = organ.active_general_id
+        active = active_id
         for button, general in zip(self._console_general_buttons, generals):
             button.setChecked(general.general_id == active)
         wanted = [active is None] + [active == g.general_id for g in generals]

@@ -335,7 +335,13 @@ def test_state_change_updates_button_without_rebuild(env):
     assert window._console_voice_toggles[voice.voice_id][0] is toggle
     assert toggle.isChecked()
     assert toggle.indicators.crescendo.isChecked()
+    # A General that includes the voice but is not active only hints (dim).
+    assert not toggle.indicators.generals[0].isChecked()
+    assert toggle.indicators.generals[0].isHint()
+    organ.active_general_id = organ.state.generals[0].general_id
+    window._console_refresh()
     assert toggle.indicators.generals[0].isChecked()
+    assert not toggle.indicators.generals[0].isHint()
 
 
 def test_added_voice_triggers_rebuild(env):
@@ -461,3 +467,16 @@ def test_console_sliders_send_values(tmp_path):
         assert organ.state.swells[0].value == 64
     finally:
         close(window, midi)
+
+
+def test_console_shows_current_state_when_returning_to_tab(env):
+    window, organ, _ = env
+    show_console(window)
+    window.tab_widget.setCurrentIndex(0)
+    voice = next(iter(organ.state.voices.values()))
+    voice.enabled = True
+    voice.crescendo_enabled = True
+    show_console(window)
+    toggle = window._console_voice_toggles[voice.voice_id][0]
+    assert toggle.isChecked()
+    assert toggle.indicators.crescendo.isChecked()
