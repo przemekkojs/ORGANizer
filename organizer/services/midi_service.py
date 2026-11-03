@@ -96,12 +96,6 @@ class MidiService(QObject):
                 if self._engine_adapter is not None
                 else None
             ),
-            engine_addressed=lambda control_id: (
-                self._engine_adapter.addressed_of(control_id)
-                if self._engine_adapter is not None
-                else frozenset()
-            ),
-            device_echoes=organ_service.device_echoes,
         )
         self._output = OrganOutput(
             self._ctx,

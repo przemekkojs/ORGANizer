@@ -43,23 +43,14 @@ _APPLY, _TIMEOUT, _EXTERNAL = "apply", "timeout", "external"
 
 
 class _Route:
-    """``confirmers`` are awaited; ``notify`` devices (``echoes`` off) only
-    receive the message unconfirmed, so they never cause a timeout."""
-
-    __slots__ = ("control_id", "key", "confirmers", "notify", "label")
+    __slots__ = ("control_id", "key", "confirmers", "label")
 
     def __init__(
-        self,
-        control_id: str,
-        key: ControlKey,
-        confirmers: frozenset[str],
-        label: str,
-        notify: frozenset[str] = frozenset(),
+        self, control_id: str, key: ControlKey, confirmers: frozenset[str], label: str
     ) -> None:
         self.control_id = control_id
         self.key = key
         self.confirmers = confirmers
-        self.notify = notify
         self.label = label
 
 
@@ -78,29 +69,19 @@ def build_routes(
     *,
     channel_for_device: Callable[[str], int | None] = lambda device_id: None,
     owning_profile_id: Callable[[str], str] = lambda device_id: device_id,
-    device_echoes: Callable[[str], bool] = lambda device_id: False,
 ) -> tuple[dict[ControlKey, _Route], dict[str, _Route], list[str]]:
     """Return ``(by_key, by_control_id, collision_messages)``."""
     by_key: dict[ControlKey, _Route] = {}
     by_id: dict[str, _Route] = {}
     collisions: list[str] = []
 
-    def devices(assignment: Any) -> tuple[set[str], set[str]]:
-        """(echoing devices, non-echoing devices) of an assignment."""
+    def devices(assignment: Any) -> set[str]:
         if assignment is None or not assignment.device_ids:
-            return set(), set()  # "any device" assignments get no feedback
-        owners = {owning_profile_id(item) for item in assignment.device_ids}
-        echoing = {item for item in owners if device_echoes(item)}
-        return echoing, owners - echoing
+            return set()  # "any device" assignments get no feedback
+        return {owning_profile_id(item) for item in assignment.device_ids}
 
-    def add(
-        control_id: str,
-        key: ControlKey,
-        confirmers: set[str],
-        label: str,
-        notify: set[str] = frozenset(),
-    ) -> None:
-        if not confirmers and not notify:
+    def add(control_id: str, key: ControlKey, confirmers: set[str], label: str) -> None:
+        if not confirmers:
             return
         if key in by_key:
             # Protocol routes are added first and win; report the loser.
@@ -110,23 +91,18 @@ def build_routes(
                 "it is ignored"
             )
             return
-        route = _Route(
-            control_id, key, frozenset(confirmers), label, frozenset(notify)
-        )
+        route = _Route(control_id, key, frozenset(confirmers), label)
         by_key[key] = route
         by_id[control_id] = route
 
     def protocol(control_id: str, key: ControlKey, label: str) -> None:
         confirmers = {HOST}
-        notify: set[str] = set()
         assignment = state.midi_assignments.get(control_id)
         if assignment is not None and (
             ControlKey("note", assignment.channel, assignment.note) == key
         ):
-            echoing, silent = devices(assignment)
-            confirmers |= echoing
-            notify = silent
-        add(control_id, key, confirmers, label, notify)
+            confirmers |= devices(assignment)
+        add(control_id, key, confirmers, label)
 
     for voice_id, voice in state.voices.items():
         protocol(midi_control_id("voice", voice_id), voice_key(voice_id), voice.name)
@@ -168,7 +144,7 @@ def build_routes(
         assignment = state.midi_assignments.get(control_id)
         if assignment is None:
             continue
-        confirmers, notify = devices(assignment)
+        confirmers = devices(assignment)
         if assignment.host_confirms:
             confirmers.add(HOST)
         add(
@@ -176,21 +152,8 @@ def build_routes(
             ControlKey("note", assignment.channel, assignment.note),
             confirmers,
             label,
-            notify,
         )
     return by_key, by_id, collisions
-
-
-class _Routes:
-    """One immutable snapshot of the route table (swapped atomically)."""
-
-    __slots__ = ("by_key", "by_id")
-
-    def __init__(
-        self, by_key: dict[ControlKey, _Route], by_id: dict[str, _Route]
-    ) -> None:
-        self.by_key = by_key
-        self.by_id = by_id
 
 
 class EngineAdapter(QObject):
@@ -210,7 +173,6 @@ class EngineAdapter(QObject):
         *,
         channel_for_device: Callable[[str], int | None] | None = None,
         owning_profile_id: Callable[[str], str] | None = None,
-        device_echoes: Callable[[str], bool] | None = None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
@@ -218,10 +180,8 @@ class EngineAdapter(QObject):
         self._organ = organ_service
         self._channel_for_device = channel_for_device or (lambda device_id: None)
         self._owning_profile_id = owning_profile_id or (lambda device_id: device_id)
-        self._device_echoes = device_echoes or getattr(
-            organ_service, "device_echoes", lambda device_id: False
-        )
-        self._routes = _Routes({}, {})
+        self._by_key: dict[ControlKey, _Route] = {}
+        self._by_id: dict[str, _Route] = {}
         self._reported_collisions: set[str] = set()
         # Engine callbacks run on engine threads: always queue to this thread.
         self._engine_event.connect(self._dispatch, Qt.ConnectionType.QueuedConnection)
@@ -240,23 +200,14 @@ class EngineAdapter(QObject):
 
     # -- routes ------------------------------------------------------------
 
-    @property
-    def _by_key(self) -> dict[ControlKey, _Route]:
-        return self._routes.by_key
-
-    @property
-    def _by_id(self) -> dict[str, _Route]:
-        return self._routes.by_id
-
     def refresh(self) -> None:
         """Rebuild the route table from the current organ state (UI thread)."""
         by_key, by_id, collisions = build_routes(
             self._organ.state,
             channel_for_device=self._channel_for_device,
             owning_profile_id=self._owning_profile_id,
-            device_echoes=self._device_echoes,
         )
-        self._routes = _Routes(by_key, by_id)  # one atomic swap for readers
+        self._by_key, self._by_id = by_key, by_id  # atomic swap for readers
         for message in collisions:
             if message not in self._reported_collisions:
                 logger.warning("%s", message)
@@ -264,23 +215,16 @@ class EngineAdapter(QObject):
         self._reported_collisions = set(collisions)
 
     def _confirmers(self, key: ControlKey) -> set[str]:
-        route = self._routes.by_key.get(key)
+        route = self._by_key.get(key)
         return set(route.confirmers) if route is not None else set()
-
-    def confirmers_of(self, control_id: str) -> frozenset[str] | None:
-        route = self._by_id.get(control_id)
-        return route.confirmers if route is not None else None
-
-    def addressed_of(self, control_id: str) -> frozenset[str]:
-        """Every device the engine side sends this control to."""
-        route = self._by_id.get(control_id)
-        if route is None:
-            return frozenset()
-        return route.confirmers | route.notify
 
     def control_key(self, control_id: str) -> ControlKey | None:
         route = self._by_id.get(control_id)
         return route.key if route is not None else None
+
+    def confirmers_of(self, control_id: str) -> frozenset[str] | None:
+        route = self._by_id.get(control_id)
+        return route.confirmers if route is not None else None
 
     def control_id(self, key: ControlKey) -> str | None:
         route = self._by_key.get(key)
@@ -288,36 +232,23 @@ class EngineAdapter(QObject):
 
     # -- requests (UI thread) -----------------------------------------------
 
-    def _notify(self, route: _Route, value: int) -> None:
-        if route.notify:
-            self._engine.send_unconfirmed(route.key, int(value), set(route.notify))
-
     def request(self, control_id: str, value: int, previous: int | None) -> bool:
-        """Request a confirmed change; False means "no confirmers, model-only".
-
-        Non-echoing devices get the value unconfirmed either way.
-        """
+        """Request a confirmed change; False means "no confirmers, model-only"."""
         self.refresh()
         route = self._by_id.get(control_id)
         if route is None:
-            return False
-        self._notify(route, value)
-        if not route.confirmers:
             return False
         self._engine.request_change(route.key, int(value), previous)
         return True
 
     def flush(self, items: Iterable[tuple[str, int, int | None]]) -> list[str]:
-        """Request every confirmable item; return the control IDs that were sent."""
+        """Request every routable item; return the control IDs that were sent."""
         self.refresh()
         sent: list[str] = []
         batch = []
         for control_id, value, previous in items:
             route = self._by_id.get(control_id)
             if route is None:
-                continue
-            self._notify(route, value)
-            if not route.confirmers:
                 continue
             batch.append((route.key, int(value), previous))
             sent.append(control_id)
@@ -326,28 +257,25 @@ class EngineAdapter(QObject):
         return sent
 
     def notify_off(self, control_id: str) -> bool:
-        """Send Off to every device of a control without a confirmation round.
+        """Send Off to a control's confirmers without a confirmation round.
 
         Used for a General replaced by another one: its state is already
-        decided by the model, so no device may produce a timeout. The engine
-        registers the echo so it is absorbed, not reported as External.
+        decided by the model, so a non-echoing device must not produce a
+        timeout. The engine registers the echo so it is absorbed, not
+        reported as External.
         """
         self.refresh()
         route = self._by_id.get(control_id)
-        if route is None:
+        send = getattr(self._engine, "send_unconfirmed", None)
+        if route is None or send is None:
             return False
-        self._engine.send_unconfirmed(
-            route.key, 0, set(route.confirmers | route.notify)
-        )
+        send(route.key, 0, set(route.confirmers))
         return True
 
     def pulse(self, control_id: str) -> bool:
-        """One-shot button feedback: On then Off (requested from confirmers,
-        unconfirmed to non-echoing devices)."""
-        self.refresh()
-        if control_id not in self._by_id:
+        """One-shot button feedback: request On then Off."""
+        if not self.request(control_id, 1, 0):
             return False
-        self.request(control_id, 1, 0)
         self.request(control_id, 0, 1)
         return True
 
@@ -368,15 +296,9 @@ class EngineAdapter(QObject):
             self.change_applied.emit(control_id, value)
         elif event == _EXTERNAL:
             self._safe(self._organ.apply_midi_change, control_id, value, True)
-            # The engine forwards to the other confirmers; non-echoing
-            # devices follow unconfirmed.
-            self._safe(self._notify, route, value)
             self.external_change.emit(control_id, value)
         else:
             self._safe(self._organ.midi_change_timed_out, control_id, value)
-            if route.key.kind == "note":
-                # Non-echoing devices got the value up front: undo it.
-                self._safe(self._notify, route, 0 if value else 1)
             self.change_timed_out.emit(control_id, value)
             self.midi_error.emit(
                 f"{route.label} was not confirmed; the change was not applied"

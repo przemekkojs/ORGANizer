@@ -37,12 +37,7 @@ class AssignmentFeedback:
         engine_confirmers: Callable[[str], frozenset[str] | None] = (
             lambda control_id: None
         ),
-        engine_addressed: Callable[[str], frozenset[str]] = (
-            lambda control_id: frozenset()
-        ),
-        device_echoes: Callable[[str], bool] = lambda device_id: False,
         feedback_echo_timeout: float = 1.0,
-        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._ctx = context
         self._get_assignment_scan_control_id = assignment_scan_control_id
@@ -50,10 +45,7 @@ class AssignmentFeedback:
         self._assignment_message_received = assignment_message_received
         self._report_error = report_error
         self._engine_confirmers = engine_confirmers
-        self._engine_addressed = engine_addressed
-        self._device_echoes = device_echoes
         self._feedback_echo_timeout = feedback_echo_timeout
-        self._clock = clock
         # Untracked state feedback awaiting its possible echo:
         # (device, wire channel, note) -> [(enabled, deadline), ...]
         self._expected_feedback: dict[
@@ -155,9 +147,7 @@ class AssignmentFeedback:
         enabled = self._effective_state(control_id)
         if enabled is None:
             return
-        # Devices the engine already addresses (confirmers, and non-echoing
-        # devices on the protocol key) got the engine's message.
-        confirmers = self._engine_addressed(control_id)
+        confirmers = self._engine_confirmers(control_id) or frozenset()
         status = (NOTE_ON if enabled else NOTE_OFF) | (assignment.channel - 1)
         message = [status, assignment.note, 127 if enabled else 0]
         sent: set[str] = set()
@@ -169,9 +159,7 @@ class AssignmentFeedback:
             if device is None or device.device_id in sent:
                 continue
             sent.add(device.device_id)
-            if self._device_echoes(owner):
-                # Only an echoing device can bounce this back.
-                self._expect_feedback_echo(device.device_id, message)
+            self._expect_feedback_echo(device.device_id, message)
             try:
                 device.send_message(message)
             except Exception:
@@ -217,7 +205,7 @@ class AssignmentFeedback:
         return message[0] & 0xF0 == NOTE_ON and message[2] > 0
 
     def _expect_feedback_echo(self, device_id: str, message: list[int]) -> None:
-        now = self._clock()
+        now = time.monotonic()
         with self._lock:
             self._prune_feedback(now)
             self._expected_feedback.setdefault(
@@ -228,7 +216,7 @@ class AssignmentFeedback:
         key = self._feedback_key(device_id, message)
         enabled = self._is_on(message)
         with self._lock:
-            self._prune_feedback(self._clock())
+            self._prune_feedback(time.monotonic())
             entries = self._expected_feedback.get(key)
             if not entries:
                 return False

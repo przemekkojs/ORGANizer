@@ -71,7 +71,6 @@ def test_note_assignments_control_voices_generals_and_feed_back_state(
             ),
         ]
     )
-    organ_service.set_device_echoes("controller-b", True)  # confirms
     rtmidi = FakeRtMidi(
         ["Controller A", "Controller B", "ORGANizer-Input", "ORGANizer-Output"],
         ["Controller A", "Controller B", "ORGANizer-Input", "ORGANizer-Output"],
@@ -422,9 +421,8 @@ def test_repeated_note_on_changes_state_once(tmp_path):
         _fire(setup, "a", [0x91, 60, 101])
         assert setup.voice.enabled
         # The first press is a request (applied on confirmation); the repeat
-        # finds the model already on. "a" does not echo, so nothing of its
-        # input is absorbed.
-        assert changes == [False, False]
+        # equals the state just fed back and is absorbed like its echo.
+        assert changes == [False]
         assert _sent(setup, "a") == [[0x91, 60, 127]]
     finally:
         setup.midi.shutdown()
@@ -525,7 +523,6 @@ def test_coupler_assigned_for_any_device_is_controlled_by_a_third_device(
 def test_two_devices_control_different_components_independently(tmp_path):
     setup = _controller_setup(tmp_path)
     try:
-        setup.organ.set_device_echoes("controller-b", True)
         general_id = midi_control_id("general", setup.general.general_id)
         setup.organ.set_midi_assignment(
             midi_control_id("voice", setup.voice.voice_id),
@@ -984,7 +981,6 @@ def test_other_controls_changed_by_a_device_message_still_reach_that_device(
         }
 
     setup = _window_setup(tmp_path, assignments)
-    setup.organ.set_device_echoes("controller-a", True)
     try:
         window = setup.window
         setup.organ.set_general_active(setup.general.general_id, True)
@@ -1411,7 +1407,6 @@ def test_general_with_device_assignment_is_requested_and_applied_on_confirmation
     organ.set_midi_assignment(
         control_id, MidiControlAssignment(2, 40, ["pad"], host_confirms=False)
     )
-    organ.set_device_echoes("pad", True)
 
     assert organ.set_general_active(general.general_id, True) is False
     key = ControlKey("note", 2, 40)
@@ -1447,7 +1442,6 @@ def test_crescendo_active_with_assignment_is_requested(tmp_path):
     organ.set_midi_assignment(
         control_id, MidiControlAssignment(2, 41, ["pad"], host_confirms=False)
     )
-    organ.set_device_echoes("pad", True)
 
     organ.update_controller("Crescendo", crescendo.object_id, active=False)
 
@@ -1466,7 +1460,6 @@ def test_combination_button_pulse_requests_on_then_off(tmp_path):
     organ.set_midi_assignment(
         control_id, MidiControlAssignment(2, 42, ["pad"], host_confirms=False)
     )
-    organ.set_device_echoes("pad", True)
 
     assert adapter.pulse(control_id) is True
 
@@ -1522,7 +1515,6 @@ def test_route_collision_between_assignments_is_reported(tmp_path):
 
 def test_late_echo_of_state_feedback_does_not_flip_state(tmp_path):
     setup = _voice_on_device_a(tmp_path)
-    setup.organ.set_device_echoes("controller-a", True)
     try:
         setup.organ.set_voice_enabled(setup.voice.voice_id, True)
         _settle(setup.app)
@@ -1554,8 +1546,7 @@ def test_state_feedback_skips_confirmers_and_sends_once_per_device(tmp_path):
                 2, 60, ["controller-a", "controller-b"]
             ),
         )
-        # "c" echoes and uses the protocol key, so it is an engine confirmer.
-        setup.organ.set_device_echoes("controller-c", True)
+        # "c" uses the protocol key, so it is an engine confirmer.
         setup.organ.set_midi_assignment(
             midi_control_id("voice", setup.flute.voice_id),
             MidiControlAssignment(14, setup.flute.voice_id % 128, ["controller-c"]),
@@ -1594,8 +1585,6 @@ def _two_generals_on_two_devices(tmp_path):
         }
 
     setup = _window_setup(tmp_path, assignments)
-    for name in ("controller-a", "controller-b"):
-        setup.organ.set_device_echoes(name, True)
     setup.second = holder["second"]
     errors = []
     setup.midi.error_occurred.connect(errors.append)
