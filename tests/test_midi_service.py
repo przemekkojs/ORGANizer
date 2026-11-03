@@ -56,7 +56,10 @@ def test_cc_scan_ignores_note_messages_and_returns_first_cc(tmp_path):
 
 
 def test_host_midi_updates_controller_and_ui_output_reaches_host(tmp_path):
-    app = QCoreApplication.instance() or QCoreApplication([])
+    # The Swell device has a MIDI OUT, so its CC is a request confirmed by
+    # the host and by the device's own mirror (Task 10 final review).
+    from tests.fakes import wait_until
+
     organ_service = OrganService(tmp_path / "organizer.json")
     swell = organ_service.add_controller("Swell", "Swell", "device", 11)
     organ_service.set_device_infos(
@@ -66,28 +69,19 @@ def test_host_midi_updates_controller_and_ui_output_reaches_host(tmp_path):
             )
         ]
     )
-    rtmidi = FakeRtMidi(["Device", "ORGANizer-Input", "ORGANizer-Output"])
+    rtmidi = FakeRtMidi(
+        ["Device", "ORGANizer-Input", "ORGANizer-Output"]
+    ).mirror_host()
     service = MidiService(organ_service, rtmidi_module=rtmidi)
-    received = []
-    service.message_received.connect(
-        lambda device_id, message: received.extend(
-            organ_service.update_from_midi(device_id, message)
-        )
-    )
 
     try:
         service.driver.start()
         rtmidi.fire_port("Device", [0xB0, 11, 80])
-        deadline = time.monotonic() + 1
-        while not received and time.monotonic() < deadline:
-            # Task 10: device input reaches the UI through the poll timer
-            # (the old single port no longer loops it back via the host).
-            service.poll_messages()
-            app.processEvents()
-            time.sleep(0.005)
-
-        assert received == [swell]
-        assert swell.value == 80
+        (device_out,) = rtmidi.outputs_opened_on("Device")
+        assert wait_until(lambda: [0xB0, 11, 80] in device_out.sent)
+        assert swell.value != 80  # host confirmed, device not yet
+        rtmidi.fire_port("Device", [0xB0, 11, 80])  # the device's mirror
+        assert wait_until(lambda: swell.value == 80)
 
         service._send_cc("device", 11, 45)
 
@@ -359,7 +353,8 @@ def test_cc_controllers_share_combination_channel_13(tmp_path):
     general_swell = organ_service.add_general_swell(
         "General Swell", device_id, 11
     )
-    info = MidiDeviceInfo(device_id, "Device", "Device", "Device", 0, 0)
+    # No MIDI OUT: the controller is not a confirmer, CC applies directly.
+    info = MidiDeviceInfo(device_id, "Device", "Device", None, 0, None)
     organ_service.set_device_infos([info])
     service = MidiService(
         organ_service, rtmidi_module=FakeRtMidi(["Device"])
@@ -692,5 +687,72 @@ def test_device_with_midi_out_confirms(tmp_path):
         assert engine.requests == [(key, 1, 0)]
         engine.on_apply(key, 1)
         assert organ.active_general_id == general.general_id
+    finally:
+        service.shutdown()
+
+
+def _pedal_service(tmp_path, output_name, kind="Swell"):
+    from tests.fakes import FakeEngine, qt_app
+
+    qt_app()
+    organ = OrganService(tmp_path / "organizer.json")
+    organ.set_device_infos(
+        [MidiDeviceInfo("pedal", "Pedal", "Pedal In", output_name, None, None)]
+    )
+    keyboard = organ.add_keyboard("Great", "Manual", "great")
+    voice = organ.add_voice(keyboard.object_id, "Principal")
+    controller = organ.add_controller(kind, kind, "pedal", 11)
+    service = MidiService(organ, rtmidi_module=FakeRtMidi([]))
+    service.driver.assign_channel("pedal", 5)
+    engine = FakeEngine()
+    service.attach_engine(engine)
+    return organ, voice, controller, service, engine
+
+
+def test_controller_cc_from_device_with_midi_out_waits_for_confirmation(tmp_path):
+    from midi.messages import ControlKey
+
+    organ, _voice, swell, service, engine = _pedal_service(tmp_path, "Pedal Out")
+    key = ControlKey("cc", 5, 11)
+    try:
+        assert engine.resolver(key) == {"host", "pedal"}
+        assert organ.update_from_midi("pedal", [0xB4, 11, 80]) == []
+        assert swell.value != 80  # the engine requests it; nothing applied
+        engine.on_apply(key, 80)
+        assert swell.value == 80
+    finally:
+        service.shutdown()
+
+
+def test_controller_cc_from_device_without_midi_out_is_model_only(tmp_path):
+    from midi.messages import ControlKey
+
+    organ, _voice, swell, service, engine = _pedal_service(tmp_path, None)
+    try:
+        assert engine.resolver(ControlKey("cc", 5, 11)) == {"host"}
+        assert organ.update_from_midi("pedal", [0xB4, 11, 80]) == [swell]
+        assert swell.value == 80
+        assert engine.requests == []
+    finally:
+        service.shutdown()
+
+
+def test_confirmed_crescendo_value_applies_stages_and_requests_voices(tmp_path):
+    from midi.messages import ControlKey
+
+    organ, voice, crescendo, service, engine = _pedal_service(
+        tmp_path, "Pedal Out", kind="Crescendo"
+    )
+    stages = [organ.add_crescendo_stage() for _ in range(2)]
+    organ.set_crescendo_route(stages[1].stage_id, "voice", voice.voice_id, True)
+    key = ControlKey("cc", 5, 11)
+    try:
+        assert engine.resolver(key) == {"host", "pedal"}
+        assert organ.update_from_midi("pedal", [0xB4, 11, 1]) == []
+        assert not voice.is_enabled
+        engine.on_apply(key, 1)
+        assert crescendo.value == 1
+        assert voice.is_enabled
+        assert engine.requests[-1] == (ControlKey("note", 14, voice.voice_id), 1, 0)
     finally:
         service.shutdown()

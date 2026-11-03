@@ -594,6 +594,17 @@ class MidiCommunicationDriver(MidiDriver):
             return False
         with self._confirm_lock:
             outcomes = self._tracker.confirm(confirmer, key, value, confirmers)
+        if (
+            confirmer != HOST_CONFIRMER
+            and key.kind == "cc"
+            and len(outcomes) == 1
+            and isinstance(outcomes[0], External)
+        ):
+            # A physical controller that confirms its CC (it has a MIDI OUT)
+            # moved: that is a change request, applied only once every
+            # confirmer -- the host and the device's own mirror -- confirms.
+            self.request_change(key, value, None)
+            return True
         self._handle_outcomes(outcomes)
         return True
 

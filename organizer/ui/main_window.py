@@ -385,6 +385,10 @@ class MainWindow(
             changed = [
                 item
                 for kind_name, items in (
+                    (
+                        "Crescendo",
+                        [state.crescendo] if state.crescendo is not None else [],
+                    ),
                     ("Swell", state.swells),
                     ("General Swell", state.general_swells),
                 )
@@ -393,6 +397,12 @@ class MainWindow(
                 == control_id
             ]
             self._sync_controller_values(changed)
+            if state.crescendo is not None and state.crescendo in changed:
+                # A confirmed Crescendo value moved stages in the model.
+                for voice_id in state.voices:
+                    self._sync_voice_toggles(voice_id)
+                for coupler in state.couplers:
+                    self._sync_coupler_toggles(coupler)
         elif kind in {"general", "controller-active"}:
             self._render_all()
         # combination buttons: one-shot feedback, nothing to refresh

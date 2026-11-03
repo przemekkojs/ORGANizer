@@ -155,10 +155,18 @@ class ControllerManager:
         ):
             return []
         previous_value = controller.value
+        effective_before = (
+            self._ctx.host.effective_state_snapshot()
+            if confirmed and kind == "Crescendo"
+            else None
+        )
         controller.value = value
         changed = [controller]
         if kind == "Crescendo" and controller.active:
             self._ctx.host._apply_crescendo_transition(previous_value, value)
+            if effective_before is not None:
+                # Request the stages' voice/coupler differences (derived).
+                self._ctx.host._flush_effective_changes(effective_before)
         if kind == "General Swell" and isinstance(controller, GeneralSwellObject):
             for swell_id in controller.swell_ids:
                 swell = self._controller("Swell", swell_id)
@@ -190,12 +198,24 @@ class ControllerManager:
                 if item.device_id == device_id and item.cc == cc
             ]
             changed = []
+            requester = self._ctx.host._requests.requester
             for kind, item in matches:
                 value = 127 - midi_value if item.inverted else midi_value
+                confirmers = (
+                    requester.confirmers_of(
+                        midi_control_id("controller-value", kind, item.object_id)
+                    )
+                    if requester is not None
+                    and hasattr(requester, "confirmers_of")
+                    else None
+                ) or frozenset()
+                if item.device_id in confirmers:
+                    # The device has a MIDI OUT: the engine turned its CC
+                    # into a request; the value applies once confirmed.
+                    continue
                 if item.value != value:
-                    # A physical controller is authoritative: its message is
-                    # already routed to the host, so apply it model-only
-                    # (the host's mirror is then an idempotent External).
+                    # No MIDI OUT: nothing can confirm with the device, and
+                    # the message is already routed to the host.
                     changed.extend(
                         self.set_value(kind, item.object_id, value, confirmed=True)
                     )

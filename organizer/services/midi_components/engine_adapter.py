@@ -121,17 +121,23 @@ def build_routes(
             f"coupler {coupler.midi_note}",
         )
     for kind, items in (
+        ("Crescendo", [state.crescendo] if state.crescendo is not None else []),
         ("Swell", state.swells),
         ("General Swell", state.general_swells),
     ):
         for controller in items:
             channel = channel_for_device(controller.device_id)
-            if channel is None:
+            if channel is None or controller.cc is None:
                 continue
+            # The host always confirms; the controller's own device too when
+            # it has a MIDI OUT configured (it must mirror the value).
+            confirmers = {HOST}
+            if device_has_output(owning_profile_id(controller.device_id)):
+                confirmers.add(owning_profile_id(controller.device_id))
             add(
                 midi_control_id("controller-value", kind, controller.object_id),
                 ControlKey("cc", channel, controller.cc),
-                {HOST},
+                confirmers,
                 controller.name,
             )
     assigned = [

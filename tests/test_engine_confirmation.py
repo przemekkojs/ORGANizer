@@ -388,3 +388,24 @@ def test_change_needing_missing_port_fails_fast_via_on_error(tmp_path):
         assert rec.applied == [] and rec.timeouts == []
     finally:
         driver.stop()
+
+
+def test_device_cc_without_pending_is_a_request_confirmed_by_host_and_device(
+    tmp_path,
+):
+    rtmidi, clock, driver, rec = setup(tmp_path, {SWELL: {HOST, DEV}})
+    try:
+        rtmidi.fire_port("Keys", [0xB0, 7, 90])  # the pedal moves
+        assert wait_for(lambda: [0xB0, 7, 90] in host_out(rtmidi).sent)
+        assert wait_for(lambda: [0xB0, 7, 90] in dev_out(rtmidi).sent)
+        settle(driver)
+        assert rec.applied == [] and rec.external == []
+
+        rtmidi.fire_port(INPUT, [0xB0, 7, 90])
+        settle(driver)
+        assert rec.applied == []
+        rtmidi.fire_port("Keys", [0xB0, 7, 90])  # the device's mirror
+        assert wait_for(lambda: rec.applied == [(SWELL, 90)])
+        assert rec.external == []
+    finally:
+        driver.stop()
