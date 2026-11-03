@@ -385,3 +385,27 @@ def test_active_general_checks_steering_and_indicators(env):
     window._console_refresh()
     assert not window.console_page.findChild(QWidget, "console-steering-hand").isChecked()
     assert window.console_page.findChild(QWidget, "console-steering-general-0").isChecked()
+
+
+# ---------------------------------------------------------------- Task 8
+def test_console_end_to_end(env):
+    window, organ, _ = env
+    window.tab_widget.setCurrentWidget(window.console_page)
+    page = window.console_page
+    voice = next(iter(organ.state.voices.values()))
+    calls = []
+    original = organ.set_voice_enabled
+    organ.set_voice_enabled = lambda vid, enabled: (
+        calls.append((vid, enabled)), original(vid, enabled)
+    )[1]
+    page.findChild(QPushButton, "console-comb-tdigit-3").click()
+    assert organ.state.selected_combination == 3
+    assert window._combination_controller.active == 3
+    assert window.console_comb_number.text() == "0003"
+    window._console_voice_toggles[voice.voice_id][0].clicked_toggle.emit()
+    assert calls == [(voice.voice_id, True)]
+    window.tab_widget.setCurrentIndex(0)
+    assert window._widgets_stale is False
+    window.tab_widget.setCurrentWidget(window.console_page)
+    assert window._console_built
+    assert window.console_comb_number.text() == "0003"

@@ -221,6 +221,20 @@ active combination numbers are shown separately. Recalling a combination
 overrides Crescendo's current voice and coupler contributions so its stored
 on/off state is applied exactly.
 
+## Console tab
+
+The **Console** tab is the performance screen: profile name, combination
+controls (digits, `T` digits, steps, truncation, Cancel/Reset/Trigger, +/-),
+a steering strip (hand or the active General), a coupler grid (at most 10 per
+row), one voice group per keyboard side by side (columns of 10-15 voices) and
+read-only Crescendo/Swell/General Swell displays. Voice and coupler buttons are
+at least 75 x 75 px and shrink to fit the window; only if that is impossible
+does the screen scroll. Each button shows read-only indicators (Reed and
+Mixture placeholders, Crescendo, one per General). The Console never saves
+combinations (no Set mode). The `<` / `>` buttons reorder the keyboard groups
+for display only; the order is stored per profile. Only the visible tab
+refreshes: other tabs catch up when you leave the Console.
+
 Crescendo stages are numbered from 0 to 127 and apply their configured voice
 and coupler actions as the Crescendo value crosses each stage, in either
 direction, while the Crescendo controller is active. Each stage checkbox
