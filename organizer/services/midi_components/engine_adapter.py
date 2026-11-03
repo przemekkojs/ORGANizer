@@ -69,6 +69,7 @@ def build_routes(
     *,
     channel_for_device: Callable[[str], int | None] = lambda device_id: None,
     owning_profile_id: Callable[[str], str] = lambda device_id: device_id,
+    device_has_output: Callable[[str], bool] = lambda device_id: True,
 ) -> tuple[dict[ControlKey, _Route], dict[str, _Route], list[str]]:
     """Return ``(by_key, by_control_id, collision_messages)``."""
     by_key: dict[ControlKey, _Route] = {}
@@ -78,7 +79,14 @@ def build_routes(
     def devices(assignment: Any) -> set[str]:
         if assignment is None or not assignment.device_ids:
             return set()  # "any device" assignments get no feedback
-        return {owning_profile_id(item) for item in assignment.device_ids}
+        # A device with a MIDI OUT configured always confirms (it is sent
+        # the change and must mirror it); one without an OUT is not awaited
+        # and is sent nothing.
+        return {
+            owner
+            for owner in (owning_profile_id(item) for item in assignment.device_ids)
+            if device_has_output(owner)
+        }
 
     def add(control_id: str, key: ControlKey, confirmers: set[str], label: str) -> None:
         if not confirmers:
@@ -173,6 +181,7 @@ class EngineAdapter(QObject):
         *,
         channel_for_device: Callable[[str], int | None] | None = None,
         owning_profile_id: Callable[[str], str] | None = None,
+        device_has_output: Callable[[str], bool] | None = None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
@@ -180,6 +189,7 @@ class EngineAdapter(QObject):
         self._organ = organ_service
         self._channel_for_device = channel_for_device or (lambda device_id: None)
         self._owning_profile_id = owning_profile_id or (lambda device_id: device_id)
+        self._device_has_output = device_has_output or (lambda device_id: True)
         self._by_key: dict[ControlKey, _Route] = {}
         self._by_id: dict[str, _Route] = {}
         self._reported_collisions: set[str] = set()
@@ -206,6 +216,7 @@ class EngineAdapter(QObject):
             self._organ.state,
             channel_for_device=self._channel_for_device,
             owning_profile_id=self._owning_profile_id,
+            device_has_output=self._device_has_output,
         )
         self._by_key, self._by_id = by_key, by_id  # atomic swap for readers
         for message in collisions:

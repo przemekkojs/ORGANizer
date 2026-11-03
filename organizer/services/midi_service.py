@@ -426,6 +426,7 @@ class MidiService(QObject):
                 device_id
             ),
             owning_profile_id=self._owning_profile_id,
+            device_has_output=self._device_has_output,
             parent=self,
         )
         adapter.midi_error.connect(self.error_occurred.emit)
@@ -444,6 +445,12 @@ class MidiService(QObject):
         if previous is not None:
             previous.deleteLater()
         return adapter
+
+    def _device_has_output(self, device_id: str) -> bool:
+        """A device profile with a MIDI OUT configured confirms changes."""
+        with self._lock:
+            info = self._infos.get(device_id)
+        return info is not None and info.output_name is not None
 
     def _engine_changed(self, control_id: str, value: int, external: bool) -> None:
         self._feedback.send_state_feedback(control_id)

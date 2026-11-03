@@ -610,6 +610,10 @@ def test_combination_button_pulses_via_engine(tmp_path):
 
     QCoreApplication.instance() or QCoreApplication([])
     organ = OrganService(tmp_path / "organizer.json")
+    # "panel" has a MIDI OUT configured, so it confirms the pulse.
+    organ.set_device_infos(
+        [MidiDeviceInfo("panel", "Panel", "Panel", "Panel", None, None)]
+    )
     service = MidiService(organ, rtmidi_module=FakeRtMidi([]))
     control_id = next(iter(combination_controls()))
     organ.set_midi_assignment(
@@ -639,5 +643,54 @@ def test_redundant_host_voice_event_is_a_no_op(tmp_path):
         assert wait_until(lambda: len(changes) == 1)
         assert not voice.enabled and not voice.crescendo_enabled
         assert service.driver._virtual_output.sent == []
+    finally:
+        service.shutdown()
+
+
+def _general_on_panel_service(tmp_path, output_name):
+    from organizer.models import MidiControlAssignment, midi_control_id
+    from tests.fakes import FakeEngine, qt_app
+
+    qt_app()
+    organ = OrganService(tmp_path / "organizer.json")
+    organ.set_device_infos(
+        [MidiDeviceInfo("panel", "Panel", "Panel In", output_name, None, None)]
+    )
+    general = organ.create_general("Full")
+    cid = midi_control_id("general", general.general_id)
+    organ.set_midi_assignment(cid, MidiControlAssignment(2, 60, ["panel"], False))
+    service = MidiService(organ, rtmidi_module=FakeRtMidi([]))
+    engine = FakeEngine()
+    service.attach_engine(engine)
+    return organ, general, service, engine
+
+
+def test_device_without_midi_out_is_not_awaited(tmp_path):
+    from midi.messages import ControlKey
+
+    organ, general, service, engine = _general_on_panel_service(tmp_path, None)
+    try:
+        assert engine.resolver(ControlKey("note", 2, 60)) == set()
+        assert organ.set_general_active(general.general_id, True) is True
+        assert organ.active_general_id == general.general_id
+        assert engine.requests == []
+    finally:
+        service.shutdown()
+
+
+def test_device_with_midi_out_confirms(tmp_path):
+    from midi.messages import ControlKey
+
+    organ, general, service, engine = _general_on_panel_service(
+        tmp_path, "Panel Out"
+    )
+    key = ControlKey("note", 2, 60)
+    try:
+        assert engine.resolver(key) == {"panel"}
+        assert organ.set_general_active(general.general_id, True) is False
+        assert organ.active_general_id is None
+        assert engine.requests == [(key, 1, 0)]
+        engine.on_apply(key, 1)
+        assert organ.active_general_id == general.general_id
     finally:
         service.shutdown()
