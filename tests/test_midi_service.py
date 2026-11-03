@@ -756,3 +756,30 @@ def test_confirmed_crescendo_value_applies_stages_and_requests_voices(tmp_path):
         assert engine.requests[-1] == (ControlKey("note", 14, voice.voice_id), 1, 0)
     finally:
         service.shutdown()
+
+
+def test_route_table_is_cached_until_structure_changes(tmp_path, monkeypatch):
+    from organizer.models import MidiControlAssignment, midi_control_id
+    from organizer.services.midi_components import engine_adapter
+
+    organ, voice, engine, adapter = _voice_engine_setup(tmp_path)
+    builds = []
+    original = engine_adapter.build_routes
+    monkeypatch.setattr(
+        engine_adapter,
+        "build_routes",
+        lambda *args, **kwargs: (builds.append(1), original(*args, **kwargs))[1],
+    )
+    organ.set_voice_enabled(voice.voice_id, True)
+    organ.set_voice_enabled(voice.voice_id, False)
+    adapter.notify_off(midi_control_id("voice", voice.voice_id))
+    assert builds == []
+
+    organ.set_midi_assignment(
+        midi_control_id("voice", voice.voice_id), MidiControlAssignment(2, 60, None)
+    )
+    organ.set_voice_enabled(voice.voice_id, True)
+    organ.set_voice_enabled(voice.voice_id, False)
+    assert builds == [1]
+    snapshot = adapter._routes
+    assert snapshot.by_key and snapshot.by_id

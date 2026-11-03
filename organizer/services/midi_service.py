@@ -427,6 +427,7 @@ class MidiService(QObject):
             ),
             owning_profile_id=self._owning_profile_id,
             device_has_output=self._device_has_output,
+            routes_signature=lambda: tuple(sorted(self.driver.assignments.items())),
             parent=self,
         )
         adapter.midi_error.connect(self.error_occurred.emit)
@@ -472,7 +473,7 @@ class MidiService(QObject):
     def refresh_engine_routes(self) -> None:
         """Rebuild the engine's control routes after structural changes."""
         if self._engine_adapter is not None:
-            self._engine_adapter.refresh()
+            self._engine_adapter.invalidate()
 
     def send_cc(self, device_id: str, cc: int, value: int) -> None:
         self._send_queue.put((device_id, cc, value))

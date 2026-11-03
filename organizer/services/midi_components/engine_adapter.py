@@ -170,6 +170,19 @@ def build_routes(
     return by_key, by_id, collisions
 
 
+class _Routes:
+    """One immutable snapshot of the route table, swapped atomically: the
+    resolver (engine threads) never sees by_key and by_id out of step."""
+
+    __slots__ = ("by_key", "by_id")
+
+    def __init__(
+        self, by_key: dict[ControlKey, _Route], by_id: dict[str, _Route]
+    ) -> None:
+        self.by_key = by_key
+        self.by_id = by_id
+
+
 class EngineAdapter(QObject):
     change_applied = Signal(str, int)
     change_timed_out = Signal(str, int)
@@ -188,6 +201,7 @@ class EngineAdapter(QObject):
         channel_for_device: Callable[[str], int | None] | None = None,
         owning_profile_id: Callable[[str], str] | None = None,
         device_has_output: Callable[[str], bool] | None = None,
+        routes_signature: Callable[[], Any] | None = None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
@@ -196,8 +210,10 @@ class EngineAdapter(QObject):
         self._channel_for_device = channel_for_device or (lambda device_id: None)
         self._owning_profile_id = owning_profile_id or (lambda device_id: device_id)
         self._device_has_output = device_has_output or (lambda device_id: True)
-        self._by_key: dict[ControlKey, _Route] = {}
-        self._by_id: dict[str, _Route] = {}
+        self._routes = _Routes({}, {})
+        self._routes_valid = False
+        self._built_for: tuple | None = None
+        self._extra_signature = routes_signature or (lambda: None)
         self._reported_collisions: set[str] = set()
         # Engine callbacks run on engine threads: always queue to this thread.
         self._engine_event.connect(self._dispatch, Qt.ConnectionType.QueuedConnection)
@@ -216,6 +232,31 @@ class EngineAdapter(QObject):
 
     # -- routes ------------------------------------------------------------
 
+    def invalidate(self) -> None:
+        """The organ structure changed: rebuild the routes before next use."""
+        self._routes_valid = False
+
+    def _signature(self) -> tuple:
+        """O(1) fingerprint of the structure routes depend on; in-place edits
+        that keep it (an assignment replaced, a controller's CC/device, a
+        device's endpoints) call ``invalidate`` instead."""
+        state = self._organ.state
+        return (
+            id(state),
+            len(state.voices),
+            len(state.couplers),
+            len(state.generals),
+            len(state.swells),
+            len(state.general_swells),
+            id(state.crescendo),
+            len(state.midi_assignments),
+            self._extra_signature(),
+        )
+
+    def _ensure_routes(self) -> None:
+        if not self._routes_valid or self._built_for != self._signature():
+            self.refresh()
+
     def refresh(self) -> None:
         """Rebuild the route table from the current organ state (UI thread)."""
         by_key, by_id, collisions = build_routes(
@@ -224,15 +265,25 @@ class EngineAdapter(QObject):
             owning_profile_id=self._owning_profile_id,
             device_has_output=self._device_has_output,
         )
-        self._by_key, self._by_id = by_key, by_id  # atomic swap for readers
+        self._routes = _Routes(by_key, by_id)  # one atomic swap for readers
+        self._routes_valid = True
+        self._built_for = self._signature()
         for message in collisions:
             if message not in self._reported_collisions:
                 logger.warning("%s", message)
                 self.midi_error.emit(message)
         self._reported_collisions = set(collisions)
 
+    @property
+    def _by_key(self) -> dict[ControlKey, _Route]:
+        return self._routes.by_key
+
+    @property
+    def _by_id(self) -> dict[str, _Route]:
+        return self._routes.by_id
+
     def _confirmers(self, key: ControlKey) -> set[str]:
-        route = self._by_key.get(key)
+        route = self._routes.by_key.get(key)
         return set(route.confirmers) if route is not None else set()
 
     def control_key(self, control_id: str) -> ControlKey | None:
@@ -240,6 +291,8 @@ class EngineAdapter(QObject):
         return route.key if route is not None else None
 
     def confirmers_of(self, control_id: str) -> frozenset[str] | None:
+        """UI thread only (may rebuild the cached routes)."""
+        self._ensure_routes()
         route = self._by_id.get(control_id)
         return route.confirmers if route is not None else None
 
@@ -251,7 +304,7 @@ class EngineAdapter(QObject):
 
     def request(self, control_id: str, value: int, previous: int | None) -> bool:
         """Request a confirmed change; False means "no confirmers, model-only"."""
-        self.refresh()
+        self._ensure_routes()
         route = self._by_id.get(control_id)
         if route is None:
             return False
@@ -260,7 +313,7 @@ class EngineAdapter(QObject):
 
     def flush(self, items: Iterable[tuple[str, int, int | None]]) -> list[str]:
         """Request every routable item; return the control IDs that were sent."""
-        self.refresh()
+        self._ensure_routes()
         sent: list[str] = []
         batch = []
         for control_id, value, previous in items:
@@ -281,7 +334,7 @@ class EngineAdapter(QObject):
         timeout. The engine registers the echo so it is absorbed, not
         reported as External.
         """
-        self.refresh()
+        self._ensure_routes()
         route = self._by_id.get(control_id)
         send = getattr(self._engine, "send_unconfirmed", None)
         if route is None or send is None:
@@ -302,7 +355,7 @@ class EngineAdapter(QObject):
     def _dispatch(self, event: str, key: ControlKey, value: int) -> None:
         route = self._by_key.get(key)
         if route is None:
-            self.refresh()
+            self._ensure_routes()
             route = self._by_key.get(key)
         if route is None:
             logger.debug("Ignoring %s for unmapped %s", event, key)

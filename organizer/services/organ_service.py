@@ -103,7 +103,13 @@ class OrganService:
         control_id: str,
         assignment: MidiControlAssignment | None,
     ) -> None:
-        return self._midi_assignments.set_midi_assignment(control_id, assignment)
+        self._midi_assignments.set_midi_assignment(control_id, assignment)
+        self._invalidate_routes()
+
+    def _invalidate_routes(self) -> None:
+        invalidate = getattr(self._requests.requester, "invalidate", None)
+        if invalidate is not None:
+            invalidate()
 
     def has_midi_control(self, control_id: str) -> bool:
         return self._midi_assignments.has_midi_control(control_id)
@@ -359,7 +365,10 @@ class OrganService:
         active: bool | None = None,
         inverted: bool | None = None,
     ) -> None:
-        return self._controllers.update_controller(kind, object_id, name=name, device_id=device_id, cc=cc, value=value, active=active, inverted=inverted)
+        result = self._controllers.update_controller(kind, object_id, name=name, device_id=device_id, cc=cc, value=value, active=active, inverted=inverted)
+        if device_id is not None or cc is not None:
+            self._invalidate_routes()
+        return result
 
     def assign_general_swell(
         self, object_id: str, swell_id: str, assigned: bool
@@ -478,6 +487,7 @@ class OrganService:
     def set_device_infos(self, device_infos: list[MidiDeviceInfo]) -> None:
         self.device_infos = {item.device_id: item for item in device_infos}
         self.save()
+        self._invalidate_routes()
 
     def _prune_midi_assignments(self) -> None:
         return self._midi_assignments._prune_midi_assignments()
