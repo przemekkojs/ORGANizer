@@ -409,3 +409,55 @@ def test_console_end_to_end(env):
     window.tab_widget.setCurrentWidget(window.console_page)
     assert window._console_built
     assert window.console_comb_number.text() == "0003"
+
+
+# ------------------------------------------------------------ Console fixes
+def test_big_toggle_follows_hand_register_only(env):
+    window, organ, _ = env
+    show_console(window)
+    voice = next(iter(organ.state.voices.values()))
+    voice.enabled = False
+    voice.crescendo_enabled = True  # effective on, hand off
+    window._console_refresh()
+    toggle = window._console_voice_toggles[voice.voice_id][0]
+    assert not toggle.isChecked()
+    assert toggle.indicators.crescendo.isChecked()
+    calls = []
+    original = organ.set_voice_enabled
+    organ.set_voice_enabled = lambda vid, enabled: (
+        calls.append((vid, enabled)), original(vid, enabled)
+    )[1]
+    toggle.clicked_toggle.emit()
+    assert calls == [(voice.voice_id, True)]
+
+
+def test_general_switches_trigger_generals(env):
+    window, organ, _ = env
+    page = show_console(window)
+    switch = page.findChild(QPushButton, "console-general-0")
+    assert switch is not None and not switch.isChecked()
+    got = []
+    window._trigger_general = lambda gid, enabled: got.append((gid, enabled))
+    switch.click()
+    assert got == [(organ.state.generals[0].general_id, True)]
+    organ.active_general_id = organ.state.generals[0].general_id
+    window._console_refresh()
+    assert switch.isChecked()
+
+
+def test_console_sliders_send_values(tmp_path):
+    def populate(organ):
+        organ.add_keyboard("G", "Manual", "g")
+        organ.add_controller("Swell", "Swell Pedal", "g", 11)
+
+    window, organ, midi = make_window(tmp_path, populate)
+    try:
+        page = show_console(window)
+        cell = page.findChild(QWidget, "console-swell-0")
+        from PySide6.QtWidgets import QSlider
+        slider = cell.findChild(QSlider)
+        assert slider.isEnabled()
+        slider.setValue(64)
+        assert organ.state.swells[0].value == 64
+    finally:
+        close(window, midi)

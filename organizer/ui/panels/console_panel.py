@@ -186,6 +186,23 @@ class ConsolePanel:
                    "trigger-digit", digit)
         layout.addLayout(digit_row)
         layout.addLayout(trigger_row)
+
+        general_row = QHBoxLayout()
+        self._console_general_buttons: list[QPushButton] = []
+        active_id = self.organ_service.active_general_id
+        for index, general in enumerate(self.organ_service.state.generals):
+            switch = QPushButton(general.name)
+            switch.setObjectName(f"console-general-{index}")
+            switch.setCheckable(True)
+            switch.setChecked(general.general_id == active_id)
+            switch.clicked.connect(
+                lambda checked=False, gid=general.general_id:
+                    self._console_trigger_general(gid)
+            )
+            self._console_general_buttons.append(switch)
+            general_row.addWidget(switch)
+        general_row.addStretch(1)
+        layout.addLayout(general_row)
         self._console_update_combination_display()
         return box
 
@@ -328,14 +345,17 @@ class ConsolePanel:
             cell_layout.setContentsMargins(0, 0, 0, 0)
             cell_layout.addWidget(QLabel(controller.name))
             slider = QSlider(Qt.Orientation.Horizontal)
-            slider.setEnabled(False)
-            maximum = (
-                max(len(state.crescendo_stages), controller.value)
-                if is_crescendo
-                else 127
-            )
-            slider.setRange(0, max(maximum, 1))
+            slider.setRange(0, 127)
             slider.setValue(controller.value)
+            kind = (
+                "Crescendo" if is_crescendo
+                else "General Swell" if name.startswith("console-general-swell")
+                else "Swell"
+            )
+            slider.valueChanged.connect(
+                lambda value, item=controller, item_kind=kind:
+                    self._set_controller_value(item_kind, item, value)
+            )
             cell_layout.addWidget(slider)
             checks = QHBoxLayout()
             active = QCheckBox()
@@ -405,7 +425,7 @@ class ConsolePanel:
                 continue
             flags = [g.voice_states.get(voice_id, False) for g in generals]
             for toggle in toggles:
-                toggle.set_checked(voice.is_enabled)
+                toggle.set_checked(voice.enabled)
                 toggle.indicators.set_states(
                     False, False, voice.crescendo_enabled, flags
                 )
@@ -416,11 +436,13 @@ class ConsolePanel:
                 continue
             flags = [g.coupler_states.get(key, False) for g in generals]
             for toggle in toggles:
-                toggle.set_checked(coupler.is_enabled)
+                toggle.set_checked(coupler.enabled)
                 toggle.indicators.set_states(
                     False, False, coupler.crescendo_enabled, flags
                 )
         active = organ.active_general_id
+        for button, general in zip(self._console_general_buttons, generals):
+            button.setChecked(general.general_id == active)
         wanted = [active is None] + [active == g.general_id for g in generals]
         for box, checked in zip(self._console_steering, wanted):
             box.setChecked(checked)
@@ -428,9 +450,9 @@ class ConsolePanel:
         for controller, slider, active_box, inverted_box, is_crescendo in (
             self._console_controller_views.values()
         ):
-            if is_crescendo and controller.value > slider.maximum():
-                slider.setMaximum(controller.value)
+            slider.blockSignals(True)
             slider.setValue(controller.value)
+            slider.blockSignals(False)
             active_box.setChecked(controller.active)
             inverted_box.setChecked(controller.inverted)
 
@@ -442,9 +464,17 @@ class ConsolePanel:
             self._console_build()
 
     def _console_toggle_voice(self, voice) -> None:
-        self._update_voice(voice, enabled=not voice.is_enabled)
+        # Hand register only, like the Voices tab; Crescendo/General show in
+        # the indicators.
+        self._update_voice(voice, enabled=not voice.enabled)
         self._console_refresh()
 
     def _console_toggle_coupler(self, coupler) -> None:
-        self._toggle_coupler(coupler, not coupler.is_enabled)
+        self._toggle_coupler(coupler, not coupler.enabled)
+        self._console_refresh()
+
+    def _console_trigger_general(self, general_id: str) -> None:
+        self._trigger_general(
+            general_id, self.organ_service.active_general_id != general_id
+        )
         self._console_refresh()
