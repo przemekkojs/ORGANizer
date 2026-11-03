@@ -986,3 +986,114 @@ def test_crescendo_derived_voice_timeout_restores_previous_effective_state(
 
     assert not voice.is_enabled
     assert not service.state.voices[voice.voice_id].enabled
+
+
+def _crescendo_service(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    keyboard = service.add_keyboard("Great", "Manual", "great")
+    crescendo_voice = service.add_voice(keyboard.object_id, "Principal")
+    hand_voice = service.add_voice(keyboard.object_id, "Flute")
+    crescendo = service.add_controller("Crescendo", "Crescendo", "control", 11)
+    stages = [service.add_crescendo_stage() for _ in range(3)]
+    for voice in (crescendo_voice, hand_voice):
+        service.set_crescendo_route(stages[1].stage_id, "voice", voice.voice_id, True)
+    return service, crescendo, crescendo_voice, hand_voice
+
+
+def test_crescendo_activation_applies_the_current_stage(tmp_path):
+    service, crescendo, voice, _ = _crescendo_service(tmp_path)
+    service.update_controller("Crescendo", crescendo.object_id, active=False)
+    service.set_value("Crescendo", crescendo.object_id, 1)
+    assert not voice.is_enabled  # inactive: the value alone triggers nothing
+
+    service.update_controller("Crescendo", crescendo.object_id, active=True)
+
+    assert voice.is_enabled
+
+
+def test_crescendo_deactivation_releases_only_its_own_contributions(tmp_path):
+    service, crescendo, voice, hand_voice = _crescendo_service(tmp_path)
+    service.update_controller("Crescendo", crescendo.object_id, active=True)
+    service.set_value("Crescendo", crescendo.object_id, 1)
+    hand_voice.enabled = True  # the player also drew this register by hand
+    assert voice.is_enabled and hand_voice.is_enabled
+
+    service.update_controller("Crescendo", crescendo.object_id, active=False)
+
+    assert not voice.is_enabled
+    assert hand_voice.is_enabled
+
+
+def test_crescendo_outranks_an_active_general(tmp_path):
+    service, crescendo, voice, _ = _crescendo_service(tmp_path)
+    voice.general_enabled = False  # an active General has this one off
+    service.update_controller("Crescendo", crescendo.object_id, active=False)
+    service.set_value("Crescendo", crescendo.object_id, 1)
+
+    service.update_controller("Crescendo", crescendo.object_id, active=True)
+
+    assert voice.crescendo_enabled
+    assert voice.is_enabled
+
+    service.update_controller("Crescendo", crescendo.object_id, active=False)
+
+    assert not voice.is_enabled
+
+
+def test_hand_presses_under_a_general_return_with_the_hand_mode(tmp_path):
+    organ, voices, engine, _adapter = _engine_organ(tmp_path, voice_count=5)
+    a, b, c, d, e = (organ.state.voices[item.voice_id] for item in voices)
+    for voice in (a, c, d):
+        voice.enabled = True
+    general = organ.create_general("G")
+    for voice in (b, c, e):
+        organ.set_general_voice_state(general.general_id, voice.voice_id, True)
+    organ.set_general_active(general.general_id, True)
+    assert [v.is_enabled for v in (a, b, c, d, e)] == [False, True, True, False, True]
+    engine.requests.clear()
+
+    organ.set_midi_control_state(midi_control_id("voice", a.voice_id), False)
+
+    assert engine.requests == []
+    assert [v.is_enabled for v in (a, b, c, d, e)] == [False, True, True, False, True]
+    organ.set_general_active(general.general_id, False)
+    assert [v.is_enabled for v in (a, b, c, d, e)] == [False, False, True, True, False]
+
+
+def test_crescendo_toggle_requests_only_the_effective_differences(tmp_path):
+    from midi.messages import ControlKey
+
+    service, crescendo, voice, hand_voice = _crescendo_service(tmp_path)
+    service.update_controller("Crescendo", crescendo.object_id, active=False)
+    service.set_value("Crescendo", crescendo.object_id, 1)
+    hand_voice.enabled = True
+    engine = _attach_fake_engine(service)
+
+    service.update_controller("Crescendo", crescendo.object_id, active=True)
+
+    assert engine.requests == [(ControlKey("note", 14, voice.voice_id), 1, 0)]
+
+
+def test_device_press_under_a_general_edits_hand_registers_only(tmp_path):
+    from PySide6.QtCore import QCoreApplication
+
+    from midi.messages import ControlKey
+
+    organ, (first, _second), engine, _adapter = _engine_organ(tmp_path)
+    voice = organ.state.voices[first.voice_id]
+    voice.enabled = True
+    general = organ.create_general("G")
+    organ.set_general_voice_state(general.general_id, first.voice_id, True)
+    organ.set_general_active(general.general_id, True)
+    engine.requests.clear()
+    key = ControlKey("note", 14, first.voice_id)
+
+    assert engine.press_interceptor(key, 0, "keys") is True
+    QCoreApplication.processEvents()
+
+    assert voice.enabled is False and voice.is_enabled is True
+    assert engine.requests == []
+    assert engine.unconfirmed == [(key, 1, {"keys"})]  # the real state
+    # Without a General the press is left to the engine as a normal request.
+    organ.set_general_active(general.general_id, False)
+    assert engine.press_interceptor(key, 1, "keys") is False

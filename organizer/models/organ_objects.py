@@ -66,9 +66,9 @@ class Voice:
 
     @property
     def is_enabled(self) -> bool:
-        if self.general_enabled is not None:
-            return self.general_enabled
-        return self.enabled or self.crescendo_enabled
+        # Crescendo outranks a General, which stands in for the hand register.
+        base = self.enabled if self.general_enabled is None else self.general_enabled
+        return base or self.crescendo_enabled
 
     @property
     def midi_channel(self) -> int:
@@ -96,9 +96,9 @@ class Coupler:
 
     @property
     def is_enabled(self) -> bool:
-        if self.general_enabled is not None:
-            return self.general_enabled
-        return self.enabled or self.crescendo_enabled
+        # Crescendo outranks a General, which stands in for the hand register.
+        base = self.enabled if self.general_enabled is None else self.general_enabled
+        return base or self.crescendo_enabled
 
     @property
     def midi_note(self) -> int:

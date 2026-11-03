@@ -117,7 +117,17 @@ class ControllerManager:
                 raise ValueError("MIDI value must be between 0 and 127")
             controller.value = value
         if active is not None:
+            toggled = kind == "Crescendo" and bool(active) != controller.active
+            effective_before = (
+                self._ctx.host.effective_state_snapshot() if toggled else None
+            )
             controller.active = bool(active)
+            if effective_before is not None:
+                # Crescendo on replays the stages up to its value; off clears
+                # its contributions. Generals and hand registers still win
+                # through the effective state.
+                self._ctx.host._apply_current_crescendo_value()
+                self._ctx.host._flush_effective_changes(effective_before)
         if inverted is not None:
             controller.inverted = bool(inverted)
         if host_confirms is not None:

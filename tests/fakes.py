@@ -131,6 +131,9 @@ class FakeEngine:
     def set_control_confirmers(self, resolver) -> None:
         self.resolver = resolver
 
+    def set_press_interceptor(self, interceptor) -> None:
+        self.press_interceptor = interceptor
+
     def set_callbacks(self, on_apply, on_timeout, on_external, on_error) -> None:
         # The adapter queues engine callbacks to its thread; when a test calls
         # them on the main thread, process the event loop like the UI would.

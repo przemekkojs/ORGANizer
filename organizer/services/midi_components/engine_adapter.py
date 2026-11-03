@@ -219,6 +219,7 @@ class EngineAdapter(QObject):
     # Engine threads -> adapter thread (queued when emitted off-thread).
     _engine_event = Signal(str, object, int)
     _engine_error = Signal(str)
+    _hand_press = Signal(str, int, str)
 
     def __init__(
         self,
@@ -248,7 +249,13 @@ class EngineAdapter(QObject):
         self._engine_error.connect(
             self._dispatch_error, Qt.ConnectionType.QueuedConnection
         )
+        self._hand_press.connect(
+            self._apply_hand_press, Qt.ConnectionType.QueuedConnection
+        )
         engine.set_control_confirmers(self._confirmers)
+        set_interceptor = getattr(engine, "set_press_interceptor", None)
+        if set_interceptor is not None:
+            set_interceptor(self._intercept_press)
         set_unawaited = getattr(engine, "set_unawaited_confirmers", None)
         if set_unawaited is not None:
             set_unawaited(self._unawaited)
@@ -330,6 +337,30 @@ class EngineAdapter(QObject):
     def _unawaited(self, key: ControlKey) -> set[str]:
         route = self._routes.by_key.get(key)
         return set(route.unawaited) if route is not None else set()
+
+    def _intercept_press(self, key: ControlKey, value: int, device_id: str) -> bool:
+        """Engine thread. Under an active General a device's voice/coupler
+        press only edits the hand registers: it must not reach the host."""
+        route = self._routes.by_key.get(key)
+        if (
+            route is None
+            or self._organ.active_general_id is None
+            or route.control_id.partition(":")[0] not in {"voice", "coupler"}
+        ):
+            return False
+        self._hand_press.emit(route.control_id, int(value), device_id)
+        return True
+
+    @Slot(str, int, str)
+    def _apply_hand_press(self, control_id: str, value: int, device_id: str) -> None:
+        """Record the press in the hand registers and show the pressing
+        device the real (effective) state, which the General may keep as is."""
+        self._safe(self._organ.set_midi_control_state, control_id, bool(value))
+        route = self._by_id.get(control_id)
+        send = getattr(self._engine, "send_unconfirmed", None)
+        effective = self._organ.effective_control_state(control_id)
+        if route is not None and send is not None and effective is not None:
+            send(route.key, int(effective), {device_id})
 
     def control_key(self, control_id: str) -> ControlKey | None:
         route = self._by_id.get(control_id)

@@ -538,6 +538,16 @@ class OrganService:
     def midi_control_ids(self) -> set[str]:
         return self._midi_assignments.midi_control_ids()
 
+    def effective_control_state(self, control_id: str) -> bool | None:
+        """What a voice/coupler really does now (hand, General and Crescendo)."""
+        for voice_id, voice in self.state.voices.items():
+            if control_id == midi_control_id("voice", voice_id):
+                return voice.is_enabled
+        for coupler in self.state.couplers:
+            if control_id == midi_control_id("coupler", *coupler.key):
+                return coupler.is_enabled
+        return None
+
     def midi_control_states(self) -> dict[str, bool]:
         return self._midi_assignments.midi_control_states()
 

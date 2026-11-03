@@ -529,3 +529,20 @@ def test_device_cc_on_physical_channel_matches_its_logical_route(tmp_path):
         assert wait_for(lambda: [0xB0, 21, 10] in dev_out(rtmidi).sent)
     finally:
         driver.stop()
+
+
+def test_intercepted_device_press_is_not_sent_or_awaited(tmp_path):
+    rtmidi, clock, driver, rec = setup(tmp_path, {COUPLER: {HOST, DEV}})
+    seen = []
+    driver.set_press_interceptor(
+        lambda key, value, device: seen.append((key, value, device)) or True
+    )
+    try:
+        rtmidi.fire_port("Keys", [0x9B, 5, 127])
+        assert wait_for(lambda: seen == [(COUPLER, 1, DEV)])
+        settle(driver)
+        assert host_out(rtmidi).sent == []
+        assert driver._tracker.next_deadline() is None
+        assert rec.applied == [] and rec.timeouts == []
+    finally:
+        driver.stop()

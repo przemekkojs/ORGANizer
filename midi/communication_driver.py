@@ -116,6 +116,9 @@ class MidiCommunicationDriver(MidiDriver):
         self._on_timeout: Callable[[ControlKey, int], None] = _ignore
         self._on_external: Callable[[ControlKey, int], None] = _ignore
         self._on_error: Callable[[str], None] = _ignore
+        self._press_interceptor: Callable[[ControlKey, int, ConfirmerId], bool] = (
+            lambda key, value, device: False
+        )
         super().__init__(config_path, **kwargs)
 
     # -- status ---------------------------------------------------------
@@ -536,6 +539,14 @@ class MidiCommunicationDriver(MidiDriver):
         confirmer resolver."""
         self._unawaited_resolver = resolver
 
+    def set_press_interceptor(
+        self, interceptor: Callable[[ControlKey, int, ConfirmerId], bool]
+    ) -> None:
+        """Let the caller claim a confirming device's press before it becomes
+        a request. A truthy return means it was handled (nothing is sent or
+        awaited). Runs on the input thread, like the confirmer resolver."""
+        self._press_interceptor = interceptor
+
     def set_callbacks(
         self,
         on_apply: Callable[[ControlKey, int], None],
@@ -703,6 +714,8 @@ class MidiCommunicationDriver(MidiDriver):
             # every confirmer -- the host and the device's own mirror --
             # confirms. A rejected button press reverts the device (a CC has
             # no meaningful previous value).
+            if self._press_interceptor(key, value, confirmer):
+                return True
             previous = None if key.kind == "cc" else 1 - value
             self.request_change(key, value, previous, origin=confirmer)
             return True
