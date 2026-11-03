@@ -388,6 +388,52 @@ class ConsolePanel:
         if self._console_active() and getattr(self, "_console_built", False):
             self._console_apply_scale()
 
+    # --------------------------------------------------------------- refresh
+    def _console_refresh(self, *_args) -> None:
+        """Incremental update; structural changes rebuild the layout."""
+        if not self._console_active() or not getattr(self, "_console_built", False):
+            return
+        if self._console_fingerprint() != self._console_fingerprint_value:
+            self._console_build()
+            return
+        organ = self.organ_service
+        state = organ.state
+        generals = list(state.generals)
+        for voice_id, toggles in self._console_voice_toggles.items():
+            voice = state.voices.get(voice_id)
+            if voice is None:
+                continue
+            flags = [g.voice_states.get(voice_id, False) for g in generals]
+            for toggle in toggles:
+                toggle.set_checked(voice.is_enabled)
+                toggle.indicators.set_states(
+                    False, False, voice.crescendo_enabled, flags
+                )
+        couplers = {c.key: c for c in state.couplers}
+        for key, toggles in self._console_coupler_toggles.items():
+            coupler = couplers.get(key)
+            if coupler is None:
+                continue
+            flags = [g.coupler_states.get(key, False) for g in generals]
+            for toggle in toggles:
+                toggle.set_checked(coupler.is_enabled)
+                toggle.indicators.set_states(
+                    False, False, coupler.crescendo_enabled, flags
+                )
+        active = organ.active_general_id
+        wanted = [active is None] + [active == g.general_id for g in generals]
+        for box, checked in zip(self._console_steering, wanted):
+            box.setChecked(checked)
+        self._console_update_combination_display()
+        for controller, slider, active_box, inverted_box, is_crescendo in (
+            self._console_controller_views.values()
+        ):
+            if is_crescendo and controller.value > slider.maximum():
+                slider.setMaximum(controller.value)
+            slider.setValue(controller.value)
+            active_box.setChecked(controller.active)
+            inverted_box.setChecked(controller.inverted)
+
     # ---------------------------------------------------------------- actions
     def _console_move_group(self, keyboard_id: str, delta: int) -> None:
         if self._perform(
@@ -397,6 +443,8 @@ class ConsolePanel:
 
     def _console_toggle_voice(self, voice) -> None:
         self._update_voice(voice, enabled=not voice.is_enabled)
+        self._console_refresh()
 
     def _console_toggle_coupler(self, coupler) -> None:
         self._toggle_coupler(coupler, not coupler.is_enabled)
+        self._console_refresh()

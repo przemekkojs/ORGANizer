@@ -287,12 +287,17 @@ class MainWindow(
             self._show_virtual_midi_unavailable
         )
         self.midi_service.message_received.connect(self._midi_message_received)
+        self.midi_service.message_received.connect(self._console_refresh)
         self.midi_service.assignment_message_received.connect(
             self._assignment_message_received
+        )
+        self.midi_service.assignment_message_received.connect(
+            self._console_refresh
         )
         self.midi_service.control_state_changed.connect(
             self._control_state_changed
         )
+        self.midi_service.control_state_changed.connect(self._console_refresh)
         self.midi_service.device_detected.connect(self._device_detected)
         self.midi_service.scan_result.connect(self._scan_result)
 
@@ -318,8 +323,7 @@ class MainWindow(
 
     def _combination_changed(self) -> None:
         self._update_combination_display()
-        if self._console_active() and getattr(self, "_console_built", False):
-            self._console_update_combination_display()
+        self._console_refresh()
 
     def _console_active(self) -> bool:
         return self.tab_widget.currentWidget() is self.console_page
@@ -339,6 +343,7 @@ class MainWindow(
         self._refresh_non_ui()
         if self._console_active():
             self._widgets_stale = True
+            self._console_refresh()
             return
         self._widgets_stale = False
         self._render_widgets()

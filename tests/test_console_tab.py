@@ -320,3 +320,68 @@ def test_console_digit_never_saves(env):
     page.findChild(QPushButton, "console-comb-digit-4").click()
     assert organ.combination_states(4).voice_states == before
     assert organ.state.selected_combination == 4
+
+
+# ---------------------------------------------------------------- Task 7
+def test_state_change_updates_button_without_rebuild(env):
+    window, organ, _ = env
+    show_console(window)
+    voice = next(iter(organ.state.voices.values()))
+    toggle = window._console_voice_toggles[voice.voice_id][0]
+    voice.enabled = True
+    voice.crescendo_enabled = True
+    organ.state.generals[0].voice_states[voice.voice_id] = True
+    window._console_refresh()
+    assert window._console_voice_toggles[voice.voice_id][0] is toggle
+    assert toggle.isChecked()
+    assert toggle.indicators.crescendo.isChecked()
+    assert toggle.indicators.generals[0].isChecked()
+
+
+def test_added_voice_triggers_rebuild(env):
+    window, organ, _ = env
+    show_console(window)
+    before = len(window._console_voice_toggles)
+    organ.add_voice(organ.state.keyboards[0].object_id, "New")
+    window._console_refresh()
+    assert len(window._console_voice_toggles) == before + 1
+
+
+def test_general_added_rebuilds_indicator_rows(env):
+    window, organ, _ = env
+    show_console(window)
+    toggle = next(iter(window._console_voice_toggles.values()))[0]
+    assert len(toggle.indicators.generals) == 1
+    organ.create_general("Second")
+    window._console_refresh()
+    toggle = next(iter(window._console_voice_toggles.values()))[0]
+    assert len(toggle.indicators.generals) == 2
+    assert window.console_page.findChild(QWidget, "console-steering-general-1")
+
+
+def test_refresh_ignored_when_console_inactive(env):
+    window, organ, _ = env
+    show_console(window)
+    window.tab_widget.setCurrentIndex(0)
+    built = window._console_fingerprint_value
+    organ.add_voice(organ.state.keyboards[0].object_id, "New")
+    window._console_refresh()
+    assert window._console_fingerprint_value == built
+
+
+def test_combination_number_display_follows_controller(env):
+    window, _, _ = env
+    show_console(window)
+    window._combination_controller.adjust(42, trigger=False)
+    assert window.console_comb_number.text() == "0042"
+    window._combination_controller.trigger()
+    assert "0042" in window.console_comb_active.text()
+
+
+def test_active_general_checks_steering_and_indicators(env):
+    window, organ, _ = env
+    show_console(window)
+    organ.active_general_id = organ.state.generals[0].general_id
+    window._console_refresh()
+    assert not window.console_page.findChild(QWidget, "console-steering-hand").isChecked()
+    assert window.console_page.findChild(QWidget, "console-steering-general-0").isChecked()
