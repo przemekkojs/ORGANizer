@@ -154,6 +154,12 @@ class OrganService:
     ) -> OrganKeyboard:
         return self._keyboards.add_keyboard(name, keyboard_type, device_id, channel)
 
+    def console_keyboard_order(self) -> list[str]:
+        return self._keyboards.console_keyboard_order()
+
+    def move_console_keyboard(self, object_id: str, delta: int) -> None:
+        return self._keyboards.move_console_keyboard(object_id, delta)
+
     def remove_keyboard(self, object_id: str) -> None:
         return self._keyboards.remove_keyboard(object_id)
 

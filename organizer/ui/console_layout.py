@@ -74,3 +74,14 @@ def fit(width: int, height: int, group_voice_counts: list[int], coupler_count: i
     if size < MIN_TOGGLE:
         return LayoutPlan(MIN_TOGGLE, MIN_TOGGLE, scroll=bool(cols or rows))
     return LayoutPlan(size, size, scroll=False)
+
+
+def merge_order(saved: list[str], keyboard_ids: list[str]) -> list[str]:
+    """Saved display order minus unknown ids, then new ids in keyboard order."""
+    known = set(keyboard_ids)
+    result: list[str] = []
+    for item in saved:
+        if item in known and item not in result:
+            result.append(item)
+    result.extend(item for item in keyboard_ids if item not in result)
+    return result

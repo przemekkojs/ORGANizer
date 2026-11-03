@@ -145,9 +145,10 @@ class OrganState:
     selected_combination: int = 0
     generals: list[RegisterGeneral] = field(default_factory=list)
     midi_assignments: dict[str, MidiControlAssignment] = field(default_factory=dict)
+    console_keyboard_order: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        result = {
             "midi_assignments": {
                 control_id: assignment.to_dict()
                 for control_id, assignment in self.midi_assignments.items()
@@ -260,6 +261,9 @@ class OrganState:
                 for general in self.generals
             ],
         }
+        if self.console_keyboard_order:
+            result["console_keyboard_order"] = list(self.console_keyboard_order)
+        return result
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "OrganState":
@@ -463,6 +467,9 @@ class OrganState:
             selected_combination=selected_combination,
             generals=generals,
             midi_assignments=midi_assignments,
+            console_keyboard_order=_string_list(
+                data.get("console_keyboard_order", []), "console_keyboard_order"
+            ),
         )
 
 

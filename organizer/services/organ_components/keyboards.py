@@ -58,6 +58,25 @@ class KeyboardManager:
         self._ctx.host.save()
         return keyboard
 
+    def console_keyboard_order(self) -> list[str]:
+        from organizer.ui.console_layout import merge_order
+        return merge_order(
+            self._ctx.state.console_keyboard_order,
+            [item.object_id for item in self._ctx.state.keyboards],
+        )
+
+    def move_console_keyboard(self, object_id: str, delta: int) -> None:
+        order = self.console_keyboard_order()
+        if object_id not in order:
+            raise KeyError(object_id)
+        index = order.index(object_id)
+        target = max(0, min(len(order) - 1, index + delta))
+        if target == index:
+            return
+        order.insert(target, order.pop(index))
+        self._ctx.state.console_keyboard_order = order
+        self._ctx.host.save()
+
     def remove_keyboard(self, object_id: str) -> None:
         keyboard = self._keyboard(object_id)
         self._ctx.state.keyboards.remove(keyboard)
