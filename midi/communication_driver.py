@@ -82,6 +82,8 @@ class MidiCommunicationDriver(MidiDriver):
         )
         self._input_overflow_count = 0
         self._output_overflow_count = 0
+        # Counters are bumped from rtmidi, input and caller threads.
+        self._counter_lock = threading.Lock()
         self._input_thread: threading.Thread | None = None
         self._output_thread: threading.Thread | None = None
         self.input_thread_name = "MidiCommunicationDriver-Input"
@@ -332,7 +334,9 @@ class MidiCommunicationDriver(MidiDriver):
             self._input_queue.put_nowait(item)
         except queue.Full:
             # Never block an rtmidi callback: drop and count.
-            self._input_overflow_count += 1
+            with self._counter_lock:
+                with self._counter_lock:
+                    self._input_overflow_count += 1
 
     # -- output ---------------------------------------------------------
 
@@ -355,7 +359,8 @@ class MidiCommunicationDriver(MidiDriver):
             self._output_queue.put_nowait(item)
             return
         except queue.Full:
-            self._output_overflow_count += 1
+            with self._counter_lock:
+                self._output_overflow_count += 1
         # Blocking wait; when called from the input thread (couplers) this
         # stalls input processing until the output thread frees space.
         # Re-checks availability so a sender never outlives stop().
@@ -687,7 +692,9 @@ class MidiCommunicationDriver(MidiDriver):
                 self._input_queue.put((_SOURCE_CALLBACK, callback, args), timeout=1.0)
                 return
             except queue.Full:
-                self._input_overflow_count += 1
+                with self._counter_lock:
+                with self._counter_lock:
+                    self._input_overflow_count += 1
         _run_callback(callback, *args)
 
     def _notify_timer(self) -> None:

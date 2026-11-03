@@ -439,3 +439,26 @@ def test_available_devices_hides_both_virtual_ports_by_exact_name(tmp_path):
     )
     assert any("Pedal ORGANizer-Input Bridge" in pair for pair in names)
     assert any("Keyboard" in pair for pair in names)
+
+
+def test_input_overflow_count_is_exact_under_concurrent_drops(tmp_path):
+    driver = MidiCommunicationDriver(
+        config_path=tmp_path / "midi.json",
+        rtmidi_module=FakeRtMidi([]),
+        input_queue_size=1,
+    )
+    driver._enqueue_input(("input_port", None, [0x90, 1, 1]))  # fills it
+    threads = [
+        threading.Thread(
+            target=lambda: [
+                driver._enqueue_input(("input_port", None, [0x90, 1, 1]))
+                for _ in range(2000)
+            ]
+        )
+        for _ in range(8)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert driver.input_overflow_count == 16000
