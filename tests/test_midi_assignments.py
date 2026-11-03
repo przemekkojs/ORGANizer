@@ -1631,3 +1631,22 @@ def test_ui_switch_of_general_sends_off_to_first_generals_device(tmp_path):
         setup.window.close()
     finally:
         setup.midi.shutdown()
+
+
+def test_feedback_echo_memory_expires_after_the_timeout(tmp_path):
+    setup = _controller_setup(tmp_path)
+    now = [100.0]
+    feedback = setup.midi._feedback
+    feedback._clock = lambda: now[0]
+    try:
+        feedback._expect_feedback_echo("controller-a", [0x91, 60, 127])
+        now[0] += 0.5
+        assert feedback._consume_feedback_echo("controller-a", [0x91, 60, 127])
+        feedback._expect_feedback_echo("controller-a", [0x91, 60, 127])
+        now[0] += 1.01
+        assert not feedback._consume_feedback_echo(
+            "controller-a", [0x91, 60, 127]
+        )
+        assert feedback._expected_feedback == {}
+    finally:
+        setup.midi.shutdown()

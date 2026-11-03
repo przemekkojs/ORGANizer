@@ -38,6 +38,7 @@ class AssignmentFeedback:
             lambda control_id: None
         ),
         feedback_echo_timeout: float = 1.0,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._ctx = context
         self._get_assignment_scan_control_id = assignment_scan_control_id
@@ -46,6 +47,7 @@ class AssignmentFeedback:
         self._report_error = report_error
         self._engine_confirmers = engine_confirmers
         self._feedback_echo_timeout = feedback_echo_timeout
+        self._clock = clock
         # Untracked state feedback awaiting its possible echo:
         # (device, wire channel, note) -> [(enabled, deadline), ...]
         self._expected_feedback: dict[
@@ -205,7 +207,7 @@ class AssignmentFeedback:
         return message[0] & 0xF0 == NOTE_ON and message[2] > 0
 
     def _expect_feedback_echo(self, device_id: str, message: list[int]) -> None:
-        now = time.monotonic()
+        now = self._clock()
         with self._lock:
             self._prune_feedback(now)
             self._expected_feedback.setdefault(
@@ -216,7 +218,7 @@ class AssignmentFeedback:
         key = self._feedback_key(device_id, message)
         enabled = self._is_on(message)
         with self._lock:
-            self._prune_feedback(time.monotonic())
+            self._prune_feedback(self._clock())
             entries = self._expected_feedback.get(key)
             if not entries:
                 return False
