@@ -1,11 +1,10 @@
-"""Organ state output: channel couplers, CC send thread, unconfirmed voice Off."""
+"""Organ state output: channel couplers and the CC send thread."""
 import logging
 import queue
 import threading
 from collections.abc import Callable
 
 from midi import DeviceConnectionError
-from midi.constants import NOTE_OFF, NOTE_ON
 from organizer.models import OrganState
 from organizer.services.midi_components.context import MidiContext
 
@@ -24,7 +23,7 @@ class OrganOutput:
         self._send_cc = send_cc
         self._report_error = report_error
         self._send_queue: queue.Queue[
-            tuple[str, int, int] | tuple[int, bool] | None
+            tuple[str, int, int] | None
         ] = queue.Queue()
         self._send_thread = threading.Thread(
             target=self._send_messages,
@@ -56,15 +55,6 @@ class OrganOutput:
     @property
     def _reported_output_failures(self) -> set[str]:
         return self._ctx.reported_output_failures
-
-    def send_voice_state(self, voice_id: int, enabled: bool) -> None:
-        if (
-            not isinstance(voice_id, int)
-            or isinstance(voice_id, bool)
-            or not 0 <= voice_id <= 255
-        ):
-            raise ValueError("Voice ID must be between 0 and 255")
-        self._send_queue.put((voice_id, bool(enabled)))
 
     def _apply_couplers(self, state: OrganState) -> None:
         keyboards = {item.object_id: item for item in state.keyboards}
@@ -104,12 +94,8 @@ class OrganOutput:
             if request is None:
                 return
             try:
-                if isinstance(request[0], str):
-                    device_id, cc, value = request
-                    self._send_cc(device_id, cc, value)
-                else:
-                    voice_id, enabled = request
-                    self._send_voice_state(voice_id, enabled)
+                device_id, cc, value = request
+                self._send_cc(device_id, cc, value)
             except Exception as exc:
                 if isinstance(exc, DeviceConnectionError) and isinstance(
                     request, tuple
@@ -125,15 +111,3 @@ class OrganOutput:
                 else:
                     logger.exception("Could not send MIDI message")
                 # self.error_occurred.emit(str(exc))
-
-    def _send_voice_state(self, voice_id: int, enabled: bool) -> None:
-        """Unconfirmed voice message (used to release voices being removed)."""
-        if not self.driver.virtual_output_available:
-            raise DeviceConnectionError(
-                "ORGANizer Virtual MIDI output is unavailable"
-            )
-        channel = 14 + voice_id // 128
-        note = voice_id % 128
-        command = NOTE_ON if enabled else NOTE_OFF
-        velocity = 100 if enabled else 0
-        self.driver.send_virtual_message([command | (channel - 1), note, velocity])

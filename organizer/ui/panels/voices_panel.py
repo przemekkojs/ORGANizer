@@ -216,7 +216,7 @@ class VoicesPanel:
             if item.object_id != keyboard.object_id
         )
         if voice.is_enabled and not other_references:
-            self.midi_service.send_voice_state(voice.voice_id, False)
+            self.midi_service.release_voice(voice.voice_id)
         if self._perform(
             lambda: self.organ_service.remove_voice(
                 keyboard.object_id, voice.voice_id
@@ -234,7 +234,7 @@ class VoicesPanel:
                 if item.object_id != keyboard.object_id
             )
             if voice.is_enabled and not references:
-                self.midi_service.send_voice_state(voice.voice_id, False)
+                self.midi_service.release_voice(voice.voice_id)
         if self._perform(
             lambda: self.organ_service.remove_voices(keyboard.object_id)
         ):

@@ -116,17 +116,17 @@ def test_voice_messages_use_reserved_channels_and_host_events_sync_state(tmp_pat
     voice = organ.add_voice(keyboard.object_id, "Principal")
     organ, rtmidi, service, changes = _engine_service(tmp_path, organ)
     try:
+        from midi.messages import ControlKey
+        from organizer.services.midi_components.engine_adapter import voice_key
+
+        assert voice_key(0) == ControlKey("note", 14, 0)
+        assert voice_key(128) == ControlKey("note", 15, 0)
+        assert voice_key(255) == ControlKey("note", 15, 127)
         service.driver.start()
-        service._send_voice_state(0, True)
-        service._send_voice_state(128, True)
-        service._send_voice_state(255, False)
+        service.release_voice(255)
         output = service.driver._virtual_output
-        assert wait_until(lambda: len(output.sent) == 3)
-        assert output.sent == [
-            [0x9D, 0, 100],
-            [0x9E, 0, 100],
-            [0x8E, 127, 0],
-        ]
+        assert wait_until(lambda: len(output.sent) == 1)
+        assert output.sent == [[0x8E, 127, 0]]
 
         rtmidi.fire_port("ORGANizer-Input", [0x9D, voice.voice_id, 100])
         assert wait_until(lambda: len(changes) == 1)
@@ -137,7 +137,7 @@ def test_voice_messages_use_reserved_channels_and_host_events_sync_state(tmp_pat
 
         cid = midi_control_id("voice", voice.voice_id)
         assert changes == [(cid, 1, True), (cid, 0, True)]
-        assert len(output.sent) == 3
+        assert len(output.sent) == 1
     finally:
         service.shutdown()
 
@@ -852,3 +852,22 @@ def test_coupler_label_in_reports_names_the_keyboards(tmp_path):
     assert "coupler Great/Pedal" in labels
     assert "coupler Great/Great Super" in labels
     del great
+
+
+def test_released_voice_off_goes_through_engine_unconfirmed(tmp_path):
+    from midi.messages import ControlKey
+    from tests.fakes import FakeEngine, qt_app
+
+    qt_app()
+    service = MidiService(
+        OrganService(tmp_path / "organizer.json"), rtmidi_module=FakeRtMidi([])
+    )
+    engine = FakeEngine()
+    try:
+        service.attach_engine(engine)
+        service.release_voice(130)
+        assert engine.unconfirmed == [(ControlKey("note", 15, 2), 0, {"host"})]
+        assert engine.requests == []
+        assert not hasattr(service, "send_voice_state")
+    finally:
+        service.shutdown()

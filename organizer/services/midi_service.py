@@ -24,7 +24,10 @@ from organizer.services.midi_components.assignments import AssignmentFeedback
 from organizer.services.midi_components.channels import ChannelPlanner
 from organizer.services.midi_components.context import MidiContext
 from organizer.services.midi_components.endpoints import EndpointManager
-from organizer.services.midi_components.engine_adapter import EngineAdapter
+from organizer.services.midi_components.engine_adapter import (
+    EngineAdapter,
+    voice_key,
+)
 from organizer.services.midi_components.scanner import DeviceScanner
 from organizer.services.midi_components.organ_output import OrganOutput
 from organizer.services.midi_components.helpers import (
@@ -482,10 +485,14 @@ class MidiService(QObject):
     def send_cc(self, device_id: str, cc: int, value: int) -> None:
         self._send_queue.put((device_id, cc, value))
 
-    def send_voice_state(self, voice_id: int, enabled: bool) -> None:
-        """Unconfirmed voice message; only for releasing removed voices."""
-        self._output.send_voice_state(voice_id, enabled)
-
+    def release_voice(self, voice_id: int) -> None:
+        """Voice leaving the model (removed, profile switch): tell the host
+        Off through the engine, unconfirmed (nothing is left to confirm)."""
+        if not 0 <= voice_id <= 255:
+            raise ValueError("Voice ID must be between 0 and 255")
+        engine = getattr(self._engine_adapter, "_engine", None)
+        if engine is not None:
+            engine.send_unconfirmed(voice_key(voice_id), 0, {"host"})
     def poll_messages(self) -> None:
         for device in tuple(self._devices.values()):
             for message in device.get_messages():
@@ -719,9 +726,6 @@ class MidiService(QObject):
 
     def _owning_profile_id(self, device_id: str) -> str:
         return self._scanner._owning_profile_id(device_id)
-
-    def _send_voice_state(self, voice_id: int, enabled: bool) -> None:
-        self._output._send_voice_state(voice_id, enabled)
 
     def _set_status(self, status: str) -> None:
         self._status = status

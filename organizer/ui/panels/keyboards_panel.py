@@ -202,7 +202,7 @@ class KeyboardsPanel:
                 if item.object_id != keyboard.object_id
             )
             if voice.is_enabled and not references:
-                self.midi_service.send_voice_state(voice.voice_id, False)
+                self.midi_service.release_voice(voice.voice_id)
         if self._perform(lambda: self.organ_service.remove_keyboard(keyboard.object_id)):
             self._render_all()
             self.midi_service.ensure_assigned_devices()

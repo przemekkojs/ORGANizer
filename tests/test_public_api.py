@@ -24,7 +24,7 @@ MIDI_SERVICE = [
     "poll_messages", "pulse_control_output", "reconnect_endpoint",
     "reload_profile_devices", "rescan", "scan_automatically", "scan_for_cc",
     "scan_for_control_assignment", "scan_result", "scan_state_changed",
-    "scanning", "send_cc", "send_voice_state",
+    "scanning", "send_cc", "release_voice",
     "set_midi_through", "shutdown", "start",
     "status", "status_changed", "suggested_channel", 
     "sync_couplers", "sync_couplers_and_wait", 
