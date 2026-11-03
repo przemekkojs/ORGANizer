@@ -42,6 +42,7 @@ def _controller_to_dict(
     }
     if not combination:
         result["cc"] = item.cc
+        result["host_confirms"] = item.host_confirms
     return result
 
 
@@ -61,6 +62,7 @@ def _read_controller(
         value=_integer(data, "value", minimum=0, maximum=127),
         active=_boolean(data, "active", True),
         inverted=_boolean(data, "inverted", False),
+        host_confirms=_boolean(data, "host_confirms", False),
     )
 
 

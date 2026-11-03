@@ -364,9 +364,10 @@ class OrganService:
         value: int | None = None,
         active: bool | None = None,
         inverted: bool | None = None,
+        host_confirms: bool | None = None,
     ) -> None:
-        result = self._controllers.update_controller(kind, object_id, name=name, device_id=device_id, cc=cc, value=value, active=active, inverted=inverted)
-        if device_id is not None or cc is not None:
+        result = self._controllers.update_controller(kind, object_id, name=name, device_id=device_id, cc=cc, value=value, active=active, inverted=inverted, host_confirms=host_confirms)
+        if device_id is not None or cc is not None or host_confirms is not None:
             self._invalidate_routes()
         return result
 

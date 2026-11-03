@@ -170,6 +170,15 @@ class ControllersPanel:
                     self._update_controller(item_kind, item, inverted=enabled)
             )
             form.addRow("Value", inverted)
+            host_confirms = QCheckBox("Receive host confirmation")
+            host_confirms.setChecked(controller.host_confirms)
+            host_confirms.toggled.connect(
+                lambda enabled, item=controller, item_kind=kind:
+                    self._update_controller(
+                        item_kind, item, host_confirms=enabled
+                    )
+            )
+            form.addRow("Host", host_confirms)
         layout.addLayout(form)
 
         if with_slider:
@@ -317,6 +326,7 @@ class ControllersPanel:
         cc: int | None = None,
         active: bool | None = None,
         inverted: bool | None = None,
+        host_confirms: bool | None = None,
     ) -> None:
         if device_id == "":
             return
@@ -328,6 +338,7 @@ class ControllersPanel:
                 cc=cc,
                 active=active,
                 inverted=inverted,
+                host_confirms=host_confirms,
             )
         ):
             self._render_all()

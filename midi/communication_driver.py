@@ -94,6 +94,10 @@ class MidiCommunicationDriver(MidiDriver):
         # forwarded by process_external_message.
         self.on_input_message: Callable[[list[int]], Any] = self._confirm_from_host
         self._clock: Callable[[], float] = clock or time.monotonic
+        self._origin_lock = threading.Lock()
+        # key -> [(value, device)]: devices owed the confirmation of their own
+        # request, sent once the change is applied.
+        self._origin_replies: dict[ControlKey, list[tuple[int, ConfirmerId]]] = {}
         self._confirm_lock = threading.Lock()
         self._timer_condition = threading.Condition(self._confirm_lock)
         self._timer_stop = False
@@ -611,14 +615,18 @@ class MidiCommunicationDriver(MidiDriver):
             pending = self._tracker.request(key, value, previous, awaiting)
             if pending is not None and originated:
                 pending.confirmed.add(origin)
-            absorb = set(unawaited)
-            if originated:
-                absorb.add(origin)
-            if absorb:
-                self._tracker.expect_echo(key, value, absorb)
+            if unawaited:
+                self._tracker.expect_echo(key, value, set(unawaited))
             self._timer_condition.notify_all()
+        if originated:
+            # The requesting device is told last: only once every other
+            # confirmer has mirrored the value (see _reply_to_origin).
+            targets = [target for target in targets if target != origin]
+            with self._origin_lock:
+                self._origin_replies.setdefault(key, []).append((value, origin))
         if pending is None:
             self._post_callback(self._on_apply, key, value)
+            self._post_callback(self._reply_to_origin, key, value)
         message = _encode(key, value)
         failed: list[str] = []
         for confirmer in targets:
@@ -696,18 +704,41 @@ class MidiCommunicationDriver(MidiDriver):
         for outcome in outcomes:
             if isinstance(outcome, Apply):
                 _run_callback(self._on_apply, outcome.key, outcome.value)
+                self._reply_to_origin(outcome.key, outcome.value)
             elif isinstance(outcome, External):
                 self._send_unconfirmed(
                     outcome.key, outcome.value, outcome.forward_to, "forward"
                 )
                 _run_callback(self._on_external, outcome.key, outcome.value)
             elif isinstance(outcome, Timeout):
+                self._take_origin_reply(outcome.key, outcome.value)
                 by_value: dict[int, set[ConfirmerId]] = {}
                 for confirmer, value in outcome.rollback_to.items():
                     by_value.setdefault(value, set()).add(confirmer)
                 for value, confirmers in by_value.items():
                     self._send_unconfirmed(outcome.key, value, confirmers, "rollback")
                 _run_callback(self._on_timeout, outcome.key, outcome.value)
+
+    def _take_origin_reply(self, key: ControlKey, value: int) -> ConfirmerId | None:
+        """Pop the device waiting for ``value`` of ``key`` (older entries that
+        were superseded without an outcome are dropped with it)."""
+        with self._origin_lock:
+            entries = self._origin_replies.get(key)
+            if not entries:
+                return None
+            for index, (pending_value, origin) in enumerate(entries):
+                if pending_value == value:
+                    del entries[: index + 1]
+                    if not entries:
+                        del self._origin_replies[key]
+                    return origin
+        return None
+
+    def _reply_to_origin(self, key: ControlKey, value: int) -> None:
+        """The change was applied: send it to the device that requested it."""
+        origin = self._take_origin_reply(key, value)
+        if origin is not None:
+            self._send_unconfirmed(key, value, {origin}, "confirmation")
 
     def _send_unconfirmed(
         self,

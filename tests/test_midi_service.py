@@ -56,8 +56,9 @@ def test_cc_scan_ignores_note_messages_and_returns_first_cc(tmp_path):
 
 
 def test_host_midi_updates_controller_and_ui_output_reaches_host(tmp_path):
-    # The Swell device has a MIDI OUT, so its CC is a request confirmed by
-    # the host and by the device's own mirror (Task 10 final review).
+    # The Swell device has a MIDI OUT, so its CC is a request: the host is
+    # sent it first (not awaited by default), the model applies, and only
+    # then is the value sent back to the requesting device.
     from tests.fakes import wait_until
 
     organ_service = OrganService(tmp_path / "organizer.json")
@@ -78,10 +79,8 @@ def test_host_midi_updates_controller_and_ui_output_reaches_host(tmp_path):
         service.driver.start()
         rtmidi.fire_port("Device", [0xB0, 11, 80])
         (device_out,) = rtmidi.outputs_opened_on("Device")
-        assert wait_until(lambda: [0xB0, 11, 80] in device_out.sent)
-        assert swell.value != 80  # host confirmed, device not yet
-        rtmidi.fire_port("Device", [0xB0, 11, 80])  # the device's mirror
         assert wait_until(lambda: swell.value == 80)
+        assert wait_until(lambda: [0xB0, 11, 80] in device_out.sent)
 
         service._send_cc("device", 11, 45)
 

@@ -84,6 +84,7 @@ class ControllerManager:
         value: int | None = None,
         active: bool | None = None,
         inverted: bool | None = None,
+        host_confirms: bool | None = None,
         confirmed: bool = False,
     ) -> None:
         if kind == "Combinations" and cc is not None:
@@ -119,6 +120,8 @@ class ControllerManager:
             controller.active = bool(active)
         if inverted is not None:
             controller.inverted = bool(inverted)
+        if host_confirms is not None:
+            controller.host_confirms = bool(host_confirms)
         self._ctx.host.save()
 
     def assign_general_swell(

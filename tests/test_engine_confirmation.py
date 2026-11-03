@@ -400,14 +400,16 @@ def test_device_cc_without_pending_is_a_request_confirmed_by_host_and_device(
     try:
         rtmidi.fire_port("Keys", [0xB0, 7, 90])  # the pedal moves
         assert wait_for(lambda: [0xB0, 7, 90] in host_out(rtmidi).sent)
-        assert wait_for(lambda: [0xB0, 7, 90] in dev_out(rtmidi).sent)
         settle(driver)
+        # The requesting device is told last: nothing until the host agrees.
+        assert [0xB0, 7, 90] not in dev_out(rtmidi).sent
         assert rec.applied == [] and rec.external == []
 
         # The device's own move counts as its confirmation: only the host
         # is awaited.
         rtmidi.fire_port(INPUT, [0xB0, 7, 90])
         assert wait_for(lambda: rec.applied == [(SWELL, 90)])
+        assert wait_for(lambda: [0xB0, 7, 90] in dev_out(rtmidi).sent)
         rtmidi.fire_port("Keys", [0xB0, 7, 90])  # an echo is absorbed
         settle(driver)
         assert rec.applied == [(SWELL, 90)] and rec.external == []
@@ -420,13 +422,14 @@ def test_device_note_press_is_a_request_confirmed_by_host_and_device(tmp_path):
     try:
         rtmidi.fire_port("Keys", [0x9B, 5, 127])  # the button is pressed
         assert wait_for(lambda: [0x9B, 5, 100] in host_out(rtmidi).sent)
-        assert wait_for(lambda: [0x9B, 5, 100] in dev_out(rtmidi).sent)
         settle(driver)
+        assert [0x9B, 5, 100] not in dev_out(rtmidi).sent  # told last
         assert rec.applied == [] and rec.external == []
 
         # The press is the device's own confirmation: only the host is awaited.
         rtmidi.fire_port(INPUT, [0x9B, 5, 100])  # the host agrees
         assert wait_for(lambda: rec.applied == [(COUPLER, 1)])
+        assert wait_for(lambda: [0x9B, 5, 100] in dev_out(rtmidi).sent)
         rtmidi.fire_port("Keys", [0x9B, 5, 100])  # an echo is absorbed
         settle(driver)
         assert rec.applied == [(COUPLER, 1)] and rec.external == []
@@ -438,11 +441,12 @@ def test_device_note_press_rejected_by_host_reverts_the_device(tmp_path):
     rtmidi, clock, driver, rec = setup(tmp_path, {COUPLER: {HOST, DEV}})
     try:
         rtmidi.fire_port("Keys", [0x9B, 5, 127])
-        assert wait_for(lambda: [0x9B, 5, 100] in dev_out(rtmidi).sent)
+        assert wait_for(lambda: [0x9B, 5, 100] in host_out(rtmidi).sent)
         settle(driver)
         expire(driver, clock)  # the host never agrees
         assert wait_for(lambda: rec.timeouts == [(COUPLER, 1)])
         assert wait_for(lambda: [0x8B, 5, 0] in dev_out(rtmidi).sent)
+        assert [0x9B, 5, 100] not in dev_out(rtmidi).sent
         assert rec.applied == []
     finally:
         driver.stop()
@@ -482,3 +486,29 @@ def test_device_listeners_run_on_the_engine_input_thread(tmp_path):
         assert threads == [driver.input_thread_name]
     finally:
         driver.stop()
+
+
+def test_device_cc_applies_and_replies_when_host_is_not_awaited(tmp_path):
+    rtmidi, clock, driver, rec = setup(tmp_path, {SWELL: {HOST, DEV}})
+    driver.set_unawaited_confirmers(lambda key: {HOST})
+    try:
+        rtmidi.fire_port("Keys", [0xB0, 7, 33])
+        assert wait_for(lambda: rec.applied == [(SWELL, 33)])
+        assert wait_for(lambda: [0xB0, 7, 33] in host_out(rtmidi).sent)
+        assert wait_for(lambda: [0xB0, 7, 33] in dev_out(rtmidi).sent)
+    finally:
+        driver.stop()
+
+
+def test_swell_route_awaits_host_only_with_host_confirms():
+    from organizer.models import OrganState, ControllerObject
+    from organizer.services.midi_components.engine_adapter import build_routes
+
+    state = OrganState()
+    swell = ControllerObject("s1", "Swell", "dev", 11)
+    state.swells.append(swell)
+    for flag, expected in ((False, frozenset({"host"})), (True, frozenset())):
+        swell.host_confirms = flag
+        by_key, _, _ = build_routes(state, channel_for_device=lambda d: 1)
+        (route,) = by_key.values()
+        assert route.unawaited == expected

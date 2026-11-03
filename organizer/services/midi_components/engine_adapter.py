@@ -154,8 +154,9 @@ def build_routes(
             channel = channel_for_device(controller.device_id)
             if channel is None or controller.cc is None:
                 continue
-            # The host always confirms; the controller's own device too when
-            # it has a MIDI OUT configured (it must mirror the value).
+            # The host is always sent the value but awaited only with
+            # "receive host confirmation"; the controller's own device too
+            # when it has a MIDI OUT configured (it must mirror the value).
             confirmers = {HOST}
             if device_has_output(owning_profile_id(controller.device_id)):
                 confirmers.add(owning_profile_id(controller.device_id))
@@ -164,6 +165,7 @@ def build_routes(
                 ControlKey("cc", channel, controller.cc),
                 confirmers,
                 controller.name,
+                frozenset() if controller.host_confirms else frozenset({HOST}),
             )
     assigned = [
         (midi_control_id("general", general.general_id), general.name)

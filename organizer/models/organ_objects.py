@@ -31,6 +31,7 @@ class ControllerObject:
     value: int = 0
     active: bool = True
     inverted: bool = False
+    host_confirms: bool = False
 
 
 @dataclass
@@ -392,6 +393,7 @@ class OrganState:
                     value=general.value,
                     active=general.active,
                     inverted=general.inverted,
+                    host_confirms=general.host_confirms,
                     swell_ids=_string_list(item.get("swell_ids", []), "swell_ids"),
                 )
             )
