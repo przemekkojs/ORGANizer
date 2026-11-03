@@ -2,11 +2,11 @@
 
 The `midi` package provides physical MIDI I/O, a 16-channel virtual driver,
 device-based routing, octave coupling, and JSON configuration persistence.
-Physical ports use `python-rtmidi`. The driver connects its shared MIDI input
-and output to an existing loopMIDI port named `ORGANizer` for application-level
-MIDI communication. Create that port in loopMIDI before starting the
-application. If either endpoint is unavailable, `driver.start()` records a
-`virtual_midi_error` but continues to start the physical device layer.
+Physical ports use `python-rtmidi`. `MidiDriver` connects one shared input/output to a loopMIDI port named
+`ORGANizer`; the application uses `MidiCommunicationDriver` (below), which
+replaces that single port with two. If an endpoint is unavailable,
+`driver.start()` records a `virtual_midi_error` but continues to start the
+physical device layer.
 
 ```python
 from midi import MidiDevice, MidiDriver
@@ -62,3 +62,92 @@ and `MidiDevice.output_connected` report direction-specific availability.
 when at least one endpoint is open. Persist endpoint names and stable IDs, not
 runtime port indices. ORGANizer users can change assignments from **MIDI >
 Manage MIDI Device Endpoints**.
+
+## MidiCommunicationDriver
+
+`MidiCommunicationDriver` (subclass of `MidiDriver`, no Qt) is the two-port,
+queue-driven, confirmation-based engine. It opens two existing loopMIDI ports:
+`ORGANizer-Input` (apps -> ORGANizer, read only) and `ORGANizer-Output`
+(ORGANizer -> apps, write only, never read back, so nothing can echo into
+itself). Old configs naming the single `ORGANizer` port are migrated to the two
+new names.
+
+```python
+from midi import MidiCommunicationDriver
+
+driver = MidiCommunicationDriver(
+    "midi_config.json",
+    input_port_name="ORGANizer-Input",   # defaults shown
+    output_port_name="ORGANizer-Output",
+    input_queue_size=10000,
+    output_queue_size=10000,
+    confirmation_timeout=1.0,            # seconds
+    clock=None,                          # injectable monotonic clock (tests)
+)
+```
+
+Other keyword arguments go to `MidiDriver`. The driver reports a missing port
+in `virtual_midi_status` (`input_port`, `output_port`, `running`) and
+`virtual_midi_error`, and continues with the port that exists.
+
+### Confirmation API
+
+- `set_control_confirmers(resolver)`: `resolver(ControlKey) -> set[str]` returns
+  the confirmer IDs of a control: `"host"` (the app on the virtual ports) or a
+  registered device ID. It runs on engine threads and must be thread-safe.
+- `request_change(key, value, previous)`: send `value` to every confirmer and
+  await each one's exact mirror (same channel, note/CC, value). A confirmer
+  that is a device without an output is skipped; one without an input is sent
+  to but not awaited. The host is never dropped; if a virtual port needed for
+  it is missing the request is refused with `on_error`. With nobody to await,
+  `on_apply` fires at once. Calls for one key must come from a single thread.
+  Device sends are queued on the output thread with the host's, so requests,
+  forwards and rollbacks keep one order per key.
+- An unsolicited CC from a device that confirms that key (no matching
+  request) is turned into `request_change(key, value, None)`: a physical
+  controller's move applies only once the host and the device mirror it.
+- rtmidi callbacks (virtual port and devices) only enqueue; logging, device
+  message listeners and dispatch run on the input thread.
+  Notes keep every in-flight request in FIFO order; CC keeps only the last.
+- `flush_controls(items)`: `request_change` for each `(key, value, previous)`.
+- `send_unconfirmed(key, value, confirmers)`: send without a confirmation round
+  (notifications, rollbacks, forwards). Their echoes are absorbed for one
+  timeout, not reported as external changes.
+- `set_callbacks(on_apply, on_timeout, on_external, on_error)`:
+  `on_apply(key, value)` once all confirmers mirrored; `on_timeout(key, value)`
+  when the deadline passed (the previous value is sent to the confirmers that
+  did mirror, if `previous` was given); `on_external(key, value)` for a mirror
+  from a confirmer with no matching request (the value is also sent to the other
+  confirmers); `on_error(message)` for send failures and unavailable ports.
+- `on_input_message`: hook called on the input thread for each message on the
+  Input port, before external listeners; a truthy return means it was a
+  confirmed control and is not forwarded as keyboard traffic. Defaults to host
+  confirmation.
+- `drop_confirmer(id)`: remove a device from all awaiting sets (called
+  automatically when a device unregisters or loses its input).
+- Counters: `input_overflow_count`, `output_overflow_count`.
+
+### Threading rules
+
+rtmidi callbacks only enqueue (`put_nowait`); a full input queue drops the
+message and counts it. One input thread maps, logs, confirms and dispatches;
+one output thread sends from a blocking queue (a full output queue blocks the
+sender rather than dropping); one timer thread expires pendings. All callbacks
+set with `set_callbacks` run on engine threads (normally the input thread,
+never under an engine lock), so they must be quick and thread-safe; the
+ORGANizer app re-emits them as Qt signals. Router mirror traffic never enters
+the confirmation path.
+
+### Codec and tracker
+
+`midi.messages`: `ControlKey(kind, channel, number)` with `kind` `"note"` or
+`"cc"` and a 1-based channel; `encode_note(channel, note, enabled)`,
+`encode_cc(channel, cc, value)`, `decode(message) -> (ControlKey, value) | None`.
+Note Off is always value 0 and Note On always 1 (velocity 100 on encode,
+ignored on decode; Note On with velocity 0 is still "on").
+
+`midi.confirmation.ConfirmationTracker(policy_for, clock, timeout)` is the pure,
+lock-free core: `request`, `confirm`, `drop_confirmer`, `expire`,
+`next_deadline`, `expect_echo`, returning `Apply`, `Timeout(rollback_to)` and
+`External(forward_to)` outcomes. `PendingPolicy` (`FifoPolicy`,
+`LastValueWinsPolicy`) is swappable per key.

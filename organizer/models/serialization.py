@@ -18,6 +18,7 @@ from organizer.models.organ_objects import (
     MAX_COMBINATIONS,
     MAX_CRESCENDO_STAGES,
     MidiControlAssignment,
+    default_host_confirms,
     RegisterGeneral,
     Voice,
 )
@@ -239,8 +240,11 @@ def _read_midi_assignments(
             )
             if not device_ids or len(device_ids) != len(set(device_ids)):
                 raise ValueError("Invalid MIDI assignment device identifiers")
+        host_confirms = _boolean(
+            item, "host_confirms", default_host_confirms(control_id)
+        )
         assignments[control_id] = MidiControlAssignment(
-            channel, note, device_ids
+            channel, note, device_ids, host_confirms
         )
     return assignments
 

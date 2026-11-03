@@ -1,31 +1,33 @@
 import logging
 import threading
 import uuid
-from collections.abc import Callable, Collection
+from collections.abc import Callable
 from typing import Any
 
-from PySide6.QtCore import QObject, QThreadPool, Signal, Slot
+from PySide6.QtCore import QObject, QThreadPool, QTimer, Signal, Slot
 
 from midi import (
     MidiDevice,
+    MidiCommunicationDriver,
     MidiDeviceInfo,
-    MidiDriver,
     MidiEndpointInfo,
 )
 from midi.constants import (
     COUPLER_LOGICAL_CHANNEL,
     COMBINATION_LOGICAL_CHANNEL,
     CONTROL_CHANGE,
-    NOTE_OFF,
-    NOTE_ON,
     VOICE_LOGICAL_CHANNELS,
 )
 from midi.exceptions import InvalidChannelAssignment
-from organizer.models import OrganState
+from organizer.models import OrganState, combination_controls
 from organizer.services.midi_components.assignments import AssignmentFeedback
 from organizer.services.midi_components.channels import ChannelPlanner
 from organizer.services.midi_components.context import MidiContext
 from organizer.services.midi_components.endpoints import EndpointManager
+from organizer.services.midi_components.engine_adapter import (
+    EngineAdapter,
+    voice_key,
+)
 from organizer.services.midi_components.scanner import DeviceScanner
 from organizer.services.midi_components.organ_output import OrganOutput
 from organizer.services.midi_components.helpers import (
@@ -47,19 +49,20 @@ class MidiService(QObject):
     message_received = Signal(str, object)
     assignment_message_received = Signal(str, object, bool, object)
     assignment_scan_result = Signal(str, object, object)
-    coupler_state_received = Signal(int, bool)
-    voice_state_received = Signal(int, bool)
     scan_result = Signal(str, object, object)
     error_occurred = Signal(str)
     virtual_midi_unavailable = Signal(str)
     status_changed = Signal(str)
+    # (control_id, value): the engine applied, timed out or received an
+    # external change; the model is already updated when this is emitted.
+    control_state_changed = Signal(str, int, bool)  # (id, value, external)
 
     def __init__(
         self, organ_service: OrganService, *, rtmidi_module: Any = None
     ) -> None:
         super().__init__()
         self.organ_service = organ_service
-        self.driver = MidiDriver(
+        self.driver = MidiCommunicationDriver(
             config_path=organ_service.config_path.parent / "midi-backend.json"
             if organ_service.config_path is not None
             else None,
@@ -91,6 +94,11 @@ class MidiService(QObject):
                 self.assignment_message_received.emit(*args)
             ),
             report_error=lambda message: self.error_occurred.emit(message),
+            engine_confirmers=lambda control_id: (
+                self._engine_adapter.confirmers_of(control_id)
+                if self._engine_adapter is not None
+                else None
+            ),
         )
         self._output = OrganOutput(
             self._ctx,
@@ -127,6 +135,7 @@ class MidiService(QObject):
             ),
         )
         self._status = "Idle"
+        self._engine_adapter: EngineAdapter | None = None
 
         self._clear_reserved_channel_reservations()
         for info in self._infos.values():
@@ -147,6 +156,8 @@ class MidiService(QObject):
                 )
             except InvalidChannelAssignment:
                 logger.warning("Could not restore channel for %s", info.device_id)
+        # The app's own engine confirms every organ change (request/apply).
+        self.attach_engine(self.driver)
 
     # Shared state lives in the MidiContext; these keep the legacy names.
     @property
@@ -374,36 +385,6 @@ class MidiService(QObject):
         current_state = state or self.organ_service.state
         self._with_lock(lambda: self._apply_couplers(current_state))
 
-    def sync_effective_state(
-        self,
-        previous: tuple[
-            dict[int, bool],
-            dict[tuple[str, str, int], bool],
-        ],
-    ) -> None:
-        previous_voices, previous_couplers = previous
-        current_voices, current_couplers = (
-            self.organ_service.effective_state_snapshot()
-        )
-        for voice_id in previous_voices.keys() | current_voices.keys():
-            old_enabled = previous_voices.get(voice_id, False)
-            new_enabled = current_voices.get(voice_id, False)
-            if old_enabled != new_enabled:
-                self.send_voice_state_and_wait(voice_id, new_enabled)
-
-        couplers_by_key = {
-            coupler.key: coupler for coupler in self.organ_service.state.couplers
-        }
-        changed_couplers = []
-        for key, coupler in couplers_by_key.items():
-            old_enabled = previous_couplers.get(key, False)
-            new_enabled = current_couplers[key]
-            if old_enabled != new_enabled:
-                self.send_coupler_state_and_wait(coupler.midi_note, new_enabled)
-                changed_couplers.append(coupler)
-        if changed_couplers:
-            self.sync_couplers_and_wait()
-
     def set_midi_through(self, enabled: bool) -> None:
         self._manual_midi_through = bool(enabled)
         self._run_auxiliary(
@@ -431,24 +412,87 @@ class MidiService(QObject):
     def shutdown(self) -> None:
         self.cancel_automatic_scan()
         self._remove_external_listener()
+        if self._engine_adapter is not None:
+            self.organ_service.set_change_requester(None)
         self._send_queue.put(None)
         self._pool.waitForDone(2000)
         self._send_thread.join(timeout=2)
         if self.driver.running:
             self.driver.stop()
 
+    def attach_engine(self, engine: Any) -> EngineAdapter:
+        """Route organ mutations through a confirming engine (request/apply)."""
+        adapter = EngineAdapter(
+            engine,
+            self.organ_service,
+            channel_for_device=lambda device_id: self.driver.assignments.get(
+                device_id
+            ),
+            owning_profile_id=self._owning_profile_id,
+            device_has_output=self._device_has_output,
+            routes_signature=lambda: tuple(sorted(self.driver.assignments.items())),
+            parent=self,
+        )
+        adapter.midi_error.connect(self.error_occurred.emit)
+        for signal, external in (
+            (adapter.change_applied, False),
+            (adapter.change_timed_out, False),
+            (adapter.external_change, True),
+        ):
+            signal.connect(
+                lambda cid, value, external=external: self._engine_changed(
+                    cid, value, external
+                )
+            )
+        previous = self._engine_adapter
+        self._engine_adapter = adapter
+        # Collisions found while building the adapter were emitted before
+        # anyone listened; replay them once the event loop runs (after the
+        # UI has connected error_occurred).
+        QTimer.singleShot(0, adapter.replay_collisions)
+        if previous is not None:
+            previous.deleteLater()
+        return adapter
+
+    def _device_has_output(self, device_id: str) -> bool:
+        """A device profile with a MIDI OUT configured confirms changes."""
+        with self._lock:
+            info = self._infos.get(device_id)
+        return info is not None and info.output_name is not None
+
+    def _engine_changed(self, control_id: str, value: int, external: bool) -> None:
+        self._feedback.send_state_feedback(control_id)
+        self.control_state_changed.emit(control_id, value, external)
+
+    def request_control_state(self, control_id: str, enabled: bool) -> bool:
+        """Request an assigned control's on/off state through the engine
+        (feedback for UI-only controls such as the Combinations Set mode)."""
+        if self._engine_adapter is None:
+            return False
+        return self._engine_adapter.request(
+            control_id, int(bool(enabled)), int(not enabled)
+        )
+
+    @property
+    def engine_adapter(self) -> EngineAdapter | None:
+        return self._engine_adapter
+
+    def refresh_engine_routes(self) -> None:
+        """Rebuild the engine's control routes after structural changes."""
+        if self._engine_adapter is not None:
+            self._engine_adapter.invalidate()
+
     def send_cc(self, device_id: str, cc: int, value: int) -> None:
         self._send_queue.put((device_id, cc, value))
 
-    def send_voice_state(self, voice_id: int, enabled: bool) -> None:
-        self._output.send_voice_state(voice_id, enabled)
-
-    def send_voice_state_and_wait(self, voice_id: int, enabled: bool) -> None:
-        self._output.send_voice_state_and_wait(voice_id, enabled)
-
-    def send_coupler_state_and_wait(self, note: int, enabled: bool) -> None:
-        self._output.send_coupler_state_and_wait(note, enabled)
-
+    def release_voice(self, voice_id: int) -> None:
+        """Voice leaving the model (removed, profile switch): tell the host
+        Off through the engine, unconfirmed (nothing is left to confirm)."""
+        if not 0 <= voice_id <= 255:
+            raise ValueError("Voice ID must be between 0 and 255")
+        engine = getattr(self._engine_adapter, "_engine", None)
+        if engine is not None:
+            engine.send_unconfirmed(voice_key(voice_id), 0, {"host"})
     def poll_messages(self) -> None:
         for device in tuple(self._devices.values()):
             for message in device.get_messages():
@@ -565,24 +609,12 @@ class MidiService(QObject):
             return
         logical_channel = (message[0] & 0x0F) + 1
         command = message[0] & 0xF0
-        if logical_channel == COUPLER_LOGICAL_CHANNEL:
-            if command in {NOTE_ON, NOTE_OFF} and message[1] <= 127:
-                enabled = command == NOTE_ON and message[2] > 0
-                if self._consume_coupler_echo(message[1], enabled):
-                    return
-                self.coupler_state_received.emit(message[1], enabled)
-            return
-        if logical_channel in VOICE_LOGICAL_CHANNELS:
-            if command in {NOTE_ON, NOTE_OFF} and message[1] <= 127:
-                enabled = command == NOTE_ON and message[2] > 0
-                if self._consume_voice_echo(
-                    logical_channel, message[1], enabled
-                ):
-                    return
-                voice_id = (
-                    logical_channel - VOICE_LOGICAL_CHANNELS[0]
-                ) * 128 + message[1]
-                self.voice_state_received.emit(voice_id, enabled)
+        if (
+            logical_channel == COUPLER_LOGICAL_CHANNEL
+            or logical_channel in VOICE_LOGICAL_CHANNELS
+        ):
+            # Voice and coupler messages from the host are confirmations or
+            # external changes; the engine applies them (control_state_changed).
             return
         if logical_channel == COMBINATION_LOGICAL_CHANNEL:
             if command != CONTROL_CHANGE:
@@ -666,34 +698,18 @@ class MidiService(QObject):
             cancel_event, message_kind=message_kind
         )
 
-    def mirror_input_message(self, device_id: str, message: list[int]) -> bool:
-        return self._feedback.mirror_input_message(device_id, message)
+    def pulse_control_output(self, control_id: str) -> bool:
+        """One-shot button feedback: request On then Off through the engine.
 
-    def sync_control_outputs(
-        self,
-        states: dict[str, bool],
-        exclude_device_id: str | None = None,
-        exclude_control_ids: Collection[str] | None = None,
-    ) -> None:
-        """Send Note On/Off for assigned controls whose state changed.
-
-        ``exclude_device_id`` is skipped for the controls in
-        ``exclude_control_ids`` (all controls when it is None), because that
-        device caused those changes and already receives the mirror.
-        A different state object (profile load/import) only re-baselines.
+        Every confirmer of the control receives it (the engine has no
+        per-device exclusion); returns False when the control is not routed.
         """
-        self._feedback.sync_control_outputs(
-            states, exclude_device_id, exclude_control_ids
-        )
-
-    def pulse_control_output(
-        self, control_id: str, exclude_device_id: str | None = None
-    ) -> None:
-        self._feedback.pulse_control_output(control_id, exclude_device_id)
-
-    @property
-    def _recent_mirrors(self) -> dict[tuple[str, int, int], list[tuple[bool, float]]]:
-        return self._feedback._recent_mirrors
+        if (
+            self._engine_adapter is None
+            or control_id not in combination_controls()
+        ):
+            return False
+        return self._engine_adapter.pulse(control_id)
 
     def _emit_assignment_message(
         self, device_id: str, message: list[int]
@@ -710,17 +726,6 @@ class MidiService(QObject):
 
     def _owning_profile_id(self, device_id: str) -> str:
         return self._scanner._owning_profile_id(device_id)
-
-    def _send_voice_state(self, voice_id: int, enabled: bool) -> None:
-        self._output._send_voice_state(voice_id, enabled)
-
-    def _consume_coupler_echo(self, note: int, enabled: bool) -> bool:
-        return self._output._consume_coupler_echo(note, enabled)
-
-    def _consume_voice_echo(
-        self, channel: int, note: int, enabled: bool
-    ) -> bool:
-        return self._output._consume_voice_echo(channel, note, enabled)
 
     def _set_status(self, status: str) -> None:
         self._status = status

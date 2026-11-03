@@ -143,6 +143,6 @@ class GeneralsPanel:
             lambda: self.organ_service.delete_general(general_id)
         ):
             self._perform(
-                lambda: self.midi_service.sync_effective_state(previous)
+                lambda: self.organ_service.flush_effective_changes(previous)
             )
             self._render_all()

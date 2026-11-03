@@ -18,7 +18,7 @@ def _app() -> QApplication:
 def test_main_window_renders_populated_state(tmp_path):
     app = _app()
     organ = OrganService(tmp_path / "organizer.json")
-    midi = MidiService(organ, rtmidi_module=FakeRtMidi(["Device", "ORGANizer"]))
+    midi = MidiService(organ, rtmidi_module=FakeRtMidi(["Device", "ORGANizer-Input", "ORGANizer-Output"]))
     window = None
     try:
         organ.create_empty_profile("Smoke")
@@ -55,5 +55,25 @@ def test_main_window_renders_populated_state(tmp_path):
     finally:
         if window is not None:
             window._message_timer.stop()
+            window.close()
+        midi.shutdown()
+
+
+def test_main_window_poll_does_not_sync_outputs(tmp_path):
+    _app()
+    organ = OrganService(tmp_path / "organizer.json")
+    midi = MidiService(organ, rtmidi_module=FakeRtMidi(["Device", "ORGANizer-Input", "ORGANizer-Output"]))
+    calls = []
+    midi.sync_control_outputs = lambda *args, **kwargs: calls.append(args)
+    window = None
+    try:
+        window = MainWindow(organ, midi)
+        window._message_timer.stop()
+        window._poll_midi()
+        window._poll_midi()
+        assert calls == []
+        assert not hasattr(MainWindow, "_sync_control_outputs")
+    finally:
+        if window is not None:
             window.close()
         midi.shutdown()

@@ -1,7 +1,7 @@
 from midi.device import MidiDeviceInfo
 from organizer.services.midi_service import MidiService
 from organizer.services.organ_service import OrganService
-from tests.fakes import FakeRtMidi
+from tests.fakes import FakeRtMidi, wait_until
 
 
 def test_generals_override_manual_state_and_persist_without_active_selection(
@@ -166,32 +166,32 @@ def test_midi_sync_sends_only_effective_register_differences(tmp_path):
         ]
     )
     service = MidiService(
-        organ_service, rtmidi_module=FakeRtMidi(["Great", "ORGANizer"])
+        organ_service, rtmidi_module=FakeRtMidi(["Great", "ORGANizer-Input", "ORGANizer-Output"])
     )
     try:
         service.driver.start()
         before = organ_service.effective_state_snapshot()
+        # Task 10: the service requests effective differences itself (as
+        # derived engine changes); there is no sync_effective_state.
+        sent = service.driver._virtual_output.sent
         organ_service.trigger_general(first.general_id)
-        service.sync_effective_state(before)
-        assert service.driver._virtual_output.sent == [[0x9D, 1, 100]]
-        before = organ_service.effective_state_snapshot()
+        assert wait_until(lambda: len(sent) >= 1)
+        assert sent == [[0x9D, 1, 100]]
         organ_service.set_voice_enabled(voices["C"].voice_id, True)
-        service.sync_effective_state(before)
-        assert service.driver._virtual_output.sent == [[0x9D, 1, 100]]
+        wait_until(lambda: False, timeout=0.05)
+        assert sent == [[0x9D, 1, 100]]
         assert voices["C"].enabled
         assert not voices["C"].is_enabled
 
-        before = organ_service.effective_state_snapshot()
         organ_service.trigger_general(second.general_id)
-        service.sync_effective_state(before)
+        assert wait_until(lambda: len(sent) >= 3)
         assert service.driver._virtual_output.sent[-2:] == [
             [0x8D, 0, 0],
             [0x9D, 2, 100],
         ]
 
-        before = organ_service.effective_state_snapshot()
         organ_service.trigger_general(second.general_id)
-        service.sync_effective_state(before)
+        assert wait_until(lambda: len(sent) >= 5)
         assert service.driver._virtual_output.sent[-2:] == [
             [0x9D, 0, 100],
             [0x8D, 1, 0],
@@ -229,33 +229,14 @@ def test_general_midi_feedback_does_not_change_manual_controls(tmp_path):
         general.general_id, couplers[12].key, True
     )
 
-    service = MidiService(
-        organ_service, rtmidi_module=FakeRtMidi(["ORGANizer"])
-    )
-
-    def update_manual_voice(voice_id, enabled):
-        organ_service.set_voice_enabled(voice_id, enabled)
-
-    def update_manual_coupler(note, enabled):
-        item = next(
-            item
-            for item in organ_service.state.couplers
-            if item.midi_note == note
-        )
-        organ_service.set_coupler(
-            item.source_id,
-            item.destination_id,
-            item.octave_shift,
-            enabled,
-        )
-
-    service.voice_state_received.connect(update_manual_voice)
-    service.coupler_state_received.connect(update_manual_coupler)
+    # Task 10: host mirrors and host-side changes go through the engine.
+    rtmidi = FakeRtMidi(["ORGANizer-Input", "ORGANizer-Output"])
+    service = MidiService(organ_service, rtmidi_module=rtmidi)
     try:
         service.driver.start()
-        previous = organ_service.effective_state_snapshot()
+        sent = service.driver._virtual_output.sent
         organ_service.trigger_general(general.general_id)
-        service.sync_effective_state(previous)
+        assert wait_until(lambda: len(sent) >= 4)
 
         assert voices["B"].enabled
         assert not voices["A"].enabled
@@ -263,8 +244,9 @@ def test_general_midi_feedback_does_not_change_manual_controls(tmp_path):
         assert couplers[0].enabled
         assert not couplers[12].enabled
 
-        for message in service.driver._virtual_output.sent.copy():
-            service._host_message_received(message)
+        for message in sent.copy():
+            rtmidi.fire_port("ORGANizer-Input", message)
+        wait_until(lambda: False, timeout=0.1)
 
         assert voices["B"].enabled
         assert not voices["A"].enabled
@@ -272,15 +254,11 @@ def test_general_midi_feedback_does_not_change_manual_controls(tmp_path):
         assert couplers[0].enabled
         assert not couplers[12].enabled
 
-        service._host_message_received(
-            [0x9D, voices["A"].midi_note, 100]
-        )
-        assert voices["A"].enabled
+        rtmidi.fire_port("ORGANizer-Input", [0x9D, voices["A"].midi_note, 100])
+        assert wait_until(lambda: voices["A"].enabled)
         assert voices["A"].is_enabled
 
-        previous = organ_service.effective_state_snapshot()
         organ_service.trigger_general(general.general_id)
-        service.sync_effective_state(previous)
         assert voices["A"].enabled
         assert voices["A"].is_enabled
         assert voices["B"].enabled

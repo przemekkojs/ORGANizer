@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from organizer.models import OrganState, Voice
+from organizer.models import OrganState, Voice, midi_control_id
 from organizer.ui.main_window import MainWindow
 from organizer.services.organ_service import OrganService
 
@@ -129,43 +129,6 @@ def test_keyboard_coupler_slots_migrate_from_existing_configuration():
     )
 
     assert [item.coupler_slot for item in state.keyboards] == [0, 1]
-
-
-def test_coupler_midi_events_only_update_user_state(tmp_path):
-    service = OrganService(tmp_path / "organizer.json")
-    source = service.add_keyboard("A", "Manual", "source")
-    destination = service.add_keyboard("B", "Manual", "destination")
-    coupler = next(
-        item
-        for item in service.state.couplers
-        if item.source_id == source.object_id
-        and item.destination_id == destination.object_id
-        and item.octave_shift == 0
-    )
-    coupler.crescendo_enabled = True
-    syncs = []
-    window = SimpleNamespace(
-        organ_service=service,
-        midi_service=SimpleNamespace(sync_couplers=lambda: syncs.append(True)),
-        _perform=lambda operation: bool(operation()),
-        _coupler_toggles={},
-        _crescendo_coupler_toggles={},
-        _sync_coupler_toggles=lambda coupler: MainWindow._sync_coupler_toggles(
-            window, coupler
-        ),
-    )
-
-    MainWindow._coupler_state_received(window, coupler.midi_note, True)
-
-    assert coupler.enabled
-    assert coupler.crescendo_enabled
-    assert syncs == []
-
-    MainWindow._coupler_state_received(window, coupler.midi_note, False)
-
-    assert not coupler.enabled
-    assert coupler.crescendo_enabled
-    assert syncs == []
 
 
 def test_singleton_controllers_and_general_swell_state_persist(tmp_path):
@@ -505,14 +468,16 @@ def test_crescendo_value_applies_crossed_actions_and_persists(tmp_path):
         stages[2].stage_id, "coupler", coupler_key, True
     )
 
-    sent_voice_states = []
+    # Task 10: crescendo-driven voice changes are requested through the
+    # engine as derived changes (no direct send path).
+    engine = _attach_fake_engine(service)
     coupler_syncs = []
     window = SimpleNamespace(
         organ_service=service,
         midi_service=SimpleNamespace(
-            send_voice_state=lambda *state: sent_voice_states.append(state),
             sync_couplers=lambda: coupler_syncs.append(True),
         ),
+        _perform=lambda operation: (operation(), True)[1],
         _sync_controller_values=lambda _controllers: None,
         _crescendo_state_snapshot=lambda: MainWindow._crescendo_state_snapshot(
             window
@@ -531,7 +496,7 @@ def test_crescendo_value_applies_crossed_actions_and_persists(tmp_path):
     MainWindow._midi_message_received(window, "control", [0xB0, 11, 2])
     assert voice.crescendo_enabled
     assert voice.is_enabled
-    assert sent_voice_states == [(voice.voice_id, True)]
+    assert _voice_requests(engine) == [(voice.voice_id, True)]
     assert [
         item.crescendo_enabled
         for item in service.state.couplers
@@ -550,7 +515,7 @@ def test_crescendo_value_applies_crossed_actions_and_persists(tmp_path):
     MainWindow._midi_message_received(window, "control", [0xB0, 11, 1])
     assert not voice.crescendo_enabled
     assert not voice.is_enabled
-    assert sent_voice_states == [
+    assert _voice_requests(engine) == [
         (voice.voice_id, True),
         (voice.voice_id, False),
     ]
@@ -616,14 +581,16 @@ def test_crescendo_preserves_user_enabled_voices_and_couplers(tmp_path):
     service.set_crescendo_route(
         stages[1].stage_id, "coupler", coupler.key, False
     )
-    sent_voice_states = []
+    # Task 10: crescendo-driven voice changes are requested through the
+    # engine as derived changes (no direct send path).
+    engine = _attach_fake_engine(service)
     coupler_syncs = []
     window = SimpleNamespace(
         organ_service=service,
         midi_service=SimpleNamespace(
-            send_voice_state=lambda *state: sent_voice_states.append(state),
             sync_couplers=lambda: coupler_syncs.append(True),
         ),
+        _perform=lambda operation: (operation(), True)[1],
         _sync_controller_values=lambda _controllers: None,
         _crescendo_state_snapshot=lambda: MainWindow._crescendo_state_snapshot(
             window
@@ -647,7 +614,7 @@ def test_crescendo_preserves_user_enabled_voices_and_couplers(tmp_path):
     assert coupler.enabled
     assert not coupler.crescendo_enabled
     assert coupler.is_enabled
-    assert sent_voice_states == []
+    assert _voice_requests(engine) == []
     assert coupler_syncs == []
     restored = OrganService(service.config_path)
     assert restored.state.voices[voice.voice_id].enabled
@@ -659,26 +626,24 @@ def test_crescendo_preserves_user_enabled_voices_and_couplers(tmp_path):
     assert not restored_coupler.crescendo_enabled
 
 
-def test_redundant_voice_note_events_do_not_change_voice_state(tmp_path):
-    service = OrganService(tmp_path / "organizer.json")
-    keyboard = service.add_keyboard("Great", "Manual", "great")
-    voice = service.add_voice(keyboard.object_id, "Principal")
-    synced_voice_ids = []
-    window = SimpleNamespace(
-        organ_service=service,
-        _perform=lambda operation: bool(operation()),
-        _sync_voice_toggles=synced_voice_ids.append,
-    )
+def _attach_fake_engine(service):
+    from organizer.services.midi_components.engine_adapter import EngineAdapter
+    from tests.fakes import FakeEngine
 
-    MainWindow._voice_state_received(window, voice.voice_id, True)
-    MainWindow._voice_state_received(window, voice.voice_id, True)
-    assert voice.enabled
-    assert synced_voice_ids == [voice.voice_id]
+    from tests.fakes import qt_app
 
-    MainWindow._voice_state_received(window, voice.voice_id, False)
-    MainWindow._voice_state_received(window, voice.voice_id, False)
-    assert not voice.enabled
-    assert synced_voice_ids == [voice.voice_id, voice.voice_id]
+    qt_app()
+    engine = FakeEngine()
+    engine.adapter = EngineAdapter(engine, service)
+    return engine
+
+
+def _voice_requests(engine):
+    return [
+        ((key.channel - 14) * 128 + key.number, bool(value))
+        for key, value, _previous in engine.requests
+        if key.channel in (14, 15)
+    ]
 
 
 def test_duplicate_note_on_overlapping_devices_is_rejected(tmp_path):
@@ -824,3 +789,200 @@ def test_midi_control_states_reflects_voice_coupler_general_and_controller(
     assert states[ids["voice"]] and states[ids["coupler"]]
     assert states[ids["general"]]
     assert states[ids["swell"]] == swell.active
+
+
+def _engine_organ(tmp_path, voice_count=2):
+    from organizer.services.midi_components.engine_adapter import EngineAdapter
+    from tests.fakes import FakeEngine, qt_app
+
+    qt_app()
+    organ = OrganService(tmp_path / "organizer.json")
+    keyboard = organ.add_keyboard("Great", "Manual", "great-device")
+    voices = [
+        organ.add_voice(keyboard.object_id, f"Voice {index}")
+        for index in range(voice_count)
+    ]
+    engine = FakeEngine()
+    adapter = EngineAdapter(engine, organ)
+    return organ, voices, engine, adapter
+
+
+def test_combination_recall_creates_independent_requests_and_partial_failure_keeps_confirmed_ones(
+    tmp_path,
+):
+    from midi.messages import ControlKey
+
+    organ, (first, second), engine, _adapter = _engine_organ(tmp_path)
+    coupler = organ.state.couplers[1]
+    organ.state.voices[first.voice_id].crescendo_enabled = False
+
+    organ.set_combination_states(
+        {first.voice_id: True, second.voice_id: True}, {coupler.key: True}
+    )
+
+    first_key = ControlKey("note", 14, first.voice_id)
+    second_key = ControlKey("note", 14, second.voice_id)
+    coupler_key = ControlKey("note", 12, coupler.midi_note)
+    assert sorted(engine.requests, key=repr) == sorted(
+        [(first_key, 1, 0), (second_key, 1, 0), (coupler_key, 1, 0)], key=repr
+    )
+    assert not any(
+        organ.state.voices[item.voice_id].enabled for item in (first, second)
+    )
+
+    engine.on_apply(first_key, 1)
+    engine.on_timeout(second_key, 1)
+    engine.on_apply(coupler_key, 1)
+
+    assert organ.state.voices[first.voice_id].enabled is True
+    assert organ.state.voices[second.voice_id].enabled is False
+    assert coupler.enabled is True
+
+
+def test_silent_update_sends_nothing_and_flush_sends_difference_through_confirmation(
+    tmp_path,
+):
+    from midi.messages import ControlKey
+
+    organ, (first, second), engine, _adapter = _engine_organ(tmp_path)
+    first_key = ControlKey("note", 14, first.voice_id)
+    second_key = ControlKey("note", 14, second.voice_id)
+
+    organ.set_voice_enabled_silently(first.voice_id, True)
+    organ.set_voice_enabled_silently(second.voice_id, True)
+    organ.set_voice_enabled_silently(second.voice_id, False)
+
+    assert engine.requests == []
+    assert organ.state.voices[first.voice_id].enabled is True
+
+    assert organ.flush_suppressed("voices") == [
+        midi_control_id("voice", first.voice_id)
+    ]
+    assert engine.requests == [(first_key, 1, 0)]
+    engine.on_apply(first_key, 1)
+    assert organ.state.voices[first.voice_id].enabled is True
+    assert organ.flush_suppressed("voices") == []
+
+    # A whole group can be suppressed; its normal setters become silent.
+    organ.suppress("voices")
+    assert organ.set_voice_enabled(second.voice_id, True) is True
+    assert len(engine.requests) == 1
+    organ.flush_suppressed("voices")
+    assert engine.requests[-1] == (second_key, 1, 0)
+    # A flushed change that is not confirmed restores the confirmed state.
+    engine.on_timeout(second_key, 1)
+    assert organ.state.voices[second.voice_id].enabled is False
+    organ.set_voice_enabled(second.voice_id, True)
+    assert engine.requests[-1] == (second_key, 1, 0)
+    assert organ.state.voices[second.voice_id].enabled is False
+
+
+def test_manual_voice_while_general_active_is_model_only(tmp_path):
+    from midi.messages import ControlKey
+
+    organ, (first, _second), engine, _adapter = _engine_organ(tmp_path)
+    general = organ.create_general("Empty")
+    assert organ.set_general_active(general.general_id, True) is True
+    engine.requests.clear()
+
+    assert organ.set_voice_enabled(first.voice_id, True) is True
+
+    assert engine.requests == []
+    voice = organ.state.voices[first.voice_id]
+    assert voice.enabled is True and voice.is_enabled is False
+
+    # Leaving the General sends the then-current difference.
+    organ.set_general_active(general.general_id, False)
+    assert engine.requests == [(ControlKey("note", 14, first.voice_id), 1, 0)]
+
+
+def test_silent_coupler_update_is_flushed_per_group(tmp_path):
+    from midi.messages import ControlKey
+
+    organ, _voices, engine, _adapter = _engine_organ(tmp_path)
+    coupler = organ.state.couplers[1]
+
+    organ.set_coupler_silently(*coupler.key, True)
+
+    assert coupler.enabled is True and engine.requests == []
+    assert organ.flush_suppressed("voices") == []
+    assert organ.flush_suppressed("couplers") == [
+        midi_control_id("coupler", *coupler.key)
+    ]
+    assert engine.requests == [(ControlKey("note", 12, coupler.midi_note), 1, 0)]
+    # Not suppressed any more: the next change is a normal request.
+    organ.set_coupler(*coupler.key, False)
+    assert engine.requests[-1] == (ControlKey("note", 12, coupler.midi_note), 0, 1)
+    assert coupler.enabled is True
+
+
+def test_flush_timeout_restores_user_field_not_effective_state(tmp_path):
+    from midi.messages import ControlKey
+
+    organ, (first, _second), engine, _adapter = _engine_organ(tmp_path)
+    voice = organ.state.voices[first.voice_id]
+    voice.crescendo_enabled = True  # on only via Crescendo
+    organ.suppress("voices")
+    organ.set_voice_enabled(first.voice_id, True)
+    organ.set_voice_enabled_silently(first.voice_id, False)
+    voice.crescendo_enabled = False  # Crescendo leaves; effective now off
+    organ.flush_suppressed("voices")
+    key = ControlKey("note", 14, first.voice_id)
+    assert engine.requests == [(key, 0, 1)]
+
+    engine.on_timeout(key, 0)
+
+    assert voice.enabled is False  # prior user value, not the effective 1
+    assert voice.crescendo_enabled is False
+
+
+def test_host_switch_of_general_notifies_replaced_general_off(tmp_path):
+    from midi.messages import ControlKey
+    from organizer.models import MidiControlAssignment, midi_control_id
+
+    service = OrganService(tmp_path / "organizer.json")
+    first = service.create_general("One")
+    second = service.create_general("Two")
+    for general, note in ((first, 60), (second, 61)):
+        service.set_midi_assignment(
+            midi_control_id("general", general.general_id),
+            MidiControlAssignment(2, note, ["panel"], True),
+        )
+    engine = _attach_fake_engine(service)
+    service.set_general_active(first.general_id, True)
+    engine.on_apply(ControlKey("note", 2, 60), 1)
+    assert service.active_general_id == first.general_id
+    assert engine.unconfirmed == []
+
+    engine.on_external(ControlKey("note", 2, 61), 1)  # Hauptwerk switched
+
+    assert service.active_general_id == second.general_id
+    assert engine.unconfirmed == [
+        (ControlKey("note", 2, 60), 0, {"panel", "host"})
+    ]
+
+
+def test_crescendo_derived_voice_timeout_restores_previous_effective_state(
+    tmp_path,
+):
+    from midi.messages import ControlKey
+
+    service = OrganService(tmp_path / "organizer.json")
+    keyboard = service.add_keyboard("Great", "Manual", "great")
+    voice = service.add_voice(keyboard.object_id, "Principal")
+    crescendo = service.add_controller("Crescendo", "Crescendo", "control", 11)
+    stages = [service.add_crescendo_stage() for _ in range(2)]
+    service.set_crescendo_route(stages[1].stage_id, "voice", voice.voice_id, True)
+    engine = _attach_fake_engine(service)
+
+    previous = service.effective_state_snapshot()
+    service.set_value("Crescendo", crescendo.object_id, 1)
+    assert voice.is_enabled  # the stage turned it on in the model
+    service.flush_effective_changes(previous)
+    key = ControlKey("note", 14, voice.voice_id)
+    assert engine.requests == [(key, 1, 0)]
+
+    engine.on_timeout(key, 1)  # Hauptwerk never confirmed
+
+    assert not voice.is_enabled
+    assert not service.state.voices[voice.voice_id].enabled

@@ -251,9 +251,18 @@ class CrescendoPanel:
     ) -> None:
         previous_voices, previous_crescendo_voices, previous_couplers = before
         state = self.organ_service.state
+        # Crescendo-driven differences are already in the model: request them
+        # as derived changes (pending duplicates are skipped by the service).
+        self._perform(
+            lambda: self.organ_service.flush_effective_changes(
+                (
+                    {key: bool(value) for key, value in previous_voices.items()},
+                    {key: bool(value) for key, value in previous_couplers.items()},
+                )
+            )
+        )
         for voice_id, voice in state.voices.items():
             if previous_voices.get(voice_id) != voice.is_enabled:
-                self.midi_service.send_voice_state(voice_id, voice.is_enabled)
                 if getattr(self, "_active_combination", None) is not None:
                     self._mark_combination_modified()
             if (

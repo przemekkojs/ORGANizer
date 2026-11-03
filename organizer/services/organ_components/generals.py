@@ -75,7 +75,24 @@ class GeneralManager:
         self.set_general_active(general_id, self._ctx.active_general_id != general_id)
         return self._ctx.active_general_id
 
-    def set_general_active(self, general_id: str, enabled: bool) -> bool:
+    def set_general_active(
+        self, general_id: str, enabled: bool, *, confirmed: bool = False
+    ) -> bool:
+        enabled = bool(enabled)
+        if not confirmed:
+            if enabled:
+                self._general(general_id)
+            active_id = self._ctx.active_general_id
+            if (active_id == general_id) != enabled:
+                # The previously active General's Off is sent once this
+                # activation is applied (see below), not requested here.
+                if self._ctx.host._request_change(
+                    midi_control_id("general", general_id),
+                    int(enabled),
+                    int(not enabled),
+                ):
+                    return False
+        previous = self._ctx.host.effective_state_snapshot()
         if enabled:
             self._general(general_id)
             new_active_id = general_id
@@ -86,8 +103,14 @@ class GeneralManager:
             )
         if new_active_id == self._ctx.active_general_id:
             return False
+        replaced_id = self._ctx.active_general_id if enabled else None
         self._ctx.active_general_id = new_active_id
+        if replaced_id is not None:
+            # Generals are exclusive, whichever side switched: tell the
+            # replaced General's devices it is off.
+            self._ctx.host._general_switched_off(replaced_id)
         self._apply_active_general()
+        self._ctx.host._flush_effective_changes(previous)
         return True
 
     def delete_general(self, general_id: str) -> None:

@@ -15,7 +15,8 @@ from organizer.services.profile_validation import (
 
 
 class ProfileStore:
-    VERSION = 1
+    VERSION = 2
+    SUPPORTED_VERSIONS = (1, 2)
     COMBINATION_COUNT = 10_000
 
     def __init__(self, directory: str | Path) -> None:
@@ -47,7 +48,7 @@ class ProfileStore:
                     raise ProfileStorageError("Invalid profile structure")
                 profile_id = self._required_id(data, "profile_id")
                 name = self._required_string(data, "name")
-                if data.get("version") != self.VERSION:
+                if data.get("version") not in self.SUPPORTED_VERSIONS:
                     raise ProfileStorageError("Unsupported profile version")
                 if profile_id in seen_ids or name.casefold() in seen_names:
                     raise ProfileStorageError(
@@ -65,7 +66,7 @@ class ProfileStore:
         if not path.exists():
             return None
         data = self._read_json(path)
-        if data.get("version") != self.VERSION:
+        if data.get("version") not in self.SUPPORTED_VERSIONS:
             raise ProfileStorageError("Unsupported last-used profile version")
         value = data.get("profile_id")
         if value is not None and (
@@ -135,7 +136,7 @@ class ProfileStore:
                 )
                 config_data = self._read_json(config_path)
                 if (
-                    config_data.get("version") != self.VERSION
+                    config_data.get("version") not in self.SUPPORTED_VERSIONS
                     or config_data.get("profile_id") != profile_id
                     or config_data.get("config_id") != config_id
                     or config_data.get("name") != name
@@ -191,7 +192,7 @@ class ProfileStore:
             )
             config_data = self._read_json(config_path)
             if (
-                config_data.get("version") != self.VERSION
+                config_data.get("version") not in self.SUPPORTED_VERSIONS
                 or config_data.get("profile_id") != profile_id
                 or config_data.get("config_id") != config_id
                 or config_data.get("name") != name

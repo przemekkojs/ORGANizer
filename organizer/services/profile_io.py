@@ -28,7 +28,7 @@ def find_profile(store: Any, profile_id: str) -> tuple[Path, dict[str, Any]]:
                     "combination_configs",
                 } & data.keys():
                     raise ProfileStorageError("Invalid profile structure")
-                if data.get("version") != store.VERSION:
+                if data.get("version") not in store.SUPPORTED_VERSIONS:
                     raise ProfileStorageError("Unsupported profile version")
                 return path, data
     if errors:

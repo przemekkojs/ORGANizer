@@ -11,7 +11,7 @@ class ProfileStorageError(ValueError):
 def validate_combination_file(
     store: Any, data: dict[str, Any], profile_id: str
 ) -> None:
-    if data.get("version") != store.VERSION or data.get("profile_id") != profile_id:
+    if data.get("version") not in store.SUPPORTED_VERSIONS or data.get("profile_id") != profile_id:
         raise ProfileStorageError(
             "Combination data belongs to another profile or version"
         )

@@ -1,5 +1,5 @@
 """Controllers and general swells."""
-from organizer.models import ControllerObject, GeneralSwellObject
+from organizer.models import ControllerObject, GeneralSwellObject, midi_control_id
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import new_id, required_name
 
@@ -84,10 +84,22 @@ class ControllerManager:
         value: int | None = None,
         active: bool | None = None,
         inverted: bool | None = None,
+        confirmed: bool = False,
     ) -> None:
         if kind == "Combinations" and cc is not None:
             raise ValueError("Combinations use MIDI notes, not CCs")
         controller = self._controller(kind, object_id)
+        if (
+            not confirmed
+            and active is not None
+            and bool(active) != controller.active
+            and self._ctx.host._request_change(
+                midi_control_id("controller-active", kind, object_id),
+                int(bool(active)),
+                int(controller.active),
+            )
+        ):
+            active = None  # applied when the engine confirms
         if device_id is not None:
             if kind == "Combinations":
                 self._ctx.host._validate_combinations_device(device_id)
@@ -125,15 +137,36 @@ class ControllerManager:
             general.swell_ids.remove(swell_id)
         self._ctx.host.save()
 
-    def set_value(self, kind: str, object_id: str, value: int) -> list[ControllerObject]:
+    def set_value(
+        self, kind: str, object_id: str, value: int, *, confirmed: bool = False
+    ) -> list[ControllerObject]:
         if not 0 <= value <= 127:
             raise ValueError("MIDI value must be between 0 and 127")
         controller = self._controller(kind, object_id)
+        if (
+            not confirmed
+            and kind in ("Swell", "General Swell")
+            and controller.value != value
+            and self._ctx.host._request_change(
+                midi_control_id("controller-value", kind, object_id),
+                value,
+                controller.value,
+            )
+        ):
+            return []
         previous_value = controller.value
+        effective_before = (
+            self._ctx.host.effective_state_snapshot()
+            if confirmed and kind == "Crescendo"
+            else None
+        )
         controller.value = value
         changed = [controller]
         if kind == "Crescendo" and controller.active:
             self._ctx.host._apply_crescendo_transition(previous_value, value)
+            if effective_before is not None:
+                # Request the stages' voice/coupler differences (derived).
+                self._ctx.host._flush_effective_changes(effective_before)
         if kind == "General Swell" and isinstance(controller, GeneralSwellObject):
             for swell_id in controller.swell_ids:
                 swell = self._controller("Swell", swell_id)
@@ -165,10 +198,27 @@ class ControllerManager:
                 if item.device_id == device_id and item.cc == cc
             ]
             changed = []
+            requester = self._ctx.host._requests.requester
             for kind, item in matches:
                 value = 127 - midi_value if item.inverted else midi_value
+                confirmers = (
+                    requester.confirmers_of(
+                        midi_control_id("controller-value", kind, item.object_id)
+                    )
+                    if requester is not None
+                    and hasattr(requester, "confirmers_of")
+                    else None
+                ) or frozenset()
+                if item.device_id in confirmers:
+                    # The device has a MIDI OUT: the engine turned its CC
+                    # into a request; the value applies once confirmed.
+                    continue
                 if item.value != value:
-                    changed.extend(self.set_value(kind, item.object_id, value))
+                    # No MIDI OUT: nothing can confirm with the device, and
+                    # the message is already routed to the host.
+                    changed.extend(
+                        self.set_value(kind, item.object_id, value, confirmed=True)
+                    )
             return changed
 
         return []

@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 from midi.device import MidiDeviceInfo
 from organizer.models import MidiControlAssignment
+from organizer.models.organ_objects import default_host_confirms
 from organizer.services.midi_service import MidiService
 
 
@@ -27,6 +28,11 @@ class MidiAssignmentDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.control_id = control_id
+        self._host_confirms = (
+            assignment.host_confirms
+            if assignment is not None
+            else default_host_confirms(control_id)
+        )
         self.control_name = control_name
         self.midi_service = midi_service
         self._channel = assignment.channel if assignment is not None else None
@@ -92,7 +98,9 @@ class MidiAssignmentDialog(QDialog):
                 if self.device_list.item(index).checkState()
                 == Qt.CheckState.Checked
             ]
-        return MidiControlAssignment(self._channel, self._note, device_ids)
+        return MidiControlAssignment(
+            self._channel, self._note, device_ids, host_confirms=self._host_confirms
+        )
 
     def _populate_devices(self, authorized_ids: list[str] | None) -> None:
         known_ids: set[str] = set()

@@ -147,7 +147,7 @@ class ProfilesPanel:
             return
         for voice_id, was_enabled in old_voice_states.items():
             if was_enabled:
-                self.midi_service.send_voice_state(voice_id, False)
+                self.midi_service.release_voice(voice_id)
         self._active_combination = None
         self._combination_set_mode = False
         self.midi_service.reload_profile_devices()
@@ -208,7 +208,7 @@ class ProfilesPanel:
             return
         for voice_id, was_enabled in old_voice_states.items():
             if was_enabled and voice_id not in self.organ_service.state.voices:
-                self.midi_service.send_voice_state(voice_id, False)
+                self.midi_service.release_voice(voice_id)
         self._sync_crescendo_outputs(previous)
         self._active_combination = None
         self._combination_set_mode = False

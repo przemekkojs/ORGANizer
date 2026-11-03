@@ -1,22 +1,28 @@
-"""MIDI control assignments: dispatch, device feedback and input mirroring."""
+"""MIDI control assignments: dispatch of device Note On/Off to controls.
+
+Feedback to devices (LEDs) and echo handling belong to the confirming engine
+(``MidiCommunicationDriver`` via ``EngineAdapter``): there are no echo windows
+and no output polling here.
+"""
 import logging
 import threading
 import time
-from collections.abc import Callable, Collection
+from collections.abc import Callable
 
 from midi import MidiDevice
 from midi.constants import NOTE_OFF, NOTE_ON
-from organizer.models import MidiControlAssignment
+from organizer.models import midi_control_id
 from organizer.services.midi_components.context import MidiContext
-from organizer.services.midi_components.helpers import (
-    echo_key as _echo_key,
-    note_enabled as _note_enabled,
-)
 
 # Keep the original logger name so log output and caplog filters are unchanged.
 logger = logging.getLogger("organizer.services.midi_service")
 
-MIRROR_ECHO_WINDOW_SECONDS = 0.15
+# Controls whose state the engine applies itself when a device confirmer
+# sends them (External/Apply). Combination buttons are actions, so they still
+# go through the UI dispatch.
+ENGINE_APPLIED_KINDS = frozenset(
+    {"voice", "coupler", "general", "controller-active", "controller-value"}
+)
 
 
 class AssignmentFeedback:
@@ -28,18 +34,25 @@ class AssignmentFeedback:
         owning_profile_id: Callable[[str], str],
         assignment_message_received: Callable[[str, list[int], bool, list[str]], None],
         report_error: Callable[[str], None],
+        engine_confirmers: Callable[[str], frozenset[str] | None] = (
+            lambda control_id: None
+        ),
+        feedback_echo_timeout: float = 1.0,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._ctx = context
         self._get_assignment_scan_control_id = assignment_scan_control_id
         self._owning_profile_id = owning_profile_id
         self._assignment_message_received = assignment_message_received
         self._report_error = report_error
-        # (device_id, wire channel, note) -> [(sent on/off state, expiry), ...]
-        self._recent_mirrors: dict[
+        self._engine_confirmers = engine_confirmers
+        self._feedback_echo_timeout = feedback_echo_timeout
+        self._clock = clock
+        # Untracked state feedback awaiting its possible echo:
+        # (device, wire channel, note) -> [(enabled, deadline), ...]
+        self._expected_feedback: dict[
             tuple[str, int, int], list[tuple[bool, float]]
         ] = {}
-        self._control_baseline: dict[str, bool] | None = None
-        self._baseline_state: object | None = None
 
     @property
     def organ_service(self):
@@ -57,36 +70,14 @@ class AssignmentFeedback:
     def _assignment_scan_control_id(self) -> str | None:
         return self._get_assignment_scan_control_id()
 
-    def mirror_input_message(self, device_id: str, message: list[int]) -> bool:
-        with self._lock:
-            device = self._devices.get(device_id)
-        if device is None:
-            self._report_error(
-                f"Cannot mirror MIDI input: device '{device_id}' is not registered."
-            )
+    def _engine_owns(self, control_id: str, device_id: str) -> bool:
+        if control_id.partition(":")[0] not in ENGINE_APPLIED_KINDS:
             return False
-        paired = self._output_device(device_id)
-        if paired is None:
-            self._report_error(
-                f"Cannot mirror MIDI input to '{device.name}': its MIDI output "
-                "is not connected."
-            )
-            return False
-        device = paired
-        echo_key = _echo_key(device.device_id, message)
-        if echo_key is not None:
-            self._record_echo(echo_key, _note_enabled(message))
-        try:
-            device.send_message(message)
-        except Exception as exc:
-            if echo_key is not None:
-                self._forget_echo(echo_key)
-            logger.exception("Could not mirror MIDI input to %s", device_id)
-            self._report_error(
-                f"Could not mirror MIDI input to '{device.name}': {exc}"
-            )
-            return False
-        return True
+        confirmers = self._engine_confirmers(control_id)
+        return bool(confirmers) and (
+            device_id in confirmers
+            or self._owning_profile_id(device_id) in confirmers
+        )
 
     def _emit_assignment_message(
         self, device_id: str, message: list[int]
@@ -95,10 +86,10 @@ class AssignmentFeedback:
             return
         if len(message) < 3 or not 0x80 <= message[0] < 0xF0:
             return
-        if self._is_mirror_echo(device_id, message):
-            return
         command = message[0] & 0xF0
         if command not in {NOTE_ON, NOTE_OFF}:
+            return
+        if self._consume_feedback_echo(device_id, message):
             return
         channel = (message[0] & 0x0F) + 1
         note, velocity = message[1], message[2]
@@ -121,6 +112,13 @@ class AssignmentFeedback:
                 }
             )
         ]
+        # The engine already applied (External/Apply) controls it routes with
+        # this device as a confirmer; dispatching them again would re-request.
+        matching = [
+            control_id
+            for control_id in matching
+            if not self._engine_owns(control_id, device_id)
+        ]
         if matching:
             self._assignment_message_received(
                 device_id,
@@ -129,131 +127,119 @@ class AssignmentFeedback:
                 matching,
             )
 
-    def _record_echo(
-        self, key: tuple[str, int, int], enabled: bool
-    ) -> None:
-        now = time.monotonic()
-        self._recent_mirrors = {
-            existing: live
-            for existing, entries in self._recent_mirrors.items()
-            if (live := [item for item in entries if item[1] > now])
-        }
-        self._recent_mirrors.setdefault(key, []).append(
-            (enabled, now + MIRROR_ECHO_WINDOW_SECONDS)
-        )
+    # -- device LED feedback for voices/couplers ----------------------------
 
-    def _forget_echo(self, key: tuple[str, int, int]) -> None:
-        entries = self._recent_mirrors.get(key)
-        if entries:
-            entries.pop()
-            if not entries:
-                del self._recent_mirrors[key]
+    def send_state_feedback(self, control_id: str) -> None:
+        """Send a voice/coupler's current state to its assigned devices.
 
-    def _is_mirror_echo(self, device_id: str, message: list[int]) -> bool:
-        key = _echo_key(device_id, message)
-        if key is None:
-            return False
-        now = time.monotonic()
-        entries = [
-            item for item in self._recent_mirrors.pop(key, []) if item[1] > now
-        ]
-        enabled = _note_enabled(message)
-        for index, (mirrored, _expiry) in enumerate(entries):
-            if mirrored == enabled:
-                del entries[index]
-                if entries:
-                    self._recent_mirrors[key] = entries
-                return True
-        return False
-
-    def sync_control_outputs(
-        self,
-        states: dict[str, bool],
-        exclude_device_id: str | None = None,
-        exclude_control_ids: Collection[str] | None = None,
-    ) -> None:
-        """Send Note On/Off for assigned controls whose state changed.
-
-        ``exclude_device_id`` is skipped for the controls in
-        ``exclude_control_ids`` (all controls when it is None), because that
-        device caused those changes and already receives the mirror.
-        A different state object (profile load/import) only re-baselines.
+        Called after the engine applied, rolled back or received a change.
+        Devices that confirm the control through the engine already got the
+        engine's message; the others (assignment key differs from the
+        protocol key, so the engine cannot address them) get their own
+        assignment note here. One unconfirmed message, no echo tracking: an
+        echo is an input equal to the model state and changes nothing.
         """
-        previous = self._control_baseline
-        if self._baseline_state is not self.organ_service.state:
-            previous = None
-            self._baseline_state = self.organ_service.state
-        self._control_baseline = dict(states)
-        if previous is None:
+        kind = control_id.partition(":")[0]
+        if kind not in {"voice", "coupler"}:
             return
-        for control_id, enabled in states.items():
-            if control_id in previous and previous[control_id] != enabled:
-                skip = (
-                    exclude_device_id
-                    if exclude_control_ids is None
-                    or control_id in exclude_control_ids
-                    else None
-                )
-                for device_id, assignment in self._output_targets(
-                    control_id, skip
-                ):
-                    self._send_control_note(device_id, assignment, enabled)
-
-    def pulse_control_output(
-        self, control_id: str, exclude_device_id: str | None = None
-    ) -> None:
-        for device_id, assignment in self._output_targets(
-            control_id, exclude_device_id
-        ):
-            self._send_control_note(device_id, assignment, True)
-            self._send_control_note(device_id, assignment, False)
-
-    def _output_targets(
-        self, control_id: str, exclude_device_id: str | None
-    ) -> list[tuple[str, MidiControlAssignment]]:
-        assignment = self.organ_service.state.midi_assignments.get(control_id)
-        if assignment is None or assignment.device_ids is None:
-            return []
-        targets: dict[str, MidiControlAssignment] = {}
+        state = self.organ_service.state
+        assignment = state.midi_assignments.get(control_id)
+        if assignment is None or not assignment.device_ids:
+            return
+        enabled = self._effective_state(control_id)
+        if enabled is None:
+            return
+        confirmers = self._engine_confirmers(control_id) or frozenset()
+        status = (NOTE_ON if enabled else NOTE_OFF) | (assignment.channel - 1)
+        message = [status, assignment.note, 127 if enabled else 0]
+        sent: set[str] = set()
         for device_id in assignment.device_ids:
-            device = self._output_device(device_id)
-            if device is None or exclude_device_id in {
-                device_id,
-                self._owning_profile_id(device_id),
-                device.device_id,
-            }:
+            owner = self._owning_profile_id(device_id)
+            if device_id in confirmers or owner in confirmers:
                 continue
-            targets[device.device_id] = assignment
-        return list(targets.items())
+            device = self._output_device(device_id, owner)
+            if device is None or device.device_id in sent:
+                continue
+            sent.add(device.device_id)
+            self._expect_feedback_echo(device.device_id, message)
+            try:
+                device.send_message(message)
+            except Exception:
+                self._consume_feedback_echo(device.device_id, message)
+                logger.warning(
+                    "Could not send MIDI feedback to %s", device_id, exc_info=True
+                )
 
-    def _output_device(self, device_id: str) -> MidiDevice | None:
-        """The registered device whose output should answer ``device_id``."""
-        for candidate in (device_id, self._owning_profile_id(device_id)):
+    def _effective_state(self, control_id: str) -> bool | None:
+        state = self.organ_service.state
+        for voice_id, voice in state.voices.items():
+            if control_id == midi_control_id("voice", voice_id):
+                return voice.is_enabled
+        for coupler in state.couplers:
+            if control_id == midi_control_id("coupler", *coupler.key):
+                return coupler.is_enabled
+        return None
+
+    def _output_device(self, *candidates: str) -> MidiDevice | None:
+        for candidate in candidates:
             with self._lock:
                 device = self._devices.get(candidate)
             if device is not None and device.output_connected:
                 return device
         return None
 
-    def _send_control_note(
-        self,
-        device_id: str,
-        assignment: MidiControlAssignment,
-        enabled: bool,
-    ) -> bool:
-        device = self._output_device(device_id)
-        if device is None:
-            return False
-        status = (NOTE_ON if enabled else NOTE_OFF) | (assignment.channel - 1)
-        message = [status, assignment.note, 127 if enabled else 0]
-        key = _echo_key(device.device_id, message)
-        self._record_echo(key, enabled)
-        try:
-            device.send_message(message)
-        except Exception:
-            self._forget_echo(key)
-            logger.warning(
-                "Could not send MIDI feedback to %s", device_id, exc_info=True
-            )
-            return False
-        return True
+    # -- absorbing echoes of our own state feedback ---------------------------
+    #
+    # State feedback goes to devices that are not engine confirmers, so the
+    # engine cannot absorb their echo. Each sent message is expected once,
+    # until the confirmation timeout: an input equal to it (same device, wire
+    # channel, note and on/off) is consumed instead of dispatched. Only
+    # messages we actually sent are matched; an input of the other value
+    # drops the key's expectations (the device evidently does not echo), so
+    # a real press is never eaten after a press in between. A repeated press
+    # equal to the state just fed back is absorbed, which is a no-op anyway.
+
+    def _feedback_key(self, device_id: str, message: list[int]) -> tuple[str, int, int]:
+        return (self._owning_profile_id(device_id), message[0] & 0x0F, message[1])
+
+    @staticmethod
+    def _is_on(message: list[int]) -> bool:
+        return message[0] & 0xF0 == NOTE_ON and message[2] > 0
+
+    def _expect_feedback_echo(self, device_id: str, message: list[int]) -> None:
+        now = self._clock()
+        with self._lock:
+            self._prune_feedback(now)
+            self._expected_feedback.setdefault(
+                self._feedback_key(device_id, message), []
+            ).append((self._is_on(message), now + self._feedback_echo_timeout))
+
+    def _consume_feedback_echo(self, device_id: str, message: list[int]) -> bool:
+        key = self._feedback_key(device_id, message)
+        enabled = self._is_on(message)
+        with self._lock:
+            self._prune_feedback(self._clock())
+            entries = self._expected_feedback.get(key)
+            if not entries:
+                return False
+            for index, (expected, _deadline) in enumerate(entries):
+                if expected == enabled:
+                    del entries[index]
+                    if not entries:
+                        del self._expected_feedback[key]
+                    return True
+            # A different value is a real press: the device is not echoing
+            # these, so stop expecting them (a later press must not be eaten).
+            del self._expected_feedback[key]
+        return False
+
+    def _prune_feedback(self, now: float) -> None:
+        for key in [
+            key
+            for key, entries in self._expected_feedback.items()
+            if not any(deadline > now for _value, deadline in entries)
+        ]:
+            del self._expected_feedback[key]
+        for key, entries in self._expected_feedback.items():
+            entries[:] = [item for item in entries if item[1] > now]
+

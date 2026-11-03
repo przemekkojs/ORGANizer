@@ -201,9 +201,7 @@ class VoicesPanel:
         if self._perform(
             lambda: self.organ_service.set_voice_enabled(voice.voice_id, enabled)
         ):
-            self._perform(
-                lambda: self.midi_service.sync_effective_state(previous)
-            )
+            # The engine confirms the request; the model changes on apply.
             if previous[0].get(voice.voice_id, False) != voice.is_enabled:
                 if getattr(self, "_active_combination", None) is not None:
                     self._mark_combination_modified()
@@ -218,7 +216,7 @@ class VoicesPanel:
             if item.object_id != keyboard.object_id
         )
         if voice.is_enabled and not other_references:
-            self.midi_service.send_voice_state(voice.voice_id, False)
+            self.midi_service.release_voice(voice.voice_id)
         if self._perform(
             lambda: self.organ_service.remove_voice(
                 keyboard.object_id, voice.voice_id
@@ -236,7 +234,7 @@ class VoicesPanel:
                 if item.object_id != keyboard.object_id
             )
             if voice.is_enabled and not references:
-                self.midi_service.send_voice_state(voice.voice_id, False)
+                self.midi_service.release_voice(voice.voice_id)
         if self._perform(
             lambda: self.organ_service.remove_voices(keyboard.object_id)
         ):
@@ -258,16 +256,3 @@ class VoicesPanel:
             toggle.blockSignals(True)
             toggle.setChecked(voice.general_enabled is True)
             toggle.blockSignals(False)
-
-    def _voice_state_received(self, voice_id: int, enabled: bool) -> None:
-        voice = self.organ_service.state.voices.get(voice_id)
-        if voice is None or voice.enabled == enabled:
-            return
-        was_enabled = voice.is_enabled
-        if self._perform(
-            lambda: self.organ_service.set_voice_enabled(voice_id, enabled)
-        ):
-            self._sync_voice_toggles(voice_id)
-            if was_enabled != voice.is_enabled:
-                if getattr(self, "_active_combination", None) is not None:
-                    self._mark_combination_modified()

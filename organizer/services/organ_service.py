@@ -6,6 +6,7 @@ from typing import Any
 from midi.config import ConfigStore
 from midi.device import MidiDeviceInfo
 from organizer.models import (
+    midi_control_id,
     CrescendoStage,
     CombinationPreset,
     ControllerObject,
@@ -26,6 +27,7 @@ from organizer.services.organ_components.profiles import ProfileManager
 from organizer.services.organ_components.crescendo import CrescendoManager
 from organizer.services.organ_components.combinations import CombinationManager
 from organizer.services.organ_components.midi_assignments import MidiAssignmentManager
+from organizer.services.organ_components.requests import ChangeRequestManager
 from organizer.services.profile_store import ProfileStorageError, ProfileStore
 
 logger = logging.getLogger(__name__)
@@ -42,6 +44,7 @@ class OrganService:
         self._crescendo = CrescendoManager(self._organ_ctx)
         self._combinations = CombinationManager(self._organ_ctx)
         self._midi_assignments = MidiAssignmentManager(self._organ_ctx)
+        self._requests = ChangeRequestManager(self._organ_ctx)
         if config_path is None:
             config_path = Path.home() / ".organizer" / "organizer.json"
         self._store = ConfigStore(config_path)
@@ -100,7 +103,13 @@ class OrganService:
         control_id: str,
         assignment: MidiControlAssignment | None,
     ) -> None:
-        return self._midi_assignments.set_midi_assignment(control_id, assignment)
+        self._midi_assignments.set_midi_assignment(control_id, assignment)
+        self._invalidate_routes()
+
+    def _invalidate_routes(self) -> None:
+        invalidate = getattr(self._requests.requester, "invalidate", None)
+        if invalidate is not None:
+            invalidate()
 
     def has_midi_control(self, control_id: str) -> bool:
         return self._midi_assignments.has_midi_control(control_id)
@@ -356,7 +365,10 @@ class OrganService:
         active: bool | None = None,
         inverted: bool | None = None,
     ) -> None:
-        return self._controllers.update_controller(kind, object_id, name=name, device_id=device_id, cc=cc, value=value, active=active, inverted=inverted)
+        result = self._controllers.update_controller(kind, object_id, name=name, device_id=device_id, cc=cc, value=value, active=active, inverted=inverted)
+        if device_id is not None or cc is not None:
+            self._invalidate_routes()
+        return result
 
     def assign_general_swell(
         self, object_id: str, swell_id: str, assigned: bool
@@ -392,6 +404,80 @@ class OrganService:
     def set_voice_enabled(self, voice_id: int, enabled: bool) -> bool:
         return self._voices.set_voice_enabled(voice_id, enabled)
 
+    # -- request/apply flow (confirming MIDI engine) --------------------
+
+    def set_change_requester(self, requester: Any) -> None:
+        """Attach an ``EngineAdapter``-like requester (``None`` detaches)."""
+        self._requests.requester = requester
+
+    def _general_switched_off(self, general_id: str) -> None:
+        """A General lost its place to another one: notify its devices."""
+        notify = getattr(self._requests.requester, "notify_off", None)
+        if notify is not None:
+            notify(midi_control_id("general", general_id))
+
+    def apply_midi_change(
+        self, control_id: str, value: int, external: bool = False
+    ) -> None:
+        self._requests.apply_midi_change(control_id, value, external)
+
+    def midi_change_timed_out(self, control_id: str, value: int) -> None:
+        self._requests.timed_out(control_id, value)
+
+    def set_voice_enabled_silently(self, voice_id: int, enabled: bool) -> bool:
+        return self._voices.set_voice_enabled_silently(voice_id, enabled)
+
+    def set_coupler_silently(
+        self, source_id: str, destination_id: str, octave_shift: int, enabled: bool
+    ) -> None:
+        with self._requests.silenced("couplers"):
+            self._keyboards.set_coupler(source_id, destination_id, octave_shift, enabled)
+
+    def suppress(self, group: str) -> None:
+        """Make ``group`` ("voices", "couplers") silent until flushed."""
+        self._requests.suppress(group)
+
+    def flush_suppressed(self, group: str) -> list[str]:
+        """Send the group's silent changes through confirmation; unsuppress."""
+        return self._requests.flush_suppressed(group)
+
+    def _request_change(
+        self,
+        control_id: str,
+        value: int,
+        previous: int | None,
+        origin: str = "user",
+    ) -> bool:
+        return self._requests.request(control_id, value, previous, origin)
+
+    def _apply_assigned_midi_change(
+        self, control_id: str, kind: str, parts: list[Any], value: int
+    ) -> None:
+        if kind == "controller-value":
+            self._controllers.set_value(parts[0], parts[1], value, confirmed=True)
+        elif kind == "general":
+            self._generals.set_general_active(parts[0], bool(value), confirmed=True)
+        elif kind == "controller-active":
+            self._controllers.update_controller(
+                parts[0], parts[1], active=bool(value), confirmed=True
+            )
+        # combination buttons are one-shot feedback: nothing to apply
+
+    def flush_effective_changes(
+        self,
+        previous: tuple[dict[int, bool], dict[tuple[str, str, int], bool]],
+    ) -> list[str]:
+        """Request effective voice/coupler differences the model already holds
+        (Crescendo transitions, General deletion, profile load) as ``derived``
+        changes: confirmed but never rolled back."""
+        return self._requests.flush_effective_changes(previous)
+
+    def _flush_effective_changes(
+        self,
+        previous: tuple[dict[int, bool], dict[tuple[str, str, int], bool]],
+    ) -> list[str]:
+        return self._requests.flush_effective_changes(previous)
+
     def set_value(self, kind: str, object_id: str, value: int) -> list[ControllerObject]:
         return self._controllers.set_value(kind, object_id, value)
 
@@ -401,6 +487,7 @@ class OrganService:
     def set_device_infos(self, device_infos: list[MidiDeviceInfo]) -> None:
         self.device_infos = {item.device_id: item for item in device_infos}
         self.save()
+        self._invalidate_routes()
 
     def _prune_midi_assignments(self) -> None:
         return self._midi_assignments._prune_midi_assignments()

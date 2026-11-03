@@ -1,7 +1,5 @@
 import logging
-import threading
 from collections.abc import Callable
-from dataclasses import dataclass, field
 from typing import Any
 
 from PySide6.QtCore import QObject, QRunnable, Signal, Slot
@@ -36,10 +34,3 @@ class Task(QRunnable):
             logger.exception("MIDI background operation failed")
             error = str(exc)
         self.signals.completed.emit(self.kind, result, error)
-
-
-@dataclass
-class SynchronousSend:
-    operation: Callable[[], None]
-    completed: threading.Event = field(default_factory=threading.Event)
-    error: Exception | None = None
