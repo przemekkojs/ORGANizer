@@ -6,6 +6,7 @@ from typing import Any
 from midi.config import ConfigStore
 from midi.device import MidiDeviceInfo
 from organizer.models import (
+    midi_control_id,
     CrescendoStage,
     CombinationPreset,
     ControllerObject,
@@ -399,6 +400,12 @@ class OrganService:
     def set_change_requester(self, requester: Any) -> None:
         """Attach an ``EngineAdapter``-like requester (``None`` detaches)."""
         self._requests.requester = requester
+
+    def _general_switched_off(self, general_id: str) -> None:
+        """A General lost its place to another one: notify its devices."""
+        notify = getattr(self._requests.requester, "notify_off", None)
+        if notify is not None:
+            notify(midi_control_id("general", general_id))
 
     def apply_midi_change(
         self, control_id: str, value: int, external: bool = False

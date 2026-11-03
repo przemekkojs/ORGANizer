@@ -84,11 +84,8 @@ class GeneralManager:
                 self._general(general_id)
             active_id = self._ctx.active_general_id
             if (active_id == general_id) != enabled:
-                if enabled and active_id is not None:
-                    # Radio behaviour: the other General's button goes off too.
-                    self._ctx.host._request_change(
-                        midi_control_id("general", active_id), 0, 1
-                    )
+                # The previously active General's Off is sent once this
+                # activation is applied (see below), not requested here.
                 if self._ctx.host._request_change(
                     midi_control_id("general", general_id),
                     int(enabled),
@@ -106,7 +103,12 @@ class GeneralManager:
             )
         if new_active_id == self._ctx.active_general_id:
             return False
+        replaced_id = self._ctx.active_general_id if enabled else None
         self._ctx.active_general_id = new_active_id
+        if replaced_id is not None:
+            # Generals are exclusive, whichever side switched: tell the
+            # replaced General's devices it is off.
+            self._ctx.host._general_switched_off(replaced_id)
         self._apply_active_general()
         self._ctx.host._flush_effective_changes(previous)
         return True

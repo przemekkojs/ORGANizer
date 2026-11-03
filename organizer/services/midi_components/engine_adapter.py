@@ -256,6 +256,22 @@ class EngineAdapter(QObject):
             self._engine.flush_controls(batch)
         return sent
 
+    def notify_off(self, control_id: str) -> bool:
+        """Send Off to a control's confirmers without a confirmation round.
+
+        Used for a General replaced by another one: its state is already
+        decided by the model, so a non-echoing device must not produce a
+        timeout. The engine registers the echo so it is absorbed, not
+        reported as External.
+        """
+        self.refresh()
+        route = self._by_id.get(control_id)
+        send = getattr(self._engine, "send_unconfirmed", None)
+        if route is None or send is None:
+            return False
+        send(route.key, 0, set(route.confirmers))
+        return True
+
     def pulse(self, control_id: str) -> bool:
         """One-shot button feedback: request On then Off."""
         if not self.request(control_id, 1, 0):

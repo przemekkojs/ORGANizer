@@ -123,6 +123,7 @@ class FakeEngine:
 
     def __init__(self) -> None:
         self.requests: list[tuple[object, int, int | None]] = []
+        self.unconfirmed: list[tuple[object, int, set]] = []
         self.resolver = lambda key: set()
         self.on_apply = self.on_timeout = self.on_external = None
         self.on_error = None
@@ -152,6 +153,9 @@ class FakeEngine:
 
     def request_change(self, key, value, previous) -> None:
         self.requests.append((key, value, previous))
+
+    def send_unconfirmed(self, key, value, confirmers) -> None:
+        self.unconfirmed.append((key, value, set(confirmers)))
 
     def flush_controls(self, items) -> None:
         for key, value, previous in items:

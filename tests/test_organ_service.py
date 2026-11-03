@@ -934,3 +934,29 @@ def test_flush_timeout_restores_user_field_not_effective_state(tmp_path):
 
     assert voice.enabled is False  # prior user value, not the effective 1
     assert voice.crescendo_enabled is False
+
+
+def test_host_switch_of_general_notifies_replaced_general_off(tmp_path):
+    from midi.messages import ControlKey
+    from organizer.models import MidiControlAssignment, midi_control_id
+
+    service = OrganService(tmp_path / "organizer.json")
+    first = service.create_general("One")
+    second = service.create_general("Two")
+    for general, note in ((first, 60), (second, 61)):
+        service.set_midi_assignment(
+            midi_control_id("general", general.general_id),
+            MidiControlAssignment(2, note, ["panel"], True),
+        )
+    engine = _attach_fake_engine(service)
+    service.set_general_active(first.general_id, True)
+    engine.on_apply(ControlKey("note", 2, 60), 1)
+    assert service.active_general_id == first.general_id
+    assert engine.unconfirmed == []
+
+    engine.on_external(ControlKey("note", 2, 61), 1)  # Hauptwerk switched
+
+    assert service.active_general_id == second.general_id
+    assert engine.unconfirmed == [
+        (ControlKey("note", 2, 60), 0, {"panel", "host"})
+    ]

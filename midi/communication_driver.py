@@ -550,6 +550,13 @@ class MidiCommunicationDriver(MidiDriver):
             if confirmer != HOST_CONFIRMER:
                 self.drop_confirmer(confirmer)
 
+    def send_unconfirmed(
+        self, key: ControlKey, value: int, confirmers: set[ConfirmerId]
+    ) -> None:
+        """Send ``value`` to ``confirmers`` with no confirmation round; their
+        echoes are absorbed (best effort, like a rollback)."""
+        self._send_unconfirmed(key, value, set(confirmers), "notification")
+
     def flush_controls(
         self, items: Iterable[tuple[ControlKey, int, int | None]]
     ) -> None:

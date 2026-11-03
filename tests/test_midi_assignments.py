@@ -990,10 +990,13 @@ def test_other_controls_changed_by_a_device_message_still_reach_that_device(
 
         _fire(setup, "a", [0x91, 61, 100])
 
+        # Generals are exclusive: the device's press of the second General
+        # switches the first off and sends its Note Off, exactly once.
         assert setup.organ.active_general_id == holder["second"].general_id
-        # Known limitation: a press on the device is an external change; the
-        # radio Off of the first General is not requested back to the device.
-        assert _sent(setup, "a") == [[0x91, 60, 100]]
+        assert _sent(setup, "a") == [[0x91, 60, 100], [0x81, 60, 0]]
+        _fire(setup, "a", [0x81, 60, 0])  # the device echoes the Off
+        assert setup.organ.active_general_id == holder["second"].general_id
+        assert _sent(setup, "a") == [[0x91, 60, 100], [0x81, 60, 0]]
         window.close()
     finally:
         setup.midi.shutdown()
@@ -1562,5 +1565,69 @@ def test_state_feedback_skips_confirmers_and_sends_once_per_device(tmp_path):
         assert _sent(setup, "a") == [[0x91, 60, 127]]
         assert _sent(setup, "b") == [[0x91, 60, 127]]
         assert _sent(setup, "c") == []
+    finally:
+        setup.midi.shutdown()
+
+
+
+def _two_generals_on_two_devices(tmp_path):
+    holder = {}
+
+    def assignments(setup):
+        holder["second"] = setup.organ.create_general("Two")
+        return {
+            midi_control_id("general", setup.general.general_id): (
+                MidiControlAssignment(2, 60, ["controller-a"])
+            ),
+            midi_control_id("general", holder["second"].general_id): (
+                MidiControlAssignment(3, 61, ["controller-b"])
+            ),
+        }
+
+    setup = _window_setup(tmp_path, assignments)
+    setup.second = holder["second"]
+    errors = []
+    setup.midi.error_occurred.connect(errors.append)
+    setup.errors = errors
+    return setup
+
+
+def test_device_press_of_other_general_sends_off_to_first_generals_device(
+    tmp_path,
+):
+    setup = _two_generals_on_two_devices(tmp_path)
+    try:
+        setup.organ.set_general_active(setup.general.general_id, True)
+        _fire(setup, "a", [0x91, 60, 100])  # "a" confirms General 1
+        assert setup.organ.active_general_id == setup.general.general_id
+
+        _fire(setup, "b", [0x92, 61, 100])  # "b" presses General 2
+
+        assert setup.organ.active_general_id == setup.second.general_id
+        assert _sent(setup, "a") == [[0x91, 60, 100], [0x81, 60, 0]]
+        assert _sent(setup, "b") == []
+        # "a" does not echo the Off: no timeout is reported for it.
+        _settle(setup.app, 1.3)
+        assert setup.errors == []
+        setup.window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+def test_ui_switch_of_general_sends_off_to_first_generals_device(tmp_path):
+    setup = _two_generals_on_two_devices(tmp_path)
+    try:
+        setup.organ.set_general_active(setup.general.general_id, True)
+        _fire(setup, "a", [0x91, 60, 100])
+        setup.organ.set_general_active(setup.second.general_id, True)
+        assert _sent(setup, "b") == [[0x92, 61, 100]]
+        _fire(setup, "b", [0x92, 61, 100])  # "b" confirms General 2
+
+        assert setup.organ.active_general_id == setup.second.general_id
+        assert _sent(setup, "a") == [[0x91, 60, 100], [0x81, 60, 0]]
+        _settle(setup.app, 1.3)
+        assert setup.errors == []
+        assert _sent(setup, "a") == [[0x91, 60, 100], [0x81, 60, 0]]
+        setup.window.close()
     finally:
         setup.midi.shutdown()
