@@ -825,7 +825,7 @@ def test_startup_does_not_send_existing_state(tmp_path):
             midi_control_id("voice", setup.voice.voice_id),
             MidiControlAssignment(2, 60, ["controller-a"]),
         )
-        setup.organ.set_voice_enabled(setup.voice.voice_id, True)
+        setup.voice.enabled = True
         setup.connect()
         window = MainWindow(setup.organ, setup.midi)
         window._message_timer.stop()
@@ -1343,14 +1343,14 @@ def test_non_bool_host_confirms_is_rejected():
         OrganState.from_dict(data)
 
 
-def test_old_profile_without_host_confirms_loads_with_kind_default():
+def test_old_profile_without_host_confirms_loads_unchecked():
     from organizer.models.organ_objects import OrganState
 
     expected = {
-        'voice:[1]': True,
-        'coupler:["a","b",0]': True,
-        'controller-active:["Swell","x"]': True,
-        'controller-active:["General Swell","x"]': True,
+        'voice:[1]': False,
+        'coupler:["a","b",0]': False,
+        'controller-active:["Swell","x"]': False,
+        'controller-active:["General Swell","x"]': False,
         'controller-active:["Crescendo","x"]': False,
         'general:["x"]': False,
         'combination:["trigger"]': False,
@@ -1365,7 +1365,7 @@ def test_old_profile_without_host_confirms_loads_with_kind_default():
     } == expected
 
 
-def test_dialog_new_assignment_uses_kind_default_host_confirms(tmp_path):
+def test_dialog_host_confirmation_checkbox_defaults_to_unchecked(tmp_path):
     from organizer.ui.dialogs.midi_assignment_dialog import (
         MidiAssignmentDialog,
     )
@@ -1378,6 +1378,9 @@ def test_dialog_new_assignment_uses_kind_default_host_confirms(tmp_path):
         coupler_id = midi_control_id("coupler", *setup.coupler.key)
         dialog = MidiAssignmentDialog(coupler_id, "Coupler", None, setup.midi)
         dialog._assignment_scan_result(coupler_id, info, [0x93, 62, 100])
+        assert dialog.host_confirms_checkbox.isChecked() is False
+        assert dialog.assignment().host_confirms is False
+        dialog.host_confirms_checkbox.setChecked(True)
         assert dialog.assignment().host_confirms is True
 
         cancel_id = midi_control_id("combination", "cancel")
@@ -1385,10 +1388,10 @@ def test_dialog_new_assignment_uses_kind_default_host_confirms(tmp_path):
         dialog._assignment_scan_result(cancel_id, info, [0x93, 63, 100])
         assert dialog.assignment().host_confirms is False
 
-        existing = MidiControlAssignment(4, 62, None, host_confirms=False)
+        existing = MidiControlAssignment(4, 62, None, host_confirms=True)
         dialog = MidiAssignmentDialog(coupler_id, "Coupler", existing, setup.midi)
         dialog._assignment_scan_result(coupler_id, info, [0x93, 64, 100])
-        assert dialog.assignment().host_confirms is False
+        assert dialog.assignment().host_confirms is True
     finally:
         setup.midi.shutdown()
 

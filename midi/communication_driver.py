@@ -105,6 +105,9 @@ class MidiCommunicationDriver(MidiDriver):
         self._confirmer_resolver: Callable[[ControlKey], set[ConfirmerId]] = (
             lambda key: set()
         )
+        self._unawaited_resolver: Callable[[ControlKey], set[ConfirmerId]] = (
+            lambda key: set()
+        )
         self._on_apply: Callable[[ControlKey, int], None] = _ignore
         self._on_timeout: Callable[[ControlKey, int], None] = _ignore
         self._on_external: Callable[[ControlKey, int], None] = _ignore
@@ -521,6 +524,14 @@ class MidiCommunicationDriver(MidiDriver):
         """``resolver`` is called from engine threads; it must be thread-safe."""
         self._confirmer_resolver = resolver
 
+    def set_unawaited_confirmers(
+        self, resolver: Callable[[ControlKey], set[ConfirmerId]]
+    ) -> None:
+        """Confirmers (a subset of the key's confirmers) that are sent the
+        change but not awaited; their echo is absorbed. Thread-safe, like the
+        confirmer resolver."""
+        self._unawaited_resolver = resolver
+
     def set_callbacks(
         self,
         on_apply: Callable[[ControlKey, int], None],
@@ -542,7 +553,14 @@ class MidiCommunicationDriver(MidiDriver):
         calls may register pendings and send messages in different orders.
         """
         confirmers = set(self._confirmer_resolver(key))
-        if HOST_CONFIRMER in confirmers:
+        unawaited = set(self._unawaited_resolver(key)) & confirmers
+        if HOST_CONFIRMER in unawaited and not (
+            self._virtual_output_available and self._virtual_input_available
+        ):
+            # Not awaited, so a missing host is not an error: model-only.
+            confirmers.discard(HOST_CONFIRMER)
+            unawaited.discard(HOST_CONFIRMER)
+        if HOST_CONFIRMER in confirmers and HOST_CONFIRMER not in unawaited:
             missing = [
                 name
                 for name, available in (
@@ -567,16 +585,21 @@ class MidiCommunicationDriver(MidiDriver):
         for confirmer in confirmers:
             if confirmer == HOST_CONFIRMER:
                 targets.append(confirmer)
-                awaiting.add(confirmer)
+                if confirmer not in unawaited:
+                    awaiting.add(confirmer)
                 continue
             device = devices.get(confirmer)
             if device is None or not device.output_connected:
                 continue  # unavailable confirmer drops out
             targets.append(confirmer)
-            if device.input_connected:
+            if device.input_connected and confirmer not in unawaited:
                 awaiting.add(confirmer)
+        if HOST_CONFIRMER in unawaited:
+            awaiting.discard(HOST_CONFIRMER)
         with self._timer_condition:
             pending = self._tracker.request(key, value, previous, awaiting)
+            if unawaited:
+                self._tracker.expect_echo(key, value, unawaited)
             self._timer_condition.notify_all()
         if pending is None:
             self._post_callback(self._on_apply, key, value)

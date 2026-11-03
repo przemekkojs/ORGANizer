@@ -300,7 +300,7 @@ def test_profile_version_is_bumped_and_version_1_profiles_still_load(tmp_path):
         path.write_text(json.dumps(data), encoding="utf-8")
 
     service.load_profile(profile_id)
-    assert service.state.midi_assignments[control_id].host_confirms is True
+    assert service.state.midi_assignments[control_id].host_confirms is False
     service.save_profile()
     saved = json.loads((directory / "Old.json").read_text(encoding="utf-8"))
     assert saved["version"] == 2

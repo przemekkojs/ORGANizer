@@ -46,6 +46,7 @@ Two top-level packages with a one-way dependency: `organizer` (Qt app) depends o
 ### Configuring confirming devices
 - A device confirms **iff its profile has a MIDI OUT** (`MidiService._device_has_output`). Pair input and output manually in MIDI > Manage MIDI Device Endpoints; similarly named endpoints are never auto-paired.
 - A confirming device must mirror every message it receives exactly within 1 s, or the change times out and the previous value is sent back to the confirmers that did echo. A device with no OUT is never awaited or sent to (use this for CC-only keyboards).
+- The host is always sent voice/coupler changes, but only awaited when the assignment has "Receive host confirmation" (`host_confirms`, off by default). Otherwise the change applies as soon as the awaited device confirmers (if any) mirror it, and the host's echo is absorbed (`set_unawaited_confirmers`).
 - A voice/coupler assignment confirms only when its channel/note equal the protocol channel/note; otherwise the device just gets unconfirmed state feedback. "Any connected device" assignments send nothing.
 
 ## Notes

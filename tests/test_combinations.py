@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+from organizer.models import MidiControlAssignment, midi_control_id
 from organizer.services.midi_service import MidiService
 from organizer.services.organ_service import OrganService
 from organizer.ui.main_window import MainWindow
@@ -50,6 +51,15 @@ def _combination_setup(tmp_path, ports):
     )
     organ_service.set_voice_enabled(voice.voice_id, True)
     organ_service.set_coupler(*coupler.key, True)
+    # Opt in to waiting for the host's mirror.
+    organ_service.set_midi_assignment(
+        midi_control_id("voice", voice.voice_id),
+        MidiControlAssignment(14, voice.voice_id, None, host_confirms=True),
+    )
+    organ_service.set_midi_assignment(
+        midi_control_id("coupler", *coupler.key),
+        MidiControlAssignment(12, coupler.midi_note, None, host_confirms=True),
+    )
     rtmidi = FakeRtMidi(ports)
     midi_service = MidiService(organ_service, rtmidi_module=rtmidi)
     window = SimpleNamespace(

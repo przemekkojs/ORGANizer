@@ -486,16 +486,7 @@ def midi_control_id(kind: str, *parts: object) -> str:
 
 
 def default_host_confirms(control_id: str) -> bool:
-    """Kind-based default confirmer role for a MIDI control assignment."""
-    kind, _, rest = control_id.partition(":")
-    if kind in ("voice", "coupler"):
-        return True
-    if kind == "controller-active":
-        try:
-            parts = json.loads(rest)
-        except ValueError:
-            return False
-        return bool(parts) and parts[0] in ("Swell", "General Swell")
+    """Default for "receive host confirmation": off for every control."""
     return False
 
 

@@ -871,3 +871,46 @@ def test_released_voice_off_goes_through_engine_unconfirmed(tmp_path):
         assert not hasattr(service, "send_voice_state")
     finally:
         service.shutdown()
+
+
+def test_host_is_sent_but_not_awaited_unless_assignment_asks_for_it(tmp_path):
+    from midi.messages import ControlKey
+    from organizer.models import MidiControlAssignment, midi_control_id
+
+    organ, voice, engine, adapter = _voice_engine_setup(tmp_path)
+    key = ControlKey("note", 14, voice.voice_id)
+    adapter.refresh()
+    assert engine.resolver(key) == {"host"}
+    assert adapter._unawaited(key) == {"host"}
+
+    organ.set_midi_assignment(
+        midi_control_id("voice", voice.voice_id),
+        MidiControlAssignment(14, voice.voice_id, None, host_confirms=True),
+    )
+    adapter.invalidate()
+    adapter.refresh()
+    assert adapter._unawaited(key) == set()
+
+
+def test_unawaited_host_gets_message_applies_at_once_and_echo_is_absorbed(tmp_path):
+    from tests.fakes import FakeRtMidi, wait_until
+
+    organ = OrganService(tmp_path / "organizer.json")
+    keyboard = organ.add_keyboard("Great", "Manual", "great")
+    voice = organ.add_voice(keyboard.object_id, "Principal")
+    organ, rtmidi, service, changes = _engine_service(tmp_path, organ)
+    errors = []
+    service.error_occurred.connect(errors.append)
+    try:
+        service.driver.start()
+        output = service.driver._virtual_output
+        organ.set_voice_enabled(voice.voice_id, True)
+        assert wait_until(lambda: organ.state.voices[voice.voice_id].enabled)
+        assert output.sent == [[0x9D, voice.voice_id, 100]]
+        before = len(changes)
+        rtmidi.fire_port("ORGANizer-Input", output.sent[0])  # host mirror
+        wait_until(lambda: False, timeout=0.1)
+        assert len(changes) == before  # absorbed, not an external change
+        assert not errors
+    finally:
+        service.shutdown()

@@ -43,11 +43,17 @@ _APPLY, _TIMEOUT, _EXTERNAL = "apply", "timeout", "external"
 
 
 class _Route:
-    __slots__ = ("control_id", "key", "confirmers", "label")
+    __slots__ = ("control_id", "key", "confirmers", "label", "unawaited")
 
     def __init__(
-        self, control_id: str, key: ControlKey, confirmers: frozenset[str], label: str
+        self,
+        control_id: str,
+        key: ControlKey,
+        confirmers: frozenset[str],
+        label: str,
+        unawaited: frozenset[str] = frozenset(),
     ) -> None:
+        self.unawaited = unawaited
         self.control_id = control_id
         self.key = key
         self.confirmers = confirmers
@@ -88,7 +94,13 @@ def build_routes(
             if device_has_output(owner)
         }
 
-    def add(control_id: str, key: ControlKey, confirmers: set[str], label: str) -> None:
+    def add(
+        control_id: str,
+        key: ControlKey,
+        confirmers: set[str],
+        label: str,
+        unawaited: frozenset[str] = frozenset(),
+    ) -> None:
         if not confirmers:
             return
         if key in by_key:
@@ -99,18 +111,27 @@ def build_routes(
                 "it is ignored"
             )
             return
-        route = _Route(control_id, key, frozenset(confirmers), label)
+        route = _Route(control_id, key, frozenset(confirmers), label, unawaited)
         by_key[key] = route
         by_id[control_id] = route
 
     def protocol(control_id: str, key: ControlKey, label: str) -> None:
+        # The host is always sent the change (and its messages are heard); it
+        # is awaited only when the assignment has "receive host confirmation".
         confirmers = {HOST}
         assignment = state.midi_assignments.get(control_id)
         if assignment is not None and (
             ControlKey("note", assignment.channel, assignment.note) == key
         ):
             confirmers |= devices(assignment)
-        add(control_id, key, confirmers, label)
+        awaited = assignment is not None and assignment.host_confirms
+        add(
+            control_id,
+            key,
+            confirmers,
+            label,
+            frozenset() if awaited else frozenset({HOST}),
+        )
 
     for voice_id, voice in state.voices.items():
         protocol(midi_control_id("voice", voice_id), voice_key(voice_id), voice.name)
@@ -226,6 +247,9 @@ class EngineAdapter(QObject):
             self._dispatch_error, Qt.ConnectionType.QueuedConnection
         )
         engine.set_control_confirmers(self._confirmers)
+        set_unawaited = getattr(engine, "set_unawaited_confirmers", None)
+        if set_unawaited is not None:
+            set_unawaited(self._unawaited)
         engine.set_callbacks(
             lambda key, value: self._engine_event.emit(_APPLY, key, int(value)),
             lambda key, value: self._engine_event.emit(_TIMEOUT, key, int(value)),
@@ -296,6 +320,10 @@ class EngineAdapter(QObject):
     def _confirmers(self, key: ControlKey) -> set[str]:
         route = self._routes.by_key.get(key)
         return set(route.confirmers) if route is not None else set()
+
+    def _unawaited(self, key: ControlKey) -> set[str]:
+        route = self._routes.by_key.get(key)
+        return set(route.unawaited) if route is not None else set()
 
     def control_key(self, control_id: str) -> ControlKey | None:
         route = self._by_id.get(control_id)

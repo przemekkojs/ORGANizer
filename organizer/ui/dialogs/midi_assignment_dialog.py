@@ -51,6 +51,8 @@ class MidiAssignmentDialog(QDialog):
         self.allow_all_devices.setChecked(
             assignment is None or assignment.device_ids is None
         )
+        self.host_confirms_checkbox = QCheckBox("Receive host confirmation")
+        self.host_confirms_checkbox.setChecked(self._host_confirms)
         self.device_list = QListWidget()
         self._populate_devices(assignment.device_ids if assignment else None)
 
@@ -75,6 +77,7 @@ class MidiAssignmentDialog(QDialog):
         layout.addWidget(QLabel("Authorized devices:"))
         layout.addWidget(self.allow_all_devices)
         layout.addWidget(self.device_list, 1)
+        layout.addWidget(self.host_confirms_checkbox)
         layout.addWidget(self.clear_button)
         layout.addWidget(buttons)
         self.device_list.setDisabled(self.allow_all_devices.isChecked())
@@ -99,7 +102,10 @@ class MidiAssignmentDialog(QDialog):
                 == Qt.CheckState.Checked
             ]
         return MidiControlAssignment(
-            self._channel, self._note, device_ids, host_confirms=self._host_confirms
+            self._channel,
+            self._note,
+            device_ids,
+            host_confirms=self.host_confirms_checkbox.isChecked(),
         )
 
     def _populate_devices(self, authorized_ids: list[str] | None) -> None:
