@@ -1,0 +1,142 @@
+"""Large touch-friendly toggle button and read-only indicator row for the Console."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QPainter, QPen
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+
+from organizer.ui.console_layout import MIN_TOGGLE
+
+
+class _Indicator(QWidget):
+    """Tiny read-only checkbox-like square; no text."""
+
+    def __init__(self, name: str, kind: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setObjectName(name)
+        self.setProperty("kind", kind)
+        self.setProperty("checked", False)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setFixedSize(10, 10)
+        self._checked = False
+
+    def isChecked(self) -> bool:
+        return self._checked
+
+    def set_checked(self, value: bool) -> None:
+        value = bool(value)
+        if value == self._checked:
+            return
+        self._checked = value
+        self.setProperty("checked", value)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setPen(QPen(self.palette().windowText().color(), 1))
+        painter.setBrush(
+            self.palette().highlight() if self._checked else Qt.BrushStyle.NoBrush
+        )
+        painter.drawRect(0, 0, self.width() - 1, self.height() - 1)
+
+
+class IndicatorRow(QWidget):
+    """ReedActive, MixtureActive, Crescendo, then one indicator per General."""
+
+    def __init__(self, general_count: int, parent=None) -> None:
+        super().__init__(parent)
+        self.setObjectName("console-indicators")
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(3)
+        layout.addStretch(1)
+        self.reed = _Indicator("indicator-reed", "reed")
+        self.mixture = _Indicator("indicator-mixture", "mixture")
+        self.crescendo = _Indicator("indicator-crescendo", "crescendo")
+        self.generals = [
+            _Indicator(f"indicator-general-{i}", "general")
+            for i in range(general_count)
+        ]
+        self.indicators = [self.reed, self.mixture, self.crescendo, *self.generals]
+        for item in self.indicators:
+            layout.addWidget(item)
+        layout.addStretch(1)
+
+    def set_states(
+        self, reed: bool, mixture: bool, crescendo: bool, generals: list[bool]
+    ) -> None:
+        self.reed.set_checked(reed)
+        self.mixture.set_checked(mixture)
+        self.crescendo.set_checked(crescendo)
+        for index, item in enumerate(self.generals):
+            item.set_checked(generals[index] if index < len(generals) else False)
+
+    def set_indicator_size(self, size: int) -> None:
+        for item in self.indicators:
+            item.setFixedSize(size, size)
+
+
+class ConsoleToggle(QWidget):
+    clicked_toggle = Signal()
+
+    def __init__(self, title: str, role: str, general_count: int, parent=None) -> None:
+        super().__init__(parent)
+        self.setObjectName(f"console-{role}")
+        self.setProperty("role", role)
+        self.setProperty("checked", False)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._checked = False
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(3, 3, 3, 3)
+        layout.setSpacing(2)
+        self.indicators = IndicatorRow(general_count)
+        layout.addWidget(self.indicators)
+        self.name_label = QLabel(title)
+        self.name_label.setObjectName("console-name")
+        self.name_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.name_label.setWordWrap(True)
+        self.name_label.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        layout.addWidget(self.name_label, 1)
+        self.setMinimumSize(MIN_TOGGLE, MIN_TOGGLE)
+
+    def isChecked(self) -> bool:
+        return self._checked
+
+    def set_checked(self, value: bool) -> None:
+        value = bool(value)
+        if value == self._checked:
+            return
+        self._checked = value
+        self.setProperty("checked", value)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
+
+    def set_scale(self, width: int, height: int) -> None:
+        width = max(width, MIN_TOGGLE)
+        height = max(height, MIN_TOGGLE)
+        self.setFixedSize(width, height)
+        font = self.name_label.font()
+        font.setPixelSize(max(8, min(width, height) // 7))
+        self.name_label.setFont(font)
+        self.indicators.set_indicator_size(max(6, min(width, height) // 9))
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            event.accept()
+            self.clicked_toggle.emit()
+        else:
+            super().mousePressEvent(event)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        palette = self.palette()
+        painter.setBrush(palette.highlight() if self._checked else palette.button())
+        painter.setPen(palette.windowText().color())
+        painter.drawRoundedRect(0, 0, self.width() - 1, self.height() - 1, 6, 6)

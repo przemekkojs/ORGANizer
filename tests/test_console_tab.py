@@ -81,3 +81,72 @@ def test_leaving_console_renders_stale_widgets(env):
     window.tab_widget.setCurrentIndex(0)
     assert count["n"] == 1
     assert window._widgets_stale is False
+
+
+from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+
+from organizer.ui.widgets.console_toggle import ConsoleToggle, IndicatorRow  # noqa: E402
+
+
+def test_indicator_count_and_order():
+    _app()
+    row = IndicatorRow(2)
+    names = [i.objectName() for i in row.indicators]
+    assert names == [
+        "indicator-reed", "indicator-mixture", "indicator-crescendo",
+        "indicator-general-0", "indicator-general-1",
+    ]
+
+
+def test_indicators_have_no_text():
+    _app()
+    from PySide6.QtWidgets import QLabel
+    row = IndicatorRow(3)
+    assert not row.findChildren(QLabel)
+    assert not hasattr(row.reed, "text")
+
+
+def test_indicators_ignore_clicks():
+    _app()
+    toggle = ConsoleToggle("X", "voice", 1)
+    toggle.set_scale(100, 100)
+    toggle.show()
+    got = []
+    toggle.clicked_toggle.connect(lambda: got.append(1))
+    ind = toggle.indicators.reed
+    assert ind.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    centre = ind.mapTo(toggle, ind.rect().center())
+    QTest.mouseClick(ind, Qt.MouseButton.LeftButton)
+    assert not ind.isChecked()
+    toggle.indicators.set_states(True, False, False, [False])
+    assert toggle.indicators.reed.isChecked()
+    assert centre is not None
+
+
+def test_toggle_click_emits_once():
+    _app()
+    toggle = ConsoleToggle("Principal", "voice", 0)
+    toggle.set_scale(90, 90)
+    toggle.show()
+    got = []
+    toggle.clicked_toggle.connect(lambda: got.append(1))
+    QTest.mouseClick(toggle, Qt.MouseButton.LeftButton, pos=QPoint(45, 60))
+    assert got == [1]
+
+
+def test_toggle_min_size_75():
+    _app()
+    toggle = ConsoleToggle("X", "coupler", 0)
+    toggle.set_scale(10, 10)
+    assert toggle.width() == 75 and toggle.height() == 75
+    assert toggle.minimumWidth() == 75
+
+
+def test_checked_property_updates():
+    _app()
+    toggle = ConsoleToggle("X", "voice", 0)
+    toggle.set_checked(True)
+    assert toggle.property("checked") is True and toggle.isChecked()
+    assert toggle.property("role") == "voice"
+    assert toggle.objectName() == "console-voice"
