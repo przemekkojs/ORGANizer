@@ -17,7 +17,7 @@ import queue
 import re
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from midi.device import MidiDevice
 from midi.driver import MidiDriver
@@ -32,6 +32,8 @@ DEFAULT_QUEUE_SIZE = 10000
 
 _SOURCE_DEVICE = "device"
 _SOURCE_INPUT_PORT = "input_port"
+ORIGIN_EXTERNAL = "external"
+ORIGIN_ROUTER = "router"
 _INDEX_SUFFIX = re.compile(r" \d+$")
 
 
@@ -66,6 +68,13 @@ class MidiCommunicationDriver(MidiDriver):
         self._output_thread: threading.Thread | None = None
         self.input_thread_name = "MidiCommunicationDriver-Input"
         self.output_thread_name = "MidiCommunicationDriver-Output"
+        # Confirmation hook: called on the input thread for every external
+        # message on the Input port, before process_external_message.
+        self.on_input_message: Callable[[list[int]], None] = _noop
+        # Origin of sends made on the current thread ("router" while the
+        # router mirrors); Input-port callbacks fired synchronously from such
+        # a send (a loopback) are tagged with it.
+        self._send_origin = threading.local()
         super().__init__(config_path, **kwargs)
 
     # -- status ---------------------------------------------------------
@@ -260,7 +269,8 @@ class MidiCommunicationDriver(MidiDriver):
 
     def _handle_input_port_callback(self, event: Any, timestamp: float = 0.0) -> None:
         message = event[0] if isinstance(event, tuple) else event
-        self._enqueue_input((_SOURCE_INPUT_PORT, None, message))
+        origin = getattr(self._send_origin, "origin", None) or ORIGIN_EXTERNAL
+        self._enqueue_input((_SOURCE_INPUT_PORT, origin, message))
 
     def _enqueue_device_message(self, device: MidiDevice, packet: list[int]) -> None:
         self._enqueue_input((_SOURCE_DEVICE, device, packet))
@@ -273,6 +283,16 @@ class MidiCommunicationDriver(MidiDriver):
             self._input_overflow_count += 1
 
     # -- output ---------------------------------------------------------
+
+    def _send_routed_message(self, device_id: str, message: list[int]) -> None:
+        # Router mirror traffic goes to physical devices only; tag it so any
+        # echo of it on the Input port is never treated as external input.
+        previous = getattr(self._send_origin, "origin", None)
+        self._send_origin.origin = ORIGIN_ROUTER
+        try:
+            super()._send_routed_message(device_id, message)
+        finally:
+            self._send_origin.origin = previous
 
     def _send_virtual_message(self, message: list[int]) -> None:
         if not self._virtual_output_available:
@@ -323,16 +343,23 @@ class MidiCommunicationDriver(MidiDriver):
                 logger.exception("Unexpected error in MIDI input thread")
 
     def _handle_input_item(self, item: tuple[str, Any, Any]) -> None:
-        source, device, raw = item
+        source, tag, raw = item
         try:
             packet = [int(value) for value in raw]
         except (TypeError, ValueError):
             logger.warning("Ignoring malformed MIDI input")
             return
-        if not packet:
+        if not packet or any(value < 0 or value > 255 for value in packet):
+            if packet:
+                logger.warning("Ignoring malformed MIDI input")
             return
         if source == _SOURCE_DEVICE:
-            self._dispatch_device_message(device, packet)
+            # Keyboard fast path: map, Output port (+couplers), router mirror.
+            self._dispatch_device_message(tag, packet)
+        elif tag == ORIGIN_ROUTER:
+            # Our own mirror traffic looped back: never confirmation or an
+            # external change, so it is not dispatched (no loop).
+            logger.debug("Dropping router-origin message on Input port: %s", packet)
         else:
             self._dispatch_input_port_message(packet)
 
@@ -346,6 +373,10 @@ class MidiCommunicationDriver(MidiDriver):
 
     def _dispatch_input_port_message(self, packet: list[int]) -> None:
         log_rx(self._virtual_endpoint_label(input_side=True), "ORGANizer", packet)
+        try:
+            self.on_input_message(packet.copy())
+        except Exception:
+            logger.exception("MIDI input confirmation hook failed")
         with self._external_listener_lock:
             listeners = tuple(self._external_message_listeners)
         for listener in listeners:
@@ -363,3 +394,7 @@ class MidiCommunicationDriver(MidiDriver):
     def _virtual_endpoint_label(self, input_side: bool = False) -> str:
         name = self.input_port_name if input_side else self.output_port_name
         return f'host, virtual port "{name}"'
+
+
+def _noop(message: list[int]) -> None:
+    return None

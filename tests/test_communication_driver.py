@@ -269,3 +269,148 @@ def test_input_loop_survives_dispatch_errors(tmp_path, monkeypatch):
         assert wait_for(lambda: received == [[0xB0, 2, 2]])
     finally:
         driver.stop()
+
+
+# -- Task 5: keyboard fast path and external-message routing ---------------
+
+
+def make_keyboard_driver(tmp_path):
+    rtmidi = make_rtmidi(inputs=(INPUT, OUTPUT, "A", "B"))
+    driver = make_driver(rtmidi, tmp_path)
+    device_a = MidiDevice("A", "a", rtmidi_module=rtmidi)
+    device_b = MidiDevice("B", "b", rtmidi_module=rtmidi)
+    driver.register_device(device_a, channel=3)
+    driver.register_device(device_b, channel=5)
+    return rtmidi, driver, device_a, device_b
+
+
+def test_device_keyboard_note_goes_to_output_port_in_logical_channel(tmp_path):
+    rtmidi, driver, _, _ = make_keyboard_driver(tmp_path)
+    driver.start()
+    try:
+        rtmidi.fire_port("A", [0x90, 60, 100])  # physical channel 1
+        (out,) = rtmidi.outputs_opened_on(OUTPUT)
+        assert wait_for(lambda: out.sent == [[0x92, 60, 100]])  # logical 3
+    finally:
+        driver.stop()
+
+
+def test_device_message_is_mirrored_to_mapped_devices_via_router(tmp_path):
+    rtmidi, driver, device_a, device_b = make_keyboard_driver(tmp_path)
+    driver.router.add_route(device_a, device_b)
+    driver.set_midi_through(True)
+    hook = []
+    driver.on_input_message = hook.append
+    driver.start()
+    try:
+        rtmidi.fire_port("A", [0x90, 61, 90])
+        (b_out,) = rtmidi.outputs_opened_on("B")
+        assert wait_for(lambda: b_out.sent == [[0x94, 61, 90]])
+        time.sleep(0.05)
+        assert hook == []
+    finally:
+        driver.stop()
+
+
+def test_input_port_message_reaches_mapped_device_output(tmp_path):
+    rtmidi, driver, _, _ = make_keyboard_driver(tmp_path)
+    driver.start()
+    try:
+        rtmidi.fire_port(INPUT, [0x94, 64, 80])  # logical channel 5 -> B
+        (b_out,) = rtmidi.outputs_opened_on("B")
+        (a_out,) = rtmidi.outputs_opened_on("A")
+        assert wait_for(lambda: b_out.sent == [[0x94, 64, 80]])
+        assert a_out.sent == []
+    finally:
+        driver.stop()
+
+
+def test_input_port_message_calls_hook_before_external_processing(tmp_path):
+    rtmidi, driver, _, _ = make_keyboard_driver(tmp_path)
+    order = []
+    driver.on_input_message = lambda message: order.append(("hook", message))
+    original = driver.process_external_message
+    driver.process_external_message = lambda message: (
+        order.append(("external", list(message))),
+        original(message),
+    )
+    driver.start()
+    try:
+        rtmidi.fire_port(INPUT, [0x94, 64, 80])
+        assert wait_for(lambda: len(order) == 2)
+        assert order == [("hook", [0x94, 64, 80]), ("external", [0x94, 64, 80])]
+        assert threading.current_thread().name != driver.input_thread_name
+    finally:
+        driver.stop()
+
+
+def test_router_mirror_traffic_is_never_passed_to_confirmation_hook(tmp_path):
+    rtmidi, driver, device_a, device_b = make_keyboard_driver(tmp_path)
+    driver.router.add_route(device_a, device_b)
+    driver.set_midi_through(True)
+    hook = []
+    driver.on_input_message = hook.append
+    driver.start()
+    try:
+        # Simulate a loopback: B's output is wired straight into the
+        # ORGANizer-Input port, so the router's mirror send re-enters the
+        # engine on the Input port synchronously.
+        def loopback(message):
+            rtmidi.fire_port(INPUT, message)
+
+        device_b.output_endpoint.send = loopback
+        rtmidi.fire_port("A", [0x90, 62, 70])
+        (out,) = rtmidi.outputs_opened_on(OUTPUT)
+        assert wait_for(lambda: [0x92, 62, 70] in out.sent)
+        rtmidi.fire_port(INPUT, [0xB0, 7, 1])  # genuine external message
+        assert wait_for(lambda: hook == [[0xB0, 7, 1]])
+        time.sleep(0.05)
+        assert hook == [[0xB0, 7, 1]]
+    finally:
+        driver.stop()
+
+
+def test_sysex_on_input_does_not_kill_thread(tmp_path):
+    rtmidi, driver, _, _ = make_keyboard_driver(tmp_path)
+    hook = []
+    driver.on_input_message = hook.append
+    driver.start()
+    try:
+        rtmidi.fire_port(INPUT, [0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7])
+        driver._enqueue_input(("input_port", None, ["x", None]))  # malformed
+        driver._enqueue_input(("input_port", None, None))  # malformed
+        driver._enqueue_input(("input_port", None, [300, 1, 1]))  # out of range
+        rtmidi.fire_port(INPUT, [0x94, 65, 1])
+        (b_out,) = rtmidi.outputs_opened_on("B")
+        assert wait_for(lambda: [0x94, 65, 1] in b_out.sent)
+        assert all(t.is_alive() for t in driver._engine_threads())
+        assert [0x94, 65, 1] in hook
+        assert ["x", None] not in hook and None not in hook
+    finally:
+        driver.stop()
+
+
+def test_listener_exception_does_not_stop_input_thread(tmp_path):
+    rtmidi, driver, _, _ = make_keyboard_driver(tmp_path)
+    calls = []
+
+    def bad_hook(message):
+        calls.append(message)
+        raise RuntimeError("hook failed")
+
+    def bad_listener(message):
+        raise RuntimeError("listener failed")
+
+    driver.on_input_message = bad_hook
+    driver.add_external_message_listener(bad_listener)
+    driver.start()
+    try:
+        rtmidi.fire_port(INPUT, [0x94, 66, 1])
+        rtmidi.fire_port(INPUT, [0x94, 67, 1])
+        (b_out,) = rtmidi.outputs_opened_on("B")
+        # Hook failure must not skip the external routing either.
+        assert wait_for(lambda: b_out.sent == [[0x94, 66, 1], [0x94, 67, 1]])
+        assert len(calls) == 2
+        assert all(t.is_alive() for t in driver._engine_threads())
+    finally:
+        driver.stop()
