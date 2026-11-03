@@ -75,7 +75,27 @@ class GeneralManager:
         self.set_general_active(general_id, self._ctx.active_general_id != general_id)
         return self._ctx.active_general_id
 
-    def set_general_active(self, general_id: str, enabled: bool) -> bool:
+    def set_general_active(
+        self, general_id: str, enabled: bool, *, confirmed: bool = False
+    ) -> bool:
+        enabled = bool(enabled)
+        if not confirmed:
+            if enabled:
+                self._general(general_id)
+            active_id = self._ctx.active_general_id
+            if (active_id == general_id) != enabled:
+                if enabled and active_id is not None:
+                    # Radio behaviour: the other General's button goes off too.
+                    self._ctx.host._request_change(
+                        midi_control_id("general", active_id), 0, 1
+                    )
+                if self._ctx.host._request_change(
+                    midi_control_id("general", general_id),
+                    int(enabled),
+                    int(not enabled),
+                ):
+                    return False
+        previous = self._ctx.host.effective_state_snapshot()
         if enabled:
             self._general(general_id)
             new_active_id = general_id
@@ -88,6 +108,7 @@ class GeneralManager:
             return False
         self._ctx.active_general_id = new_active_id
         self._apply_active_general()
+        self._ctx.host._flush_effective_changes(previous)
         return True
 
     def delete_general(self, general_id: str) -> None:

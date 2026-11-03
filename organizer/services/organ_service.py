@@ -422,6 +422,19 @@ class OrganService:
     ) -> None:
         if kind == "controller-value":
             self._controllers.set_value(parts[0], parts[1], value, confirmed=True)
+        elif kind == "general":
+            self._generals.set_general_active(parts[0], bool(value), confirmed=True)
+        elif kind == "controller-active":
+            self._controllers.update_controller(
+                parts[0], parts[1], active=bool(value), confirmed=True
+            )
+        # combination buttons are one-shot feedback: nothing to apply
+
+    def _flush_effective_changes(
+        self,
+        previous: tuple[dict[int, bool], dict[tuple[str, str, int], bool]],
+    ) -> list[str]:
+        return self._requests.flush_effective_changes(previous)
 
     def set_value(self, kind: str, object_id: str, value: int) -> list[ControllerObject]:
         return self._controllers.set_value(kind, object_id, value)

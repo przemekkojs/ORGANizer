@@ -1460,3 +1460,119 @@ def test_old_profile_without_host_confirms_loads_with_kind_default():
     assert {
         cid: a.host_confirms for cid, a in state.midi_assignments.items()
     } == expected
+
+
+def test_dialog_new_assignment_uses_kind_default_host_confirms(tmp_path):
+    from organizer.ui.dialogs.midi_assignment_dialog import (
+        MidiAssignmentDialog,
+    )
+
+    setup = _controller_setup(tmp_path)
+    try:
+        info = MidiDeviceInfo(
+            "controller-a", "Controller A", "Controller A", "Controller A", 0, 0
+        )
+        coupler_id = midi_control_id("coupler", *setup.coupler.key)
+        dialog = MidiAssignmentDialog(coupler_id, "Coupler", None, setup.midi)
+        dialog._assignment_scan_result(coupler_id, info, [0x93, 62, 100])
+        assert dialog.assignment().host_confirms is True
+
+        cancel_id = midi_control_id("combination", "cancel")
+        dialog = MidiAssignmentDialog(cancel_id, "Cancel", None, setup.midi)
+        dialog._assignment_scan_result(cancel_id, info, [0x93, 63, 100])
+        assert dialog.assignment().host_confirms is False
+
+        existing = MidiControlAssignment(4, 62, None, host_confirms=False)
+        dialog = MidiAssignmentDialog(coupler_id, "Coupler", existing, setup.midi)
+        dialog._assignment_scan_result(coupler_id, info, [0x93, 64, 100])
+        assert dialog.assignment().host_confirms is False
+    finally:
+        setup.midi.shutdown()
+
+
+def _engine_organ(tmp_path):
+    from organizer.services.midi_components.engine_adapter import EngineAdapter
+    from tests.fakes import FakeEngine
+
+    _qt_app()
+    organ = OrganService(tmp_path / "organizer.json")
+    keyboard = organ.add_keyboard("Great", "Manual", "great-device")
+    voice = organ.add_voice(keyboard.object_id, "Principal")
+    engine = FakeEngine()
+    adapter = EngineAdapter(engine, organ)
+    return organ, voice, engine, adapter
+
+
+def test_general_with_device_assignment_is_requested_and_applied_on_confirmation(
+    tmp_path,
+):
+    from midi.messages import ControlKey
+
+    organ, voice, engine, _adapter = _engine_organ(tmp_path)
+    general = organ.create_general("Tutti")
+    organ.set_general_voice_state(general.general_id, voice.voice_id, True)
+    control_id = midi_control_id("general", general.general_id)
+    organ.set_midi_assignment(
+        control_id, MidiControlAssignment(2, 40, ["pad"], host_confirms=False)
+    )
+
+    assert organ.set_general_active(general.general_id, True) is False
+    key = ControlKey("note", 2, 40)
+    assert engine.requests == [(key, 1, 0)]
+    assert engine.resolver(key) == {"pad"}
+    assert organ.active_general_id is None
+
+    engine.on_apply(key, 1)
+
+    assert organ.active_general_id == general.general_id
+    # The General's effective voice state goes to the host as a flush.
+    assert engine.requests[-1] == (ControlKey("note", 14, voice.voice_id), 1, 0)
+    engine.on_apply(ControlKey("note", 14, voice.voice_id), 1)
+    assert organ.state.voices[voice.voice_id].enabled is False
+    assert organ.state.voices[voice.voice_id].is_enabled is True
+
+
+def test_unassigned_general_stays_model_only(tmp_path):
+    organ, _voice, engine, _adapter = _engine_organ(tmp_path)
+    general = organ.create_general("Tutti")
+
+    assert organ.set_general_active(general.general_id, True) is True
+    assert organ.active_general_id == general.general_id
+    assert engine.requests == []
+
+
+def test_crescendo_active_with_assignment_is_requested(tmp_path):
+    from midi.messages import ControlKey
+
+    organ, _voice, engine, _adapter = _engine_organ(tmp_path)
+    crescendo = organ.add_controller("Crescendo", "Crescendo", "pedal", cc=11)
+    control_id = midi_control_id("controller-active", "Crescendo", crescendo.object_id)
+    organ.set_midi_assignment(
+        control_id, MidiControlAssignment(2, 41, ["pad"], host_confirms=False)
+    )
+
+    organ.update_controller("Crescendo", crescendo.object_id, active=False)
+
+    key = ControlKey("note", 2, 41)
+    assert engine.requests == [(key, 0, 1)]
+    assert crescendo.active is True
+    engine.on_apply(key, 0)
+    assert crescendo.active is False
+
+
+def test_combination_button_pulse_requests_on_then_off(tmp_path):
+    from midi.messages import ControlKey
+
+    organ, _voice, engine, adapter = _engine_organ(tmp_path)
+    control_id = midi_control_id("combination", "cancel")
+    organ.set_midi_assignment(
+        control_id, MidiControlAssignment(2, 42, ["pad"], host_confirms=False)
+    )
+
+    assert adapter.pulse(control_id) is True
+
+    key = ControlKey("note", 2, 42)
+    assert engine.requests == [(key, 1, 0), (key, 0, 1)]
+    engine.on_apply(key, 1)
+    engine.on_apply(key, 0)
+    assert adapter.pulse(midi_control_id("combination", "reset")) is False

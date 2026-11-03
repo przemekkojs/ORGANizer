@@ -2,7 +2,7 @@
 import uuid
 from typing import Any
 
-from organizer.models import CombinationPreset, MAX_COMBINATIONS
+from organizer.models import CombinationPreset, MAX_COMBINATIONS, midi_control_id
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import validate_combination_number, required_name
 
@@ -36,12 +36,27 @@ class CombinationManager:
             key: (coupler.enabled, coupler.crescendo_enabled)
             for key, coupler in couplers.items()
         }
+        request = self._ctx.host._request_change
         for voice_id, enabled in voice_states.items():
             voice = voices[voice_id]
+            if voice.is_enabled != bool(enabled) and request(
+                midi_control_id("voice", voice_id),
+                int(bool(enabled)),
+                int(voice.is_enabled),
+                "recall",
+            ):
+                continue  # applied independently when confirmed
             voice.enabled = enabled
             voice.crescendo_enabled = False
         for key, enabled in coupler_states.items():
             coupler = couplers[key]
+            if coupler.is_enabled != bool(enabled) and request(
+                midi_control_id("coupler", *key),
+                int(bool(enabled)),
+                int(coupler.is_enabled),
+                "recall",
+            ):
+                continue
             coupler.enabled = enabled
             coupler.crescendo_enabled = False
         try:

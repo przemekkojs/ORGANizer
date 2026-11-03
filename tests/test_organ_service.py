@@ -824,3 +824,53 @@ def test_midi_control_states_reflects_voice_coupler_general_and_controller(
     assert states[ids["voice"]] and states[ids["coupler"]]
     assert states[ids["general"]]
     assert states[ids["swell"]] == swell.active
+
+
+def _engine_organ(tmp_path, voice_count=2):
+    from PySide6.QtCore import QCoreApplication
+
+    from organizer.services.midi_components.engine_adapter import EngineAdapter
+    from tests.fakes import FakeEngine
+
+    QCoreApplication.instance() or QCoreApplication([])
+    organ = OrganService(tmp_path / "organizer.json")
+    keyboard = organ.add_keyboard("Great", "Manual", "great-device")
+    voices = [
+        organ.add_voice(keyboard.object_id, f"Voice {index}")
+        for index in range(voice_count)
+    ]
+    engine = FakeEngine()
+    adapter = EngineAdapter(engine, organ)
+    return organ, voices, engine, adapter
+
+
+def test_combination_recall_creates_independent_requests_and_partial_failure_keeps_confirmed_ones(
+    tmp_path,
+):
+    from midi.messages import ControlKey
+
+    organ, (first, second), engine, _adapter = _engine_organ(tmp_path)
+    coupler = organ.state.couplers[1]
+    organ.state.voices[first.voice_id].crescendo_enabled = False
+
+    organ.set_combination_states(
+        {first.voice_id: True, second.voice_id: True}, {coupler.key: True}
+    )
+
+    first_key = ControlKey("note", 14, first.voice_id)
+    second_key = ControlKey("note", 14, second.voice_id)
+    coupler_key = ControlKey("note", 12, coupler.midi_note)
+    assert sorted(engine.requests, key=repr) == sorted(
+        [(first_key, 1, 0), (second_key, 1, 0), (coupler_key, 1, 0)], key=repr
+    )
+    assert not any(
+        organ.state.voices[item.voice_id].enabled for item in (first, second)
+    )
+
+    engine.on_apply(first_key, 1)
+    engine.on_timeout(second_key, 1)
+    engine.on_apply(coupler_key, 1)
+
+    assert organ.state.voices[first.voice_id].enabled is True
+    assert organ.state.voices[second.voice_id].enabled is False
+    assert coupler.enabled is True

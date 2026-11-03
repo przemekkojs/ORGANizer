@@ -84,10 +84,22 @@ class ControllerManager:
         value: int | None = None,
         active: bool | None = None,
         inverted: bool | None = None,
+        confirmed: bool = False,
     ) -> None:
         if kind == "Combinations" and cc is not None:
             raise ValueError("Combinations use MIDI notes, not CCs")
         controller = self._controller(kind, object_id)
+        if (
+            not confirmed
+            and active is not None
+            and bool(active) != controller.active
+            and self._ctx.host._request_change(
+                midi_control_id("controller-active", kind, object_id),
+                int(bool(active)),
+                int(controller.active),
+            )
+        ):
+            active = None  # applied when the engine confirms
         if device_id is not None:
             if kind == "Combinations":
                 self._ctx.host._validate_combinations_device(device_id)

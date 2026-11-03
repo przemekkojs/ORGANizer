@@ -20,6 +20,7 @@ import json
 from collections import deque
 from typing import Any
 
+from organizer.models import midi_control_id
 from organizer.services.organ_components.context import OrganContext
 
 
@@ -44,7 +45,9 @@ class ChangeRequestManager:
         )
         return True
 
-    def flush(self, items: list[tuple[str, int, int | None]]) -> list[str]:
+    def flush(
+        self, items: list[tuple[str, int, int | None]], restore: bool = True
+    ) -> list[str]:
         if self.requester is None or not items:
             return []
         sent = self.requester.flush(items)
@@ -52,9 +55,36 @@ class ChangeRequestManager:
         for control_id in sent:
             value, previous = baselines[control_id]
             self._pending.setdefault(control_id, deque()).append(
-                (int(value), "flush", previous)
+                (int(value), "flush" if restore else "derived", previous)
             )
         return sent
+
+    def flush_effective_changes(
+        self,
+        previous: tuple[dict[int, bool], dict[tuple[str, str, int], bool]],
+    ) -> list[str]:
+        """Send effective voice/coupler differences (model already updated)."""
+        if self.requester is None:
+            return []
+        previous_voices, previous_couplers = previous
+        items: list[tuple[str, int, int | None]] = []
+        for voice_id, voice in self._ctx.state.voices.items():
+            old = previous_voices.get(voice_id, False)
+            if voice.is_enabled != old:
+                items.append(
+                    (midi_control_id("voice", voice_id), int(voice.is_enabled), int(old))
+                )
+        for coupler in self._ctx.state.couplers:
+            old = previous_couplers.get(coupler.key, False)
+            if coupler.is_enabled != old:
+                items.append(
+                    (
+                        midi_control_id("coupler", *coupler.key),
+                        int(coupler.is_enabled),
+                        int(old),
+                    )
+                )
+        return self.flush(items, restore=False)
 
     def _take(self, control_id: str, value: int) -> tuple[str, int | None] | None:
         queue = self._pending.get(control_id)
@@ -73,7 +103,7 @@ class ChangeRequestManager:
     def apply_midi_change(self, control_id: str, value: int, external: bool) -> None:
         taken = None if external else self._take(control_id, int(value))
         origin = taken[0] if taken is not None else "user"
-        if origin == "flush":
+        if origin in ("flush", "derived"):
             return
         self._set_model(control_id, int(value), origin)
 
