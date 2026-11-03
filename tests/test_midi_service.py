@@ -783,3 +783,35 @@ def test_route_table_is_cached_until_structure_changes(tmp_path, monkeypatch):
     assert builds == [1]
     snapshot = adapter._routes
     assert snapshot.by_key and snapshot.by_id
+
+
+def test_route_collision_found_at_startup_is_reported_after_connect(tmp_path):
+    from organizer.models import MidiControlAssignment, midi_control_id
+    from tests.fakes import qt_app
+
+    app = qt_app()
+    organ = OrganService(tmp_path / "organizer.json")
+    organ.set_device_infos(
+        [
+            MidiDeviceInfo("a", "A", "A", "A", None, None),
+            MidiDeviceInfo("b", "B", "B", "B", None, None),
+        ]
+    )
+    first = organ.create_general("One")
+    second = organ.create_general("Two")
+    organ.set_midi_assignment(
+        midi_control_id("general", first.general_id),
+        MidiControlAssignment(2, 60, ["a"]),
+    )
+    organ.set_midi_assignment(
+        midi_control_id("general", second.general_id),
+        MidiControlAssignment(2, 60, ["b"]),
+    )
+    service = MidiService(organ, rtmidi_module=FakeRtMidi([]))
+    errors = []
+    service.error_occurred.connect(errors.append)  # connected after __init__
+    try:
+        app.processEvents()
+        assert any("collides" in message for message in errors)
+    finally:
+        service.shutdown()

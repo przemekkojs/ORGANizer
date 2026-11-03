@@ -282,6 +282,12 @@ class EngineAdapter(QObject):
     def _by_id(self) -> dict[str, _Route]:
         return self._routes.by_id
 
+    def replay_collisions(self) -> None:
+        """Re-emit the current collision reports (those found while the
+        adapter was being built had no listener yet)."""
+        for message in sorted(self._reported_collisions):
+            self.midi_error.emit(message)
+
     def _confirmers(self, key: ControlKey) -> set[str]:
         route = self._routes.by_key.get(key)
         return set(route.confirmers) if route is not None else set()

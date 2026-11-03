@@ -4,7 +4,7 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
-from PySide6.QtCore import QObject, QThreadPool, Signal, Slot
+from PySide6.QtCore import QObject, QThreadPool, QTimer, Signal, Slot
 
 from midi import (
     MidiDevice,
@@ -443,6 +443,10 @@ class MidiService(QObject):
             )
         previous = self._engine_adapter
         self._engine_adapter = adapter
+        # Collisions found while building the adapter were emitted before
+        # anyone listened; replay them once the event loop runs (after the
+        # UI has connected error_occurred).
+        QTimer.singleShot(0, adapter.replay_collisions)
         if previous is not None:
             previous.deleteLater()
         return adapter
