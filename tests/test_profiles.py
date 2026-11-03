@@ -282,7 +282,7 @@ def test_legacy_combination_slots_migrate_to_a_named_set(tmp_path):
 def test_profile_version_is_bumped_and_version_1_profiles_still_load(tmp_path):
     from organizer.models.organ_objects import MidiControlAssignment, midi_control_id
 
-    assert OrganService(tmp_path / "x.json").profile_store.VERSION == 2
+    assert OrganService(tmp_path / "x.json").profile_store.VERSION == 3
     service = OrganService(tmp_path / "organizer.json")
     keyboard = service.add_keyboard("Great", "Manual", "great")
     voice = service.add_voice(keyboard.object_id, "Principal")
@@ -303,4 +303,28 @@ def test_profile_version_is_bumped_and_version_1_profiles_still_load(tmp_path):
     assert service.state.midi_assignments[control_id].host_confirms is True
     service.save_profile()
     saved = json.loads((directory / "Old.json").read_text(encoding="utf-8"))
-    assert saved["version"] == 2
+    assert saved["version"] == 3
+
+
+def test_device_echoes_flag_persists_and_old_profiles_default_to_false(tmp_path):
+    import pytest
+
+    from organizer.models.organ_objects import OrganState
+
+    service = OrganService(tmp_path / "organizer.json")
+    profile_id = service.create_profile("House")
+    assert service.device_echoes("panel") is False
+    service.set_device_echoes("panel", True)
+    service.save_profile()
+    service.set_device_echoes("panel", False)
+    service.load_profile(profile_id)
+    assert service.device_echoes("panel") is True
+    assert service.profile_store.VERSION == 3
+
+    old = OrganState().to_dict()
+    old.pop("echoing_device_ids", None)
+    assert OrganState.from_dict(old).echoing_device_ids == set()
+    bad = OrganState().to_dict()
+    bad["echoing_device_ids"] = ["a", 1]
+    with pytest.raises(ValueError):
+        OrganState.from_dict(bad)

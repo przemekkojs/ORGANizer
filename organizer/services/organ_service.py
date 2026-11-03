@@ -401,6 +401,17 @@ class OrganService:
         """Attach an ``EngineAdapter``-like requester (``None`` detaches)."""
         self._requests.requester = requester
 
+    def device_echoes(self, device_id: str) -> bool:
+        return device_id in self.state.echoing_device_ids
+
+    def set_device_echoes(self, device_id: str, echoes: bool) -> None:
+        """Whether a physical device mirrors what it receives (confirms)."""
+        if echoes:
+            self.state.echoing_device_ids.add(device_id)
+        else:
+            self.state.echoing_device_ids.discard(device_id)
+        self.save()
+
     def _general_switched_off(self, general_id: str) -> None:
         """A General lost its place to another one: notify its devices."""
         notify = getattr(self._requests.requester, "notify_off", None)
