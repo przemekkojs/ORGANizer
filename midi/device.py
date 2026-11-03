@@ -402,7 +402,14 @@ class MidiDevice:
             if sink is None:
                 self._driver_messages.put(packet)
             else:
+                # The engine's input thread logs and notifies listeners
+                # (``_notify_received``); the rtmidi thread only enqueues.
                 sink(self, packet)
+                return
+        self._notify_received(packet)
+
+    def _notify_received(self, packet: list[int]) -> None:
+        """Log ``packet`` and call the message listeners."""
         log_rx(
             describe_endpoint(self.name, self.device_id, self.input_name),
             "ORGANizer",

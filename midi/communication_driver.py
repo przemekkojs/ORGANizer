@@ -468,6 +468,7 @@ class MidiCommunicationDriver(MidiDriver):
             self._dispatch_input_port_message(packet)
 
     def _dispatch_device_message(self, device: MidiDevice, packet: list[int]) -> None:
+        device._notify_received(packet)
         try:
             if self._confirm_from_device(device, packet):
                 return

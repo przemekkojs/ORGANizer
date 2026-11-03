@@ -430,3 +430,18 @@ def test_device_sends_are_serialised_on_the_output_thread(tmp_path):
         assert [message for _, message in seen] == [[0x9B, 5, 100], [0x8B, 5, 0]]
     finally:
         driver.stop()
+
+
+def test_device_listeners_run_on_the_engine_input_thread(tmp_path):
+    rtmidi, clock, driver, rec = setup(tmp_path, {})
+    try:
+        device = next(iter(driver.devices))
+        threads = []
+        device.add_message_listener(
+            lambda message: threads.append(threading.current_thread().name)
+        )
+        rtmidi.fire_port("Keys", [0x90, 60, 100])
+        assert wait_for(lambda: threads)
+        assert threads == [driver.input_thread_name]
+    finally:
+        driver.stop()
