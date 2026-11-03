@@ -328,7 +328,13 @@ def test_input_port_message_reaches_mapped_device_output(tmp_path):
 def test_input_port_message_calls_hook_before_external_processing(tmp_path):
     rtmidi, driver, _, _ = make_keyboard_driver(tmp_path)
     order = []
-    driver.on_input_message = lambda message: order.append(("hook", message))
+    hook_threads = []
+
+    def hook(message):
+        hook_threads.append(threading.current_thread().name)
+        order.append(("hook", message))
+
+    driver.on_input_message = hook
     original = driver.process_external_message
     driver.process_external_message = lambda message: (
         order.append(("external", list(message))),
@@ -339,12 +345,14 @@ def test_input_port_message_calls_hook_before_external_processing(tmp_path):
         rtmidi.fire_port(INPUT, [0x94, 64, 80])
         assert wait_for(lambda: len(order) == 2)
         assert order == [("hook", [0x94, 64, 80]), ("external", [0x94, 64, 80])]
-        assert threading.current_thread().name != driver.input_thread_name
+        assert hook_threads == [driver.input_thread_name]
     finally:
         driver.stop()
 
 
 def test_router_mirror_traffic_is_never_passed_to_confirmation_hook(tmp_path):
+    # Structural guarantee: router mirror traffic goes only to physical device
+    # outputs, never onto the Output port or the Input queue/hook.
     rtmidi, driver, device_a, device_b = make_keyboard_driver(tmp_path)
     driver.router.add_route(device_a, device_b)
     driver.set_midi_through(True)
@@ -352,20 +360,18 @@ def test_router_mirror_traffic_is_never_passed_to_confirmation_hook(tmp_path):
     driver.on_input_message = hook.append
     driver.start()
     try:
-        # Simulate a loopback: B's output is wired straight into the
-        # ORGANizer-Input port, so the router's mirror send re-enters the
-        # engine on the Input port synchronously.
-        def loopback(message):
-            rtmidi.fire_port(INPUT, message)
-
-        device_b.output_endpoint.send = loopback
         rtmidi.fire_port("A", [0x90, 62, 70])
         (out,) = rtmidi.outputs_opened_on(OUTPUT)
-        assert wait_for(lambda: [0x92, 62, 70] in out.sent)
-        rtmidi.fire_port(INPUT, [0xB0, 7, 1])  # genuine external message
-        assert wait_for(lambda: hook == [[0xB0, 7, 1]])
+        (a_out,) = rtmidi.outputs_opened_on("A")
+        (b_out,) = rtmidi.outputs_opened_on("B")
+        assert wait_for(lambda: b_out.sent == [[0x94, 62, 70]])
         time.sleep(0.05)
-        assert hook == [[0xB0, 7, 1]]
+        # Only the keyboard's own logical message is on the Output port;
+        # the router-generated mirror (B's channel) never is.
+        assert out.sent == [[0x92, 62, 70]]
+        assert a_out.sent == []
+        assert hook == []
+        assert driver._input_queue.empty()
     finally:
         driver.stop()
 

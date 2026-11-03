@@ -32,8 +32,6 @@ DEFAULT_QUEUE_SIZE = 10000
 
 _SOURCE_DEVICE = "device"
 _SOURCE_INPUT_PORT = "input_port"
-ORIGIN_EXTERNAL = "external"
-ORIGIN_ROUTER = "router"
 _INDEX_SUFFIX = re.compile(r" \d+$")
 
 
@@ -71,10 +69,6 @@ class MidiCommunicationDriver(MidiDriver):
         # Confirmation hook: called on the input thread for every external
         # message on the Input port, before process_external_message.
         self.on_input_message: Callable[[list[int]], None] = _noop
-        # Origin of sends made on the current thread ("router" while the
-        # router mirrors); Input-port callbacks fired synchronously from such
-        # a send (a loopback) are tagged with it.
-        self._send_origin = threading.local()
         super().__init__(config_path, **kwargs)
 
     # -- status ---------------------------------------------------------
@@ -269,8 +263,7 @@ class MidiCommunicationDriver(MidiDriver):
 
     def _handle_input_port_callback(self, event: Any, timestamp: float = 0.0) -> None:
         message = event[0] if isinstance(event, tuple) else event
-        origin = getattr(self._send_origin, "origin", None) or ORIGIN_EXTERNAL
-        self._enqueue_input((_SOURCE_INPUT_PORT, origin, message))
+        self._enqueue_input((_SOURCE_INPUT_PORT, None, message))
 
     def _enqueue_device_message(self, device: MidiDevice, packet: list[int]) -> None:
         self._enqueue_input((_SOURCE_DEVICE, device, packet))
@@ -283,16 +276,6 @@ class MidiCommunicationDriver(MidiDriver):
             self._input_overflow_count += 1
 
     # -- output ---------------------------------------------------------
-
-    def _send_routed_message(self, device_id: str, message: list[int]) -> None:
-        # Router mirror traffic goes to physical devices only; tag it so any
-        # echo of it on the Input port is never treated as external input.
-        previous = getattr(self._send_origin, "origin", None)
-        self._send_origin.origin = ORIGIN_ROUTER
-        try:
-            super()._send_routed_message(device_id, message)
-        finally:
-            self._send_origin.origin = previous
 
     def _send_virtual_message(self, message: list[int]) -> None:
         if not self._virtual_output_available:
@@ -343,7 +326,7 @@ class MidiCommunicationDriver(MidiDriver):
                 logger.exception("Unexpected error in MIDI input thread")
 
     def _handle_input_item(self, item: tuple[str, Any, Any]) -> None:
-        source, tag, raw = item
+        source, device, raw = item
         try:
             packet = [int(value) for value in raw]
         except (TypeError, ValueError):
@@ -355,11 +338,11 @@ class MidiCommunicationDriver(MidiDriver):
             return
         if source == _SOURCE_DEVICE:
             # Keyboard fast path: map, Output port (+couplers), router mirror.
-            self._dispatch_device_message(tag, packet)
-        elif tag == ORIGIN_ROUTER:
-            # Our own mirror traffic looped back: never confirmation or an
-            # external change, so it is not dispatched (no loop).
-            logger.debug("Dropping router-origin message on Input port: %s", packet)
+            # Router mirror traffic (origin "router") is sent by the router
+            # straight to physical device outputs only; it never enters the
+            # Input queue and the Output port is never read, so it can never
+            # reach on_input_message. Loops are excluded by construction.
+            self._dispatch_device_message(device, packet)
         else:
             self._dispatch_input_port_message(packet)
 
