@@ -42,9 +42,9 @@ and changes its own state only after all of them have mirrored it back.
 | Control | Confirmed by | State changes |
 |---|---|---|
 | Couplers | Hauptwerk, plus assigned devices whose assignment uses the coupler's channel and note | after all confirm |
-| Swell, General Swell (value) | Hauptwerk (CC on the controller's channel); only the last value sent is awaited | after it confirms |
+| Crescendo, Swell, General Swell (value) | Hauptwerk (CC on the controller's channel), plus the controller's device when it has a MIDI OUT configured; only the last value sent is awaited | after all confirm |
 | Voices | Hauptwerk, plus assigned devices using the voice's channel and note | after all confirm |
-| Generals, Crescendo/Swell/General Swell Active, Combination buttons | assigned devices (plus Hauptwerk when the assignment says so) | after they confirm |
+| Generals, Crescendo/Swell/General Swell Active, Combination buttons | assigned devices that have a MIDI OUT configured (plus Hauptwerk when the assignment says so) | after they confirm |
 | Keyboards | none | immediately (fast path, nothing awaited) |
 | Controls with no confirmers (for example a manual voice while a General is active, or an unassigned General) | none | model only, nothing sent |
 
@@ -56,9 +56,17 @@ detected, so it never drops out: with Hauptwerk absent, its controls time out.
 A combination recall is a set of independent requests, each confirmed or failed
 on its own.
 
-Assigned devices that do not echo (most hardware controllers) will time out and
-show an error for requests they must confirm, so a device assigned to such a
-control must mirror exactly what it receives.
+Which devices confirm is decided by their configuration: **a device profile
+with a MIDI OUT configured always confirms** — ORGANizer sends it the change
+and waits for its exact mirror, so such a device must echo what it receives
+(for example an Arduino Leonardo driving the Crescendo with an OUT). A device
+with **no MIDI OUT configured is never awaited and is sent nothing**, so it
+cannot cause a timeout (for example a MIDI keyboard that only sends CC).
+A controller CC from a device with a MIDI OUT is itself a change request: the
+value is sent to Hauptwerk and back to the device and applies once both mirror
+it. From a device without an OUT the value applies at once and is routed to
+Hauptwerk. A burst of timeouts (for example a recall with Hauptwerk absent) is
+reported as one message in the status bar.
 
 Note Off always means off and Note On always means on, for every control;
 Note On with velocity 0 is not treated as Off.

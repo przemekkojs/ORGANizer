@@ -101,6 +101,13 @@ in `virtual_midi_status` (`input_port`, `output_port`, `running`) and
   to but not awaited. The host is never dropped; if a virtual port needed for
   it is missing the request is refused with `on_error`. With nobody to await,
   `on_apply` fires at once. Calls for one key must come from a single thread.
+  Device sends are queued on the output thread with the host's, so requests,
+  forwards and rollbacks keep one order per key.
+- An unsolicited CC from a device that confirms that key (no matching
+  request) is turned into `request_change(key, value, None)`: a physical
+  controller's move applies only once the host and the device mirror it.
+- rtmidi callbacks (virtual port and devices) only enqueue; logging, device
+  message listeners and dispatch run on the input thread.
   Notes keep every in-flight request in FIFO order; CC keeps only the last.
 - `flush_controls(items)`: `request_change` for each `(key, value, previous)`.
 - `send_unconfirmed(key, value, confirmers)`: send without a confirmation round
