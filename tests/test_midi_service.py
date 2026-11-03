@@ -839,3 +839,16 @@ def test_burst_of_timeouts_is_reported_once(tmp_path):
     assert len(errors) == 1
     assert "3 changes were not confirmed" in errors[0]
     assert all(voice.name in errors[0] for voice in voices)
+
+
+def test_coupler_label_in_reports_names_the_keyboards(tmp_path):
+    from organizer.services.midi_components.engine_adapter import build_routes
+
+    organ = OrganService(tmp_path / "organizer.json")
+    great = organ.add_keyboard("Great", "Manual", "great")
+    organ.add_keyboard("Pedal", "Pedal", "pedal")
+    _by_key, by_id, _collisions = build_routes(organ.state)
+    labels = {route.label for route in by_id.values()}
+    assert "coupler Great/Pedal" in labels
+    assert "coupler Great/Great Super" in labels
+    del great

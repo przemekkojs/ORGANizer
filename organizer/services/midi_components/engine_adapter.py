@@ -114,11 +114,15 @@ def build_routes(
 
     for voice_id, voice in state.voices.items():
         protocol(midi_control_id("voice", voice_id), voice_key(voice_id), voice.name)
+    keyboard_names = {item.object_id: item.name for item in state.keyboards}
     for coupler in state.couplers:
+        source = keyboard_names.get(coupler.source_id, "?")
+        destination = keyboard_names.get(coupler.destination_id, "?")
+        suffix = {-12: " Sub", 12: " Super"}.get(coupler.octave_shift, "")
         protocol(
             midi_control_id("coupler", *coupler.key),
             coupler_key(coupler.midi_note),
-            f"coupler {coupler.midi_note}",
+            f"coupler {source}/{destination}{suffix}",
         )
     for kind, items in (
         ("Crescendo", [state.crescendo] if state.crescendo is not None else []),
