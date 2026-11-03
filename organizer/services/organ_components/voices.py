@@ -101,7 +101,10 @@ class VoiceManager:
         if voice.enabled == enabled:
             return False
         self._ctx.host._requests.note_silent(
-            "voices", midi_control_id("voice", voice_id), int(voice.is_enabled)
+            "voices",
+            midi_control_id("voice", voice_id),
+            int(voice.is_enabled),
+            int(voice.enabled),
         )
         voice.enabled = enabled
         self._ctx.host.save()

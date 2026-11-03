@@ -29,7 +29,7 @@ import logging
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from PySide6.QtCore import QObject, Signal, Slot
+from PySide6.QtCore import QObject, Qt, Signal, Slot
 
 from midi.constants import COUPLER_LOGICAL_CHANNEL, VOICE_LOGICAL_CHANNELS
 from midi.messages import ControlKey
@@ -69,10 +69,11 @@ def build_routes(
     *,
     channel_for_device: Callable[[str], int | None] = lambda device_id: None,
     owning_profile_id: Callable[[str], str] = lambda device_id: device_id,
-) -> tuple[dict[ControlKey, _Route], dict[str, _Route]]:
-    """Return ``(by_key, by_control_id)`` for every routable control."""
+) -> tuple[dict[ControlKey, _Route], dict[str, _Route], list[str]]:
+    """Return ``(by_key, by_control_id, collision_messages)``."""
     by_key: dict[ControlKey, _Route] = {}
     by_id: dict[str, _Route] = {}
+    collisions: list[str] = []
 
     def devices(assignment: Any) -> set[str]:
         if assignment is None or not assignment.device_ids:
@@ -80,8 +81,16 @@ def build_routes(
         return {owning_profile_id(item) for item in assignment.device_ids}
 
     def add(control_id: str, key: ControlKey, confirmers: set[str], label: str) -> None:
-        if not confirmers or key in by_key:
-            return  # protocol routes are added first and win on a collision
+        if not confirmers:
+            return
+        if key in by_key:
+            # Protocol routes are added first and win; report the loser.
+            collisions.append(
+                f"MIDI assignment of {label} (channel {key.channel}, "
+                f"{key.kind} {key.number}) collides with {by_key[key].label}; "
+                "it is ignored"
+            )
+            return
         route = _Route(control_id, key, frozenset(confirmers), label)
         by_key[key] = route
         by_id[control_id] = route
@@ -144,7 +153,7 @@ def build_routes(
             confirmers,
             label,
         )
-    return by_key, by_id
+    return by_key, by_id, collisions
 
 
 class EngineAdapter(QObject):
@@ -173,8 +182,12 @@ class EngineAdapter(QObject):
         self._owning_profile_id = owning_profile_id or (lambda device_id: device_id)
         self._by_key: dict[ControlKey, _Route] = {}
         self._by_id: dict[str, _Route] = {}
-        self._engine_event.connect(self._dispatch)
-        self._engine_error.connect(self._dispatch_error)
+        self._reported_collisions: set[str] = set()
+        # Engine callbacks run on engine threads: always queue to this thread.
+        self._engine_event.connect(self._dispatch, Qt.ConnectionType.QueuedConnection)
+        self._engine_error.connect(
+            self._dispatch_error, Qt.ConnectionType.QueuedConnection
+        )
         engine.set_control_confirmers(self._confirmers)
         engine.set_callbacks(
             lambda key, value: self._engine_event.emit(_APPLY, key, int(value)),
@@ -189,12 +202,17 @@ class EngineAdapter(QObject):
 
     def refresh(self) -> None:
         """Rebuild the route table from the current organ state (UI thread)."""
-        by_key, by_id = build_routes(
+        by_key, by_id, collisions = build_routes(
             self._organ.state,
             channel_for_device=self._channel_for_device,
             owning_profile_id=self._owning_profile_id,
         )
         self._by_key, self._by_id = by_key, by_id  # atomic swap for readers
+        for message in collisions:
+            if message not in self._reported_collisions:
+                logger.warning("%s", message)
+                self.midi_error.emit(message)
+        self._reported_collisions = set(collisions)
 
     def _confirmers(self, key: ControlKey) -> set[str]:
         route = self._by_key.get(key)

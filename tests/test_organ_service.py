@@ -951,3 +951,23 @@ def test_silent_coupler_update_is_flushed_per_group(tmp_path):
     organ.set_coupler(*coupler.key, False)
     assert engine.requests[-1] == (ControlKey("note", 12, coupler.midi_note), 0, 1)
     assert coupler.enabled is True
+
+
+def test_flush_timeout_restores_user_field_not_effective_state(tmp_path):
+    from midi.messages import ControlKey
+
+    organ, (first, _second), engine, _adapter = _engine_organ(tmp_path)
+    voice = organ.state.voices[first.voice_id]
+    voice.crescendo_enabled = True  # on only via Crescendo
+    organ.suppress("voices")
+    organ.set_voice_enabled(first.voice_id, True)
+    organ.set_voice_enabled_silently(first.voice_id, False)
+    voice.crescendo_enabled = False  # Crescendo leaves; effective now off
+    organ.flush_suppressed("voices")
+    key = ControlKey("note", 14, first.voice_id)
+    assert engine.requests == [(key, 0, 1)]
+
+    engine.on_timeout(key, 0)
+
+    assert voice.enabled is False  # prior user value, not the effective 1
+    assert voice.crescendo_enabled is False

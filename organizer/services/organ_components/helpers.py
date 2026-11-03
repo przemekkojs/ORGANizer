@@ -2,6 +2,7 @@
 import uuid
 from typing import Any
 
+from midi.constants import COUPLER_LOGICAL_CHANNEL
 from organizer.models import MAX_COMBINATIONS
 
 
@@ -48,3 +49,18 @@ def device_scopes_overlap(
     first: list[str] | None, second: list[str] | None
 ) -> bool:
     return first is None or second is None or bool(set(first) & set(second))
+
+
+def protocol_key_owner(state: Any, channel: int, note: int) -> str | None:
+    """Name the voice/coupler whose fixed protocol note is ``channel``/``note``.
+
+    Voices use logical channels 14/15, couplers channel 12 (CLAUDE.md).
+    """
+    for voice in state.voices.values():
+        if (voice.midi_channel, voice.midi_note) == (channel, note):
+            return f"voice {voice.name}"
+    if channel == COUPLER_LOGICAL_CHANNEL:
+        for coupler in state.couplers:
+            if coupler.midi_note == note:
+                return f"coupler {coupler.midi_note}"
+    return None

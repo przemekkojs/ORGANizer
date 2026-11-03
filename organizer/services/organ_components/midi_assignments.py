@@ -3,7 +3,10 @@ import copy
 
 from organizer.models import MidiControlAssignment, combination_controls, midi_control_id
 from organizer.services.organ_components.context import OrganContext
-from organizer.services.organ_components.helpers import device_scopes_overlap
+from organizer.services.organ_components.helpers import (
+    device_scopes_overlap,
+    protocol_key_owner,
+)
 
 
 class MidiAssignmentManager:
@@ -34,6 +37,15 @@ class MidiAssignmentManager:
             ):
                 raise ValueError("Invalid MIDI assignment device identifiers")
 
+            if control_id.partition(":")[0] not in ("voice", "coupler"):
+                owner = protocol_key_owner(
+                    self._ctx.state, assignment.channel, assignment.note
+                )
+                if owner is not None:
+                    raise ValueError(
+                        f"MIDI note is reserved for {owner} on channel "
+                        f"{assignment.channel}"
+                    )
             valid_control_ids = self.midi_control_ids()
             for other_id, other in self._ctx.state.midi_assignments.items():
                 if (

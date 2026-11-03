@@ -1573,6 +1573,49 @@ def test_combination_button_pulse_requests_on_then_off(tmp_path):
 
     key = ControlKey("note", 2, 42)
     assert engine.requests == [(key, 1, 0), (key, 0, 1)]
+    applied = []
+    adapter.change_applied.connect(lambda cid, value: applied.append((cid, value)))
+    selected = organ.state.selected_combination
     engine.on_apply(key, 1)
     engine.on_apply(key, 0)
+    # Feedback only: both confirmations surface, the model is untouched and
+    # nothing new is requested.
+    assert applied == [(control_id, 1), (control_id, 0)]
+    assert organ.state.selected_combination == selected
+    assert len(engine.requests) == 2
     assert adapter.pulse(midi_control_id("combination", "reset")) is False
+    assert len(engine.requests) == 2
+
+
+def test_assignment_colliding_with_voice_protocol_key_is_rejected(tmp_path):
+    import pytest
+
+    organ, voice, _engine, _adapter = _engine_organ(tmp_path)
+    general = organ.create_general("Tutti")
+
+    with pytest.raises(ValueError, match="voice|coupler"):
+        organ.set_midi_assignment(
+            midi_control_id("general", general.general_id),
+            MidiControlAssignment(14, voice.voice_id, ["pad"]),
+        )
+
+
+def test_route_collision_between_assignments_is_reported(tmp_path):
+    organ, _voice, _engine, adapter = _engine_organ(tmp_path)
+    first = organ.create_general("A")
+    second = organ.create_general("B")
+    organ.set_midi_assignment(
+        midi_control_id("general", first.general_id),
+        MidiControlAssignment(2, 40, ["pad-a"]),
+    )
+    organ.set_midi_assignment(
+        midi_control_id("general", second.general_id),
+        MidiControlAssignment(2, 40, ["pad-b"]),
+    )
+    errors = []
+    adapter.midi_error.connect(errors.append)
+
+    adapter.refresh()
+    adapter.refresh()
+
+    assert len(errors) == 1 and "B" in errors[0]

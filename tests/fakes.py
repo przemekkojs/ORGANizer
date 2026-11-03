@@ -115,10 +115,24 @@ class FakeEngine:
         self.resolver = resolver
 
     def set_callbacks(self, on_apply, on_timeout, on_external, on_error) -> None:
-        self.on_apply = on_apply
-        self.on_timeout = on_timeout
-        self.on_external = on_external
-        self.on_error = on_error
+        # The adapter queues engine callbacks to its thread; when a test calls
+        # them on the main thread, process the event loop like the UI would.
+        def deliver(callback):
+            def call(*args):
+                import threading
+
+                from PySide6.QtCore import QCoreApplication
+
+                callback(*args)
+                if threading.current_thread() is threading.main_thread():
+                    QCoreApplication.processEvents()
+
+            return call
+
+        self.on_apply = deliver(on_apply)
+        self.on_timeout = deliver(on_timeout)
+        self.on_external = deliver(on_external)
+        self.on_error = deliver(on_error)
 
     def request_change(self, key, value, previous) -> None:
         self.requests.append((key, value, previous))

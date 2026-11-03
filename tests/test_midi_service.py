@@ -549,3 +549,27 @@ def test_midi_service_attaches_engine_adapter_and_forwards_errors(tmp_path):
         assert errors == ["port gone"]
     finally:
         service.shutdown()
+
+
+def test_engine_callback_from_worker_thread_is_delivered_on_adapter_thread(
+    tmp_path,
+):
+    from midi.messages import ControlKey
+
+    organ, voice, engine, adapter = _voice_engine_setup(tmp_path)
+    seen_threads = []
+    adapter.change_applied.connect(
+        lambda cid, value: seen_threads.append(threading.current_thread())
+    )
+    organ.set_voice_enabled(voice.voice_id, True)
+    worker = threading.Thread(
+        target=engine.on_apply, args=(ControlKey("note", 14, voice.voice_id), 1)
+    )
+    worker.start()
+    worker.join(timeout=1)
+
+    assert organ.state.voices[voice.voice_id].enabled is False
+    assert seen_threads == []
+    QCoreApplication.processEvents()
+    assert organ.state.voices[voice.voice_id].enabled is True
+    assert seen_threads == [threading.main_thread()]

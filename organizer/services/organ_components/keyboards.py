@@ -145,6 +145,7 @@ class KeyboardManager:
                 "couplers",
                 midi_control_id("coupler", *coupler.key),
                 int(coupler.is_enabled),
+                int(coupler.enabled),
             )
         elif (
             coupler.enabled != enabled

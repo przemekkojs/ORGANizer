@@ -33,7 +33,8 @@ class ChangeRequestManager:
         # control_id -> FIFO of (value, origin, baseline)
         self._pending: dict[str, deque[tuple[int, str, int | None]]] = {}
         # Silent updates: group -> {control_id: last confirmed/sent value}
-        self._suppressed: dict[str, dict[str, int]] = {}
+        # (effective value last sent, user-field value to restore on timeout)
+        self._suppressed: dict[str, dict[str, tuple[int, int]]] = {}
         self._suppressed_groups: set[str] = set()
 
     # -- silent (suppressed) updates ------------------------------------------
@@ -55,19 +56,25 @@ class ChangeRequestManager:
             if not already:
                 self._suppressed_groups.discard(group)
 
-    def note_silent(self, group: str, control_id: str, baseline: int) -> None:
-        """Remember the last sent value before a silent model change."""
-        self._suppressed.setdefault(group, {}).setdefault(control_id, int(baseline))
+    def note_silent(
+        self, group: str, control_id: str, baseline: int, user_baseline: int
+    ) -> None:
+        """Remember the last sent (effective) value and the user field."""
+        self._suppressed.setdefault(group, {}).setdefault(
+            control_id, (int(baseline), int(user_baseline))
+        )
 
     def flush_suppressed(self, group: str) -> list[str]:
         self._suppressed_groups.discard(group)
         baselines = self._suppressed.pop(group, {})
         items = []
-        for control_id, baseline in baselines.items():
+        restore = {}
+        for control_id, (baseline, user_baseline) in baselines.items():
             current = self._current_value(control_id)
             if current is not None and current != baseline:
                 items.append((control_id, current, baseline))
-        return self.flush(items)
+                restore[control_id] = user_baseline
+        return self.flush(items, restore=restore)
 
     def _current_value(self, control_id: str) -> int | None:
         kind, _, rest = control_id.partition(":")
@@ -102,16 +109,24 @@ class ChangeRequestManager:
         return True
 
     def flush(
-        self, items: list[tuple[str, int, int | None]], restore: bool = True
+        self,
+        items: list[tuple[str, int, int | None]],
+        restore: dict[str, int] | None = None,
     ) -> list[str]:
+        """Send model-held values. ``restore`` maps control_id to the user-field
+        value written back on timeout (absent: nothing is restored)."""
         if self.requester is None or not items:
             return []
         sent = self.requester.flush(items)
-        baselines = {control_id: (value, previous) for control_id, value, previous in items}
+        values = {control_id: value for control_id, value, _previous in items}
         for control_id in sent:
-            value, previous = baselines[control_id]
+            user_baseline = (restore or {}).get(control_id)
             self._pending.setdefault(control_id, deque()).append(
-                (int(value), "flush" if restore else "derived", previous)
+                (
+                    int(values[control_id]),
+                    "flush" if user_baseline is not None else "derived",
+                    user_baseline,
+                )
             )
         return sent
 
@@ -140,7 +155,7 @@ class ChangeRequestManager:
                         int(old),
                     )
                 )
-        return self.flush(items, restore=False)
+        return self.flush(items)
 
     def _take(self, control_id: str, value: int) -> tuple[str, int | None] | None:
         queue = self._pending.get(control_id)
@@ -169,7 +184,7 @@ class ChangeRequestManager:
             return
         origin, baseline = taken
         if origin == "flush" and baseline is not None:
-            self._set_model(control_id, baseline, "user")
+            self._set_model(control_id, baseline, "restore")
 
     # -- model ----------------------------------------------------------------
 
@@ -184,7 +199,7 @@ class ChangeRequestManager:
             if voice is None:
                 return
             voice.enabled = enabled
-            if origin == "recall" or not enabled:
+            if origin == "recall" or (not enabled and origin != "restore"):
                 voice.crescendo_enabled = False
             host.save()
         elif kind == "coupler":
@@ -193,7 +208,7 @@ class ChangeRequestManager:
             if coupler is None:
                 return
             coupler.enabled = enabled
-            if origin == "recall" or not enabled:
+            if origin == "recall" or (not enabled and origin != "restore"):
                 coupler.crescendo_enabled = False
             host.save()
         else:
