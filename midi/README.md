@@ -103,9 +103,11 @@ in `virtual_midi_status` (`input_port`, `output_port`, `running`) and
   `on_apply` fires at once. Calls for one key must come from a single thread.
   Device sends are queued on the output thread with the host's, so requests,
   forwards and rollbacks keep one order per key.
-- An unsolicited CC from a device that confirms that key (no matching
-  request) is turned into `request_change(key, value, None)`: a physical
-  controller's move applies only once the host and the device mirror it.
+- An unsolicited CC or Note On/Off from a device that confirms that key (no
+  matching request) is turned into `request_change(key, value, previous)`
+  (`previous` is `None` for a CC, the opposite value for a note): a physical
+  controller's move applies only once the host and the device mirror it, and
+  if the host does not, the device is sent the previous value back.
 - rtmidi callbacks (virtual port and devices) only enqueue; logging, device
   message listeners and dispatch run on the input thread.
   Notes keep every in-flight request in FIFO order; CC keeps only the last.

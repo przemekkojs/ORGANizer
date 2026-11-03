@@ -126,12 +126,15 @@ def test_note_assignments_control_voices_generals_and_feed_back_state(
         assert device_b.output_endpoint._port.sent[-1] == [0x92, 62, 127]
 
         fire(device_b, [0x92, 61, 100])
+        # The press is a request: the General's note goes back to the pressing
+        # device, which mirrors it (it has an OUT) once the host agreed.
+        assert [0x92, 61, 100] in device_b.output_endpoint._port.sent
+        assert organ_service.active_general_id is None
+        fire(device_b, [0x92, 61, 100])
         assert organ_service.active_general_id == general.general_id
-        # The pressing device confirms the General, so the General's note is
-        # not sent back; the (empty) General turns the coupler off, which is
-        # fed back on the coupler's note.
+        # The (empty) General turns the coupler off, which is fed back on the
+        # coupler's note.
         assert device_b.output_endpoint._port.sent[-1] == [0x82, 62, 0]
-        assert [0x92, 61, 100] not in device_b.output_endpoint._port.sent
     finally:
         midi_service.shutdown()
 
@@ -545,18 +548,19 @@ def test_two_devices_control_different_components_independently(tmp_path):
 
         _fire(setup, "a", [0x91, 60, 100])
         _fire(setup, "b", [0x92, 61, 100])
+        _fire(setup, "b", [0x92, 61, 100])  # the device mirrors the request
         _fire(setup, "c", [0x93, 62, 100])
 
         assert setup.voice.enabled
         assert setup.organ.active_general_id == setup.general.general_id
         assert setup.coupler.enabled
         # Voice/coupler: state feedback on the device's own note. General:
-        # the pressing device confirms it, nothing is sent back.
+        # the press is answered with the General's note.
         # The empty General active from "b" overrides the voice to off; the
         # coupler pressed under the General is model-only (effective state
         # unchanged), so "c" gets nothing.
         assert _sent(setup, "a") == [[0x91, 60, 127], [0x81, 60, 0]]
-        assert _sent(setup, "b") == []
+        assert _sent(setup, "b") == [[0x92, 61, 100]]
         assert _sent(setup, "c") == []
     finally:
         setup.midi.shutdown()
@@ -990,14 +994,19 @@ def test_other_controls_changed_by_a_device_message_still_reach_that_device(
         assert setup.organ.active_general_id == setup.general.general_id
 
         _fire(setup, "a", [0x91, 61, 100])
+        _fire(setup, "a", [0x91, 61, 100])  # the device mirrors the request
 
         # Generals are exclusive: the device's press of the second General
         # switches the first off and sends its Note Off, exactly once.
         assert setup.organ.active_general_id == holder["second"].general_id
-        assert _sent(setup, "a") == [[0x91, 60, 100], [0x81, 60, 0]]
+        assert _sent(setup, "a") == [
+            [0x91, 60, 100], [0x91, 61, 100], [0x81, 60, 0]
+        ]
         _fire(setup, "a", [0x81, 60, 0])  # the device echoes the Off
         assert setup.organ.active_general_id == holder["second"].general_id
-        assert _sent(setup, "a") == [[0x91, 60, 100], [0x81, 60, 0]]
+        assert _sent(setup, "a") == [
+            [0x91, 60, 100], [0x91, 61, 100], [0x81, 60, 0]
+        ]
         window.close()
     finally:
         setup.midi.shutdown()
@@ -1604,10 +1613,11 @@ def test_device_press_of_other_general_sends_off_to_first_generals_device(
         assert setup.organ.active_general_id == setup.general.general_id
 
         _fire(setup, "b", [0x92, 61, 100])  # "b" presses General 2
+        _fire(setup, "b", [0x92, 61, 100])  # and mirrors the request
 
         assert setup.organ.active_general_id == setup.second.general_id
         assert _sent(setup, "a") == [[0x91, 60, 100], [0x81, 60, 0]]
-        assert _sent(setup, "b") == []
+        assert _sent(setup, "b") == [[0x92, 61, 100]]
         # "a" does not echo the Off: no timeout is reported for it.
         _settle(setup.app, 1.3)
         assert setup.errors == []

@@ -62,7 +62,7 @@ and waits for its exact mirror, so such a device must echo what it receives
 (for example an Arduino Leonardo driving the Crescendo with an OUT). A device
 with **no MIDI OUT configured is never awaited and is sent nothing**, so it
 cannot cause a timeout (for example a MIDI keyboard that only sends CC).
-A controller CC from a device with a MIDI OUT is itself a change request: the
+A controller CC or button press from a device with a MIDI OUT is itself a change request: the
 value is sent to Hauptwerk and back to the device and applies once both mirror
 it. From a device without an OUT the value applies at once and is routed to
 Hauptwerk. A burst of timeouts (for example a recall with Hauptwerk absent) is

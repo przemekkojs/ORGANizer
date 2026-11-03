@@ -166,7 +166,7 @@ def test_external_host_change_calls_on_external_and_forwards_to_device(tmp_path)
         driver.stop()
 
 
-def test_forward_echo_expires_via_timer_then_same_value_is_external(tmp_path):
+def test_forward_echo_expires_via_timer_then_device_message_is_a_request(tmp_path):
     # Small timeout: the fake clock only advances; the timer's real wait is
     # (deadline - now) seconds, so it must be woken when the echo is registered.
     rtmidi, clock, driver, rec = setup(tmp_path, {COUPLER: {HOST, DEV}}, timeout=0.05)
@@ -177,7 +177,8 @@ def test_forward_echo_expires_via_timer_then_same_value_is_external(tmp_path):
         clock.now += 1.0  # echo from the device never arrives
         assert wait_for(lambda: driver._tracker.next_deadline() is None)
         rtmidi.fire_port("Keys", [0x9B, 5, 100])
-        assert wait_for(lambda: rec.external == [(COUPLER, 1), (COUPLER, 1)])
+        assert wait_for(lambda: [0x9B, 5, 100] in host_out(rtmidi).sent)
+        assert rec.external == [(COUPLER, 1)]
     finally:
         driver.stop()
 
@@ -409,6 +410,40 @@ def test_device_cc_without_pending_is_a_request_confirmed_by_host_and_device(
         rtmidi.fire_port("Keys", [0xB0, 7, 90])  # the device's mirror
         assert wait_for(lambda: rec.applied == [(SWELL, 90)])
         assert rec.external == []
+    finally:
+        driver.stop()
+
+
+def test_device_note_press_is_a_request_confirmed_by_host_and_device(tmp_path):
+    rtmidi, clock, driver, rec = setup(tmp_path, {COUPLER: {HOST, DEV}})
+    try:
+        rtmidi.fire_port("Keys", [0x9B, 5, 127])  # the button is pressed
+        assert wait_for(lambda: [0x9B, 5, 100] in host_out(rtmidi).sent)
+        assert wait_for(lambda: [0x9B, 5, 100] in dev_out(rtmidi).sent)
+        settle(driver)
+        assert rec.applied == [] and rec.external == []
+
+        rtmidi.fire_port(INPUT, [0x9B, 5, 100])  # the host agrees
+        settle(driver)
+        assert rec.applied == []
+        rtmidi.fire_port("Keys", [0x9B, 5, 100])  # the device's mirror
+        assert wait_for(lambda: rec.applied == [(COUPLER, 1)])
+        assert rec.external == []
+    finally:
+        driver.stop()
+
+
+def test_device_note_press_rejected_by_host_reverts_the_device(tmp_path):
+    rtmidi, clock, driver, rec = setup(tmp_path, {COUPLER: {HOST, DEV}})
+    try:
+        rtmidi.fire_port("Keys", [0x9B, 5, 127])
+        assert wait_for(lambda: [0x9B, 5, 100] in dev_out(rtmidi).sent)
+        rtmidi.fire_port("Keys", [0x9B, 5, 100])  # the device mirrors, host never does
+        settle(driver)
+        expire(driver, clock)
+        assert wait_for(lambda: rec.timeouts == [(COUPLER, 1)])
+        assert wait_for(lambda: [0x8B, 5, 0] in dev_out(rtmidi).sent)
+        assert rec.applied == []
     finally:
         driver.stop()
 
