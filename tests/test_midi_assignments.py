@@ -333,6 +333,7 @@ def _fire(setup, name, message):
 
 
 def _sent(setup, name):
+    _settle(setup.app, 0.01)  # device sends run on the engine output thread
     device = setup.devices.get(name)
     return [] if device is None else device.output_endpoint._port.sent
 
@@ -1094,6 +1095,7 @@ def _paired_setup(tmp_path, device_ids=(IN_ID,), keyboard_device="great"):
 
 
 def _out_sent(setup, port_name):
+    _settle(setup.app, 0.01)  # device sends run on the engine output thread
     index = setup.rtmidi.output_ports.index(port_name)
     for out in setup.rtmidi.outputs:
         if out.open and out.opened_port == index:

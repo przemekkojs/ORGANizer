@@ -353,7 +353,7 @@ class MidiCommunicationDriver(MidiDriver):
             if on_failure is not None:
                 on_failure(f"loopMIDI output port '{self.output_port_name}' is unavailable")
             return
-        item = (list(message), on_failure)
+        item = (list(message), on_failure, None)
         try:
             self._output_queue.put_nowait(item)
             return
@@ -372,12 +372,49 @@ class MidiCommunicationDriver(MidiDriver):
         if on_failure is not None:
             on_failure("message dropped: output port closed while queue was full")
 
+    def _send_device_message(
+        self,
+        device: MidiDevice,
+        message: list[int],
+        on_failure: Callable[[str], None],
+    ) -> None:
+        """Queue a device send on the output thread, so every send (host or
+        device; request, forward or rollback) keeps one order per key."""
+        output_thread = self._output_thread
+        if output_thread is None or not output_thread.is_alive():
+            self._deliver_to_device(device, message, on_failure)
+            return
+        item = (list(message), on_failure, device)
+        try:
+            self._output_queue.put_nowait(item)
+        except queue.Full:
+            with self._counter_lock:
+                self._output_overflow_count += 1
+            self._output_queue.put(item)
+
+    @staticmethod
+    def _deliver_to_device(
+        device: MidiDevice, message: list[int], on_failure: Callable[[str], None]
+    ) -> None:
+        if not device.output_connected:
+            _run_callback(on_failure, f"MIDI device '{device.device_id}' output is unavailable")
+            return
+        try:
+            device.send_message(message)
+        except Exception as exc:
+            _run_callback(
+                on_failure, f"could not send to MIDI device '{device.device_id}': {exc}"
+            )
+
     def _output_loop(self) -> None:
         while True:
             item = self._output_queue.get()
             if item is None:
                 return
-            message, on_failure = item
+            message, on_failure, device = item
+            if device is not None:
+                self._deliver_to_device(device, message, on_failure)
+                continue
             with self._virtual_output_lock:
                 port = self._virtual_output
             if port is None:
@@ -674,10 +711,17 @@ class MidiCommunicationDriver(MidiDriver):
             device = self._devices.get(confirmer)
         if device is None or not device.output_connected:
             return f"MIDI device '{confirmer}' output is unavailable"
-        try:
-            device.send_message(message)
-        except Exception as exc:
-            return f"could not send to MIDI device '{confirmer}': {exc}"
+
+        def failed(error: str) -> None:
+            # Reported from the output thread: the device drops out.
+            logger.warning("%s", error)
+            if on_host_failure is not None:
+                on_host_failure(error)
+            else:
+                self._post_callback(self._on_error, error)
+            self.drop_confirmer(confirmer)
+
+        self._send_device_message(device, message, failed)
         return None
 
     def _post_callback(self, callback: Callable[..., Any], *args: Any) -> None:

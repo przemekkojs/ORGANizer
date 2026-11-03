@@ -409,3 +409,24 @@ def test_device_cc_without_pending_is_a_request_confirmed_by_host_and_device(
         assert rec.external == []
     finally:
         driver.stop()
+
+
+def test_device_sends_are_serialised_on_the_output_thread(tmp_path):
+    rtmidi, clock, driver, rec = setup(tmp_path, {COUPLER: {HOST, DEV}})
+    try:
+        out = dev_out(rtmidi)
+        seen = []
+        original = out.send_message
+
+        def recording(message):
+            seen.append((threading.current_thread().name, list(message)))
+            original(message)
+
+        out.send_message = recording
+        driver.request_change(COUPLER, 1, 0)
+        driver.request_change(COUPLER, 0, 1)
+        assert wait_for(lambda: len(seen) == 2)
+        assert [name for name, _ in seen] == [driver.output_thread_name] * 2
+        assert [message for _, message in seen] == [[0x9B, 5, 100], [0x8B, 5, 0]]
+    finally:
+        driver.stop()
