@@ -140,6 +140,7 @@ def test_singleton_controllers_and_general_swell_state_persist(tmp_path):
     service.assign_general_swell(general.object_id, swell.object_id, True)
     service.set_value("General Swell", general.object_id, 80)
 
+    service.flush()
     restored = OrganService(path)
 
     assert restored.state.crescendo is not None
@@ -205,6 +206,7 @@ def test_inverted_controllers_read_midi_and_persist_output_options(tmp_path):
     assert crescendo.value == 127
     assert not crescendo.active
     assert crescendo.inverted
+    service.flush()
     restored = OrganService(path).state.crescendo
     assert restored is not None
     assert not restored.active
@@ -504,6 +506,7 @@ def test_crescendo_value_applies_crossed_actions_and_persists(tmp_path):
     ] == [True]
     assert len(coupler_syncs) == 1
 
+    service.flush()
     crescendo_active = OrganService(path)
     assert crescendo_active.state.voices[voice.voice_id].crescendo_enabled
     assert next(
@@ -526,6 +529,7 @@ def test_crescendo_value_applies_crossed_actions_and_persists(tmp_path):
     ] == [False]
     assert len(coupler_syncs) == 2
 
+    service.flush()
     restored = OrganService(path)
     assert not restored.state.voices[voice.voice_id].crescendo_enabled
     assert not next(
@@ -1124,3 +1128,20 @@ def test_crescendo_cc_within_one_stage_applies_nothing(tmp_path):
     service.set_value("Crescendo", crescendo.object_id, 8)
     assert voice.crescendo_enabled
     assert service.crescendo_cc_for_stage(1) == 8
+
+
+def test_controller_value_is_saved_on_flush_not_on_every_change(tmp_path):
+    path = tmp_path / "organizer.json"
+    service = OrganService(path)
+    swell = service.add_controller("Swell", "Swell", "device-a", 11)
+    saves = []
+    original = service.save
+    service.save = lambda: (saves.append(1), original())[1]
+    for value in range(1, 20):
+        service.set_value("Swell", swell.object_id, value)
+    assert saves == []
+    service.flush()
+    assert saves == [1]
+    service.flush()
+    assert saves == [1]
+    assert OrganService(path).state.swells[0].value == 19

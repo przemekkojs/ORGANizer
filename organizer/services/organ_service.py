@@ -508,7 +508,19 @@ class OrganService:
     def _prune_midi_assignments(self) -> None:
         return self._midi_assignments._prune_midi_assignments()
 
+    _dirty = False
+
+    def save_deferred(self) -> None:
+        """Mark the state changed without writing; ``flush`` (on close) or any
+        later ``save`` persists it. For high-rate changes like slider values."""
+        self._dirty = True
+
+    def flush(self) -> None:
+        if self._dirty:
+            self.save()
+
     def save(self) -> None:
+        self._dirty = False
         self._prune_midi_assignments()
         self._sync_crescendo_routes()
         self._store.save(

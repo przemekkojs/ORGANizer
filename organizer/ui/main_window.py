@@ -541,6 +541,7 @@ class MainWindow(
     def closeEvent(self, event) -> None:
         self._message_timer.stop()
         self.midi_service.shutdown()
+        self._perform(self.organ_service.flush)
         super().closeEvent(event)
 
     @staticmethod
