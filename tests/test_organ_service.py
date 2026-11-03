@@ -961,3 +961,29 @@ def test_host_switch_of_general_notifies_replaced_general_off(tmp_path):
     assert engine.unconfirmed == [
         (ControlKey("note", 2, 60), 0, {"panel", "host"})
     ]
+
+
+def test_crescendo_derived_voice_timeout_restores_previous_effective_state(
+    tmp_path,
+):
+    from midi.messages import ControlKey
+
+    service = OrganService(tmp_path / "organizer.json")
+    keyboard = service.add_keyboard("Great", "Manual", "great")
+    voice = service.add_voice(keyboard.object_id, "Principal")
+    crescendo = service.add_controller("Crescendo", "Crescendo", "control", 11)
+    stages = [service.add_crescendo_stage() for _ in range(2)]
+    service.set_crescendo_route(stages[1].stage_id, "voice", voice.voice_id, True)
+    engine = _attach_fake_engine(service)
+
+    previous = service.effective_state_snapshot()
+    service.set_value("Crescendo", crescendo.object_id, 1)
+    assert voice.is_enabled  # the stage turned it on in the model
+    service.flush_effective_changes(previous)
+    key = ControlKey("note", 14, voice.voice_id)
+    assert engine.requests == [(key, 1, 0)]
+
+    engine.on_timeout(key, 1)  # Hauptwerk never confirmed
+
+    assert not voice.is_enabled
+    assert not service.state.voices[voice.voice_id].enabled

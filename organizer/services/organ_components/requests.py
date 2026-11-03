@@ -119,13 +119,18 @@ class ChangeRequestManager:
             return []
         sent = self.requester.flush(items)
         values = {control_id: value for control_id, value, _previous in items}
+        previous = {control_id: prev for control_id, _value, prev in items}
         for control_id in sent:
             user_baseline = (restore or {}).get(control_id)
+            # A derived change remembers the previous effective value, which
+            # a timeout restores (the host never took the new one).
             self._pending.setdefault(control_id, deque()).append(
                 (
                     int(values[control_id]),
                     "flush" if user_baseline is not None else "derived",
-                    user_baseline,
+                    user_baseline
+                    if user_baseline is not None
+                    else previous[control_id],
                 )
             )
         return sent
@@ -195,8 +200,34 @@ class ChangeRequestManager:
         origin, baseline = taken
         if origin == "flush" and baseline is not None:
             self._set_model(control_id, baseline, "restore")
+        elif origin == "derived" and baseline is not None:
+            self._restore_effective(control_id, bool(baseline))
 
     # -- model ----------------------------------------------------------------
+
+    def _restore_effective(self, control_id: str, enabled: bool) -> None:
+        """Make a voice/coupler's effective state ``enabled`` again after a
+        derived (Crescendo/General) change was not confirmed."""
+        kind, _, rest = control_id.partition(":")
+        parts = json.loads(rest) if rest else []
+        state = self._ctx.state
+        if kind == "voice":
+            item = state.voices.get(parts[0])
+        elif kind == "coupler":
+            key = (parts[0], parts[1], parts[2])
+            item = next((c for c in state.couplers if c.key == key), None)
+        else:
+            return
+        if item is None or item.is_enabled == enabled:
+            return
+        if item.general_enabled is not None:
+            item.general_enabled = enabled
+        elif enabled:
+            item.crescendo_enabled = True
+        else:
+            item.crescendo_enabled = False
+            item.enabled = False
+        self._ctx.host.save()
 
     def _set_model(self, control_id: str, value: int, origin: str) -> None:
         kind, _, rest = control_id.partition(":")
