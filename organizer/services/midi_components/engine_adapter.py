@@ -29,7 +29,7 @@ import logging
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from PySide6.QtCore import QObject, Qt, Signal, Slot
+from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 
 from midi.constants import COUPLER_LOGICAL_CHANNEL, VOICE_LOGICAL_CHANNELS
 from midi.messages import ControlKey
@@ -215,6 +215,7 @@ class EngineAdapter(QObject):
         self._built_for: tuple | None = None
         self._extra_signature = routes_signature or (lambda: None)
         self._reported_collisions: set[str] = set()
+        self._timed_out_labels: list[str] = []
         # Engine callbacks run on engine threads: always queue to this thread.
         self._engine_event.connect(self._dispatch, Qt.ConnectionType.QueuedConnection)
         self._engine_error.connect(
@@ -376,9 +377,29 @@ class EngineAdapter(QObject):
         else:
             self._safe(self._organ.midi_change_timed_out, control_id, value)
             self.change_timed_out.emit(control_id, value)
+            self._report_timeout(route.label)
+
+    def _report_timeout(self, label: str) -> None:
+        """Timeouts come in bursts (a recall, a General); report one summary
+        per burst instead of one message each."""
+        if not self._timed_out_labels:
+            QTimer.singleShot(0, self._flush_timeouts)
+        self._timed_out_labels.append(label)
+
+    def _flush_timeouts(self) -> None:
+        labels, self._timed_out_labels = self._timed_out_labels, []
+        if not labels:
+            return
+        if len(labels) == 1:
             self.midi_error.emit(
-                f"{route.label} was not confirmed; the change was not applied"
+                f"{labels[0]} was not confirmed; the change was not applied"
             )
+            return
+        shown = ", ".join(labels[:8]) + (", ..." if len(labels) > 8 else "")
+        self.midi_error.emit(
+            f"{len(labels)} changes were not confirmed and were not applied: "
+            f"{shown}"
+        )
 
     @Slot(str)
     def _dispatch_error(self, message: str) -> None:

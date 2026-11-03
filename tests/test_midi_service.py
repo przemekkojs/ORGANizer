@@ -457,6 +457,7 @@ def test_timeout_leaves_state_and_emits_error(tmp_path):
     organ.set_voice_enabled(voice.voice_id, True)
 
     engine.on_timeout(engine.requests[-1][0], 1)
+    QCoreApplication.processEvents()  # timeout reports are coalesced per tick
 
     assert timed_out == [(midi_control_id("voice", voice.voice_id), 1)]
     assert len(errors) == 1 and "Octave" in errors[0]
@@ -815,3 +816,26 @@ def test_route_collision_found_at_startup_is_reported_after_connect(tmp_path):
         assert any("collides" in message for message in errors)
     finally:
         service.shutdown()
+
+
+def test_burst_of_timeouts_is_reported_once(tmp_path):
+    from organizer.services.midi_components.engine_adapter import EngineAdapter
+    from tests.fakes import FakeEngine, qt_app
+
+    app = qt_app()
+    organ = OrganService(tmp_path / "organizer.json")
+    keyboard = organ.add_keyboard("Great", "Manual", "great")
+    voices = [organ.add_voice(keyboard.object_id, f"V{i}") for i in range(3)]
+    engine = FakeEngine()
+    adapter = EngineAdapter(engine, organ)
+    errors = []
+    adapter.midi_error.connect(errors.append)
+    for voice in voices:
+        organ.set_voice_enabled(voice.voice_id, True)
+    keys = [key for key, _value, _previous in engine.requests]
+    for key in keys:
+        adapter._dispatch("timeout", key, 1)
+    app.processEvents()
+    assert len(errors) == 1
+    assert "3 changes were not confirmed" in errors[0]
+    assert all(voice.name in errors[0] for voice in voices)
