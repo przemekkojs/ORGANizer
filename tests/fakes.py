@@ -71,3 +71,32 @@ class FakeRtMidi:
 
     def MidiOut(self):
         return FakeMidiOut(self)
+
+    def inputs_opened_on(self, name):
+        """Open MidiIn instances whose opened port is called ``name``."""
+        return [
+            port
+            for port in self.inputs
+            if port.open
+            and port.opened_port is not None
+            and port.opened_port < len(self.input_ports)
+            and self.input_ports[port.opened_port] == name
+        ]
+
+    def outputs_opened_on(self, name):
+        """Open MidiOut instances whose opened port is called ``name``."""
+        return [
+            port
+            for port in self.outputs
+            if port.open
+            and port.opened_port is not None
+            and port.opened_port < len(self.output_ports)
+            and self.output_ports[port.opened_port] == name
+        ]
+
+    def fire_port(self, name, message):
+        """Deliver ``message`` from the input port called ``name`` (as rtmidi would)."""
+        ports = self.inputs_opened_on(name)
+        assert ports, f"no open MidiIn on port {name!r}"
+        for port in ports:
+            port.fire(message)

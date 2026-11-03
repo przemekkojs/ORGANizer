@@ -1,3 +1,4 @@
+from midi.communication_driver import MidiCommunicationDriver
 from midi.device import (
     MidiDevice,
     MidiDeviceInfo,
@@ -28,6 +29,7 @@ __all__ = [
     "ConfigurationError",
     "DeviceConnectionError",
     "InvalidChannelAssignment",
+    "MidiCommunicationDriver",
     "MidiDevice",
     "MidiDeviceInfo",
     "MidiDriver",

@@ -136,6 +136,34 @@ def load_configuration(driver: Any, data: dict[str, Any]) -> None:
     driver._loaded_mirror_midi = mirror_midi
     routes = data.get("routes", [])
     driver._loaded_routes = routes
+    if hasattr(driver, "input_port_name"):
+        load_virtual_port_names(driver, data)
+
+
+LEGACY_VIRTUAL_PORT_NAME = "ORGANizer"
+
+
+def load_virtual_port_names(driver: Any, data: dict[str, Any]) -> None:
+    """Two-port engine: read the input/output port names, migrating the old
+    single ``virtual_port_name`` ("ORGANizer") to the two new defaults."""
+    input_name = data.get("virtual_input_port_name")
+    output_name = data.get("virtual_output_port_name")
+    for value in (input_name, output_name):
+        if value is not None and (not isinstance(value, str) or not value):
+            raise ConfigurationError("Invalid virtual MIDI port name")
+    legacy = data.get("virtual_port_name")
+    if input_name is None and output_name is None and legacy is not None:
+        if legacy != LEGACY_VIRTUAL_PORT_NAME:
+            logger.warning(
+                "Legacy single virtual port '%s' replaced by '%s' / '%s'",
+                legacy,
+                driver.input_port_name,
+                driver.output_port_name,
+            )
+    if input_name is not None:
+        driver.input_port_name = input_name
+    if output_name is not None:
+        driver.output_port_name = output_name
 
 
 def save_device_endpoint_assignment(
@@ -199,6 +227,9 @@ def save_configuration(driver: Any) -> None:
                 type(driver.channel_mapping_strategy).__name__,
             ),
         }
+        if hasattr(driver, "input_port_name"):
+            data["virtual_input_port_name"] = driver.input_port_name
+            data["virtual_output_port_name"] = driver.output_port_name
         driver.config.save(data)
 
 
