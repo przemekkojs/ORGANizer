@@ -137,6 +137,8 @@ class ConfirmationTracker:
     def _consume_tombstone(
         self, confirmer: ConfirmerId, key: ControlKey, value: int
     ) -> bool:
+        # Expired echoes never absorb a mirror, even if the timer lags.
+        self._expire_echoes(self._clock())
         stones = self._tombstones.get(key)
         if not stones:
             return False

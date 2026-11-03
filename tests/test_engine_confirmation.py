@@ -46,14 +46,14 @@ class Recorder:
         self.errors.append(message)
 
 
-def setup(tmp_path, confirmers, ports=(INPUT, OUTPUT, "Keys"), device=True):
+def setup(tmp_path, confirmers, ports=(INPUT, OUTPUT, "Keys"), device=True, timeout=1.0):
     rtmidi = FakeRtMidi(list(ports), list(ports))
     clock = FakeClock()
     driver = MidiCommunicationDriver(
         config_path=tmp_path / "midi.json",
         rtmidi_module=rtmidi,
         clock=clock,
-        confirmation_timeout=1.0,
+        confirmation_timeout=timeout,
     )
     if device:
         driver.register_device(MidiDevice("Keys", DEV, rtmidi_module=rtmidi), channel=1)
@@ -164,6 +164,51 @@ def test_external_host_change_calls_on_external_and_forwards_to_device(tmp_path)
         assert [0x9B, 5, 100] not in host_out(rtmidi).sent
     finally:
         driver.stop()
+
+
+def test_forward_echo_expires_via_timer_then_same_value_is_external(tmp_path):
+    # Small timeout: the fake clock only advances; the timer's real wait is
+    # (deadline - now) seconds, so it must be woken when the echo is registered.
+    rtmidi, clock, driver, rec = setup(tmp_path, {COUPLER: {HOST, DEV}}, timeout=0.05)
+    try:
+        rtmidi.fire_port(INPUT, [0x9B, 5, 64])
+        assert wait_for(lambda: rec.external == [(COUPLER, 1)])
+        assert wait_for(lambda: [0x9B, 5, 100] in dev_out(rtmidi).sent)
+        clock.now += 1.0  # echo from the device never arrives
+        assert wait_for(lambda: driver._tracker.next_deadline() is None)
+        rtmidi.fire_port("Keys", [0x9B, 5, 100])
+        assert wait_for(lambda: rec.external == [(COUPLER, 1), (COUPLER, 1)])
+    finally:
+        driver.stop()
+
+
+def test_send_virtual_message_reports_unavailable_output(tmp_path):
+    rtmidi, clock, driver, rec = setup(tmp_path, {}, ports=(INPUT, "Keys"))
+    try:
+        reasons = []
+        driver._send_virtual_message([0x90, 1, 1], reasons.append)
+        assert reasons and "unavailable" in reasons[0]
+    finally:
+        driver.stop()
+
+
+def test_send_virtual_message_reports_drop_when_closed_while_full(tmp_path):
+    driver = MidiCommunicationDriver(
+        config_path=tmp_path / "midi.json",
+        rtmidi_module=FakeRtMidi([], []),
+        output_queue_size=1,
+    )
+    driver._virtual_output_available = True  # not started: nobody drains
+    driver._send_virtual_message([0x90, 1, 1])
+    reasons = []
+    sender = threading.Thread(
+        target=driver._send_virtual_message, args=([0x90, 2, 1], reasons.append)
+    )
+    sender.start()
+    assert wait_for(lambda: driver.output_overflow_count == 1)
+    driver._virtual_output_available = False
+    sender.join(2.0)
+    assert reasons and "dropped" in reasons[0]
 
 
 def test_disconnected_device_drops_out_and_pending_completes(tmp_path):

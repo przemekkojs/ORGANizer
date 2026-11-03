@@ -615,8 +615,11 @@ class MidiCommunicationDriver(MidiDriver):
         """Best-effort send without a confirmation round; echoes are absorbed."""
         if not confirmers:
             return
-        with self._confirm_lock:
+        with self._timer_condition:
             self._tracker.expect_echo(key, value, set(confirmers))
+            # The echo has its own deadline; the timer may be idle or waiting
+            # on a later one.
+            self._timer_condition.notify_all()
         message = _encode(key, value)
 
         def report(error: str) -> None:
