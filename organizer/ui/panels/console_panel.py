@@ -75,6 +75,7 @@ class ConsolePanel:
             tuple((g.general_id, g.name) for g in state.generals),
             len(state.swells),
             len(state.general_swells),
+            len(state.crescendo_stages),
         )
 
     # ------------------------------------------------------------------ build
@@ -344,19 +345,36 @@ class ConsolePanel:
             cell.setObjectName(name)
             cell_layout = QVBoxLayout(cell)
             cell_layout.setContentsMargins(0, 0, 0, 0)
-            cell_layout.addWidget(QLabel(controller.name))
+            title = QLabel(controller.name)
+            cell_layout.addWidget(title)
             slider = QSlider(Qt.Orientation.Horizontal)
-            slider.setRange(0, 127)
-            slider.setValue(controller.value)
             kind = (
                 "Crescendo" if is_crescendo
                 else "General Swell" if name.startswith("console-general-swell")
                 else "Swell"
             )
-            slider.valueChanged.connect(
-                lambda value, item=controller, item_kind=kind:
-                    self._set_controller_value(item_kind, item, value)
-            )
+            if is_crescendo:
+                # The Console shows the stage only, never the raw CC.
+                slider.setRange(0, max(0, self.organ_service.crescendo_stage_count() - 1))
+                slider.setValue(
+                    self.organ_service.crescendo_stage_for_cc(controller.value)
+                )
+                title.setText(self._console_crescendo_title(controller))
+                self._console_crescendo_title_label = title
+                slider.valueChanged.connect(
+                    lambda stage, item=controller:
+                        self._set_controller_value(
+                            "Crescendo", item,
+                            self.organ_service.crescendo_cc_for_stage(stage),
+                        )
+                )
+            else:
+                slider.setRange(0, 127)
+                slider.setValue(controller.value)
+                slider.valueChanged.connect(
+                    lambda value, item=controller, item_kind=kind:
+                        self._set_controller_value(item_kind, item, value)
+                )
             cell_layout.addWidget(slider)
             checks = QHBoxLayout()
             active = QCheckBox()
@@ -375,6 +393,10 @@ class ConsolePanel:
             )
             layout.addWidget(cell, 1)
         return panel
+
+    def _console_crescendo_title(self, controller) -> str:
+        stage = self.organ_service.crescendo_stage_for_cc(controller.value)
+        return f"{controller.name}: {stage}"
 
     # ----------------------------------------------------------------- sizing
     def _console_apply_scale(self) -> None:
@@ -460,7 +482,15 @@ class ConsolePanel:
             self._console_controller_views.values()
         ):
             slider.blockSignals(True)
-            slider.setValue(controller.value)
+            if is_crescendo:
+                slider.setValue(
+                    self.organ_service.crescendo_stage_for_cc(controller.value)
+                )
+                self._console_crescendo_title_label.setText(
+                    self._console_crescendo_title(controller)
+                )
+            else:
+                slider.setValue(controller.value)
             slider.blockSignals(False)
             active_box.setChecked(controller.active)
             inverted_box.setChecked(controller.inverted)

@@ -7,9 +7,42 @@ from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import new_id, required_name
 
 
+def cc_to_stage(cc: int, stage_count: int) -> int:
+    """Map a CC value (0-127) onto stage 0..stage_count-1 (0 when no stages)."""
+    if stage_count <= 0:
+        return 0
+    return min(stage_count - 1, max(0, cc) * stage_count // 128)
+
+
+def stage_to_cc(stage: int, stage_count: int) -> int:
+    """Lowest CC value (0-127) that maps to ``stage``."""
+    if stage_count <= 0:
+        return 0
+    stage = min(max(0, stage), stage_count - 1)
+    return min(127, -(-stage * 128 // stage_count))
+
+
 class CrescendoManager:
     def __init__(self, ctx: OrganContext) -> None:
         self._ctx = ctx
+
+    def stage_count(self) -> int:
+        return len(self._ctx.state.crescendo_stages)
+
+    def stage_for_cc(self, cc: int) -> int:
+        return cc_to_stage(cc, self.stage_count())
+
+    def cc_for_stage(self, stage: int) -> int:
+        return stage_to_cc(stage, self.stage_count())
+
+    def _reapply_if_active(self) -> None:
+        """Stage count changed: the CC value maps to a different stage."""
+        controller = self._ctx.state.crescendo
+        if controller is None or not controller.active:
+            return
+        before = self._ctx.host.effective_state_snapshot()
+        self._apply_current_crescendo_value()
+        self._ctx.host._flush_effective_changes(before)
 
     def create_crescendo_config(self, name: str) -> str:
         if self._ctx.active_profile_id is None:
@@ -168,7 +201,9 @@ class CrescendoManager:
             coupler.crescendo_enabled = False
         controller = self._ctx.state.crescendo
         if controller is not None and controller.active:
-            self._apply_crescendo_transition(-1, controller.value)
+            self._apply_crescendo_transition(
+                -1, self.stage_for_cc(controller.value), stages=True
+            )
 
     def _persist_crescendo_config_data(
         self, configurations: list[dict[str, Any]]
@@ -195,6 +230,7 @@ class CrescendoManager:
         )
         self._ctx.state.crescendo_stages.append(stage)
         self._ctx.host.save()
+        self._reapply_if_active()
         return stage
 
     def remove_crescendo_stage(self, stage_id: str) -> None:
@@ -210,6 +246,7 @@ class CrescendoManager:
             raise ValueError("Crescendo stage was not found")
         self._ctx.state.crescendo_stages.remove(stage)
         self._ctx.host.save()
+        self._reapply_if_active()
 
     def set_crescendo_route(
         self,
@@ -272,8 +309,14 @@ class CrescendoManager:
             }
 
     def _apply_crescendo_transition(
-        self, previous_value: int, value: int
+        self, previous_value: int, value: int, *, stages: bool = False
     ) -> None:
+        """Move between two CC values (or stage indices when ``stages``)."""
+        if not stages:
+            previous_value = (
+                self.stage_for_cc(previous_value) if previous_value >= 0 else -1
+            )
+            value = self.stage_for_cc(value)
         if previous_value < value:
             stage_indices = range(previous_value + 1, value + 1)
         else:

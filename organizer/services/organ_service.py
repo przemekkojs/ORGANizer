@@ -327,6 +327,15 @@ class OrganService:
     def set_selected_combination(self, number: int) -> None:
         return self._combinations.set_selected_combination(number)
 
+    def crescendo_stage_count(self) -> int:
+        return self._crescendo.stage_count()
+
+    def crescendo_stage_for_cc(self, cc: int) -> int:
+        return self._crescendo.stage_for_cc(cc)
+
+    def crescendo_cc_for_stage(self, stage: int) -> int:
+        return self._crescendo.cc_for_stage(stage)
+
     def add_crescendo_stage(self) -> CrescendoStage:
         return self._crescendo.add_crescendo_stage()
 

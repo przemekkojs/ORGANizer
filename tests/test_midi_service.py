@@ -748,10 +748,10 @@ def test_confirmed_crescendo_value_applies_stages_and_requests_voices(tmp_path):
     key = ControlKey("cc", 5, 11)
     try:
         assert engine.resolver(key) == {"host", "pedal"}
-        assert organ.update_from_midi("pedal", [0xB4, 11, 1]) == []
+        assert organ.update_from_midi("pedal", [0xB4, 11, 64]) == []
         assert not voice.is_enabled
-        engine.on_apply(key, 1)
-        assert crescendo.value == 1
+        engine.on_apply(key, 64)  # stage 1 of 2
+        assert crescendo.value == 64
         assert voice.is_enabled
         assert engine.requests[-1] == (ControlKey("note", 14, voice.voice_id), 1, 0)
     finally:

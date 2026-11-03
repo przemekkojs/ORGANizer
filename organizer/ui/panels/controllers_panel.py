@@ -183,7 +183,7 @@ class ControllersPanel:
 
         if with_slider:
             value_row = QHBoxLayout()
-            value_label = QLabel(f"Value: {controller.value}")
+            value_label = QLabel(self._controller_value_text(kind, controller))
             value_row.addWidget(value_label)
             value_row.addStretch(1)
             slider = QSlider(Qt.Orientation.Horizontal)
@@ -395,7 +395,17 @@ class ControllersPanel:
             slider.blockSignals(True)
             slider.setValue(item.value)
             slider.blockSignals(False)
-            label.setText(f"Value: {item.value}")
+            label.setText(
+                self._controller_value_text(self._controller_kind(item), item)
+            )
+
+    def _controller_value_text(
+        self, kind: str, controller: ControllerObject
+    ) -> str:
+        if kind == "Crescendo":
+            stage = self.organ_service.crescendo_stage_for_cc(controller.value)
+            return f"Stage: {stage} (CC {controller.value})"
+        return f"Value: {controller.value}"
 
     def _assign_swell(
         self,
