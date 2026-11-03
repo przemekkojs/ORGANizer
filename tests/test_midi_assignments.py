@@ -1407,3 +1407,56 @@ def test_input_shared_with_a_keyboard_is_opened_once_and_still_gets_feedback(
         assert _out_sent(setup, "Arduino Leonardo 3")[-1] == [0x81, 60, 0]
     finally:
         setup.midi.shutdown()
+
+
+def test_assignment_roundtrip_with_host_confirms(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    keyboard = service.add_keyboard("Great", "Manual", "great")
+    first = service.add_voice(keyboard.object_id, "Principal")
+    second = service.add_voice(keyboard.object_id, "Flute")
+    profile_id = service.create_profile("House")
+    yes = midi_control_id("voice", first.voice_id)
+    no = midi_control_id("voice", second.voice_id)
+    service.set_midi_assignment(yes, MidiControlAssignment(4, 72, None, True))
+    service.set_midi_assignment(no, MidiControlAssignment(4, 73, None, False))
+    assert MidiControlAssignment(1, 2).host_confirms is False
+    assert MidiControlAssignment(4, 72, None, True).to_dict()["host_confirms"] is True
+    service.save_profile()
+
+    service.load_profile(profile_id)
+    assert service.state.midi_assignments[yes].host_confirms is True
+    assert service.state.midi_assignments[no].host_confirms is False
+
+
+def test_non_bool_host_confirms_is_rejected():
+    import pytest
+    from organizer.models.organ_objects import OrganState
+
+    data = OrganState().to_dict()
+    data["midi_assignments"] = {
+        "voice:[1]": {"channel": 1, "note": 1, "device_ids": None, "host_confirms": 1}
+    }
+    with pytest.raises(ValueError):
+        OrganState.from_dict(data)
+
+
+def test_old_profile_without_host_confirms_loads_with_kind_default():
+    from organizer.models.organ_objects import OrganState
+
+    expected = {
+        'voice:[1]': True,
+        'coupler:["a","b",0]': True,
+        'controller-active:["Swell","x"]': True,
+        'controller-active:["General Swell","x"]': True,
+        'controller-active:["Crescendo","x"]': False,
+        'general:["x"]': False,
+        'combination:["trigger"]': False,
+    }
+    data = OrganState().to_dict()
+    data["midi_assignments"] = {
+        cid: {"channel": 1, "note": 1, "device_ids": None} for cid in expected
+    }
+    state = OrganState.from_dict(data)
+    assert {
+        cid: a.host_confirms for cid, a in state.midi_assignments.items()
+    } == expected

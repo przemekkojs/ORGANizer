@@ -277,3 +277,30 @@ def test_legacy_combination_slots_migrate_to_a_named_set(tmp_path):
     assert service.profile_store.load_profile(profile_id)[
         "active_combination_id"
     ] == migrated_id
+
+
+def test_profile_version_is_bumped_and_version_1_profiles_still_load(tmp_path):
+    from organizer.models.organ_objects import MidiControlAssignment, midi_control_id
+
+    assert OrganService(tmp_path / "x.json").profile_store.VERSION == 2
+    service = OrganService(tmp_path / "organizer.json")
+    keyboard = service.add_keyboard("Great", "Manual", "great")
+    voice = service.add_voice(keyboard.object_id, "Principal")
+    profile_id = service.create_profile("Old")
+    control_id = midi_control_id("voice", voice.voice_id)
+    service.set_midi_assignment(control_id, MidiControlAssignment(2, 5, None, False))
+    service.save_profile()
+
+    directory = service.profile_store.directory
+    for path in directory.glob("*.json"):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["version"] = 1
+        for item in data.get("state", {}).get("midi_assignments", {}).values():
+            item.pop("host_confirms", None)
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    service.load_profile(profile_id)
+    assert service.state.midi_assignments[control_id].host_confirms is True
+    service.save_profile()
+    saved = json.loads((directory / "Old.json").read_text(encoding="utf-8"))
+    assert saved["version"] == 2
