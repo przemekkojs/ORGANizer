@@ -23,6 +23,7 @@ from organizer.models import (
 )
 from organizer.ui.dialogs.add_keyboard_dialog import AddKeyboardDialog
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
+from organizer.ui.labels import coupler_label as _coupler_label
 from organizer.ui.widgets.device_combo import DeviceComboBox
 
 
@@ -274,20 +275,3 @@ class KeyboardsPanel:
             toggle.blockSignals(True)
             toggle.setChecked(coupler.general_enabled is True)
             toggle.blockSignals(False)
-
-
-def _coupler_label(
-    source: OrganKeyboard, destination: OrganKeyboard, octave_shift: int
-) -> str:
-    if source.object_id == destination.object_id:
-        if octave_shift == -12:
-            return f"{source.name}-Sub"
-        if octave_shift == 12:
-            return f"{source.name}-Super"
-        return f"{source.name}/{destination.name}"
-    label = f"{source.name}/{destination.name}"
-    if octave_shift == -12:
-        label += "-Sub"
-    elif octave_shift == 12:
-        label += "-Super"
-    return label

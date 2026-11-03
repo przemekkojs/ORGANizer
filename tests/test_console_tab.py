@@ -150,3 +150,173 @@ def test_checked_property_updates():
     assert toggle.property("checked") is True and toggle.isChecked()
     assert toggle.property("role") == "voice"
     assert toggle.objectName() == "console-voice"
+
+
+# ---------------------------------------------------------------- Task 6
+from PySide6.QtWidgets import QPushButton, QWidget  # noqa: E402
+
+
+def show_console(window):
+    window.tab_widget.setCurrentWidget(window.console_page)
+    return window.console_page
+
+
+def toggles(window, role):
+    return window.console_page.findChildren(QWidget, f"console-{role}")
+
+
+def test_console_builds_all_sections(env):
+    window, _, _ = env
+    page = show_console(window)
+    for name in (
+        "console-profile-name", "console-combinations", "console-steering",
+        "console-couplers", "console-voices", "console-bottom",
+    ):
+        assert page.findChild(QWidget, name) is not None, name
+
+
+def test_profile_name_shown(env):
+    window, _, _ = env
+    show_console(window)
+    assert window.console_profile_label.text() == "Smoke"
+
+
+def test_coupler_grid_max_10_per_row(tmp_path):
+    def populate(organ):
+        for name in ("A", "B", "C"):
+            organ.add_keyboard(name, "Manual", name)
+
+    window, organ, midi = make_window(tmp_path, populate)
+    try:
+        show_console(window)
+        couplers = toggles(window, "coupler")
+        assert len(couplers) == len(organ.state.couplers) > 10
+        rows = {}
+        for toggle in couplers:
+            rows.setdefault(toggle.parentWidget().layout().getItemPosition(
+                toggle.parentWidget().layout().indexOf(toggle))[0], 0)
+            rows[toggle.parentWidget().layout().getItemPosition(
+                toggle.parentWidget().layout().indexOf(toggle))[0]] += 1
+        assert max(rows.values()) <= 10
+        assert len(rows) >= 2
+    finally:
+        close(window, midi)
+
+
+def test_voice_group_columns(tmp_path):
+    def populate(organ):
+        kb = organ.add_keyboard("Great", "Manual", "great")
+        for i in range(30):
+            organ.add_voice(kb.object_id, f"V{i}")
+
+    window, organ, midi = make_window(tmp_path, populate)
+    try:
+        show_console(window)
+        kb_id = organ.state.keyboards[0].object_id
+        group = window.console_page.findChild(QWidget, f"console-group-{kb_id}")
+        voice_toggles = group.findChildren(QWidget, "console-voice")
+        assert len(voice_toggles) == 30
+        grid = group.layout().itemAt(1).layout()
+        columns = {grid.getItemPosition(grid.indexOf(t))[1] for t in voice_toggles}
+        assert len(columns) == 2
+    finally:
+        close(window, midi)
+
+
+def test_group_order_buttons_reorder_display_only(env):
+    window, organ, _ = env
+    show_console(window)
+    ids = [k.object_id for k in organ.state.keyboards]
+    first = window.console_page.findChild(QWidget, f"console-group-{ids[0]}")
+    last = window.console_page.findChild(QWidget, f"console-group-{ids[1]}")
+    assert not first.findChild(QPushButton, "console-group-prev").isEnabled()
+    assert last.findChild(QPushButton, "console-group-next").isEnabled() is False
+    last.findChild(QPushButton, "console-group-prev").click()
+    assert organ.console_keyboard_order() == [ids[1], ids[0]]
+    assert [k.object_id for k in organ.state.keyboards] == ids
+    first = window.console_page.findChild(QWidget, f"console-group-{ids[1]}")
+    assert not first.findChild(QPushButton, "console-group-prev").isEnabled()
+
+
+def test_steering_strip_hand_vs_general(env):
+    window, organ, _ = env
+    show_console(window)
+    hand = window.console_page.findChild(QWidget, "console-steering-hand")
+    g0 = window.console_page.findChild(QWidget, "console-steering-general-0")
+    assert hand.isChecked() and not g0.isChecked()
+    assert not hand.isEnabled() or hand.testAttribute(
+        Qt.WidgetAttribute.WA_TransparentForMouseEvents
+    )
+    organ.active_general_id = organ.state.generals[0].general_id
+    window._console_build()
+    hand = window.console_page.findChild(QWidget, "console-steering-hand")
+    g0 = window.console_page.findChild(QWidget, "console-steering-general-0")
+    assert not hand.isChecked() and g0.isChecked()
+
+
+def test_click_voice_toggles_model(env):
+    window, organ, _ = env
+    show_console(window)
+    voice = next(iter(organ.state.voices.values()))
+    toggle = window._console_voice_toggles[voice.voice_id][0]
+    calls = []
+    original = organ.set_voice_enabled
+    organ.set_voice_enabled = lambda vid, enabled: (
+        calls.append((vid, enabled)), original(vid, enabled)
+    )[1]
+    toggle.clicked_toggle.emit()
+    # The model changes when the engine confirms; the request is what we assert.
+    assert calls == [(voice.voice_id, True)]
+
+
+def test_empty_organ_builds(tmp_path):
+    window, organ, midi = make_window(tmp_path)
+    try:
+        show_console(window)
+        assert window._console_built
+        assert not toggles(window, "voice") and not toggles(window, "coupler")
+    finally:
+        close(window, midi)
+
+
+def test_shared_voice_in_two_groups(tmp_path):
+    def populate(organ):
+        a = organ.add_keyboard("A", "Manual", "a")
+        b = organ.add_keyboard("B", "Manual", "b")
+        voice = organ.add_voice(a.object_id, "Shared")
+        organ.assign_voice(b.object_id, voice.voice_id)
+
+    window, organ, midi = make_window(tmp_path, populate)
+    try:
+        show_console(window)
+        voice = next(iter(organ.state.voices.values()))
+        assert len(window._console_voice_toggles[voice.voice_id]) == 2
+    finally:
+        close(window, midi)
+
+
+def test_combination_buttons_present(env):
+    window, _, _ = env
+    page = show_console(window)
+    names = {b.objectName() for b in page.findChildren(QPushButton)}
+    for d in range(10):
+        assert f"console-comb-digit-{d}" in names
+        assert f"console-comb-tdigit-{d}" in names
+    for step in (10, 100, 1000, -10, -100, -1000):
+        assert f"console-comb-step-{step}" in names
+    for divisor in (10, 100, 1000, 0):
+        assert f"console-comb-truncate-{divisor}" in names
+    for n in ("cancel", "reset", "trigger", "previous", "next"):
+        assert f"console-comb-{n}" in names
+
+
+def test_console_digit_never_saves(env):
+    window, organ, _ = env
+    page = show_console(window)
+    voice = next(iter(organ.state.voices.values()))
+    organ.set_voice_enabled(voice.voice_id, True)
+    window._combination_set_mode = True
+    before = dict(organ.combination_states(4).voice_states)
+    page.findChild(QPushButton, "console-comb-digit-4").click()
+    assert organ.combination_states(4).voice_states == before
+    assert organ.state.selected_combination == 4

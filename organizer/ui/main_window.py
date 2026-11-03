@@ -29,6 +29,7 @@ from organizer.services.organ_service import OrganService
 from organizer.services.combination_controller import CombinationController
 from organizer.ui.dialogs.midi_assignment_dialog import MidiAssignmentDialog
 from organizer.ui.panels.voices_panel import VoicesPanel
+from organizer.ui.panels.console_panel import ConsolePanel
 from organizer.ui.panels.generals_panel import GeneralsPanel
 from organizer.ui.panels.keyboards_panel import KeyboardsPanel
 from organizer.ui.panels.controllers_panel import ControllersPanel
@@ -45,6 +46,7 @@ class MainWindow(
     KeyboardsPanel,
     GeneralsPanel,
     VoicesPanel,
+    ConsolePanel,
     QMainWindow,
 ):
     def __init__(
@@ -80,7 +82,7 @@ class MainWindow(
             lambda action: self._perform(action),
         )
         self._combination_controller.add_listener(
-            lambda: self._update_combination_display()
+            self._combination_changed
         )
         self._combination_set_mode = False
         self._widgets_stale = False
@@ -221,6 +223,7 @@ class MainWindow(
         )
         self.console_page = QWidget()
         self.tab_widget.addTab(self.console_page, "Console")
+        self._console_prepare()
         self.tab_widget.currentChanged.connect(self._on_tab_changed)
 
         self.setCentralWidget(central)
@@ -313,6 +316,11 @@ class MainWindow(
         layout.addLayout(body)
         return section, body
 
+    def _combination_changed(self) -> None:
+        self._update_combination_display()
+        if self._console_active() and getattr(self, "_console_built", False):
+            self._console_update_combination_display()
+
     def _console_active(self) -> bool:
         return self.tab_widget.currentWidget() is self.console_page
 
@@ -326,9 +334,6 @@ class MainWindow(
         elif self._widgets_stale:
             self._widgets_stale = False
             self._render_widgets()
-
-    def _console_show(self) -> None:
-        pass
 
     def _render_all(self) -> None:
         self._refresh_non_ui()
