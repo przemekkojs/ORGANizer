@@ -335,8 +335,7 @@ class MidiCommunicationDriver(MidiDriver):
         except queue.Full:
             # Never block an rtmidi callback: drop and count.
             with self._counter_lock:
-                with self._counter_lock:
-                    self._input_overflow_count += 1
+                self._input_overflow_count += 1
 
     # -- output ---------------------------------------------------------
 
@@ -692,7 +691,6 @@ class MidiCommunicationDriver(MidiDriver):
                 self._input_queue.put((_SOURCE_CALLBACK, callback, args), timeout=1.0)
                 return
             except queue.Full:
-                with self._counter_lock:
                 with self._counter_lock:
                     self._input_overflow_count += 1
         _run_callback(callback, *args)
