@@ -34,6 +34,36 @@ def open_listener(name: str, label: str, events: list, t0: list):
     return midi_in
 
 
+def run_burst(out, events: list, t0: list, args) -> None:
+    parts = args.cc_burst.split(":")
+    channel, cc, count = int(parts[0]), int(parts[1]), int(parts[2])
+    gap = float(parts[3]) / 1000 if len(parts) > 3 else 0.0
+    sent = [(i * 127 // max(count - 1, 1)) for i in range(count)]
+    events.clear()
+    t0[0] = time.perf_counter()
+    send_times = []
+    for value in sent:
+        send_times.append(time.perf_counter() - t0[0])
+        out.send_message([0xB0 | channel, cc, value])
+        if gap:
+            time.sleep(gap)
+    time.sleep(args.wait + 1.0)
+    got = [m[2] for _, where, m in events if where == "on Input"
+           and m[0] == (0xB0 | channel) and m[1] == cc]
+    last = [(t, m[2]) for t, where, m in events if where == "on Input"]
+    print(f"burst: sent {len(sent)} CC{cc} on wire ch {channel}, gap {gap * 1000:.1f} ms, "
+          f"send took {send_times[-1] * 1000:.1f} ms")
+    print(f"mirrored on Input: {len(got)} messages")
+    missing = [v for v in sent if v not in got]
+    print(f"in order, no loss: {got == sent}")
+    print(f"last mirrored value: {got[-1] if got else None} (last sent {sent[-1]})")
+    if got != sent:
+        print(f"missing values: {missing}")
+        print(f"mirrored sequence: {got}")
+    if last:
+        print(f"last mirror arrived {last[-1][0] * 1000:.1f} ms after burst start")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--channel", type=int, default=15, help="logical 1-16")
@@ -49,6 +79,11 @@ def main() -> None:
         "--cc-test", action="append", default=[], metavar="WIRE_CH:CC[:V,V..]",
         help="CC probe on a 0-based wire channel, values default 64,100; repeatable",
     )
+    parser.add_argument(
+        "--cc-burst", metavar="WIRE_CH:CC:COUNT[:GAP_MS]",
+        help="Send COUNT ascending CC values (0..127 wrapped) back-to-back "
+        "with GAP_MS between them (default 0) and compare mirrored values",
+    )
     args = parser.parse_args()
 
     events: list = []
@@ -59,6 +94,14 @@ def main() -> None:
     ]
     out = rtmidi.MidiOut()
     out.open_port(find(out.get_ports(), OUTPUT_NAME))
+
+    if args.cc_burst:
+        run_burst(out, events, t0, args)
+        for listener in listeners:
+            listener.cancel_callback()
+            listener.close_port()
+        out.close_port()
+        return
 
     sends = []
     for spec in args.note_test:
