@@ -262,8 +262,12 @@ class EngineAdapter(QObject):
     # -- routes ------------------------------------------------------------
 
     def invalidate(self) -> None:
-        """The organ structure changed: rebuild the routes before next use."""
+        """The organ structure changed: rebuild the routes before next use.
+
+        Engine threads only read the snapshot, so also rebuild it on the next
+        event-loop turn instead of waiting for a UI-thread request."""
         self._routes_valid = False
+        QTimer.singleShot(0, self._ensure_routes)
 
     def _signature(self) -> tuple:
         """O(1) fingerprint of the structure routes depend on; in-place edits

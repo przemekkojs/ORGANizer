@@ -404,12 +404,13 @@ def test_device_cc_without_pending_is_a_request_confirmed_by_host_and_device(
         settle(driver)
         assert rec.applied == [] and rec.external == []
 
+        # The device's own move counts as its confirmation: only the host
+        # is awaited.
         rtmidi.fire_port(INPUT, [0xB0, 7, 90])
-        settle(driver)
-        assert rec.applied == []
-        rtmidi.fire_port("Keys", [0xB0, 7, 90])  # the device's mirror
         assert wait_for(lambda: rec.applied == [(SWELL, 90)])
-        assert rec.external == []
+        rtmidi.fire_port("Keys", [0xB0, 7, 90])  # an echo is absorbed
+        settle(driver)
+        assert rec.applied == [(SWELL, 90)] and rec.external == []
     finally:
         driver.stop()
 
@@ -423,12 +424,12 @@ def test_device_note_press_is_a_request_confirmed_by_host_and_device(tmp_path):
         settle(driver)
         assert rec.applied == [] and rec.external == []
 
+        # The press is the device's own confirmation: only the host is awaited.
         rtmidi.fire_port(INPUT, [0x9B, 5, 100])  # the host agrees
-        settle(driver)
-        assert rec.applied == []
-        rtmidi.fire_port("Keys", [0x9B, 5, 100])  # the device's mirror
         assert wait_for(lambda: rec.applied == [(COUPLER, 1)])
-        assert rec.external == []
+        rtmidi.fire_port("Keys", [0x9B, 5, 100])  # an echo is absorbed
+        settle(driver)
+        assert rec.applied == [(COUPLER, 1)] and rec.external == []
     finally:
         driver.stop()
 
@@ -438,9 +439,8 @@ def test_device_note_press_rejected_by_host_reverts_the_device(tmp_path):
     try:
         rtmidi.fire_port("Keys", [0x9B, 5, 127])
         assert wait_for(lambda: [0x9B, 5, 100] in dev_out(rtmidi).sent)
-        rtmidi.fire_port("Keys", [0x9B, 5, 100])  # the device mirrors, host never does
         settle(driver)
-        expire(driver, clock)
+        expire(driver, clock)  # the host never agrees
         assert wait_for(lambda: rec.timeouts == [(COUPLER, 1)])
         assert wait_for(lambda: [0x8B, 5, 0] in dev_out(rtmidi).sent)
         assert rec.applied == []

@@ -126,10 +126,10 @@ def test_note_assignments_control_voices_generals_and_feed_back_state(
         assert device_b.output_endpoint._port.sent[-1] == [0x92, 62, 127]
 
         fire(device_b, [0x92, 61, 100])
-        # The press is a request: the General's note goes back to the pressing
-        # device, which mirrors it (it has an OUT) once the host agreed.
+        # The press is a request the pressing device has already confirmed;
+        # the General's note goes back to it and its echo is absorbed.
         assert [0x92, 61, 100] in device_b.output_endpoint._port.sent
-        assert organ_service.active_general_id is None
+        assert organ_service.active_general_id == general.general_id
         fire(device_b, [0x92, 61, 100])
         assert organ_service.active_general_id == general.general_id
         # The (empty) General turns the coupler off, which is fed back on the
@@ -1663,5 +1663,40 @@ def test_feedback_echo_memory_expires_after_the_timeout(tmp_path):
             "controller-a", [0x91, 60, 127]
         )
         assert feedback._expected_feedback == {}
+    finally:
+        setup.midi.shutdown()
+
+
+def test_crescendo_active_follows_a_latching_device_that_does_not_echo(tmp_path):
+    from PySide6.QtWidgets import QCheckBox
+
+    setup = _controller_setup(tmp_path, harness=False)
+    setup.midi.start = lambda: None
+    crescendo = setup.organ.add_controller(
+        "Crescendo", "Crescendo", "controller-a", cc=11
+    )
+    setup.organ.update_controller("Crescendo", crescendo.object_id, active=False)
+    setup.organ.set_midi_assignment(
+        midi_control_id("controller-active", "Crescendo", crescendo.object_id),
+        MidiControlAssignment(1, 70, ["controller-a"]),
+    )
+    setup.connect()
+    window = MainWindow(setup.organ, setup.midi)
+    window._message_timer.stop()
+
+    def checked():
+        return [
+            box.isChecked()
+            for box in window.crescendo_body.parentWidget().findChildren(QCheckBox)
+            if box.text() == "Active"
+        ]
+
+    try:
+        _settle(setup.app)  # routes are rebuilt after the assignment changed
+        _fire(setup, "a", [0x90, 70, 100])
+        assert crescendo.active is True and checked() == [True]
+        _fire(setup, "a", [0x80, 70, 0])
+        assert crescendo.active is False and checked() == [False]
+        window.close()
     finally:
         setup.midi.shutdown()

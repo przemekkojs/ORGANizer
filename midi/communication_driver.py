@@ -545,9 +545,17 @@ class MidiCommunicationDriver(MidiDriver):
         self._on_error = on_error
 
     def request_change(
-        self, key: ControlKey, value: int, previous: int | None
+        self,
+        key: ControlKey,
+        value: int,
+        previous: int | None,
+        origin: ConfirmerId | None = None,
     ) -> None:
         """Send ``value`` to every confirmer of ``key`` and await mirrors.
+
+        ``origin`` is a device that itself pressed the control: its press
+        counts as its confirmation (it is not awaited, and an echo of the
+        message sent back to it is absorbed).
 
         Calls for the same key must come from a single thread: concurrent
         calls may register pendings and send messages in different orders.
@@ -596,10 +604,18 @@ class MidiCommunicationDriver(MidiDriver):
                 awaiting.add(confirmer)
         if HOST_CONFIRMER in unawaited:
             awaiting.discard(HOST_CONFIRMER)
+        originated = origin is not None and origin in awaiting
+        if originated:
+            awaiting.discard(origin)
         with self._timer_condition:
             pending = self._tracker.request(key, value, previous, awaiting)
-            if unawaited:
-                self._tracker.expect_echo(key, value, unawaited)
+            if pending is not None and originated:
+                pending.confirmed.add(origin)
+            absorb = set(unawaited)
+            if originated:
+                absorb.add(origin)
+            if absorb:
+                self._tracker.expect_echo(key, value, absorb)
             self._timer_condition.notify_all()
         if pending is None:
             self._post_callback(self._on_apply, key, value)
@@ -670,7 +686,7 @@ class MidiCommunicationDriver(MidiDriver):
             # confirms. A rejected button press reverts the device (a CC has
             # no meaningful previous value).
             previous = None if key.kind == "cc" else 1 - value
-            self.request_change(key, value, previous)
+            self.request_change(key, value, previous, origin=confirmer)
             return True
         self._handle_outcomes(outcomes)
         return True
