@@ -132,6 +132,9 @@ class MidiCommunicationDriver(MidiDriver):
             self._virtual_output_available = False
             self._virtual_backend_name = None
             devices = tuple(self._devices.items())
+        # Nothing queued before/while stopped survives a restart.
+        self._drain(self._input_queue)
+        self._drain(self._output_queue)
         self._connect_virtual_ports()
         input_thread = threading.Thread(
             target=self._input_loop, name=self.input_thread_name, daemon=True
@@ -164,8 +167,15 @@ class MidiCommunicationDriver(MidiDriver):
             virtual_input = self._virtual_input
             self._virtual_input = None
             self._virtual_input_available = False
+            # Reject new sends before the sentinel (senders drop silently,
+            # like the base driver does without a virtual output).
+            self._virtual_output_available = False
+            devices = tuple(self._devices.values())
         # Stop feeding the input queue before the sentinel.
         MidiDevice._close_port(virtual_input, cancel_callback=True)
+        for device in devices:
+            device._set_driver_sink(None)
+            device.disconnect()
         if input_thread is not None:
             self._input_queue.put(None)
             input_thread.join()
@@ -176,14 +186,20 @@ class MidiCommunicationDriver(MidiDriver):
         with self._lock:
             self._input_thread = None
             self._output_thread = None
-            self._virtual_output_available = False
-            devices = tuple(self._devices.values())
         with self._virtual_output_lock:
             virtual_output = self._virtual_output
             self._virtual_output = None
         MidiDevice._close_port(virtual_output)
-        for device in devices:
-            device.disconnect()
+        self._drain(self._input_queue)
+        self._drain(self._output_queue)
+
+    @staticmethod
+    def _drain(target: queue.Queue) -> None:
+        while True:
+            try:
+                target.get_nowait()
+            except queue.Empty:
+                return
 
     # -- ports ----------------------------------------------------------
 
@@ -240,10 +256,6 @@ class MidiCommunicationDriver(MidiDriver):
                 return index
         raise DeviceConnectionError(f"loopMIDI {direction} port '{name}' is unavailable")
 
-    def _find_virtual_port(self, ports: list[str], *, direction: str) -> int:
-        name = self.input_port_name if direction == "input" else self.output_port_name
-        return self._find_port_index(ports, name, direction)
-
     # -- rtmidi callbacks: enqueue only --------------------------------
 
     def _handle_input_port_callback(self, event: Any, timestamp: float = 0.0) -> None:
@@ -265,11 +277,21 @@ class MidiCommunicationDriver(MidiDriver):
     def _send_virtual_message(self, message: list[int]) -> None:
         if not self._virtual_output_available:
             return
+        packet = list(message)
         try:
-            self._output_queue.put_nowait(list(message))
+            self._output_queue.put_nowait(packet)
+            return
         except queue.Full:
             self._output_overflow_count += 1
-            self._output_queue.put(list(message))
+        # Blocking wait; when called from the input thread (couplers) this
+        # stalls input processing until the output thread frees space.
+        # Re-checks availability so a sender never outlives stop().
+        while self._virtual_output_available:
+            try:
+                self._output_queue.put(packet, timeout=0.05)
+                return
+            except queue.Full:
+                continue
 
     def _output_loop(self) -> None:
         while True:
@@ -295,18 +317,24 @@ class MidiCommunicationDriver(MidiDriver):
             item = self._input_queue.get()
             if item is None:
                 return
-            source, device, raw = item
             try:
-                packet = [int(value) for value in raw]
-            except (TypeError, ValueError):
-                logger.warning("Ignoring malformed MIDI input")
-                continue
-            if not packet:
-                continue
-            if source == _SOURCE_DEVICE:
-                self._dispatch_device_message(device, packet)
-            else:
-                self._dispatch_input_port_message(packet)
+                self._handle_input_item(item)
+            except Exception:
+                logger.exception("Unexpected error in MIDI input thread")
+
+    def _handle_input_item(self, item: tuple[str, Any, Any]) -> None:
+        source, device, raw = item
+        try:
+            packet = [int(value) for value in raw]
+        except (TypeError, ValueError):
+            logger.warning("Ignoring malformed MIDI input")
+            return
+        if not packet:
+            return
+        if source == _SOURCE_DEVICE:
+            self._dispatch_device_message(device, packet)
+        else:
+            self._dispatch_input_port_message(packet)
 
     def _dispatch_device_message(self, device: MidiDevice, packet: list[int]) -> None:
         try:

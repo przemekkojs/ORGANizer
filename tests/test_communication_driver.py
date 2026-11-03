@@ -162,17 +162,110 @@ def test_stop_joins_threads(tmp_path):
     assert rtmidi.outputs_opened_on(OUTPUT) == []
 
 
+def pause_output(out):
+    gate = threading.Event()
+    entered = threading.Event()
+    original = out.send_message
+
+    def send_message(message):
+        entered.set()
+        gate.wait(5)
+        original(message)
+
+    out.send_message = send_message
+    return gate, entered
+
+
 def test_output_queue_overflow_counts_and_still_delivers(tmp_path):
     rtmidi = make_rtmidi()
     driver = make_driver(rtmidi, tmp_path, output_queue_size=1)
     driver.start()
     try:
-        for note in range(50):
-            driver.send_virtual_message([0x90, note, 1])
         (out,) = rtmidi.outputs_opened_on(OUTPUT)
-        assert wait_for(lambda: len(out.sent) == 50)
-        assert out.sent == [[0x90, note, 1] for note in range(50)]
+        gate, entered = pause_output(out)
+        driver.send_virtual_message([0x90, 0, 1])
+        assert entered.wait(2)  # output thread now blocked inside the port
+        sender = threading.Thread(
+            target=lambda: [driver.send_virtual_message([0x90, n, 1]) for n in range(1, 20)]
+        )
+        sender.start()
+        assert wait_for(lambda: driver.output_overflow_count >= 1)
+        gate.set()
+        sender.join(2)
+        assert not sender.is_alive()
+        assert wait_for(lambda: len(out.sent) == 20)
+        assert out.sent == [[0x90, n, 1] for n in range(20)]
         assert driver.input_overflow_count == 0
-        assert driver.output_overflow_count >= 0
+    finally:
+        driver.stop()
+
+
+def test_stop_does_not_hang_on_blocked_sender_and_drops_late_sends(tmp_path):
+    rtmidi = make_rtmidi()
+    driver = make_driver(rtmidi, tmp_path, output_queue_size=1)
+    driver.start()
+    (out,) = rtmidi.outputs_opened_on(OUTPUT)
+    gate, entered = pause_output(out)
+    driver.send_virtual_message([0x90, 0, 1])
+    assert entered.wait(2)
+    driver.send_virtual_message([0x90, 1, 1])  # fills the queue
+    sender = threading.Thread(target=driver.send_virtual_message, args=([0x90, 2, 1],))
+    sender.start()
+    assert wait_for(lambda: driver.output_overflow_count >= 1)
+    stopper = threading.Thread(target=driver.stop)
+    stopper.start()
+    time.sleep(0.05)
+    gate.set()
+    stopper.join(3)
+    sender.join(3)
+    assert not stopper.is_alive() and not sender.is_alive()
+
+    driver.send_virtual_message([0x90, 99, 1])  # after stop: dropped
+    driver.start()
+    try:
+        (out2,) = rtmidi.outputs_opened_on(OUTPUT)
+        driver.send_virtual_message([0x90, 100, 1])
+        assert wait_for(lambda: [0x90, 100, 1] in out2.sent)
+        assert all(message[1] not in (2, 99) for message in out2.sent)
+    finally:
+        driver.stop()
+
+
+def test_stale_input_is_not_processed_after_restart(tmp_path):
+    rtmidi = make_rtmidi()
+    driver = make_driver(rtmidi, tmp_path)
+    received = []
+    driver.add_external_message_listener(received.append)
+    driver.start()
+    driver.stop()
+    driver._enqueue_input(("input_port", None, [0xB0, 1, 1]))  # stale
+    driver.start()
+    try:
+        rtmidi.fire_port(INPUT, [0xB0, 2, 2])
+        assert wait_for(lambda: received)
+        time.sleep(0.05)
+        assert received == [[0xB0, 2, 2]]
+    finally:
+        driver.stop()
+
+
+def test_input_loop_survives_dispatch_errors(tmp_path, monkeypatch):
+    rtmidi = make_rtmidi()
+    driver = make_driver(rtmidi, tmp_path)
+    received = []
+    calls = []
+
+    def flaky(message):
+        calls.append(message)
+        if len(calls) == 1:
+            raise KeyError("boom")
+        received.append(message)
+
+    monkeypatch.setattr(driver, "_dispatch_input_port_message", flaky)
+    driver.start()
+    try:
+        rtmidi.fire_port(INPUT, [0xB0, 1, 1])
+        rtmidi.fire_port(INPUT, [0xB0, 2, 2])
+        assert wait_for(lambda: received == [[0xB0, 2, 2]])
     finally:
         driver.stop()
