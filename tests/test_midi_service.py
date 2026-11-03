@@ -489,3 +489,63 @@ def test_external_hauptwerk_voice_change_updates_state(tmp_path):
     assert organ.state.voices[voice.voice_id].enabled is False
     assert external == [1, 0]
     assert engine.requests == []
+
+
+def test_coupler_change_is_requested_on_channel_12_and_applied_on_confirmation(
+    tmp_path,
+):
+    from midi.messages import ControlKey
+
+    organ, _voice, engine, _adapter = _voice_engine_setup(tmp_path)
+    coupler = organ.state.couplers[1]
+
+    organ.set_coupler(*coupler.key, True)
+
+    key = ControlKey("note", 12, coupler.midi_note)
+    assert engine.requests == [(key, 1, 0)]
+    assert engine.resolver(key) == {"host"}
+    assert coupler.enabled is False
+    engine.on_apply(key, 1)
+    assert coupler.enabled is True
+
+
+def test_swell_value_is_requested_as_cc_on_device_channel(tmp_path):
+    from midi.messages import ControlKey
+    from organizer.services.midi_components.engine_adapter import EngineAdapter
+    from tests.fakes import FakeEngine
+
+    QCoreApplication.instance() or QCoreApplication([])
+    organ = OrganService(tmp_path / "organizer.json")
+    swell = organ.add_controller("Swell", "Swell", "pedal", cc=7)
+    engine = FakeEngine()
+    EngineAdapter(
+        engine, organ, channel_for_device={"pedal": 3}.get
+    )
+
+    assert organ.set_value("Swell", swell.object_id, 90) == []
+
+    key = ControlKey("cc", 3, 7)
+    assert engine.requests == [(key, 90, 0)]
+    assert swell.value == 0
+    engine.on_apply(key, 90)
+    assert swell.value == 90
+    engine.on_external(key, 40)
+    assert swell.value == 40
+
+
+def test_midi_service_attaches_engine_adapter_and_forwards_errors(tmp_path):
+    from tests.fakes import FakeEngine
+
+    QCoreApplication.instance() or QCoreApplication([])
+    organ = OrganService(tmp_path / "organizer.json")
+    service = MidiService(organ, rtmidi_module=FakeRtMidi([]))
+    errors = []
+    service.error_occurred.connect(errors.append)
+    engine = FakeEngine()
+    try:
+        adapter = service.attach_engine(engine)
+        assert service._engine_adapter is adapter
+        engine.on_error("port gone")
+        assert errors == ["port gone"]
+    finally:
+        service.shutdown()

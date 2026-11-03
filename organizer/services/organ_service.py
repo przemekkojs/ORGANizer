@@ -420,7 +420,8 @@ class OrganService:
     def _apply_assigned_midi_change(
         self, control_id: str, kind: str, parts: list[Any], value: int
     ) -> None:
-        return None
+        if kind == "controller-value":
+            self._controllers.set_value(parts[0], parts[1], value, confirmed=True)
 
     def set_value(self, kind: str, object_id: str, value: int) -> list[ControllerObject]:
         return self._controllers.set_value(kind, object_id, value)

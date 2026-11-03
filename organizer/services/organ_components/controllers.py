@@ -1,5 +1,5 @@
 """Controllers and general swells."""
-from organizer.models import ControllerObject, GeneralSwellObject
+from organizer.models import ControllerObject, GeneralSwellObject, midi_control_id
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import new_id, required_name
 
@@ -125,10 +125,23 @@ class ControllerManager:
             general.swell_ids.remove(swell_id)
         self._ctx.host.save()
 
-    def set_value(self, kind: str, object_id: str, value: int) -> list[ControllerObject]:
+    def set_value(
+        self, kind: str, object_id: str, value: int, *, confirmed: bool = False
+    ) -> list[ControllerObject]:
         if not 0 <= value <= 127:
             raise ValueError("MIDI value must be between 0 and 127")
         controller = self._controller(kind, object_id)
+        if (
+            not confirmed
+            and kind in ("Swell", "General Swell")
+            and controller.value != value
+            and self._ctx.host._request_change(
+                midi_control_id("controller-value", kind, object_id),
+                value,
+                controller.value,
+            )
+        ):
+            return []
         previous_value = controller.value
         controller.value = value
         changed = [controller]

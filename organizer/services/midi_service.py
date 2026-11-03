@@ -26,6 +26,7 @@ from organizer.services.midi_components.assignments import AssignmentFeedback
 from organizer.services.midi_components.channels import ChannelPlanner
 from organizer.services.midi_components.context import MidiContext
 from organizer.services.midi_components.endpoints import EndpointManager
+from organizer.services.midi_components.engine_adapter import EngineAdapter
 from organizer.services.midi_components.scanner import DeviceScanner
 from organizer.services.midi_components.organ_output import OrganOutput
 from organizer.services.midi_components.helpers import (
@@ -127,6 +128,7 @@ class MidiService(QObject):
             ),
         )
         self._status = "Idle"
+        self._engine_adapter: EngineAdapter | None = None
 
         self._clear_reserved_channel_reservations()
         for info in self._infos.values():
@@ -436,6 +438,21 @@ class MidiService(QObject):
         self._send_thread.join(timeout=2)
         if self.driver.running:
             self.driver.stop()
+
+    def attach_engine(self, engine: Any) -> EngineAdapter:
+        """Route organ mutations through a confirming engine (request/apply)."""
+        adapter = EngineAdapter(
+            engine,
+            self.organ_service,
+            channel_for_device=lambda device_id: self.driver.assignments.get(
+                device_id
+            ),
+            owning_profile_id=self._owning_profile_id,
+            parent=self,
+        )
+        adapter.midi_error.connect(self.error_occurred.emit)
+        self._engine_adapter = adapter
+        return adapter
 
     def send_cc(self, device_id: str, cc: int, value: int) -> None:
         self._send_queue.put((device_id, cc, value))
