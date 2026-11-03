@@ -1,14 +1,12 @@
 import json
 import threading
 import time
-from types import SimpleNamespace
 
 from PySide6.QtCore import QCoreApplication
 
 from midi.device import MidiDeviceInfo
 from organizer.services.midi_service import MidiService
 from organizer.services.organ_service import OrganService
-from organizer.ui.main_window import MainWindow
 from tests.fakes import FakeRtMidi
 
 
@@ -68,7 +66,7 @@ def test_host_midi_updates_controller_and_ui_output_reaches_host(tmp_path):
             )
         ]
     )
-    rtmidi = FakeRtMidi(["Device", "ORGANizer"])
+    rtmidi = FakeRtMidi(["Device", "ORGANizer-Input", "ORGANizer-Output"])
     service = MidiService(organ_service, rtmidi_module=rtmidi)
     received = []
     service.message_received.connect(
@@ -79,9 +77,12 @@ def test_host_midi_updates_controller_and_ui_output_reaches_host(tmp_path):
 
     try:
         service.driver.start()
-        rtmidi.inputs[0].fire([0xB0, 11, 80])
+        rtmidi.fire_port("Device", [0xB0, 11, 80])
         deadline = time.monotonic() + 1
         while not received and time.monotonic() < deadline:
+            # Task 10: device input reaches the UI through the poll timer
+            # (the old single port no longer loops it back via the host).
+            service.poll_messages()
             app.processEvents()
             time.sleep(0.005)
 
@@ -90,123 +91,116 @@ def test_host_midi_updates_controller_and_ui_output_reaches_host(tmp_path):
 
         service._send_cc("device", 11, 45)
 
-        assert rtmidi.outputs[0].sent[-1] == [0xB0, 11, 45]
-        assert rtmidi.outputs[1].sent[-1] == [0xB0, 11, 45]
+        for output in rtmidi.outputs_opened_on("Device"):
+            assert output.sent[-1] == [0xB0, 11, 45]
     finally:
         service.shutdown()
 
 
-def test_voice_messages_use_reserved_channels_and_host_events_sync_state(tmp_path):
-    app = QCoreApplication.instance() or QCoreApplication([])
-    service = MidiService(
-        OrganService(tmp_path / "organizer.json"),
-        rtmidi_module=FakeRtMidi(["ORGANizer"]),
-    )
-    received = []
-    def on_voice_state(voice_id, enabled):
-        received.append((voice_id, enabled))
+def _engine_service(tmp_path, organ_service=None):
+    from tests.fakes import qt_app
 
-    service.voice_state_received.connect(on_voice_state)
+    qt_app()
+    organ_service = organ_service or OrganService(tmp_path / "organizer.json")
+    rtmidi = FakeRtMidi(["ORGANizer-Input", "ORGANizer-Output"])
+    service = MidiService(organ_service, rtmidi_module=rtmidi)
+    changes = []
+    service.control_state_changed.connect(
+        lambda cid, value, external: changes.append((cid, value, external))
+    )
+    return organ_service, rtmidi, service, changes
+
+
+def test_voice_messages_use_reserved_channels_and_host_events_sync_state(tmp_path):
+    # Task 10: host voice events are engine External changes, applied to the
+    # model and reported through control_state_changed; nothing echoes back.
+    from organizer.models import midi_control_id
+    from tests.fakes import wait_until
+
+    organ = OrganService(tmp_path / "organizer.json")
+    keyboard = organ.add_keyboard("Great", "Manual", "great")
+    voice = organ.add_voice(keyboard.object_id, "Principal")
+    organ, rtmidi, service, changes = _engine_service(tmp_path, organ)
     try:
         service.driver.start()
         service._send_voice_state(0, True)
         service._send_voice_state(128, True)
         service._send_voice_state(255, False)
-
-        assert service.driver._virtual_output.sent == [
+        output = service.driver._virtual_output
+        assert wait_until(lambda: len(output.sent) == 3)
+        assert output.sent == [
             [0x9D, 0, 100],
             [0x9E, 0, 100],
             [0x8E, 127, 0],
         ]
 
-        service.driver._virtual_input.fire([0x9D, 5, 100])
-        service.driver._virtual_input.fire([0x8D, 5, 0])
-        deadline = time.monotonic() + 1
-        while len(received) < 2 and time.monotonic() < deadline:
-            app.processEvents()
-            time.sleep(0.005)
+        rtmidi.fire_port("ORGANizer-Input", [0x9D, voice.voice_id, 100])
+        assert wait_until(lambda: len(changes) == 1)
+        assert voice.enabled
+        rtmidi.fire_port("ORGANizer-Input", [0x8D, voice.voice_id, 0])
+        assert wait_until(lambda: len(changes) == 2)
+        assert not voice.enabled
 
-        assert received == [(5, True), (5, False)]
-        assert service.driver._virtual_output.sent == [
-            [0x9D, 0, 100],
-            [0x9E, 0, 100],
-            [0x8E, 127, 0],
-        ]
+        cid = midi_control_id("voice", voice.voice_id)
+        assert changes == [(cid, 1, True), (cid, 0, True)]
+        assert len(output.sent) == 3
     finally:
         service.shutdown()
 
 
 def test_coupler_messages_use_reserved_channel_12(tmp_path):
-    app = QCoreApplication.instance() or QCoreApplication([])
-    organ_service = OrganService(tmp_path / "organizer.json")
-    source = organ_service.add_keyboard("A", "Manual", "source")
-    destination = organ_service.add_keyboard("B", "Manual", "destination")
+    from organizer.models import midi_control_id
+    from tests.fakes import wait_until
+
+    organ = OrganService(tmp_path / "organizer.json")
+    source = organ.add_keyboard("A", "Manual", "source")
+    destination = organ.add_keyboard("B", "Manual", "destination")
     coupler = next(
         item
-        for item in organ_service.state.couplers
+        for item in organ.state.couplers
         if item.source_id == source.object_id
         and item.destination_id == destination.object_id
         and item.octave_shift == 0
     )
-    service = MidiService(
-        organ_service, rtmidi_module=FakeRtMidi(["ORGANizer"])
-    )
-    received = []
-    service.coupler_state_received.connect(
-        lambda note, enabled: received.append((note, enabled))
-    )
-
+    organ, rtmidi, service, changes = _engine_service(tmp_path, organ)
     try:
-        service._host_message_received([0x9B, coupler.midi_note, 100])
-        service._host_message_received([0x9B, coupler.midi_note, 0])
-        service._host_message_received([0x8B, coupler.midi_note, 0])
-        app.processEvents()
-
-        assert received == [
-            (coupler.midi_note, True),
-            (coupler.midi_note, False),
-            (coupler.midi_note, False),
-        ]
+        service.driver.start()
+        rtmidi.fire_port("ORGANizer-Input", [0x9B, coupler.midi_note, 100])
+        assert wait_until(lambda: coupler.enabled)
+        rtmidi.fire_port("ORGANizer-Input", [0x9B, coupler.midi_note, 0])
+        rtmidi.fire_port("ORGANizer-Input", [0x8B, coupler.midi_note, 0])
+        assert wait_until(lambda: len(changes) == 3)
+        cid = midi_control_id("coupler", *coupler.key)
+        # Note On velocity 0 is still "on" for the engine (velocity ignored).
+        assert changes == [(cid, 1, True), (cid, 1, True), (cid, 0, True)]
+        assert not coupler.enabled
     finally:
         service.shutdown()
 
 
 def test_crescendo_voice_output_echo_does_not_enable_user_voice(tmp_path):
-    app = QCoreApplication.instance() or QCoreApplication([])
-    organ_service = OrganService(tmp_path / "organizer.json")
-    keyboard = organ_service.add_keyboard("Great", "Manual", "great")
-    voice = organ_service.add_voice(keyboard.object_id, "Principal")
-    voice.crescendo_enabled = True
-    service = MidiService(
-        organ_service, rtmidi_module=FakeRtMidi(["ORGANizer"])
-    )
-    synced_voice_ids = []
-    window = SimpleNamespace(
-        organ_service=organ_service,
-        _perform=lambda operation: bool(operation()),
-        _sync_voice_toggles=synced_voice_ids.append,
-    )
-    service.voice_state_received.connect(
-        lambda voice_id, enabled: MainWindow._voice_state_received(
-            window, voice_id, enabled
-        )
-    )
+    from tests.fakes import wait_until
 
+    organ = OrganService(tmp_path / "organizer.json")
+    keyboard = organ.add_keyboard("Great", "Manual", "great")
+    voice = organ.add_voice(keyboard.object_id, "Principal")
+    organ, rtmidi, service, changes = _engine_service(tmp_path, organ)
     try:
         service.driver.start()
-        service._send_voice_state(voice.voice_id, True)
-        assert service.driver._virtual_output.sent[-1] == [0x9D, 0, 100]
+        voice.crescendo_enabled = True
+        organ.flush_effective_changes(({voice.voice_id: False}, {}))
+        output = service.driver._virtual_output
+        assert wait_until(lambda: output.sent == [[0x9D, 0, 100]])
 
-        service._host_message_received([0x9D, 0, 100])
-        app.processEvents()
+        rtmidi.fire_port("ORGANizer-Input", [0x9D, 0, 100])  # the mirror
+        assert wait_until(lambda: len(changes) == 1)
         assert not voice.enabled
         assert voice.crescendo_enabled
 
-        service._host_message_received([0x9D, 0, 100])
-        app.processEvents()
+        rtmidi.fire_port("ORGANizer-Input", [0x9D, 0, 100])  # a host change
+        assert wait_until(lambda: len(changes) == 2)
         assert voice.enabled
         assert voice.crescendo_enabled
-        assert synced_voice_ids == [voice.voice_id]
     finally:
         service.shutdown()
 
@@ -573,3 +567,60 @@ def test_engine_callback_from_worker_thread_is_delivered_on_adapter_thread(
     QCoreApplication.processEvents()
     assert organ.state.voices[voice.voice_id].enabled is True
     assert seen_threads == [threading.main_thread()]
+
+
+def test_no_echo_window_state_remains(tmp_path):
+    QCoreApplication.instance() or QCoreApplication([])
+    service = MidiService(
+        OrganService(tmp_path / "organizer.json"), rtmidi_module=FakeRtMidi([])
+    )
+    try:
+        for name in (
+            "_pending_voice_echoes",
+            "_pending_coupler_echoes",
+            "_consume_voice_echo",
+            "_consume_coupler_echo",
+            "_prune_pending_voice_echoes",
+            "_prune_pending_coupler_echoes",
+        ):
+            assert not hasattr(service._output, name), name
+        for name in (
+            "_record_echo",
+            "_forget_echo",
+            "_is_mirror_echo",
+            "_recent_mirrors",
+            "sync_control_outputs",
+        ):
+            assert not hasattr(service._feedback, name), name
+        for name in (
+            "_consume_voice_echo",
+            "_consume_coupler_echo",
+            "_recent_mirrors",
+            "sync_control_outputs",
+        ):
+            assert not hasattr(service, name), name
+    finally:
+        service.shutdown()
+
+
+def test_combination_button_pulses_via_engine(tmp_path):
+    from midi.messages import ControlKey
+    from organizer.models import MidiControlAssignment, combination_controls
+    from tests.fakes import FakeEngine
+
+    QCoreApplication.instance() or QCoreApplication([])
+    organ = OrganService(tmp_path / "organizer.json")
+    service = MidiService(organ, rtmidi_module=FakeRtMidi([]))
+    control_id = next(iter(combination_controls()))
+    organ.set_midi_assignment(
+        control_id, MidiControlAssignment(2, 70, ["panel"])
+    )
+    engine = FakeEngine()
+    try:
+        service.attach_engine(engine)
+        service.pulse_control_output(control_id)
+        key = ControlKey("note", 2, 70)
+        assert engine.requests == [(key, 1, 0), (key, 0, 1)]
+        assert engine.resolver(key) == {"panel"}
+    finally:
+        service.shutdown()

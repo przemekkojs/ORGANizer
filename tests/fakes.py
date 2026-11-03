@@ -49,6 +49,15 @@ class FakeMidiOut:
 
     def send_message(self, message):
         self.sent.append(list(message))
+        loopback = self.owner.loopbacks.get(self._port_name())
+        if loopback is not None:
+            for port in self.owner.inputs_opened_on(loopback):
+                port.fire(message)
+
+    def _port_name(self):
+        if self.opened_port is None or self.opened_port >= len(self.owner.output_ports):
+            return None
+        return self.owner.output_ports[self.opened_port]
 
     def is_port_open(self):
         return self.open
@@ -63,6 +72,13 @@ class FakeRtMidi:
         self.output_ports = list(output_ports if output_ports is not None else input_ports)
         self.outputs = []
         self.inputs = []
+        # output port name -> input port name: messages sent there come back
+        # (a simulated Hauptwerk mirroring ORGANizer-Output on ORGANizer-Input).
+        self.loopbacks = {}
+
+    def mirror_host(self):
+        self.loopbacks["ORGANizer-Output"] = "ORGANizer-Input"
+        return self
 
     def MidiIn(self):
         instance = FakeMidiIn(self)
@@ -140,3 +156,32 @@ class FakeEngine:
     def flush_controls(self, items) -> None:
         for key, value, previous in items:
             self.request_change(key, value, previous)
+
+
+def wait_until(predicate, timeout: float = 2.0) -> bool:
+    """Process Qt events until ``predicate()`` is true (engine threads deliver
+    their callbacks through queued signals)."""
+    import time
+
+    from PySide6.QtCore import QCoreApplication
+
+    qt_app()
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        QCoreApplication.processEvents()
+        if predicate():
+            return True
+        time.sleep(0.002)
+    QCoreApplication.processEvents()
+    return bool(predicate())
+
+
+def qt_app():
+    """A QApplication (never a bare QCoreApplication, which would break the
+    widget tests that run later in the same process)."""
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    return QApplication.instance() or QApplication([])

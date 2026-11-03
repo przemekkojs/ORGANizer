@@ -201,9 +201,7 @@ class VoicesPanel:
         if self._perform(
             lambda: self.organ_service.set_voice_enabled(voice.voice_id, enabled)
         ):
-            self._perform(
-                lambda: self.midi_service.sync_effective_state(previous)
-            )
+            # The engine confirms the request; the model changes on apply.
             if previous[0].get(voice.voice_id, False) != voice.is_enabled:
                 if getattr(self, "_active_combination", None) is not None:
                     self._mark_combination_modified()
@@ -258,16 +256,3 @@ class VoicesPanel:
             toggle.blockSignals(True)
             toggle.setChecked(voice.general_enabled is True)
             toggle.blockSignals(False)
-
-    def _voice_state_received(self, voice_id: int, enabled: bool) -> None:
-        voice = self.organ_service.state.voices.get(voice_id)
-        if voice is None or voice.enabled == enabled:
-            return
-        was_enabled = voice.is_enabled
-        if self._perform(
-            lambda: self.organ_service.set_voice_enabled(voice_id, enabled)
-        ):
-            self._sync_voice_toggles(voice_id)
-            if was_enabled != voice.is_enabled:
-                if getattr(self, "_active_combination", None) is not None:
-                    self._mark_combination_modified()

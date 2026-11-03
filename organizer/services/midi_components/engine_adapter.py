@@ -222,6 +222,10 @@ class EngineAdapter(QObject):
         route = self._by_id.get(control_id)
         return route.key if route is not None else None
 
+    def confirmers_of(self, control_id: str) -> frozenset[str] | None:
+        route = self._by_id.get(control_id)
+        return route.confirmers if route is not None else None
+
     def control_id(self, key: ControlKey) -> str | None:
         route = self._by_key.get(key)
         return route.control_id if route is not None else None

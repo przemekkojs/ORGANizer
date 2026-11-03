@@ -8,14 +8,19 @@ properties that read and write these fields.
 import threading
 from dataclasses import dataclass, field
 
-from midi import MidiDevice, MidiDeviceInfo, MidiDriver, MidiEndpointInfo
+from midi import (
+    MidiCommunicationDriver,
+    MidiDevice,
+    MidiDeviceInfo,
+    MidiEndpointInfo,
+)
 from organizer.services.organ_service import OrganService
 
 
 @dataclass(eq=False)
 class MidiContext:
     organ_service: OrganService
-    driver: MidiDriver
+    driver: MidiCommunicationDriver
     lock: threading.RLock = field(default_factory=threading.RLock)
     endpoint_config_lock: threading.Lock = field(default_factory=threading.Lock)
     infos: dict[str, MidiDeviceInfo] = field(default_factory=dict)

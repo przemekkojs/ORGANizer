@@ -420,3 +420,22 @@ def test_listener_exception_does_not_stop_input_thread(tmp_path):
         assert all(t.is_alive() for t in driver._engine_threads())
     finally:
         driver.stop()
+
+
+def test_available_devices_hides_both_virtual_ports_by_exact_name(tmp_path):
+    rtmidi = FakeRtMidi(
+        input_ports=[INPUT, OUTPUT, "Pedal ORGANizer-Input Bridge", "Keyboard"],
+        output_ports=[INPUT, OUTPUT, "Keyboard"],
+    )
+    driver = MidiCommunicationDriver(
+        config_path=tmp_path / "midi.json", rtmidi_module=rtmidi
+    )
+
+    names = {
+        (item.input_name, item.output_name) for item in driver.available_devices()
+    }
+    assert all(
+        name not in {INPUT, OUTPUT} for pair in names for name in pair
+    )
+    assert any("Pedal ORGANizer-Input Bridge" in pair for pair in names)
+    assert any("Keyboard" in pair for pair in names)

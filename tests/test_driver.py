@@ -273,26 +273,23 @@ def test_missing_loopmidi_port_does_not_prevent_driver_startup():
         driver.stop()
 
 
-def test_loopmidi_and_legacy_virtual_endpoints_are_not_discovered_as_devices():
+def test_base_driver_hides_only_its_exact_virtual_port_name():
+    # Task 10: no more name-pattern lists; only the exact configured name
+    # (plus rtmidi's trailing index) is hidden.
     rtmidi = FakeRtMidi(
-        input_ports=[
-            "ORGANizer",
-            "ORGANizer: ORGANizer Input",
-            "Keyboard",
-        ],
-        output_ports=[
-            "ORGANizer",
-            "ORGANizer: ORGANizer Output",
-            "Keyboard",
-        ],
+        input_ports=["ORGANizer 3", "ORGANizer: ORGANizer Input", "Keyboard"],
+        output_ports=["ORGANizer 4", "ORGANizer: ORGANizer Output", "Keyboard"],
     )
     driver = MidiDriver(rtmidi_module=rtmidi)
 
-    devices = driver.available_devices()
-    assert [(item.input_name, item.output_name) for item in devices] == [
-        ("Keyboard", None),
-        (None, "Keyboard"),
-    ]
+    names = {
+        name
+        for item in driver.available_devices()
+        for name in (item.input_name, item.output_name)
+        if name is not None
+    }
+    assert "ORGANizer 3" not in names and "ORGANizer 4" not in names
+    assert {"Keyboard", "ORGANizer: ORGANizer Input"} <= names
 
 
 def test_loopmidi_port_is_used_for_input_and_output(tmp_path):

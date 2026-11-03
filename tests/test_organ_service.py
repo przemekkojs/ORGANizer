@@ -131,43 +131,6 @@ def test_keyboard_coupler_slots_migrate_from_existing_configuration():
     assert [item.coupler_slot for item in state.keyboards] == [0, 1]
 
 
-def test_coupler_midi_events_only_update_user_state(tmp_path):
-    service = OrganService(tmp_path / "organizer.json")
-    source = service.add_keyboard("A", "Manual", "source")
-    destination = service.add_keyboard("B", "Manual", "destination")
-    coupler = next(
-        item
-        for item in service.state.couplers
-        if item.source_id == source.object_id
-        and item.destination_id == destination.object_id
-        and item.octave_shift == 0
-    )
-    coupler.crescendo_enabled = True
-    syncs = []
-    window = SimpleNamespace(
-        organ_service=service,
-        midi_service=SimpleNamespace(sync_couplers=lambda: syncs.append(True)),
-        _perform=lambda operation: bool(operation()),
-        _coupler_toggles={},
-        _crescendo_coupler_toggles={},
-        _sync_coupler_toggles=lambda coupler: MainWindow._sync_coupler_toggles(
-            window, coupler
-        ),
-    )
-
-    MainWindow._coupler_state_received(window, coupler.midi_note, True)
-
-    assert coupler.enabled
-    assert coupler.crescendo_enabled
-    assert syncs == []
-
-    MainWindow._coupler_state_received(window, coupler.midi_note, False)
-
-    assert not coupler.enabled
-    assert coupler.crescendo_enabled
-    assert syncs == []
-
-
 def test_singleton_controllers_and_general_swell_state_persist(tmp_path):
     path = tmp_path / "organizer.json"
     service = OrganService(path)
@@ -505,14 +468,16 @@ def test_crescendo_value_applies_crossed_actions_and_persists(tmp_path):
         stages[2].stage_id, "coupler", coupler_key, True
     )
 
-    sent_voice_states = []
+    # Task 10: crescendo-driven voice changes are requested through the
+    # engine as derived changes (no direct send path).
+    engine = _attach_fake_engine(service)
     coupler_syncs = []
     window = SimpleNamespace(
         organ_service=service,
         midi_service=SimpleNamespace(
-            send_voice_state=lambda *state: sent_voice_states.append(state),
             sync_couplers=lambda: coupler_syncs.append(True),
         ),
+        _perform=lambda operation: (operation(), True)[1],
         _sync_controller_values=lambda _controllers: None,
         _crescendo_state_snapshot=lambda: MainWindow._crescendo_state_snapshot(
             window
@@ -531,7 +496,7 @@ def test_crescendo_value_applies_crossed_actions_and_persists(tmp_path):
     MainWindow._midi_message_received(window, "control", [0xB0, 11, 2])
     assert voice.crescendo_enabled
     assert voice.is_enabled
-    assert sent_voice_states == [(voice.voice_id, True)]
+    assert _voice_requests(engine) == [(voice.voice_id, True)]
     assert [
         item.crescendo_enabled
         for item in service.state.couplers
@@ -550,7 +515,7 @@ def test_crescendo_value_applies_crossed_actions_and_persists(tmp_path):
     MainWindow._midi_message_received(window, "control", [0xB0, 11, 1])
     assert not voice.crescendo_enabled
     assert not voice.is_enabled
-    assert sent_voice_states == [
+    assert _voice_requests(engine) == [
         (voice.voice_id, True),
         (voice.voice_id, False),
     ]
@@ -616,14 +581,16 @@ def test_crescendo_preserves_user_enabled_voices_and_couplers(tmp_path):
     service.set_crescendo_route(
         stages[1].stage_id, "coupler", coupler.key, False
     )
-    sent_voice_states = []
+    # Task 10: crescendo-driven voice changes are requested through the
+    # engine as derived changes (no direct send path).
+    engine = _attach_fake_engine(service)
     coupler_syncs = []
     window = SimpleNamespace(
         organ_service=service,
         midi_service=SimpleNamespace(
-            send_voice_state=lambda *state: sent_voice_states.append(state),
             sync_couplers=lambda: coupler_syncs.append(True),
         ),
+        _perform=lambda operation: (operation(), True)[1],
         _sync_controller_values=lambda _controllers: None,
         _crescendo_state_snapshot=lambda: MainWindow._crescendo_state_snapshot(
             window
@@ -647,7 +614,7 @@ def test_crescendo_preserves_user_enabled_voices_and_couplers(tmp_path):
     assert coupler.enabled
     assert not coupler.crescendo_enabled
     assert coupler.is_enabled
-    assert sent_voice_states == []
+    assert _voice_requests(engine) == []
     assert coupler_syncs == []
     restored = OrganService(service.config_path)
     assert restored.state.voices[voice.voice_id].enabled
@@ -659,26 +626,24 @@ def test_crescendo_preserves_user_enabled_voices_and_couplers(tmp_path):
     assert not restored_coupler.crescendo_enabled
 
 
-def test_redundant_voice_note_events_do_not_change_voice_state(tmp_path):
-    service = OrganService(tmp_path / "organizer.json")
-    keyboard = service.add_keyboard("Great", "Manual", "great")
-    voice = service.add_voice(keyboard.object_id, "Principal")
-    synced_voice_ids = []
-    window = SimpleNamespace(
-        organ_service=service,
-        _perform=lambda operation: bool(operation()),
-        _sync_voice_toggles=synced_voice_ids.append,
-    )
+def _attach_fake_engine(service):
+    from organizer.services.midi_components.engine_adapter import EngineAdapter
+    from tests.fakes import FakeEngine
 
-    MainWindow._voice_state_received(window, voice.voice_id, True)
-    MainWindow._voice_state_received(window, voice.voice_id, True)
-    assert voice.enabled
-    assert synced_voice_ids == [voice.voice_id]
+    from tests.fakes import qt_app
 
-    MainWindow._voice_state_received(window, voice.voice_id, False)
-    MainWindow._voice_state_received(window, voice.voice_id, False)
-    assert not voice.enabled
-    assert synced_voice_ids == [voice.voice_id, voice.voice_id]
+    qt_app()
+    engine = FakeEngine()
+    engine.adapter = EngineAdapter(engine, service)
+    return engine
+
+
+def _voice_requests(engine):
+    return [
+        ((key.channel - 14) * 128 + key.number, bool(value))
+        for key, value, _previous in engine.requests
+        if key.channel in (14, 15)
+    ]
 
 
 def test_duplicate_note_on_overlapping_devices_is_rejected(tmp_path):
@@ -827,12 +792,10 @@ def test_midi_control_states_reflects_voice_coupler_general_and_controller(
 
 
 def _engine_organ(tmp_path, voice_count=2):
-    from PySide6.QtCore import QCoreApplication
-
     from organizer.services.midi_components.engine_adapter import EngineAdapter
-    from tests.fakes import FakeEngine
+    from tests.fakes import FakeEngine, qt_app
 
-    QCoreApplication.instance() or QCoreApplication([])
+    qt_app()
     organ = OrganService(tmp_path / "organizer.json")
     keyboard = organ.add_keyboard("Great", "Manual", "great-device")
     voices = [

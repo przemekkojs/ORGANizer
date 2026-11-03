@@ -464,6 +464,9 @@ class MidiCommunicationDriver(MidiDriver):
         except Exception:
             logger.exception("Unexpected error processing external MIDI input")
 
+    def _virtual_endpoint_names(self) -> set[str]:
+        return {self.input_port_name, self.output_port_name}
+
     def _virtual_endpoint_label(self, input_side: bool = False) -> str:
         name = self.input_port_name if input_side else self.output_port_name
         return f'host, virtual port "{name}"'

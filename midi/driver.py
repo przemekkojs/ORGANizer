@@ -1,4 +1,5 @@
 import logging
+import re
 import queue
 import threading
 import time
@@ -31,6 +32,14 @@ from midi.router import MidiRouter
 from midi.traffic import log_rx, log_tx
 
 logger = logging.getLogger(__name__)
+
+
+_INDEX_SUFFIX = re.compile(r" \d+$")
+
+
+def _base_port_name(name: str | None) -> str | None:
+    """Strip the trailing `` <digits>`` index Windows rtmidi appends."""
+    return None if name is None else _INDEX_SUFFIX.sub("", name)
 
 
 class MidiDriver:
@@ -182,28 +191,17 @@ class MidiDriver:
         }        
 
     def available_devices(self) -> list[MidiDeviceInfo]:
-        virtual_input_names = {
-            self.virtual_port_name,
-            f"{self.virtual_port_name} Input",
-            "ORGANizer Input",
-        }
-        virtual_output_names = {
-            self.virtual_port_name,
-            f"{self.virtual_port_name} Output",
-            "ORGANizer Output",
-        }
+        """Physical devices, hiding exactly the configured virtual port names."""
+        hidden = self._virtual_endpoint_names()
         return [
             item
             for item in MidiDevice.available_devices(self._rtmidi)
-            if not any(
-                self._is_virtual_endpoint_name(item.input_name, name)
-                for name in virtual_input_names
-            )
-            and not any(
-                self._is_virtual_endpoint_name(item.output_name, name)
-                for name in virtual_output_names
-            )
+            if _base_port_name(item.input_name) not in hidden
+            and _base_port_name(item.output_name) not in hidden
         ]
+
+    def _virtual_endpoint_names(self) -> set[str]:
+        return {self.virtual_port_name}
 
     @staticmethod
     def _is_virtual_endpoint_name(name: str | None, expected: str) -> bool:

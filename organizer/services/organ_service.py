@@ -447,6 +447,15 @@ class OrganService:
             )
         # combination buttons are one-shot feedback: nothing to apply
 
+    def flush_effective_changes(
+        self,
+        previous: tuple[dict[int, bool], dict[tuple[str, str, int], bool]],
+    ) -> list[str]:
+        """Request effective voice/coupler differences the model already holds
+        (Crescendo transitions, General deletion, profile load) as ``derived``
+        changes: confirmed but never rolled back."""
+        return self._requests.flush_effective_changes(previous)
+
     def _flush_effective_changes(
         self,
         previous: tuple[dict[int, bool], dict[tuple[str, str, int], bool]],

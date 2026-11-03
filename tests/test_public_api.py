@@ -8,29 +8,28 @@ from tests.fakes import FakeRtMidi
 MIDI_SERVICE_SIGNALS = [
     "scan_state_changed", "devices_changed", "device_detected",
     "message_received", "assignment_message_received",
-    "assignment_scan_result", "coupler_state_received",
-    "voice_state_received", "scan_result", "error_occurred",
-    "virtual_midi_unavailable", "status_changed",
+    "assignment_scan_result", "scan_result", "error_occurred",
+    "virtual_midi_unavailable", "status_changed", "control_state_changed",
 ]
 
 MIDI_SERVICE = [
     "add_device_profile", "assign_channel", "assignment_message_received",
     "assignment_scan_result", "cancel_automatic_scan",
-    "configure_device_endpoints", "coupler_state_received", "device_detected",
+    "configure_device_endpoints", "device_detected",
     "device_infos", "device_status", "devices_changed", "disconnect_endpoint",
     "endpoint_status", "ensure_assigned_devices", "error_occurred",
     "import_configuration", "input_endpoints", "is_available", "is_connected",
     "is_input_connected", "is_output_connected", "is_registered",
-    "message_received", "mirror_input_message", "output_endpoints",
+    "message_received", "output_endpoints",
     "poll_messages", "pulse_control_output", "reconnect_endpoint",
     "reload_profile_devices", "rescan", "scan_automatically", "scan_for_cc",
     "scan_for_control_assignment", "scan_result", "scan_state_changed",
-    "scanning", "send_cc", "send_coupler_state_and_wait", "send_voice_state",
-    "send_voice_state_and_wait", "set_midi_through", "shutdown", "start",
-    "status", "status_changed", "suggested_channel", "sync_control_outputs",
-    "sync_couplers", "sync_couplers_and_wait", "sync_effective_state",
+    "scanning", "send_cc", "send_voice_state",
+    "set_midi_through", "shutdown", "start",
+    "status", "status_changed", "suggested_channel", 
+    "sync_couplers", "sync_couplers_and_wait", 
     "validate_channel_assignment", "virtual_midi_unavailable",
-    "voice_state_received",
+    "attach_engine", "engine_adapter", "refresh_engine_routes",
     "_rescan", "_apply_couplers",
 ]
 

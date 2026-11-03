@@ -193,7 +193,12 @@ class ControllerManager:
             for kind, item in matches:
                 value = 127 - midi_value if item.inverted else midi_value
                 if item.value != value:
-                    changed.extend(self.set_value(kind, item.object_id, value))
+                    # A physical controller is authoritative: its message is
+                    # already routed to the host, so apply it model-only
+                    # (the host's mirror is then an idempotent External).
+                    changed.extend(
+                        self.set_value(kind, item.object_id, value, confirmed=True)
+                    )
             return changed
 
         return []

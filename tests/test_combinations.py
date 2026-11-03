@@ -1,11 +1,9 @@
 from types import SimpleNamespace
 
-import pytest
-
 from organizer.services.midi_service import MidiService
 from organizer.services.organ_service import OrganService
 from organizer.ui.main_window import MainWindow
-from tests.fakes import FakeRtMidi
+from tests.fakes import FakeRtMidi, wait_until
 
 
 def test_combination_presets_persist_with_stable_object_ids(tmp_path):
@@ -36,7 +34,10 @@ def test_combination_presets_persist_with_stable_object_ids(tmp_path):
     }
 
 
-def test_combination_trigger_sends_only_changed_note_states(tmp_path):
+def _combination_setup(tmp_path, ports):
+    from tests.fakes import qt_app
+
+    qt_app()
     organ_service = OrganService(tmp_path / "organizer.json")
     keyboard = organ_service.add_keyboard("Great", "Manual", "great")
     voice = organ_service.add_voice(keyboard.object_id, "Principal")
@@ -49,54 +50,65 @@ def test_combination_trigger_sends_only_changed_note_states(tmp_path):
     )
     organ_service.set_voice_enabled(voice.voice_id, True)
     organ_service.set_coupler(*coupler.key, True)
-    midi_service = MidiService(
-        organ_service, rtmidi_module=FakeRtMidi(["ORGANizer"])
-    )
+    rtmidi = FakeRtMidi(ports)
+    midi_service = MidiService(organ_service, rtmidi_module=rtmidi)
     window = SimpleNamespace(
         organ_service=organ_service,
         midi_service=midi_service,
         _sync_combination_toggles=lambda _voices, _couplers: None,
     )
+    return organ_service, voice, coupler, rtmidi, midi_service, window
 
+
+def test_combination_trigger_sends_only_changed_note_states(tmp_path):
+    # Task 10: recall goes through the engine. Only differing controls are
+    # requested, and each is applied when the host mirrors it.
+    organ_service, voice, coupler, rtmidi, midi_service, window = (
+        _combination_setup(tmp_path, ["ORGANizer-Input", "ORGANizer-Output"])
+    )
     try:
         midi_service.driver.start()
-        for _ in range(2):
-            MainWindow._apply_combination_states(
-                window,
-                {voice.voice_id: False},
-                {coupler.key: False},
-            )
-
-        assert midi_service.driver._virtual_output.sent == [
+        MainWindow._apply_combination_states(
+            window,
+            {voice.voice_id: False},
+            {coupler.key: False},
+        )
+        output = midi_service.driver._virtual_output
+        assert wait_until(lambda: len(output.sent) == 2)
+        assert output.sent == [
             [0x8D, voice.voice_id, 0],
             [0x8B, coupler.midi_note, 0],
         ]
-        assert not voice.is_enabled
-        assert not coupler.is_enabled
+        assert voice.is_enabled and coupler.is_enabled  # not confirmed yet
+
+        for message in output.sent:
+            rtmidi.fire_port("ORGANizer-Input", message)
+        assert wait_until(
+            lambda: not voice.is_enabled and not coupler.is_enabled
+        )
+
+        MainWindow._apply_combination_states(
+            window, {voice.voice_id: False}, {coupler.key: False}
+        )
+        wait_until(lambda: False, timeout=0.05)
+        assert len(output.sent) == 2  # nothing differs: nothing is sent
     finally:
         midi_service.shutdown()
 
 
 def test_failed_combination_output_does_not_change_voice_state(tmp_path):
-    organ_service = OrganService(tmp_path / "organizer.json")
-    keyboard = organ_service.add_keyboard("Great", "Manual", "great")
-    voice = organ_service.add_voice(keyboard.object_id, "Principal")
-    organ_service.set_voice_enabled(voice.voice_id, True)
-
-    def fail_send(_voice_id, _enabled):
-        raise RuntimeError("MIDI output failed")
-
-    window = SimpleNamespace(
-        organ_service=organ_service,
-        midi_service=SimpleNamespace(
-            send_voice_state_and_wait=fail_send
-        ),
-        _sync_combination_toggles=lambda _voices, _couplers: None,
+    # Task 10: a missing Output port fails fast through the engine's error
+    # callback; the model keeps its state.
+    organ_service, voice, coupler, rtmidi, midi_service, window = (
+        _combination_setup(tmp_path, ["ORGANizer-Input"])
     )
-
-    with pytest.raises(RuntimeError, match="MIDI output failed"):
-        MainWindow._apply_combination_states(
-            window, {voice.voice_id: False}, {}
-        )
-
-    assert voice.is_enabled
+    errors = []
+    midi_service.error_occurred.connect(errors.append)
+    try:
+        midi_service.driver.start()
+        MainWindow._apply_combination_states(window, {voice.voice_id: False}, {})
+        assert wait_until(lambda: errors)
+        assert "ORGANizer-Output" in errors[0]
+        assert voice.is_enabled
+    finally:
+        midi_service.shutdown()

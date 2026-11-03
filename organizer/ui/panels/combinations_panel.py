@@ -4,7 +4,6 @@ Mixed into MainWindow; methods operate on the window's state and
 widgets so they stay callable as ``MainWindow.<method>``."""
 
 from collections.abc import Callable
-import copy
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -267,10 +266,15 @@ class CombinationsPanel:
             self._render_all()
 
     def _set_combination_set_mode(self, enabled: bool) -> None:
+        changed = self._combination_set_mode != bool(enabled)
         self._combination_set_mode = bool(enabled)
+        if changed:
+            self.midi_service.request_control_state(
+                COMBINATION_SET_CONTROL_ID, bool(enabled)
+            )
 
     def _clear_combination_set_mode(self) -> None:
-        self._combination_set_mode = False
+        self._set_combination_set_mode(False)
         self.combination_set_checkbox.setChecked(False)
 
     def _set_selected_combination(self, number: int) -> bool:
@@ -354,67 +358,10 @@ class CombinationsPanel:
         voice_states: dict[int, bool],
         coupler_states: dict[tuple[str, str, int], bool],
     ) -> None:
-        state = self.organ_service.state
-        applied_voices: dict[int, bool] = {}
-        applied_couplers: dict[tuple[str, str, int], bool] = {}
-        try:
-            for voice_id, target in voice_states.items():
-                voice = state.voices[voice_id]
-                if voice.is_enabled != target:
-                    self.midi_service.send_voice_state_and_wait(
-                        voice_id, target
-                    )
-                applied_voices[voice_id] = target
-
-            for key, target in coupler_states.items():
-                coupler = next(item for item in state.couplers if item.key == key)
-                if coupler.is_enabled != target:
-                    candidate = copy.deepcopy(state)
-                    for applied_key, applied_state in applied_couplers.items():
-                        candidate_coupler = next(
-                            item
-                            for item in candidate.couplers
-                            if item.key == applied_key
-                        )
-                        candidate_coupler.enabled = applied_state
-                        candidate_coupler.crescendo_enabled = False
-                    candidate_coupler = next(
-                        item for item in candidate.couplers if item.key == key
-                    )
-                    candidate_coupler.enabled = target
-                    candidate_coupler.crescendo_enabled = False
-                    try:
-                        self.midi_service.sync_couplers_and_wait(candidate)
-                        self.midi_service.send_coupler_state_and_wait(
-                            coupler.midi_note, target
-                        )
-                    except Exception:
-                        rollback = copy.deepcopy(state)
-                        for applied_key, applied_state in applied_couplers.items():
-                            rollback_coupler = next(
-                                item
-                                for item in rollback.couplers
-                                if item.key == applied_key
-                            )
-                            rollback_coupler.enabled = applied_state
-                            rollback_coupler.crescendo_enabled = False
-                        self.midi_service.sync_couplers_and_wait(rollback)
-                        raise
-                applied_couplers[key] = target
-        except Exception:
-            if applied_voices or applied_couplers:
-                self.organ_service.set_combination_states(
-                    applied_voices, applied_couplers
-                )
-                self._sync_combination_toggles(
-                    applied_voices, applied_couplers
-                )
-            raise
-
-        self.organ_service.set_combination_states(
-            applied_voices, applied_couplers
-        )
-        self._sync_combination_toggles(applied_voices, applied_couplers)
+        # Each differing voice/coupler becomes an independent engine request
+        # (origin "recall"); confirmed ones are applied as they arrive.
+        self.organ_service.set_combination_states(voice_states, coupler_states)
+        self._sync_combination_toggles(voice_states, coupler_states)
 
     def _sync_combination_toggles(
         self,
@@ -446,6 +393,7 @@ class CombinationsPanel:
 
     def _press_combination_control(self, control_id: str) -> None:
         self._combination_actions[control_id]()
+        # One-shot feedback through the engine (request On, then Off).
         self.midi_service.pulse_control_output(control_id)
 
     def _apply_combination_control(

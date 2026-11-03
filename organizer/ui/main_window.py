@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from midi.exceptions import MidiException
 from organizer.models import (
     COMBINATION_SET_CONTROL_ID,
+    midi_control_id,
 )
 from organizer.services.midi_service import MidiService
 from organizer.services.organ_service import OrganService
@@ -276,10 +277,9 @@ class MainWindow(
         self.midi_service.assignment_message_received.connect(
             self._assignment_message_received
         )
-        self.midi_service.coupler_state_received.connect(
-            self._coupler_state_received
+        self.midi_service.control_state_changed.connect(
+            self._control_state_changed
         )
-        self.midi_service.voice_state_received.connect(self._voice_state_received)
         self.midi_service.device_detected.connect(self._device_detected)
         self.midi_service.scan_result.connect(self._scan_result)
 
@@ -304,6 +304,7 @@ class MainWindow(
         return section, body
 
     def _render_all(self) -> None:
+        self.midi_service.refresh_engine_routes()
         self._clear_layout(self.keyboard_body)
         self._clear_layout(self.coupler_body)
         self._clear_layout(self.combinations_body)
@@ -346,22 +347,55 @@ class MainWindow(
                 self._sync_crescendo_outputs(crescendo_before)
 
     def _poll_midi(self) -> None:
+        # Device feedback is the engine's job now; this only drains input.
         self.midi_service.poll_messages()
-        self._sync_control_outputs()
 
-    def _control_states(self) -> dict[str, bool]:
-        states = self.organ_service.midi_control_states()
-        states[COMBINATION_SET_CONTROL_ID] = self._combination_set_mode
-        return states
-
-    def _sync_control_outputs(
-        self,
-        exclude_device_id: str | None = None,
-        exclude_control_ids: list[str] | None = None,
+    def _control_state_changed(
+        self, control_id: str, value: int, external: bool
     ) -> None:
-        self.midi_service.sync_control_outputs(
-            self._control_states(), exclude_device_id, exclude_control_ids
-        )
+        """The engine applied a change to the model; refresh its widgets."""
+        kind = control_id.partition(":")[0]
+        state = self.organ_service.state
+        if kind == "voice":
+            voice_id = next(
+                (
+                    item for item in state.voices
+                    if midi_control_id("voice", item) == control_id
+                ),
+                None,
+            )
+            if voice_id is not None:
+                self._sync_voice_toggles(voice_id)
+                if external:
+                    self._mark_combination_modified()
+        elif kind == "coupler":
+            coupler = next(
+                (
+                    item for item in state.couplers
+                    if midi_control_id("coupler", *item.key) == control_id
+                ),
+                None,
+            )
+            if coupler is not None:
+                self._sync_coupler_toggles(coupler)
+                self.midi_service.sync_couplers()
+                if external:
+                    self._mark_combination_modified()
+        elif kind == "controller-value":
+            changed = [
+                item
+                for kind_name, items in (
+                    ("Swell", state.swells),
+                    ("General Swell", state.general_swells),
+                )
+                for item in items
+                if midi_control_id("controller-value", kind_name, item.object_id)
+                == control_id
+            ]
+            self._sync_controller_values(changed)
+        elif kind in {"general", "controller-active"}:
+            self._render_all()
+        # combination buttons: one-shot feedback, nothing to refresh
 
     def _assignment_message_received(
         self,
@@ -377,9 +411,7 @@ class MainWindow(
             if self._apply_combination_control(control_id, enabled):
                 handled = True
                 if enabled and control_id != COMBINATION_SET_CONTROL_ID:
-                    self.midi_service.pulse_control_output(
-                        control_id, exclude_device_id=device_id
-                    )
+                    self.midi_service.pulse_control_output(control_id)
                 continue
             result: list[bool] = []
             if self._perform(
@@ -395,9 +427,7 @@ class MainWindow(
         if changed:
             self._sync_crescendo_outputs(before)
             self._render_all()
-        self._sync_control_outputs(device_id, control_ids)
-        if handled:
-            self.midi_service.mirror_input_message(device_id, message)
+        del message, handled  # feedback/echo handling is the engine's job
 
     def _make_midi_assignable(
         self, widget: QWidget, control_id: str, control_name: str

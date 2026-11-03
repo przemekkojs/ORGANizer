@@ -249,10 +249,8 @@ class KeyboardsPanel:
                 enabled,
             )
         ):
+            # The engine confirms the request; the model changes on apply.
             self._sync_coupler_toggles(coupler)
-            self._perform(
-                lambda: self.midi_service.sync_effective_state(previous)
-            )
             if previous[1].get(coupler.key, False) != coupler.is_enabled:
                 if getattr(self, "_active_combination", None) is not None:
                     self._mark_combination_modified()
@@ -276,27 +274,6 @@ class KeyboardsPanel:
             toggle.blockSignals(True)
             toggle.setChecked(coupler.general_enabled is True)
             toggle.blockSignals(False)
-
-    def _coupler_state_received(self, note: int, enabled: bool) -> None:
-        coupler = next(
-            (
-                item
-                for item in self.organ_service.state.couplers
-                if item.midi_note == note
-            ),
-            None,
-        )
-        if coupler is None or coupler.enabled == enabled:
-            return
-        was_enabled = coupler.is_enabled
-        if self._perform(
-            lambda: self.organ_service.set_coupler_by_midi_note(note, enabled)
-        ):
-            self._sync_coupler_toggles(coupler)
-            if was_enabled != coupler.is_enabled:
-                self.midi_service.sync_couplers()
-                if getattr(self, "_active_combination", None) is not None:
-                    self._mark_combination_modified()
 
 
 def _coupler_label(

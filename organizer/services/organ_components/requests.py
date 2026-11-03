@@ -155,6 +155,16 @@ class ChangeRequestManager:
                         int(old),
                     )
                 )
+        # A difference already on its way (e.g. flushed by a General a moment
+        # ago) must not be requested twice.
+        items = [
+            item
+            for item in items
+            if not (
+                self._pending.get(item[0])
+                and self._pending[item[0]][-1][0] == item[1]
+            )
+        ]
         return self.flush(items)
 
     def _take(self, control_id: str, value: int) -> tuple[str, int | None] | None:
