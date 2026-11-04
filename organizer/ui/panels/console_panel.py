@@ -19,8 +19,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from organizer.models import combination_controls, midi_control_id, voice_label
+from organizer.models import (
+    VoiceType,
+    combination_controls,
+    midi_control_id,
+    voice_label,
+)
 from organizer.ui.console_layout import (
+    MIN_TOGGLE,
     column_height,
     coupler_columns,
     fit,
@@ -38,6 +44,7 @@ class ConsolePanel:
         """Create the permanent scroll container inside ``console_page``."""
         self._console_voice_toggles: dict[int, list[ConsoleToggle]] = {}
         self._console_coupler_toggles: dict[tuple, list[ConsoleToggle]] = {}
+        self._console_canceler_toggles: dict[tuple[str, str], ConsoleToggle] = {}
         self._console_fingerprint_value: tuple | None = None
         self._console_group_counts: list[int] = []
         self._console_coupler_count = 0
@@ -70,7 +77,10 @@ class ConsolePanel:
                 (k.object_id, k.name, tuple(v.voice_id for v in organ.voices_for_keyboard(k.object_id)))
                 for k in state.keyboards
             ),
-            tuple((v.voice_id, v.name) for v in state.voices.values()),
+            tuple(
+                (v.voice_id, v.name, v.voice_type, v.footage)
+                for v in state.voices.values()
+            ),
             tuple(c.key for c in state.couplers),
             tuple((g.general_id, g.name) for g in state.generals),
             len(state.swells),
@@ -85,6 +95,7 @@ class ConsolePanel:
         generals = list(state.generals)
         self._console_voice_toggles = {}
         self._console_coupler_toggles = {}
+        self._console_canceler_toggles = {}
 
         content = QWidget()
         content.setObjectName("console-content")
@@ -104,6 +115,7 @@ class ConsolePanel:
         fixed.append(steering)
 
         root.addWidget(self._console_build_couplers(generals), 0)
+        root.addWidget(self._console_build_general_cancelers(generals), 0)
         root.addWidget(self._console_build_voices(generals), 0)
         bottom = self._console_build_bottom()
         root.addWidget(bottom)
@@ -115,6 +127,8 @@ class ConsolePanel:
             + HEADER_HEIGHT
             + GAP * 2 * 6
             + 16
+            # General canceler row + the per-group canceler row (fixed height)
+            + 2 * (MIN_TOGGLE + GAP)
         )
         old = self._console_scroll.takeWidget()
         if old is not None:
@@ -272,6 +286,31 @@ class ConsolePanel:
         grid.setColumnStretch(max(per_row, 1), 1)
         return panel
 
+    def _console_canceler_row(
+        self, scope: str, generals, name: str
+    ) -> QWidget:
+        row = QWidget()
+        row.setObjectName(name)
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(GAP)
+        prefix = "canceler-general-" if scope == "general" else "canceler-"
+        for kind, text in (("reed", "Reeds off"), ("mixture", "Mixtures off")):
+            toggle = ConsoleToggle(text, prefix + kind, len(generals))
+            toggle.clicked_toggle.connect(
+                lambda kind_item=kind, scope_item=scope:
+                    self._console_toggle_canceler(kind_item, scope_item)
+            )
+            self._console_canceler_toggles[(kind, scope)] = toggle
+            layout.addWidget(toggle)
+        layout.addStretch(1)
+        return row
+
+    def _console_build_general_cancelers(self, generals) -> QWidget:
+        return self._console_canceler_row(
+            "general", generals, "console-cancelers-general"
+        )
+
     def _console_build_voices(self, generals) -> QWidget:
         organ = self.organ_service
         panel = QWidget()
@@ -309,6 +348,11 @@ class ConsolePanel:
             header.addWidget(name, 1)
             header.addWidget(next_button)
             column.addLayout(header)
+            column.addWidget(
+                self._console_canceler_row(
+                    keyboard_id, generals, f"console-cancelers-{keyboard_id}"
+                )
+            )
             grid = QGridLayout()
             grid.setSpacing(GAP)
             height = column_height(len(voices))
@@ -417,6 +461,8 @@ class ConsolePanel:
         ):
             for toggle in toggles:
                 toggle.set_scale(plan.toggle_w, plan.toggle_h)
+        for toggle in self._console_canceler_toggles.values():
+            toggle.set_scale(plan.toggle_w, MIN_TOGGLE)
         policy = (
             Qt.ScrollBarPolicy.ScrollBarAsNeeded
             if plan.scroll
@@ -453,11 +499,18 @@ class ConsolePanel:
             includes = [g.voice_states.get(voice_id, False) for g in generals]
             lit = [f and g.general_id == active_id for f, g in zip(includes, generals)]
             hints = [f and not on for f, on in zip(includes, lit)]
+            reed = voice.cancelled and voice.voice_type is VoiceType.REED
+            mixture = voice.cancelled and voice.voice_type is VoiceType.MIXTURE
             for toggle in toggles:
                 toggle.set_checked(voice.enabled)
                 toggle.indicators.set_states(
-                    False, False, voice.crescendo_enabled, lit, hints
+                    reed, mixture, voice.crescendo_enabled, lit, hints
                 )
+        for (kind, scope), toggle in self._console_canceler_toggles.items():
+            try:
+                toggle.set_checked(organ.canceler_state(kind, scope))
+            except ValueError:
+                pass
         couplers = {c.key: c for c in state.couplers}
         for key, toggles in self._console_coupler_toggles.items():
             coupler = couplers.get(key)
@@ -506,6 +559,12 @@ class ConsolePanel:
         # Hand register only, like the Voices tab; Crescendo/General show in
         # the indicators.
         self._update_voice(voice, enabled=not voice.enabled)
+        self._console_refresh()
+
+    def _console_toggle_canceler(self, kind: str, scope: str) -> None:
+        self._canceler_toggled(
+            kind, scope, not self.organ_service.canceler_state(kind, scope)
+        )
         self._console_refresh()
 
     def _console_toggle_coupler(self, coupler) -> None:

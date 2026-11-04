@@ -216,7 +216,7 @@ def test_voice_group_columns(tmp_path):
         group = window.console_page.findChild(QWidget, f"console-group-{kb_id}")
         voice_toggles = group.findChildren(QWidget, "console-voice")
         assert len(voice_toggles) == 30
-        grid = group.layout().itemAt(1).layout()
+        grid = group.layout().itemAt(2).layout()  # header, canceler row, grid
         columns = {grid.getItemPosition(grid.indexOf(t))[1] for t in voice_toggles}
         assert len(columns) == 2
     finally:
@@ -480,3 +480,69 @@ def test_console_shows_current_state_when_returning_to_tab(env):
     toggle = window._console_voice_toggles[voice.voice_id][0]
     assert toggle.isChecked()
     assert toggle.indicators.crescendo.isChecked()
+
+
+# --- cancelers -------------------------------------------------------------
+
+@pytest.fixture
+def canceler_env(tmp_path):
+    from organizer.models import VoiceType
+
+    def populate(organ):
+        great = organ.add_keyboard("Great", "Manual", "great")
+        organ.add_voice(great.object_id, "Trompete", VoiceType.REED, "8")
+        organ.add_voice(great.object_id, "Mixtur", VoiceType.MIXTURE)
+
+    window, organ, midi = make_window(tmp_path, populate)
+    yield window, organ, midi
+    close(window, midi)
+
+
+def test_console_general_canceler_row_sits_between_couplers_and_voices(canceler_env):
+    window, _, _ = canceler_env
+    page = show_console(window)
+    root = page.findChild(QWidget, "console-content").layout()
+    names = [root.itemAt(i).widget().objectName() for i in range(root.count()) if root.itemAt(i).widget()]
+    assert names.index("console-couplers") + 1 == names.index("console-cancelers-general")
+    assert names.index("console-cancelers-general") + 1 == names.index("console-voices")
+    assert toggles(window, "canceler-general-reed")
+    assert toggles(window, "canceler-general-mixture")
+
+
+def test_console_group_canceler_row_is_above_voice_grid(canceler_env):
+    window, organ, _ = canceler_env
+    page = show_console(window)
+    great = organ.state.keyboards[0]
+    group = page.findChild(QWidget, f"console-group-{great.object_id}")
+    reed = group.findChild(QWidget, "console-canceler-reed")
+    voice = group.findChild(QWidget, "console-voice")
+    assert reed is not None and voice is not None
+    layout = group.layout()
+    row_index = next(
+        i for i in range(layout.count())
+        if layout.itemAt(i).widget() is not None
+        and layout.itemAt(i).widget().findChild(QWidget, "console-canceler-reed")
+    )
+    grid_index = next(
+        i for i in range(layout.count())
+        if layout.itemAt(i).layout() is not None
+        and layout.itemAt(i).layout().indexOf(voice) >= 0
+    )
+    assert row_index == 1 and grid_index == 2  # header, cancelers, grid
+
+
+def test_console_canceler_toggle_engages_and_lights_reed_indicator(canceler_env):
+    window, organ, _ = canceler_env
+    show_console(window)
+    great = organ.state.keyboards[0]
+    reed = next(v for v in organ.state.voices.values() if v.voice_type.value == "reed")
+    mixture = next(v for v in organ.state.voices.values() if v.voice_type.value == "mixture")
+    window._console_canceler_toggles[("reed", great.object_id)].clicked_toggle.emit()
+    assert organ.canceler_state("reed", great.object_id) is True
+    assert window._console_canceler_toggles[("reed", great.object_id)].isChecked()
+    reed_toggle = window._console_voice_toggles[reed.voice_id][0]
+    mixture_toggle = window._console_voice_toggles[mixture.voice_id][0]
+    assert reed_toggle.indicators.reed.isChecked()
+    assert not reed_toggle.indicators.mixture.isChecked()
+    assert not mixture_toggle.indicators.reed.isChecked()
+    assert reed_toggle.isChecked() == reed.enabled
