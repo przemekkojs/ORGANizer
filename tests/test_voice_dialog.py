@@ -73,7 +73,7 @@ def test_registers_tab_shows_footage_labels_in_sort_order(tmp_path):
         app.processEvents()
         texts = [
             box.text()
-            for box in window.voices_body.itemAt(0).widget().findChildren(QCheckBox)
+            for box in window.voices_body.itemAt(1).widget().findChildren(QCheckBox)
             if box.text() in {"Trompete 8'", "Octave 4'"}
         ]
         assert texts == ["Trompete 8'", "Octave 4'"]

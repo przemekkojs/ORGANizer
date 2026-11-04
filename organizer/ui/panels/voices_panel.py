@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 from organizer.models import (
     OrganKeyboard,
     Voice,
+    VoiceType,
     midi_control_id,
     voice_label,
 )
@@ -32,6 +33,7 @@ class VoicesPanel:
             self.voices_body.addWidget(QLabel("Add a keyboard to configure voices."))
             return
         voice_limit_reached = len(self.organ_service.state.voices) >= 256
+        self.voices_body.addWidget(self._canceler_row("general", "General"))
         for keyboard in self.organ_service.state.keyboards:
             group = QGroupBox(keyboard.name)
             layout = QVBoxLayout(group)
@@ -64,6 +66,7 @@ class VoicesPanel:
             header.addWidget(assign_existing)
             header.addWidget(add_voice)
             layout.addLayout(header)
+            layout.addWidget(self._canceler_row(keyboard.object_id, keyboard.name))
             if not voices:
                 layout.addWidget(QLabel("No voices assigned to this section."))
             for voice in voices:
@@ -112,11 +115,70 @@ class VoicesPanel:
                 self._remove_voice(keyboard_item, voice_item)
         )
         layout.addWidget(user_toggle, 1)
+        for voice_type, text, registry in (
+            (VoiceType.REED, "Reed cancelled", self._reed_cancelled_toggles),
+            (VoiceType.MIXTURE, "Mixture cancelled", self._mixture_cancelled_toggles),
+        ):
+            if voice.voice_type is not voice_type:
+                continue
+            cancelled_toggle = QCheckBox(text)
+            cancelled_toggle.setChecked(voice.cancelled)
+            cancelled_toggle.setEnabled(False)
+            cancelled_toggle.setToolTip("Silenced toward the host by a canceler")
+            registry.setdefault(voice.voice_id, []).append(cancelled_toggle)
+            layout.addWidget(cancelled_toggle)
         layout.addWidget(crescendo_toggle)
         layout.addWidget(general_toggle)
         layout.addWidget(edit)
         layout.addWidget(remove)
         return row
+
+    def _canceler_row(self, scope: str, scope_label: str) -> QWidget:
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        prefix = "canceler-general-" if scope == "general" else "canceler-"
+        for kind, text in (("reed", "Reeds off"), ("mixture", "Mixtures off")):
+            box = QCheckBox(text)
+            box.setObjectName(prefix + kind)
+            box.setChecked(self.organ_service.canceler_state(kind, scope))
+            self._make_midi_assignable(
+                box,
+                midi_control_id("canceler", kind, scope),
+                f"{scope_label}: {text}",
+            )
+            box.toggled.connect(
+                lambda engaged, kind_item=kind, scope_item=scope:
+                    self._canceler_toggled(kind_item, scope_item, engaged)
+            )
+            self._canceler_toggles.setdefault((kind, scope), []).append(box)
+            layout.addWidget(box)
+        layout.addStretch(1)
+        return row
+
+    def _canceler_toggled(self, kind: str, scope: str, engaged: bool) -> None:
+        if self.organ_service.canceler_state(kind, scope) != engaged:
+            self._perform(
+                lambda: self.organ_service.set_canceler(kind, scope, engaged)
+            )
+        self._sync_cancelers()
+
+    def _sync_cancelers(self) -> None:
+        """Show the model's canceler flags and every voice's cancelled state."""
+        for (kind, scope), boxes in self._canceler_toggles.items():
+            try:
+                engaged = self.organ_service.canceler_state(kind, scope)
+            except ValueError:
+                continue
+            for box in boxes:
+                box.blockSignals(True)
+                box.setChecked(engaged)
+                box.blockSignals(False)
+        for voice_id in {*self._reed_cancelled_toggles, *self._mixture_cancelled_toggles}:
+            self._sync_voice_toggles(voice_id)
+        refresh = getattr(self, "_console_refresh", None)
+        if refresh is not None:
+            refresh()
 
     def _assign_existing_voice(self, keyboard: OrganKeyboard) -> None:
             assigned_ids = set(keyboard.voice_ids or [])
@@ -253,6 +315,11 @@ class VoicesPanel:
             toggle.blockSignals(True)
             toggle.setChecked(voice.enabled)
             toggle.blockSignals(False)
+        for registry in (self._reed_cancelled_toggles, self._mixture_cancelled_toggles):
+            for toggle in registry.get(voice_id, []):
+                toggle.blockSignals(True)
+                toggle.setChecked(voice.cancelled)
+                toggle.blockSignals(False)
         for toggle in self._crescendo_voice_toggles.get(voice_id, []):
             toggle.blockSignals(True)
             toggle.setChecked(voice.crescendo_enabled)

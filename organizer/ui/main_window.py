@@ -65,6 +65,9 @@ class MainWindow(
         self._voice_toggles: dict[int, list[QCheckBox]] = {}
         self._crescendo_voice_toggles: dict[int, list[QCheckBox]] = {}
         self._general_voice_toggles: dict[int, list[QCheckBox]] = {}
+        self._reed_cancelled_toggles: dict[int, list[QCheckBox]] = {}
+        self._mixture_cancelled_toggles: dict[int, list[QCheckBox]] = {}
+        self._canceler_toggles: dict[tuple[str, str], list[QCheckBox]] = {}
         self._coupler_toggles: dict[
             tuple[str, str, int], list[QCheckBox]
         ] = {}
@@ -361,6 +364,9 @@ class MainWindow(
         self._voice_toggles.clear()
         self._crescendo_voice_toggles.clear()
         self._general_voice_toggles.clear()
+        self._reed_cancelled_toggles.clear()
+        self._mixture_cancelled_toggles.clear()
+        self._canceler_toggles.clear()
         self._coupler_toggles.clear()
         self._crescendo_coupler_toggles.clear()
         self._general_coupler_toggles.clear()
@@ -449,6 +455,8 @@ class MainWindow(
                     self._sync_coupler_toggles(coupler)
         elif kind in {"general", "controller-active"}:
             self._render_all()
+        elif kind == "canceler":
+            self._sync_cancelers()
         # combination buttons: one-shot feedback, nothing to refresh
 
     def _assignment_message_received(
