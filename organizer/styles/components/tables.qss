@@ -1,0 +1,51 @@
+QTableView, QTreeView, QListView, QTableWidget, QTreeWidget, QListWidget {
+    background-color: {{surface}};
+    alternate-background-color: {{background}};
+    color: {{text_primary}};
+    gridline-color: {{border}};
+    border: {{border_width}}px solid {{border}};
+    border-radius: {{radius_small}}px;
+    selection-background-color: {{selection}};
+    selection-color: {{text_primary}};
+    outline: none;
+}
+
+QTableView:focus, QTreeView:focus, QListView:focus {
+    border-color: {{focus}};
+}
+
+QTableView::item, QTreeView::item, QListView::item {
+    padding: 3px 6px;
+}
+
+QTableView::item:hover, QTreeView::item:hover, QListView::item:hover {
+    background-color: {{hover}};
+}
+
+QTableView::item:selected, QTreeView::item:selected, QListView::item:selected {
+    background-color: {{selection}};
+    color: {{text_primary}};
+}
+
+QTableView::item:disabled, QTreeView::item:disabled, QListView::item:disabled {
+    color: {{disabled_text}};
+}
+
+QHeaderView {
+    background-color: {{surface}};
+}
+
+QHeaderView::section {
+    background-color: {{surface_elevated}};
+    color: {{text_secondary}};
+    border: none;
+    border-right: {{border_width}}px solid {{border}};
+    border-bottom: {{border_width}}px solid {{border}};
+    padding: 5px 8px;
+    font-weight: {{font_weight_medium}};
+}
+
+QTableCornerButton::section {
+    background-color: {{surface_elevated}};
+    border: none;
+}

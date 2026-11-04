@@ -9,11 +9,12 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QPushButton,
-    QInputDialog,
 )
+from organizer.ui.dialogs.messages import ask_text
 from organizer.models import (
     Coupler,
     Voice,
+    voice_sort_key,
 )
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
 from organizer.ui.panels.keyboards_panel import _coupler_label
@@ -70,7 +71,7 @@ class CrescendoPanel:
                 if voice is not None and voice_id not in assigned:
                     voices.append(voice)
                     assigned.add(voice_id)
-            sections.append((keyboard.name, voices))
+            sections.append((keyboard.name, sorted(voices, key=voice_sort_key)))
         return sections
 
     def _crescendo_unassigned_voices(self) -> list[Voice]:
@@ -79,11 +80,14 @@ class CrescendoPanel:
             for keyboard in self.organ_service.state.keyboards
             for voice_id in keyboard.voice_ids or []
         }
-        return [
-            voice
-            for voice_id, voice in self.organ_service.state.voices.items()
-            if voice_id not in assigned
-        ]
+        return sorted(
+            (
+                voice
+                for voice_id, voice in self.organ_service.state.voices.items()
+                if voice_id not in assigned
+            ),
+            key=voice_sort_key,
+        )
 
     def _crescendo_couplers(self) -> list[tuple[Coupler, str]]:
         keyboards = {
@@ -109,7 +113,7 @@ class CrescendoPanel:
             self._render_all()
 
     def _create_crescendo_config(self) -> None:
-        name, accepted = QInputDialog.getText(
+        name, accepted = ask_text(
             self, "New Crescendo configuration", "Configuration name:"
         )
         if accepted and self._perform(
@@ -144,7 +148,7 @@ class CrescendoPanel:
         )
         if config is None:
             return
-        name, accepted = QInputDialog.getText(
+        name, accepted = ask_text(
             self,
             "Rename Crescendo configuration",
             "Configuration name:",

@@ -25,6 +25,7 @@ snapshot.
 """
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Callable, Iterable
 from typing import Any
@@ -33,7 +34,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 
 from midi.constants import COUPLER_LOGICAL_CHANNEL, VOICE_LOGICAL_CHANNELS
 from midi.messages import ControlKey
-from organizer.models import combination_controls, midi_control_id
+from organizer.models import combination_controls, midi_control_id, voice_label
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +135,7 @@ def build_routes(
         )
 
     for voice_id, voice in state.voices.items():
-        protocol(midi_control_id("voice", voice_id), voice_key(voice_id), voice.name)
+        protocol(midi_control_id("voice", voice_id), voice_key(voice_id), voice_label(voice))
     keyboard_names = {item.object_id: item.name for item in state.keyboards}
     for coupler in state.couplers:
         source = keyboard_names.get(coupler.source_id, "?")
@@ -181,12 +182,21 @@ def build_routes(
         if controller is not None
     )
     assigned.extend(combination_controls().items())
+    # Cancelers silence voices toward the host: their routes never include it.
+    canceler_ids = set()
+    for scope, scope_label in [("general", "General")] + [
+        (item.object_id, item.name) for item in state.keyboards
+    ]:
+        for kind, text in (("reed", "Reeds off"), ("mixture", "Mixtures off")):
+            control_id = midi_control_id("canceler", kind, scope)
+            canceler_ids.add(control_id)
+            assigned.append((control_id, f"{scope_label}: {text}"))
     for control_id, label in assigned:
         assignment = state.midi_assignments.get(control_id)
         if assignment is None:
             continue
         confirmers = devices(assignment)
-        if assignment.host_confirms:
+        if assignment.host_confirms and control_id not in canceler_ids:
             confirmers.add(HOST)
         add(
             control_id,
@@ -286,6 +296,7 @@ class EngineAdapter(QObject):
         return (
             id(state),
             len(state.voices),
+            len(state.keyboards),
             len(state.couplers),
             len(state.generals),
             len(state.swells),
@@ -342,10 +353,13 @@ class EngineAdapter(QObject):
         """Engine thread. Under an active General a device's voice/coupler
         press only edits the hand registers: it must not reach the host."""
         route = self._routes.by_key.get(key)
-        if (
-            route is None
-            or self._organ.active_general_id is None
-            or route.control_id.partition(":")[0] not in {"voice", "coupler"}
+        if route is None:
+            return False
+        kind, _, rest = route.control_id.partition(":")
+        if kind not in {"voice", "coupler"}:
+            return False
+        if self._organ.active_general_id is None and not (
+            kind == "voice" and self._organ.is_voice_cancelled(json.loads(rest)[0])
         ):
             return False
         self._hand_press.emit(route.control_id, int(value), device_id)
@@ -359,6 +373,9 @@ class EngineAdapter(QObject):
         route = self._by_id.get(control_id)
         send = getattr(self._engine, "send_unconfirmed", None)
         effective = self._organ.effective_control_state(control_id)
+        hand = self._organ.cancelled_hand_state(control_id)
+        if hand is not None:
+            effective = hand  # a cancelled voice shows its hand register
         if route is not None and send is not None and effective is not None:
             send(route.key, int(effective), {device_id})
 
@@ -401,6 +418,17 @@ class EngineAdapter(QObject):
         if batch:
             self._engine.flush_controls(batch)
         return sent
+
+    def send_host(self, control_id: str, value: int) -> bool:
+        """Tell only the host a control's value, without a confirmation round
+        (a canceler silences a voice toward Hauptwerk, not toward devices)."""
+        self._ensure_routes()
+        route = self._by_id.get(control_id)
+        send = getattr(self._engine, "send_unconfirmed", None)
+        if route is None or send is None:
+            return False
+        send(route.key, int(value), {HOST})
+        return True
 
     def notify_off(self, control_id: str) -> bool:
         """Send Off to a control's confirmers without a confirmation round.

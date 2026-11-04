@@ -1,12 +1,12 @@
-from PySide6.QtWidgets import QMessageBox, QWidget
+from PySide6.QtWidgets import QWidget
+
+from organizer.ui.dialogs.messages import confirm
 
 
 def confirm_delete(parent: QWidget, object_name: str, object_type: str) -> bool:
-    answer = QMessageBox.question(
+    return confirm(
         parent,
         "Confirm removal",
         f'Remove {object_type} "{object_name}"?',
-        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-        QMessageBox.StandardButton.Cancel,
+        destructive=True,
     )
-    return answer == QMessageBox.StandardButton.Yes

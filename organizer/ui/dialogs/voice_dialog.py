@@ -1,4 +1,5 @@
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
@@ -6,7 +7,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from organizer.models import Voice
+from organizer.models import VOICE_TYPE_LABELS, Voice, VoiceType
+from organizer.models.voice_types import normalize_footage
 
 
 class VoiceDialog(QDialog):
@@ -14,8 +16,20 @@ class VoiceDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Voice settings")
         self.name_input = QLineEdit(voice.name if voice else "")
+        self.name_input.setObjectName("voice-name")
+        self.type_input = QComboBox()
+        self.type_input.setObjectName("voice-type")
+        for voice_type in VoiceType:
+            self.type_input.addItem(VOICE_TYPE_LABELS[voice_type], voice_type)
+        current = voice.voice_type if voice else VoiceType.PRINCIPAL
+        self.type_input.setCurrentIndex(self.type_input.findData(current))
+        self.footage_input = QLineEdit(voice.footage or "" if voice else "")
+        self.footage_input.setObjectName("voice-footage")
+        self.footage_input.setPlaceholderText("e.g. 8 or 2 2/3")
         form = QFormLayout()
         form.addRow("Name", self.name_input)
+        form.addRow("Type", self.type_input)
+        form.addRow("Footage", self.footage_input)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok
             | QDialogButtonBox.StandardButton.Cancel
@@ -26,8 +40,9 @@ class VoiceDialog(QDialog):
         layout.addLayout(form)
         layout.addWidget(buttons)
 
-    def get_values(self) -> str:
+    def get_values(self) -> tuple[str, VoiceType, str | None]:
         name = self.name_input.text().strip()
         if not name:
             raise ValueError("A voice name is required.")
-        return name
+        footage = normalize_footage(self.footage_input.text())
+        return name, VoiceType(self.type_input.currentData()), footage

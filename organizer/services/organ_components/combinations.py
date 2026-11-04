@@ -39,7 +39,7 @@ class CombinationManager:
         request = self._ctx.host._request_change
         for voice_id, enabled in voice_states.items():
             voice = voices[voice_id]
-            if voice.is_enabled != bool(enabled) and request(
+            if not voice.cancelled and voice.is_enabled != bool(enabled) and request(
                 midi_control_id("voice", voice_id),
                 int(bool(enabled)),
                 int(voice.is_enabled),
@@ -77,7 +77,8 @@ class CombinationManager:
         previous = self._ctx.state.combination_presets.get(number)
         self._ctx.state.combination_presets[number] = CombinationPreset(
             voice_states={
-                voice_id: voice.is_enabled
+                # Cancelers are not stored: keep the drawn state.
+                voice_id: voice.drawn
                 for voice_id, voice in self._ctx.state.voices.items()
             },
             coupler_states={

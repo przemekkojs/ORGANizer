@@ -1,0 +1,15 @@
+{
+  "family": "Inter",
+  "fallback_families": [
+    "Segoe UI",
+    "Helvetica Neue",
+    "Arial",
+    "sans-serif"
+  ],
+  "size": 10,
+  "size_small": 9,
+  "size_title": 12,
+  "weight_regular": 400,
+  "weight_medium": 500,
+  "weight_semibold": 600
+}

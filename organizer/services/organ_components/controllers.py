@@ -191,7 +191,8 @@ class ControllerManager:
                 if object_id in general.swell_ids and general.value != value:
                     general.value = value
                     changed.append(general)
-        self._ctx.host.save()
+        # Slider values change many times per second: persist on close.
+        self._ctx.host.save_deferred()
         return changed
 
     def update_from_midi(self, device_id: str, message: list[int]) -> list[ControllerObject]:

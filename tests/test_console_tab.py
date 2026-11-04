@@ -1,0 +1,548 @@
+"""Console tab tests (offscreen Qt)."""
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from organizer.services.midi_service import MidiService  # noqa: E402
+from organizer.services.organ_service import OrganService  # noqa: E402
+from organizer.ui.main_window import MainWindow  # noqa: E402
+from tests.fakes import FakeRtMidi  # noqa: E402
+
+
+def _app() -> QApplication:
+    return QApplication.instance() or QApplication([])
+
+
+def make_window(tmp_path, populate=None):
+    _app()
+    organ = OrganService(tmp_path / "organizer.json")
+    midi = MidiService(
+        organ,
+        rtmidi_module=FakeRtMidi(["Device", "ORGANizer-Input", "ORGANizer-Output"]),
+    )
+    organ.create_empty_profile("Smoke")
+    if populate:
+        populate(organ)
+    window = MainWindow(organ, midi)
+    return window, organ, midi
+
+
+def close(window, midi):
+    window._message_timer.stop()
+    window.close()
+    midi.shutdown()
+
+
+@pytest.fixture
+def env(tmp_path):
+    def populate(organ):
+        great = organ.add_keyboard("Great", "Manual", "great")
+        swell = organ.add_keyboard("Swell", "Manual", "swell")
+        organ.add_voice(great.object_id, "Principal 8")
+        organ.add_voice(swell.object_id, "Gedackt 8")
+        organ.create_general("Tutti")
+
+    window, organ, midi = make_window(tmp_path, populate)
+    yield window, organ, midi
+    close(window, midi)
+
+
+def test_tab_count_still_8(env):
+    window, _, _ = env
+    assert window.tab_widget.count() == 8
+
+
+def test_render_all_skips_widgets_while_console_active(env):
+    window, _, midi = env
+    calls = {"voices": 0, "routes": 0}
+    window._render_voices = lambda: calls.__setitem__("voices", calls["voices"] + 1)
+    original = midi.refresh_engine_routes
+    midi.refresh_engine_routes = lambda: (
+        calls.__setitem__("routes", calls["routes"] + 1), original()
+    )[1]
+    window.tab_widget.setCurrentWidget(window.console_page)
+    assert window._console_active()
+    window._render_all()
+    assert calls["voices"] == 0
+    assert calls["routes"] >= 1
+    assert window._widgets_stale is True
+
+
+def test_leaving_console_renders_stale_widgets(env):
+    window, _, _ = env
+    count = {"n": 0}
+    window._render_voices = lambda: count.__setitem__("n", count["n"] + 1)
+    window.tab_widget.setCurrentWidget(window.console_page)
+    window._render_all()
+    assert count["n"] == 0
+    window.tab_widget.setCurrentIndex(0)
+    assert count["n"] == 1
+    assert window._widgets_stale is False
+
+
+from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+
+from organizer.ui.widgets.console_toggle import ConsoleToggle, IndicatorRow  # noqa: E402
+
+
+def test_indicator_count_and_order():
+    _app()
+    row = IndicatorRow(2)
+    names = [i.objectName() for i in row.indicators]
+    assert names == [
+        "indicator-reed", "indicator-mixture", "indicator-crescendo",
+        "indicator-general-0", "indicator-general-1",
+    ]
+
+
+def test_indicators_have_no_text():
+    _app()
+    from PySide6.QtWidgets import QLabel
+    row = IndicatorRow(3)
+    assert not row.findChildren(QLabel)
+    assert not hasattr(row.reed, "text")
+
+
+def test_indicators_ignore_clicks():
+    _app()
+    toggle = ConsoleToggle("X", "voice", 1)
+    toggle.set_scale(100, 100)
+    toggle.show()
+    got = []
+    toggle.clicked_toggle.connect(lambda: got.append(1))
+    ind = toggle.indicators.reed
+    assert ind.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    centre = ind.mapTo(toggle, ind.rect().center())
+    QTest.mouseClick(ind, Qt.MouseButton.LeftButton)
+    assert not ind.isChecked()
+    toggle.indicators.set_states(True, False, False, [False])
+    assert toggle.indicators.reed.isChecked()
+    assert centre is not None
+
+
+def test_toggle_click_emits_once():
+    _app()
+    toggle = ConsoleToggle("Principal", "voice", 0)
+    toggle.set_scale(90, 90)
+    toggle.show()
+    got = []
+    toggle.clicked_toggle.connect(lambda: got.append(1))
+    QTest.mouseClick(toggle, Qt.MouseButton.LeftButton, pos=QPoint(45, 60))
+    assert got == [1]
+
+
+def test_toggle_min_size_75():
+    _app()
+    toggle = ConsoleToggle("X", "coupler", 0)
+    toggle.set_scale(10, 10)
+    assert toggle.width() == 75 and toggle.height() == 75
+    assert toggle.minimumWidth() == 75
+
+
+def test_checked_property_updates():
+    _app()
+    toggle = ConsoleToggle("X", "voice", 0)
+    toggle.set_checked(True)
+    assert toggle.property("checked") is True and toggle.isChecked()
+    assert toggle.property("role") == "voice"
+    assert toggle.objectName() == "console-voice"
+
+
+# ---------------------------------------------------------------- Task 6
+from PySide6.QtWidgets import QPushButton, QWidget  # noqa: E402
+
+
+def show_console(window):
+    window.tab_widget.setCurrentWidget(window.console_page)
+    return window.console_page
+
+
+def toggles(window, role):
+    return window.console_page.findChildren(QWidget, f"console-{role}")
+
+
+def test_console_builds_all_sections(env):
+    window, _, _ = env
+    page = show_console(window)
+    for name in (
+        "console-profile-name", "console-combinations", "console-steering",
+        "console-couplers", "console-voices", "console-bottom",
+    ):
+        assert page.findChild(QWidget, name) is not None, name
+
+
+def test_profile_name_shown(env):
+    window, _, _ = env
+    show_console(window)
+    assert window.console_profile_label.text() == "Smoke"
+
+
+def test_coupler_grid_max_10_per_row(tmp_path):
+    def populate(organ):
+        for name in ("A", "B", "C"):
+            organ.add_keyboard(name, "Manual", name)
+
+    window, organ, midi = make_window(tmp_path, populate)
+    try:
+        show_console(window)
+        couplers = toggles(window, "coupler")
+        assert len(couplers) == len(organ.state.couplers) > 10
+        rows = {}
+        for toggle in couplers:
+            rows.setdefault(toggle.parentWidget().layout().getItemPosition(
+                toggle.parentWidget().layout().indexOf(toggle))[0], 0)
+            rows[toggle.parentWidget().layout().getItemPosition(
+                toggle.parentWidget().layout().indexOf(toggle))[0]] += 1
+        assert max(rows.values()) <= 10
+        assert len(rows) >= 2
+    finally:
+        close(window, midi)
+
+
+def test_voice_group_columns(tmp_path):
+    def populate(organ):
+        kb = organ.add_keyboard("Great", "Manual", "great")
+        for i in range(30):
+            organ.add_voice(kb.object_id, f"V{i}")
+
+    window, organ, midi = make_window(tmp_path, populate)
+    try:
+        show_console(window)
+        kb_id = organ.state.keyboards[0].object_id
+        group = window.console_page.findChild(QWidget, f"console-group-{kb_id}")
+        voice_toggles = group.findChildren(QWidget, "console-voice")
+        assert len(voice_toggles) == 30
+        grid = group.layout().itemAt(2).layout()  # header, canceler row, grid
+        columns = {grid.getItemPosition(grid.indexOf(t))[1] for t in voice_toggles}
+        assert len(columns) == 2
+    finally:
+        close(window, midi)
+
+
+def test_group_order_buttons_reorder_display_only(env):
+    window, organ, _ = env
+    show_console(window)
+    ids = [k.object_id for k in organ.state.keyboards]
+    first = window.console_page.findChild(QWidget, f"console-group-{ids[0]}")
+    last = window.console_page.findChild(QWidget, f"console-group-{ids[1]}")
+    assert not first.findChild(QPushButton, "console-group-prev").isEnabled()
+    assert last.findChild(QPushButton, "console-group-next").isEnabled() is False
+    last.findChild(QPushButton, "console-group-prev").click()
+    assert organ.console_keyboard_order() == [ids[1], ids[0]]
+    assert [k.object_id for k in organ.state.keyboards] == ids
+    first = window.console_page.findChild(QWidget, f"console-group-{ids[1]}")
+    assert not first.findChild(QPushButton, "console-group-prev").isEnabled()
+
+
+def test_steering_strip_hand_vs_general(env):
+    window, organ, _ = env
+    show_console(window)
+    hand = window.console_page.findChild(QWidget, "console-steering-hand")
+    g0 = window.console_page.findChild(QWidget, "console-steering-general-0")
+    assert hand.isChecked() and not g0.isChecked()
+    assert not hand.isEnabled() or hand.testAttribute(
+        Qt.WidgetAttribute.WA_TransparentForMouseEvents
+    )
+    organ.active_general_id = organ.state.generals[0].general_id
+    window._console_build()
+    hand = window.console_page.findChild(QWidget, "console-steering-hand")
+    g0 = window.console_page.findChild(QWidget, "console-steering-general-0")
+    assert not hand.isChecked() and g0.isChecked()
+
+
+def test_click_voice_toggles_model(env):
+    window, organ, _ = env
+    show_console(window)
+    voice = next(iter(organ.state.voices.values()))
+    toggle = window._console_voice_toggles[voice.voice_id][0]
+    calls = []
+    original = organ.set_voice_enabled
+    organ.set_voice_enabled = lambda vid, enabled: (
+        calls.append((vid, enabled)), original(vid, enabled)
+    )[1]
+    toggle.clicked_toggle.emit()
+    # The model changes when the engine confirms; the request is what we assert.
+    assert calls == [(voice.voice_id, True)]
+
+
+def test_empty_organ_builds(tmp_path):
+    window, organ, midi = make_window(tmp_path)
+    try:
+        show_console(window)
+        assert window._console_built
+        assert not toggles(window, "voice") and not toggles(window, "coupler")
+    finally:
+        close(window, midi)
+
+
+def test_shared_voice_in_two_groups(tmp_path):
+    def populate(organ):
+        a = organ.add_keyboard("A", "Manual", "a")
+        b = organ.add_keyboard("B", "Manual", "b")
+        voice = organ.add_voice(a.object_id, "Shared")
+        organ.assign_voice(b.object_id, voice.voice_id)
+
+    window, organ, midi = make_window(tmp_path, populate)
+    try:
+        show_console(window)
+        voice = next(iter(organ.state.voices.values()))
+        assert len(window._console_voice_toggles[voice.voice_id]) == 2
+    finally:
+        close(window, midi)
+
+
+def test_combination_buttons_present(env):
+    window, _, _ = env
+    page = show_console(window)
+    names = {b.objectName() for b in page.findChildren(QPushButton)}
+    for d in range(10):
+        assert f"console-comb-digit-{d}" in names
+        assert f"console-comb-tdigit-{d}" in names
+    for step in (10, 100, 1000, -10, -100, -1000):
+        assert f"console-comb-step-{step}" in names
+    for divisor in (10, 100, 1000, 0):
+        assert f"console-comb-truncate-{divisor}" in names
+    for n in ("cancel", "reset", "trigger", "previous", "next"):
+        assert f"console-comb-{n}" in names
+
+
+def test_console_digit_never_saves(env):
+    window, organ, _ = env
+    page = show_console(window)
+    voice = next(iter(organ.state.voices.values()))
+    organ.set_voice_enabled(voice.voice_id, True)
+    window._combination_set_mode = True
+    before = dict(organ.combination_states(4).voice_states)
+    page.findChild(QPushButton, "console-comb-digit-4").click()
+    assert organ.combination_states(4).voice_states == before
+    assert organ.state.selected_combination == 4
+
+
+# ---------------------------------------------------------------- Task 7
+def test_state_change_updates_button_without_rebuild(env):
+    window, organ, _ = env
+    show_console(window)
+    voice = next(iter(organ.state.voices.values()))
+    toggle = window._console_voice_toggles[voice.voice_id][0]
+    voice.enabled = True
+    voice.crescendo_enabled = True
+    organ.state.generals[0].voice_states[voice.voice_id] = True
+    window._console_refresh()
+    assert window._console_voice_toggles[voice.voice_id][0] is toggle
+    assert toggle.isChecked()
+    assert toggle.indicators.crescendo.isChecked()
+    # A General that includes the voice but is not active only hints (dim).
+    assert not toggle.indicators.generals[0].isChecked()
+    assert toggle.indicators.generals[0].isHint()
+    organ.active_general_id = organ.state.generals[0].general_id
+    window._console_refresh()
+    assert toggle.indicators.generals[0].isChecked()
+    assert not toggle.indicators.generals[0].isHint()
+
+
+def test_added_voice_triggers_rebuild(env):
+    window, organ, _ = env
+    show_console(window)
+    before = len(window._console_voice_toggles)
+    organ.add_voice(organ.state.keyboards[0].object_id, "New")
+    window._console_refresh()
+    assert len(window._console_voice_toggles) == before + 1
+
+
+def test_general_added_rebuilds_indicator_rows(env):
+    window, organ, _ = env
+    show_console(window)
+    toggle = next(iter(window._console_voice_toggles.values()))[0]
+    assert len(toggle.indicators.generals) == 1
+    organ.create_general("Second")
+    window._console_refresh()
+    toggle = next(iter(window._console_voice_toggles.values()))[0]
+    assert len(toggle.indicators.generals) == 2
+    assert window.console_page.findChild(QWidget, "console-steering-general-1")
+
+
+def test_refresh_ignored_when_console_inactive(env):
+    window, organ, _ = env
+    show_console(window)
+    window.tab_widget.setCurrentIndex(0)
+    built = window._console_fingerprint_value
+    organ.add_voice(organ.state.keyboards[0].object_id, "New")
+    window._console_refresh()
+    assert window._console_fingerprint_value == built
+
+
+def test_combination_number_display_follows_controller(env):
+    window, _, _ = env
+    show_console(window)
+    window._combination_controller.adjust(42, trigger=False)
+    assert window.console_comb_number.text() == "0042"
+    window._combination_controller.trigger()
+    assert "0042" in window.console_comb_active.text()
+
+
+def test_active_general_checks_steering_and_indicators(env):
+    window, organ, _ = env
+    show_console(window)
+    organ.active_general_id = organ.state.generals[0].general_id
+    window._console_refresh()
+    assert not window.console_page.findChild(QWidget, "console-steering-hand").isChecked()
+    assert window.console_page.findChild(QWidget, "console-steering-general-0").isChecked()
+
+
+# ---------------------------------------------------------------- Task 8
+def test_console_end_to_end(env):
+    window, organ, _ = env
+    window.tab_widget.setCurrentWidget(window.console_page)
+    page = window.console_page
+    voice = next(iter(organ.state.voices.values()))
+    calls = []
+    original = organ.set_voice_enabled
+    organ.set_voice_enabled = lambda vid, enabled: (
+        calls.append((vid, enabled)), original(vid, enabled)
+    )[1]
+    page.findChild(QPushButton, "console-comb-tdigit-3").click()
+    assert organ.state.selected_combination == 3
+    assert window._combination_controller.active == 3
+    assert window.console_comb_number.text() == "0003"
+    window._console_voice_toggles[voice.voice_id][0].clicked_toggle.emit()
+    assert calls == [(voice.voice_id, True)]
+    window.tab_widget.setCurrentIndex(0)
+    assert window._widgets_stale is False
+    window.tab_widget.setCurrentWidget(window.console_page)
+    assert window._console_built
+    assert window.console_comb_number.text() == "0003"
+
+
+# ------------------------------------------------------------ Console fixes
+def test_big_toggle_follows_hand_register_only(env):
+    window, organ, _ = env
+    show_console(window)
+    voice = next(iter(organ.state.voices.values()))
+    voice.enabled = False
+    voice.crescendo_enabled = True  # effective on, hand off
+    window._console_refresh()
+    toggle = window._console_voice_toggles[voice.voice_id][0]
+    assert not toggle.isChecked()
+    assert toggle.indicators.crescendo.isChecked()
+    calls = []
+    original = organ.set_voice_enabled
+    organ.set_voice_enabled = lambda vid, enabled: (
+        calls.append((vid, enabled)), original(vid, enabled)
+    )[1]
+    toggle.clicked_toggle.emit()
+    assert calls == [(voice.voice_id, True)]
+
+
+def test_general_switches_trigger_generals(env):
+    window, organ, _ = env
+    page = show_console(window)
+    switch = page.findChild(QPushButton, "console-general-0")
+    assert switch is not None and not switch.isChecked()
+    got = []
+    window._trigger_general = lambda gid, enabled: got.append((gid, enabled))
+    switch.click()
+    assert got == [(organ.state.generals[0].general_id, True)]
+    organ.active_general_id = organ.state.generals[0].general_id
+    window._console_refresh()
+    assert switch.isChecked()
+
+
+def test_console_sliders_send_values(tmp_path):
+    def populate(organ):
+        organ.add_keyboard("G", "Manual", "g")
+        organ.add_controller("Swell", "Swell Pedal", "g", 11)
+
+    window, organ, midi = make_window(tmp_path, populate)
+    try:
+        page = show_console(window)
+        cell = page.findChild(QWidget, "console-swell-0")
+        from PySide6.QtWidgets import QSlider
+        slider = cell.findChild(QSlider)
+        assert slider.isEnabled()
+        slider.setValue(64)
+        assert organ.state.swells[0].value == 64
+    finally:
+        close(window, midi)
+
+
+def test_console_shows_current_state_when_returning_to_tab(env):
+    window, organ, _ = env
+    show_console(window)
+    window.tab_widget.setCurrentIndex(0)
+    voice = next(iter(organ.state.voices.values()))
+    voice.enabled = True
+    voice.crescendo_enabled = True
+    show_console(window)
+    toggle = window._console_voice_toggles[voice.voice_id][0]
+    assert toggle.isChecked()
+    assert toggle.indicators.crescendo.isChecked()
+
+
+# --- cancelers -------------------------------------------------------------
+
+@pytest.fixture
+def canceler_env(tmp_path):
+    from organizer.models import VoiceType
+
+    def populate(organ):
+        great = organ.add_keyboard("Great", "Manual", "great")
+        organ.add_voice(great.object_id, "Trompete", VoiceType.REED, "8")
+        organ.add_voice(great.object_id, "Mixtur", VoiceType.MIXTURE)
+
+    window, organ, midi = make_window(tmp_path, populate)
+    yield window, organ, midi
+    close(window, midi)
+
+
+def test_console_general_canceler_row_sits_between_couplers_and_voices(canceler_env):
+    window, _, _ = canceler_env
+    page = show_console(window)
+    root = page.findChild(QWidget, "console-content").layout()
+    names = [root.itemAt(i).widget().objectName() for i in range(root.count()) if root.itemAt(i).widget()]
+    assert names.index("console-couplers") + 1 == names.index("console-cancelers-general")
+    assert names.index("console-cancelers-general") + 1 == names.index("console-voices")
+    assert toggles(window, "canceler-general-reed")
+    assert toggles(window, "canceler-general-mixture")
+
+
+def test_console_group_canceler_row_is_above_voice_grid(canceler_env):
+    window, organ, _ = canceler_env
+    page = show_console(window)
+    great = organ.state.keyboards[0]
+    group = page.findChild(QWidget, f"console-group-{great.object_id}")
+    reed = group.findChild(QWidget, "console-canceler-reed")
+    voice = group.findChild(QWidget, "console-voice")
+    assert reed is not None and voice is not None
+    layout = group.layout()
+    row_index = next(
+        i for i in range(layout.count())
+        if layout.itemAt(i).widget() is not None
+        and layout.itemAt(i).widget().findChild(QWidget, "console-canceler-reed")
+    )
+    grid_index = next(
+        i for i in range(layout.count())
+        if layout.itemAt(i).layout() is not None
+        and layout.itemAt(i).layout().indexOf(voice) >= 0
+    )
+    assert row_index == 1 and grid_index == 2  # header, cancelers, grid
+
+
+def test_console_canceler_toggle_engages_and_lights_reed_indicator(canceler_env):
+    window, organ, _ = canceler_env
+    show_console(window)
+    great = organ.state.keyboards[0]
+    reed = next(v for v in organ.state.voices.values() if v.voice_type.value == "reed")
+    mixture = next(v for v in organ.state.voices.values() if v.voice_type.value == "mixture")
+    window._console_canceler_toggles[("reed", great.object_id)].clicked_toggle.emit()
+    assert organ.canceler_state("reed", great.object_id) is True
+    assert window._console_canceler_toggles[("reed", great.object_id)].isChecked()
+    reed_toggle = window._console_voice_toggles[reed.voice_id][0]
+    mixture_toggle = window._console_voice_toggles[mixture.voice_id][0]
+    assert reed_toggle.indicators.reed.isChecked()
+    assert not reed_toggle.indicators.mixture.isChecked()
+    assert not mixture_toggle.indicators.reed.isChecked()
+    assert reed_toggle.isChecked() == reed.enabled

@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from organizer.models import Coupler, RegisterGeneral, Voice, midi_control_id
+from organizer.models import Coupler, RegisterGeneral, Voice, midi_control_id, voice_label
 
 
 class GeneralsMatrix(QWidget):
@@ -58,7 +58,6 @@ class GeneralsMatrix(QWidget):
         label_layout.setSpacing(0)
         heading = QLabel("Registers and couplers")
         heading.setFixedHeight(self._HEADER_HEIGHT)
-        heading.setStyleSheet("font-weight: 600;")
         label_layout.addWidget(heading)
 
         matrix_content = QWidget()
@@ -80,14 +79,9 @@ class GeneralsMatrix(QWidget):
             if kind == "section":
                 section = QLabel(label)
                 section.setFixedHeight(self._SECTION_HEIGHT)
-                section.setStyleSheet(
-                    "font-weight: 600; border-top: 1px solid palette(mid); "
-                    "padding-top: 3px;"
-                )
                 label_layout.addWidget(section)
                 divider = QWidget()
                 divider.setFixedHeight(self._SECTION_HEIGHT)
-                divider.setStyleSheet("border-top: 1px solid palette(mid);")
                 matrix_layout.addWidget(divider, row, 0, 1, column_count)
                 continue
 
@@ -99,8 +93,6 @@ class GeneralsMatrix(QWidget):
                 f"{route_kind.capitalize()} routing identifier: {route_id}"
                 + ("; MIDI device is unavailable." if unavailable else "")
             )
-            if unavailable:
-                route_label.setStyleSheet("color: palette(mid);")
             label_layout.addWidget(route_label)
 
         if not generals:
@@ -114,10 +106,6 @@ class GeneralsMatrix(QWidget):
                 active = general.general_id == active_general_id
                 if active:
                     header.setObjectName("activeGeneralHeader")
-                    header.setStyleSheet(
-                        "QWidget#activeGeneralHeader {"
-                        "border: 1px solid #2e7d32; border-radius: 4px;}"
-                    )
                 header_layout = QVBoxLayout(header)
                 header_layout.setContentsMargins(3, 2, 3, 2)
                 header_layout.setSpacing(2)
@@ -258,7 +246,7 @@ class GeneralsMatrix(QWidget):
             specs.extend(
                 (
                     "route",
-                    voice.name,
+                    voice_label(voice),
                     "voice",
                     voice.voice_id,
                     voice.voice_id in unavailable_voice_ids,
@@ -270,7 +258,7 @@ class GeneralsMatrix(QWidget):
             specs.extend(
                 (
                     "route",
-                    voice.name,
+                    voice_label(voice),
                     "voice",
                     voice.voice_id,
                     voice.voice_id in unavailable_voice_ids,

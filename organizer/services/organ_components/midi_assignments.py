@@ -1,5 +1,6 @@
 """MIDI control assignments: assign, validate, dispatch and enumerate controls."""
 import copy
+import json
 
 from organizer.models import MidiControlAssignment, combination_controls, midi_control_id
 from organizer.services.organ_components.context import OrganContext
@@ -113,6 +114,14 @@ class MidiAssignmentManager:
                 self._ctx.host.update_controller(kind, controller.object_id, active=enabled)
                 return True
 
+        if control_id.startswith("canceler:"):
+            _, _, rest = control_id.partition(":")
+            kind, scope = json.loads(rest)
+            previous = self._ctx.host.canceler_state(kind, scope)
+            if previous != enabled:
+                self._ctx.host.set_canceler(kind, scope, enabled)
+            return previous != enabled
+
         raise ValueError("Instrument control was not found")
 
     def _prune_midi_assignments(self) -> None:
@@ -143,8 +152,17 @@ class MidiAssignmentManager:
             )
             if controller is not None
         )
+        control_ids.update(self._canceler_ids())
         control_ids.update(combination_controls())
         return control_ids
+
+    def _canceler_ids(self) -> list[str]:
+        scopes = ["general", *(k.object_id for k in self._ctx.state.keyboards)]
+        return [
+            midi_control_id("canceler", kind, scope)
+            for scope in scopes
+            for kind in ("reed", "mixture")
+        ]
 
     def midi_control_states(self) -> dict[str, bool]:
         states = {
@@ -174,4 +192,8 @@ class MidiAssignmentManager:
             )
             if controller is not None
         )
+        for control_id in self._canceler_ids():
+            _, _, rest = control_id.partition(":")
+            kind, scope = json.loads(rest)
+            states[control_id] = self._ctx.host.canceler_state(kind, scope)
         return states

@@ -243,6 +243,11 @@ class ChangeRequestManager:
             if origin == "recall" or (not enabled and origin != "restore"):
                 voice.crescendo_enabled = False
             host.save()
+            if enabled and voice.cancelled:
+                # The host heard On for a voice a canceler silences: say Off again.
+                send_host = getattr(self.requester, "send_host", None)
+                if send_host is not None:
+                    send_host(control_id, 0)
         elif kind == "coupler":
             key = (parts[0], parts[1], parts[2])
             coupler = next((c for c in state.couplers if c.key == key), None)

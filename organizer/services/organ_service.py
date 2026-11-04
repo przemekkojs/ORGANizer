@@ -18,8 +18,10 @@ from organizer.models import (
     RegisterGeneral,
     Voice,
 )
+from organizer.models.voice_types import UNSET, VoiceType
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.controllers import ControllerManager
+from organizer.services.organ_components.cancelers import CancelerManager
 from organizer.services.organ_components.voices import VoiceManager
 from organizer.services.organ_components.keyboards import KeyboardManager
 from organizer.services.organ_components.generals import GeneralManager
@@ -38,6 +40,7 @@ class OrganService:
         self._organ_ctx = OrganContext(self)
         self._controllers = ControllerManager(self._organ_ctx)
         self._voices = VoiceManager(self._organ_ctx)
+        self._cancelers = CancelerManager(self._organ_ctx)
         self._keyboards = KeyboardManager(self._organ_ctx)
         self._generals = GeneralManager(self._organ_ctx)
         self._profiles = ProfileManager(self._organ_ctx)
@@ -153,6 +156,12 @@ class OrganService:
         channel: int | None = None,
     ) -> OrganKeyboard:
         return self._keyboards.add_keyboard(name, keyboard_type, device_id, channel)
+
+    def console_keyboard_order(self) -> list[str]:
+        return self._keyboards.console_keyboard_order()
+
+    def move_console_keyboard(self, object_id: str, delta: int) -> None:
+        return self._keyboards.move_console_keyboard(object_id, delta)
 
     def remove_keyboard(self, object_id: str) -> None:
         return self._keyboards.remove_keyboard(object_id)
@@ -321,6 +330,15 @@ class OrganService:
     def set_selected_combination(self, number: int) -> None:
         return self._combinations.set_selected_combination(number)
 
+    def crescendo_stage_count(self) -> int:
+        return self._crescendo.stage_count()
+
+    def crescendo_stage_for_cc(self, cc: int) -> int:
+        return self._crescendo.stage_for_cc(cc)
+
+    def crescendo_cc_for_stage(self, stage: int) -> int:
+        return self._crescendo.cc_for_stage(stage)
+
     def add_crescendo_stage(self) -> CrescendoStage:
         return self._crescendo.add_crescendo_stage()
 
@@ -376,8 +394,33 @@ class OrganService:
     ) -> None:
         return self._controllers.assign_general_swell(object_id, swell_id, assigned)
 
-    def add_voice(self, keyboard_id: str, name: str) -> Voice:
-        return self._voices.add_voice(keyboard_id, name)
+    def add_voice(
+        self,
+        keyboard_id: str,
+        name: str,
+        voice_type: VoiceType = VoiceType.PRINCIPAL,
+        footage: str | None = None,
+    ) -> Voice:
+        return self._voices.add_voice(keyboard_id, name, voice_type, footage)
+
+    def is_voice_cancelled(self, voice_id: int) -> bool:
+        voice = self.state.voices.get(voice_id)
+        return voice is not None and voice.cancelled
+
+    def cancelled_hand_state(self, control_id: str) -> bool | None:
+        """Hand-register state of a cancelled voice control, else ``None``."""
+        for voice_id, voice in self.state.voices.items():
+            if control_id == midi_control_id("voice", voice_id):
+                return voice.enabled if voice.cancelled else None
+        return None
+
+    def canceler_state(self, kind: str, scope: str) -> bool:
+        return self._cancelers.canceler_state(kind, scope)
+
+    def set_canceler(
+        self, kind: str, scope: str, engaged: bool, confirmed: bool = False
+    ) -> bool:
+        return self._cancelers.set_canceler(kind, scope, engaged, confirmed)
 
     def enable_voices(self, keyboard_id: str) -> None:
         return self._voices.enable_voices(keyboard_id)
@@ -399,8 +442,12 @@ class OrganService:
         voice_id: int,
         *,
         name: str | None = None,
+        voice_type: VoiceType | None = None,
+        footage: "str | None | object" = UNSET,
     ) -> None:
-        return self._voices.update_voice(voice_id, name=name)
+        return self._voices.update_voice(
+            voice_id, name=name, voice_type=voice_type, footage=footage
+        )
 
     def set_voice_enabled(self, voice_id: int, enabled: bool) -> bool:
         return self._voices.set_voice_enabled(voice_id, enabled)
@@ -458,6 +505,10 @@ class OrganService:
             self._controllers.set_value(parts[0], parts[1], value, confirmed=True)
         elif kind == "general":
             self._generals.set_general_active(parts[0], bool(value), confirmed=True)
+        elif kind == "canceler":
+            self._cancelers.set_canceler(
+                parts[0], parts[1], bool(value), confirmed=True
+            )
         elif kind == "controller-active":
             self._controllers.update_controller(
                 parts[0], parts[1], active=bool(value), confirmed=True
@@ -493,7 +544,19 @@ class OrganService:
     def _prune_midi_assignments(self) -> None:
         return self._midi_assignments._prune_midi_assignments()
 
+    _dirty = False
+
+    def save_deferred(self) -> None:
+        """Mark the state changed without writing; ``flush`` (on close) or any
+        later ``save`` persists it. For high-rate changes like slider values."""
+        self._dirty = True
+
+    def flush(self) -> None:
+        if self._dirty:
+            self.save()
+
     def save(self) -> None:
+        self._dirty = False
         self._prune_midi_assignments()
         self._sync_crescendo_routes()
         self._store.save(

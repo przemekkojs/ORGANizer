@@ -11,6 +11,7 @@ organ_objects to the top of that module.
 import logging
 from typing import Any
 
+from organizer.models.voice_types import VoiceType, normalize_footage
 from organizer.models.organ_objects import (
     CombinationPreset,
     ControllerObject,
@@ -284,6 +285,23 @@ def _boolean(data: dict[str, Any], key: str, default: bool) -> bool:
     if not isinstance(value, bool):
         raise ValueError(f"Invalid {key} value")
     return value
+
+
+def _voice_type(value: Any) -> VoiceType:
+    if value is None:
+        return VoiceType.PRINCIPAL
+    try:
+        return VoiceType(value)
+    except ValueError as exc:
+        raise ValueError(f"Invalid voice type: {value!r}") from exc
+
+
+def _footage(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("Invalid footage value")
+    return normalize_footage(value)
 
 
 def _midi_message(value: Any) -> list[int]:

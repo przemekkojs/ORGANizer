@@ -21,7 +21,14 @@ logger = logging.getLogger("organizer.services.midi_service")
 # sends them (External/Apply). Combination buttons are actions, so they still
 # go through the UI dispatch.
 ENGINE_APPLIED_KINDS = frozenset(
-    {"voice", "coupler", "general", "controller-active", "controller-value"}
+    {
+        "voice",
+        "coupler",
+        "general",
+        "controller-active",
+        "controller-value",
+        "canceler",
+    }
 )
 
 

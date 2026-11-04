@@ -13,8 +13,8 @@ from PySide6.QtWidgets import (
     QPushButton,
     QVBoxLayout,
     QWidget,
-    QInputDialog,
 )
+from organizer.ui.dialogs.messages import ask_text
 from organizer.models import (
     COMBINATION_SET_CONTROL_ID,
     combination_controls,
@@ -32,9 +32,6 @@ class CombinationsPanel:
         number_row = QHBoxLayout()
         number_row.addWidget(QLabel("Selected:"))
         self.combination_number_label = QLabel()
-        self.combination_number_label.setStyleSheet(
-            "font-size: 18px; font-weight: 700;"
-        )
         number_row.addWidget(self.combination_number_label)
         number_row.addSpacing(12)
         number_row.addWidget(QLabel("Active:"))
@@ -178,6 +175,8 @@ class CombinationsPanel:
         layout.addWidget(group)
 
     def _update_combination_display(self) -> None:
+        if getattr(self, "combination_number_label", None) is None:
+            return
         selected = self.organ_service.state.selected_combination
         self.combination_number_label.setText(f"{selected:04d}")
         active = self._active_combination
@@ -193,13 +192,9 @@ class CombinationsPanel:
             "(none)",
         )
         self.combination_name_label.setText(active_config)
-        self.combination_number_label.setStyleSheet(
-            "font-size: 18px; font-weight: 700; "
-            + ("color: #155724;" if active == selected else "color: #856404;")
-        )
 
     def _create_combination_config(self) -> None:
-        name, accepted = QInputDialog.getText(
+        name, accepted = ask_text(
             self,
             "New combination set",
             "Set name:",
@@ -234,7 +229,7 @@ class CombinationsPanel:
         )
         if config is None:
             return
-        name, accepted = QInputDialog.getText(
+        name, accepted = ask_text(
             self,
             "Rename combination set",
             "Set name:",
@@ -278,80 +273,43 @@ class CombinationsPanel:
         self.combination_set_checkbox.setChecked(False)
 
     def _set_selected_combination(self, number: int) -> bool:
-        if not self._perform(
+        ok = self._perform(
             lambda: self.organ_service.set_selected_combination(number)
-        ):
-            self._update_combination_display()
-            return False
+        )
         self._update_combination_display()
-        return True
+        return ok
 
     def _adjust_combination(self, amount: int, *, trigger: bool) -> None:
-        current = self.organ_service.state.selected_combination
-        number = min(9999, max(0, current + amount))
-        if self._set_selected_combination(number) and trigger:
-            self._trigger_combination(number)
+        self._combination_controller.adjust(amount, trigger)
 
     def _truncate_combination(self, divisor: int) -> None:
-        current = self.organ_service.state.selected_combination
-        number = 0 if divisor == 0 else current // divisor * divisor
-        self._set_selected_combination(number)
+        self._combination_controller.truncate(divisor)
 
     def _select_combination_digit(self, digit: int) -> None:
-        if self._combination_set_mode:
-            saved = self._perform(
-                lambda: self.organ_service.save_combination(digit)
-            )
+        set_mode = self._combination_set_mode
+        saved = self._combination_controller.digit(digit, allow_save=set_mode)
+        if set_mode:
             self._clear_combination_set_mode()
             if saved:
                 self._application_status_changed(
                     f"Combination {digit:04d} saved"
                 )
-            return
-        current = self.organ_service.state.selected_combination
-        self._set_selected_combination(current // 10 * 10 + digit)
 
     def _select_and_trigger_combination_digit(self, digit: int) -> None:
         self._clear_combination_set_mode()
-        current = self.organ_service.state.selected_combination
-        number = current // 10 * 10 + digit
-        if self._set_selected_combination(number):
-            self._trigger_combination(number)
+        self._combination_controller.trigger_digit(digit)
 
     def _trigger_selected_combination(self) -> None:
-        self._trigger_combination(self.organ_service.state.selected_combination)
+        self._combination_controller.trigger()
 
     def _trigger_combination(self, number: int) -> None:
-        self._active_combination = None
-        self._update_combination_display()
-        preset = self.organ_service.combination_states(number)
-        if self._perform(
-            lambda: self._apply_combination_states(
-                preset.voice_states, preset.coupler_states
-            )
-        ):
-            self._active_combination = number
-            self._update_combination_display()
+        self._combination_controller._trigger(number)
 
     def _reset_combinations(self) -> bool:
-        self._active_combination = None
-        self._update_combination_display()
-        state = self.organ_service.state
-        succeeded = self._perform(
-            lambda: self._apply_combination_states(
-                {voice_id: False for voice_id in state.voices},
-                {coupler.key: False for coupler in state.couplers},
-            )
-        )
-        if succeeded:
-            self._update_combination_display()
-        return succeeded
+        return self._combination_controller.reset()
 
     def _cancel_combinations(self) -> None:
-        if not self._set_selected_combination(0):
-            return
-        if self._reset_combinations():
-            self._trigger_combination(0)
+        self._combination_controller.cancel()
 
     def _apply_combination_states(
         self,
@@ -379,9 +337,7 @@ class CombinationsPanel:
             self._sync_coupler_toggles(coupler)
 
     def _mark_combination_modified(self) -> None:
-        if getattr(self, "_active_combination", None) is not None:
-            self._active_combination = None
-            self._update_combination_display()
+        self._combination_controller.mark_modified()
 
     def _register_combination_widget(
         self, widget: QWidget, control_id: str

@@ -1,0 +1,13 @@
+{
+  "radius_small": 4,
+  "radius_button": 6,
+  "radius_input": 6,
+  "radius_panel": 10,
+  "radius_dialog": 12,
+  "spacing": 8,
+  "padding": 8,
+  "icon_size": 18,
+  "dialog_margin": 20,
+  "border_width": 1,
+  "title_bar_height": 36
+}

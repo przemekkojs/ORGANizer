@@ -10,7 +10,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
-    QMessageBox,
     QPushButton,
     QScrollArea,
     QSlider,
@@ -20,14 +19,21 @@ from PySide6.QtWidgets import (
 )
 
 from midi.exceptions import MidiException
+from organizer.ui.dialogs.preferences_dialog import PreferencesDialog
+from organizer.ui.theming.manager import current_theme_manager
+from organizer.ui.theming.settings import UiSettings
+from organizer.ui.window_chrome import WindowChrome
+from organizer.ui.dialogs.messages import show_warning
 from organizer.models import (
     COMBINATION_SET_CONTROL_ID,
     midi_control_id,
 )
 from organizer.services.midi_service import MidiService
 from organizer.services.organ_service import OrganService
+from organizer.services.combination_controller import CombinationController
 from organizer.ui.dialogs.midi_assignment_dialog import MidiAssignmentDialog
 from organizer.ui.panels.voices_panel import VoicesPanel
+from organizer.ui.panels.console_panel import ConsolePanel
 from organizer.ui.panels.generals_panel import GeneralsPanel
 from organizer.ui.panels.keyboards_panel import KeyboardsPanel
 from organizer.ui.panels.controllers_panel import ControllersPanel
@@ -44,6 +50,7 @@ class MainWindow(
     KeyboardsPanel,
     GeneralsPanel,
     VoicesPanel,
+    ConsolePanel,
     QMainWindow,
 ):
     def __init__(
@@ -51,8 +58,10 @@ class MainWindow(
         organ_service: OrganService | None = None,
         midi_service: MidiService | None = None,
         parent=None,
+        ui_settings: UiSettings | None = None,
     ) -> None:
         super().__init__(parent)
+        self._ui_settings = ui_settings
         self.organ_service = organ_service or OrganService()
         self.midi_service = midi_service or MidiService(self.organ_service)
         self.setWindowTitle("ORGANizer")
@@ -62,6 +71,9 @@ class MainWindow(
         self._voice_toggles: dict[int, list[QCheckBox]] = {}
         self._crescendo_voice_toggles: dict[int, list[QCheckBox]] = {}
         self._general_voice_toggles: dict[int, list[QCheckBox]] = {}
+        self._reed_cancelled_toggles: dict[int, list[QCheckBox]] = {}
+        self._mixture_cancelled_toggles: dict[int, list[QCheckBox]] = {}
+        self._canceler_toggles: dict[tuple[str, str], list[QCheckBox]] = {}
         self._coupler_toggles: dict[
             tuple[str, str, int], list[QCheckBox]
         ] = {}
@@ -73,8 +85,16 @@ class MainWindow(
         ] = {}
         self._add_buttons: dict[str, QPushButton] = {}
         self._pending_scan_target: tuple[str, object] | None = None
-        self._active_combination: int | None = None
+        self._combination_controller = CombinationController(
+            self.organ_service,
+            self._sync_combination_toggles,
+            lambda action: self._perform(action),
+        )
+        self._combination_controller.add_listener(
+            self._combination_changed
+        )
         self._combination_set_mode = False
+        self._widgets_stale = False
         self._combination_actions: dict[str, Callable[[], None]] = {}
         self._combination_widgets: dict[str, QWidget] = {}
         self._build_ui()
@@ -175,7 +195,6 @@ class MainWindow(
         instrument_layout.addLayout(profile_actions)
         self.profile_error_label = QLabel()
         self.profile_error_label.setWordWrap(True)
-        self.profile_error_label.setStyleSheet("color: #9c2f2f;")
         instrument_layout.addWidget(self.profile_error_label)
         instrument_layout.addWidget(
             QLabel(
@@ -212,18 +231,11 @@ class MainWindow(
         )
         self.console_page = QWidget()
         self.tab_widget.addTab(self.console_page, "Console")
+        self._console_prepare()
+        self.tab_widget.currentChanged.connect(self._on_tab_changed)
 
         self.setCentralWidget(central)
         self.statusBar().showMessage("Ready")
-        self.setStyleSheet(
-            """
-            QGroupBox { font-weight: 600; margin-top: 8px; }
-            QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; }
-            QPushButton, QToolButton { padding: 5px 9px; }
-            QToolButton:checked, QCheckBox:checked { color: #155724; font-weight: 600; }
-            QLabel[role="status"] { padding: 2px 6px; border-radius: 3px; }
-            """
-        )
 
     def _add_panel_tab(self, title: str, sections: tuple[QWidget, ...]) -> None:
         content = QWidget()
@@ -263,6 +275,17 @@ class MainWindow(
         manage_devices_action.triggered.connect(self._manage_midi_devices)
         midi_menu.addAction(manage_devices_action)
 
+        settings_menu = self.menuBar().addMenu("&Settings")
+        preferences_action = QAction("Preferences...", self)
+        preferences_action.triggered.connect(self._open_preferences)
+        settings_menu.addAction(preferences_action)
+        self._chrome = WindowChrome(self)
+
+    def _open_preferences(self) -> None:
+        if self._ui_settings is None:
+            self._ui_settings = UiSettings()
+        PreferencesDialog(current_theme_manager(), self._ui_settings, self).exec()
+
     def _connect_services(self) -> None:
         self.rescan_button.clicked.connect(self.midi_service.rescan)
         self.through_button.toggled.connect(self.midi_service.set_midi_through)
@@ -274,12 +297,17 @@ class MainWindow(
             self._show_virtual_midi_unavailable
         )
         self.midi_service.message_received.connect(self._midi_message_received)
+        self.midi_service.message_received.connect(self._console_refresh)
         self.midi_service.assignment_message_received.connect(
             self._assignment_message_received
+        )
+        self.midi_service.assignment_message_received.connect(
+            self._console_refresh
         )
         self.midi_service.control_state_changed.connect(
             self._control_state_changed
         )
+        self.midi_service.control_state_changed.connect(self._console_refresh)
         self.midi_service.device_detected.connect(self._device_detected)
         self.midi_service.scan_result.connect(self._scan_result)
 
@@ -288,7 +316,6 @@ class MainWindow(
         layout = QVBoxLayout(section)
         header = QHBoxLayout()
         label = QLabel(title)
-        label.setStyleSheet("font-size: 15px; font-weight: 600;")
         header.addWidget(label)
         header.addStretch(1)
         add_button = None
@@ -303,8 +330,34 @@ class MainWindow(
         layout.addLayout(body)
         return section, body
 
-    def _render_all(self) -> None:
+    def _combination_changed(self) -> None:
+        self._update_combination_display()
+        self._console_refresh()
+
+    def _console_active(self) -> bool:
+        return self.tab_widget.currentWidget() is self.console_page
+
+    def _refresh_non_ui(self) -> None:
+        """Side effects of a render that are not widget work."""
         self.midi_service.refresh_engine_routes()
+
+    def _on_tab_changed(self, _index: int) -> None:
+        if self._console_active():
+            self._console_show()
+        elif self._widgets_stale:
+            self._widgets_stale = False
+            self._render_widgets()
+
+    def _render_all(self) -> None:
+        self._refresh_non_ui()
+        if self._console_active():
+            self._widgets_stale = True
+            self._console_refresh()
+            return
+        self._widgets_stale = False
+        self._render_widgets()
+
+    def _render_widgets(self) -> None:
         self._clear_layout(self.keyboard_body)
         self._clear_layout(self.coupler_body)
         self._clear_layout(self.combinations_body)
@@ -317,6 +370,9 @@ class MainWindow(
         self._voice_toggles.clear()
         self._crescendo_voice_toggles.clear()
         self._general_voice_toggles.clear()
+        self._reed_cancelled_toggles.clear()
+        self._mixture_cancelled_toggles.clear()
+        self._canceler_toggles.clear()
         self._coupler_toggles.clear()
         self._crescendo_coupler_toggles.clear()
         self._general_coupler_toggles.clear()
@@ -405,6 +461,8 @@ class MainWindow(
                     self._sync_coupler_toggles(coupler)
         elif kind in {"general", "controller-active"}:
             self._render_all()
+        elif kind == "canceler":
+            self._sync_cancelers()
         # combination buttons: one-shot feedback, nothing to refresh
 
     def _assignment_message_received(
@@ -432,7 +490,13 @@ class MainWindow(
                         )
                     )
             ) and result:
-                changed = result[0] or changed
+                # A canceler only silences the host (done by the service); its
+                # voice differences must not be flushed to devices as derived.
+                if control_id.startswith("canceler:"):
+                    if result[0]:
+                        self._sync_cancelers()
+                else:
+                    changed = result[0] or changed
         if changed:
             self._sync_crescendo_outputs(before)
             self._render_all()
@@ -466,7 +530,15 @@ class MainWindow(
             self.midi_service.ensure_assigned_devices()
 
     def _show_error(self, message: str) -> None:
-        QMessageBox.warning(self, "ORGANizer", message)
+        show_warning(self, "ORGANizer", message)
+
+    @property
+    def _active_combination(self) -> int | None:
+        return self._combination_controller.active
+
+    @_active_combination.setter
+    def _active_combination(self, value: int | None) -> None:
+        self._combination_controller.active = value
 
     def _perform(self, action) -> bool:
         try:
@@ -489,6 +561,7 @@ class MainWindow(
     def closeEvent(self, event) -> None:
         self._message_timer.stop()
         self.midi_service.shutdown()
+        self._perform(self.organ_service.flush)
         super().closeEvent(event)
 
     @staticmethod

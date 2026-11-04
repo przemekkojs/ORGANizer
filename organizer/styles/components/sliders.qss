@@ -1,0 +1,62 @@
+QSlider::groove:horizontal {
+    height: 4px;
+    background: {{border}};
+    border-radius: 2px;
+}
+
+QSlider::sub-page:horizontal {
+    background: {{accent}};
+    border-radius: 2px;
+}
+
+QSlider::handle:horizontal {
+    background: {{surface_elevated}};
+    border: {{border_width}}px solid {{text_secondary}};
+    width: 14px;
+    margin: -6px 0;
+    border-radius: 7px;
+}
+
+QSlider::handle:horizontal:hover {
+    border-color: {{accent}};
+}
+
+QSlider::handle:horizontal:pressed {
+    background: {{accent}};
+}
+
+QSlider::groove:vertical {
+    width: 4px;
+    background: {{border}};
+    border-radius: 2px;
+}
+
+QSlider::add-page:vertical {
+    background: {{accent}};
+    border-radius: 2px;
+}
+
+QSlider::handle:vertical {
+    background: {{surface_elevated}};
+    border: {{border_width}}px solid {{text_secondary}};
+    height: 14px;
+    margin: 0 -6px;
+    border-radius: 7px;
+}
+
+QSlider::handle:vertical:hover {
+    border-color: {{accent}};
+}
+
+QSlider::handle:vertical:pressed {
+    background: {{accent}};
+}
+
+QSlider::handle:disabled {
+    border-color: {{border}};
+    background: {{surface}};
+}
+
+QSlider::handle:focus {
+    border-color: {{focus}};
+}

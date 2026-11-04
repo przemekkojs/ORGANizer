@@ -140,6 +140,7 @@ def test_singleton_controllers_and_general_swell_state_persist(tmp_path):
     service.assign_general_swell(general.object_id, swell.object_id, True)
     service.set_value("General Swell", general.object_id, 80)
 
+    service.flush()
     restored = OrganService(path)
 
     assert restored.state.crescendo is not None
@@ -205,6 +206,7 @@ def test_inverted_controllers_read_midi_and_persist_output_options(tmp_path):
     assert crescendo.value == 127
     assert not crescendo.active
     assert crescendo.inverted
+    service.flush()
     restored = OrganService(path).state.crescendo
     assert restored is not None
     assert not restored.active
@@ -493,7 +495,7 @@ def test_crescendo_value_applies_crossed_actions_and_persists(tmp_path):
         ),
     )
 
-    MainWindow._midi_message_received(window, "control", [0xB0, 11, 2])
+    MainWindow._midi_message_received(window, "control", [0xB0, 11, 86])  # stage 2 of 3
     assert voice.crescendo_enabled
     assert voice.is_enabled
     assert _voice_requests(engine) == [(voice.voice_id, True)]
@@ -504,6 +506,7 @@ def test_crescendo_value_applies_crossed_actions_and_persists(tmp_path):
     ] == [True]
     assert len(coupler_syncs) == 1
 
+    service.flush()
     crescendo_active = OrganService(path)
     assert crescendo_active.state.voices[voice.voice_id].crescendo_enabled
     assert next(
@@ -512,7 +515,7 @@ def test_crescendo_value_applies_crossed_actions_and_persists(tmp_path):
         if item.key == coupler_key
     ).crescendo_enabled
 
-    MainWindow._midi_message_received(window, "control", [0xB0, 11, 1])
+    MainWindow._midi_message_received(window, "control", [0xB0, 11, 43])  # stage 1 of 3
     assert not voice.crescendo_enabled
     assert not voice.is_enabled
     assert _voice_requests(engine) == [
@@ -526,6 +529,7 @@ def test_crescendo_value_applies_crossed_actions_and_persists(tmp_path):
     ] == [False]
     assert len(coupler_syncs) == 2
 
+    service.flush()
     restored = OrganService(path)
     assert not restored.state.voices[voice.voice_id].crescendo_enabled
     assert not next(
@@ -976,7 +980,7 @@ def test_crescendo_derived_voice_timeout_restores_previous_effective_state(
     engine = _attach_fake_engine(service)
 
     previous = service.effective_state_snapshot()
-    service.set_value("Crescendo", crescendo.object_id, 1)
+    service.set_value("Crescendo", crescendo.object_id, service.crescendo_cc_for_stage(1))
     assert voice.is_enabled  # the stage turned it on in the model
     service.flush_effective_changes(previous)
     key = ControlKey("note", 14, voice.voice_id)
@@ -1003,7 +1007,7 @@ def _crescendo_service(tmp_path):
 def test_crescendo_activation_applies_the_current_stage(tmp_path):
     service, crescendo, voice, _ = _crescendo_service(tmp_path)
     service.update_controller("Crescendo", crescendo.object_id, active=False)
-    service.set_value("Crescendo", crescendo.object_id, 1)
+    service.set_value("Crescendo", crescendo.object_id, service.crescendo_cc_for_stage(1))
     assert not voice.is_enabled  # inactive: the value alone triggers nothing
 
     service.update_controller("Crescendo", crescendo.object_id, active=True)
@@ -1014,7 +1018,7 @@ def test_crescendo_activation_applies_the_current_stage(tmp_path):
 def test_crescendo_deactivation_releases_only_its_own_contributions(tmp_path):
     service, crescendo, voice, hand_voice = _crescendo_service(tmp_path)
     service.update_controller("Crescendo", crescendo.object_id, active=True)
-    service.set_value("Crescendo", crescendo.object_id, 1)
+    service.set_value("Crescendo", crescendo.object_id, service.crescendo_cc_for_stage(1))
     hand_voice.enabled = True  # the player also drew this register by hand
     assert voice.is_enabled and hand_voice.is_enabled
 
@@ -1028,7 +1032,7 @@ def test_crescendo_outranks_an_active_general(tmp_path):
     service, crescendo, voice, _ = _crescendo_service(tmp_path)
     voice.general_enabled = False  # an active General has this one off
     service.update_controller("Crescendo", crescendo.object_id, active=False)
-    service.set_value("Crescendo", crescendo.object_id, 1)
+    service.set_value("Crescendo", crescendo.object_id, service.crescendo_cc_for_stage(1))
 
     service.update_controller("Crescendo", crescendo.object_id, active=True)
 
@@ -1065,7 +1069,7 @@ def test_crescendo_toggle_requests_only_the_effective_differences(tmp_path):
 
     service, crescendo, voice, hand_voice = _crescendo_service(tmp_path)
     service.update_controller("Crescendo", crescendo.object_id, active=False)
-    service.set_value("Crescendo", crescendo.object_id, 1)
+    service.set_value("Crescendo", crescendo.object_id, service.crescendo_cc_for_stage(1))
     hand_voice.enabled = True
     engine = _attach_fake_engine(service)
 
@@ -1097,3 +1101,47 @@ def test_device_press_under_a_general_edits_hand_registers_only(tmp_path):
     # Without a General the press is left to the engine as a normal request.
     organ.set_general_active(general.general_id, False)
     assert engine.press_interceptor(key, 1, "keys") is False
+
+
+def test_crescendo_cc_maps_to_stages(tmp_path):
+    from organizer.services.organ_components.crescendo import cc_to_stage, stage_to_cc
+
+    assert [cc_to_stage(cc, 16) for cc in (0, 7, 8, 15, 16, 127)] == [0, 0, 1, 1, 2, 15]
+    for count in (1, 5, 16, 100):
+        for stage in range(count):
+            assert cc_to_stage(stage_to_cc(stage, count), count) == stage
+    assert cc_to_stage(100, 0) == 0
+
+
+def test_crescendo_cc_within_one_stage_applies_nothing(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    keyboard = service.add_keyboard("Great", "Manual", "great")
+    voice = service.add_voice(keyboard.object_id, "Principal")
+    crescendo = service.add_controller("Crescendo", "Crescendo", "device-a", 11)
+    stages = [service.add_crescendo_stage() for _ in range(16)]
+    service.set_crescendo_route(stages[1].stage_id, "voice", voice.voice_id, True)
+    crescendo.active = True
+    service.set_value("Crescendo", crescendo.object_id, 3)
+    service.set_value("Crescendo", crescendo.object_id, 7)
+    assert crescendo.value == 7
+    assert not voice.crescendo_enabled
+    service.set_value("Crescendo", crescendo.object_id, 8)
+    assert voice.crescendo_enabled
+    assert service.crescendo_cc_for_stage(1) == 8
+
+
+def test_controller_value_is_saved_on_flush_not_on_every_change(tmp_path):
+    path = tmp_path / "organizer.json"
+    service = OrganService(path)
+    swell = service.add_controller("Swell", "Swell", "device-a", 11)
+    saves = []
+    original = service.save
+    service.save = lambda: (saves.append(1), original())[1]
+    for value in range(1, 20):
+        service.set_value("Swell", swell.object_id, value)
+    assert saves == []
+    service.flush()
+    assert saves == [1]
+    service.flush()
+    assert saves == [1]
+    assert OrganService(path).state.swells[0].value == 19

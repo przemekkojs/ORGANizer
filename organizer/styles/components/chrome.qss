@@ -1,0 +1,33 @@
+/* Custom window buttons in the menu bar (organizer/ui/window_chrome.py). */
+
+#window-chrome {
+    background: transparent;
+}
+
+QToolButton[role="chrome"], QToolButton[role="chrome-close"] {
+    background: transparent;
+    border: none;
+    border-radius: {{radius_small}}px;
+    padding: 4px 12px;
+    margin: 2px 1px;
+}
+
+QToolButton[role="chrome"]:hover {
+    background-color: {{hover}};
+}
+
+QToolButton[role="chrome"]:pressed {
+    background-color: {{pressed}};
+}
+
+QToolButton[role="chrome-close"]:hover {
+    background-color: {{error}};
+}
+
+QToolButton[role="chrome-close"]:pressed {
+    background-color: {{error}};
+}
+
+QToolButton[role="chrome"]:focus, QToolButton[role="chrome-close"]:focus {
+    border: {{border_width}}px solid {{focus}};
+}
