@@ -4,7 +4,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication, QCheckBox  # noqa: E402
 
-from organizer.models import VoiceType  # noqa: E402
+from organizer.models import VoiceType, midi_control_id  # noqa: E402
 from organizer.services.midi_service import MidiService  # noqa: E402
 from organizer.services.organ_service import OrganService  # noqa: E402
 from organizer.ui.main_window import MainWindow  # noqa: E402
@@ -81,5 +81,18 @@ def test_general_canceler_affects_every_keyboard(tmp_path):
         assert mixture.cancelled
         assert window._mixture_cancelled_toggles[mixture.voice_id][0].isChecked()
         assert window._mixture_cancelled_toggles[mixture.voice_id][0].text() == "Mixture cancelled"
+    finally:
+        _close(window, midi)
+
+
+def test_device_canceler_press_does_not_flush_voice_changes_to_devices(tmp_path):
+    _app, organ, midi, window, great, *_rest = _build(tmp_path)
+    try:
+        calls = []
+        window._sync_crescendo_outputs = lambda before: calls.append(before)
+        control_id = midi_control_id("canceler", "reed", great.object_id)
+        window._assignment_message_received("dev", [0x90, 1, 127], True, [control_id])
+        assert organ.canceler_state("reed", great.object_id) is True
+        assert calls == []
     finally:
         _close(window, midi)

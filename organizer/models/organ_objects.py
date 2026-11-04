@@ -73,10 +73,15 @@ class Voice:
     cancelled: bool = field(default=False, repr=False, compare=False)
 
     @property
-    def is_enabled(self) -> bool:
+    def drawn(self) -> bool:
+        """Effective register state ignoring any canceler."""
         # Crescendo outranks a General, which stands in for the hand register.
         base = self.enabled if self.general_enabled is None else self.general_enabled
-        return (base or self.crescendo_enabled) and not self.cancelled
+        return base or self.crescendo_enabled
+
+    @property
+    def is_enabled(self) -> bool:
+        return self.drawn and not self.cancelled
 
     @property
     def midi_channel(self) -> int:

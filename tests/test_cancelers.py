@@ -231,3 +231,10 @@ def test_set_midi_control_state_without_route_engages_model_only(tmp_path):
     assert organ.canceler_state("reed", kb.object_id) is True
     assert voice.cancelled is True
     assert organ.midi_control_states()[_cid("reed", kb.object_id)] is True
+
+
+def test_saved_combination_keeps_cancelled_voice_on(tmp_path):
+    organ, kb, voice, _engine = _setup(tmp_path)  # reed hand-drawn
+    organ.set_canceler("reed", kb.object_id, True)
+    organ.save_combination(1)
+    assert organ.state.combination_presets[1].voice_states[voice.voice_id] is True

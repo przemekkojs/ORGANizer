@@ -484,7 +484,13 @@ class MainWindow(
                         )
                     )
             ) and result:
-                changed = result[0] or changed
+                # A canceler only silences the host (done by the service); its
+                # voice differences must not be flushed to devices as derived.
+                if control_id.startswith("canceler:"):
+                    if result[0]:
+                        self._sync_cancelers()
+                else:
+                    changed = result[0] or changed
         if changed:
             self._sync_crescendo_outputs(before)
             self._render_all()
