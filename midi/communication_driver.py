@@ -236,6 +236,7 @@ class MidiCommunicationDriver(MidiDriver):
             if timer_thread is not threading.current_thread():
                 timer_thread.join()
         with self._lock:
+            self._note_holds.clear()
             virtual_input = self._virtual_input
             self._virtual_input = None
             self._virtual_input_available = False

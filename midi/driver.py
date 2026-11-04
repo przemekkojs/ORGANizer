@@ -28,6 +28,7 @@ from midi.exceptions import (
     InvalidChannelAssignment,
     MissingDeviceError,
 )
+from midi.note_holds import NoteHoldTracker
 from midi.router import MidiRouter
 from midi.traffic import log_rx, log_tx
 
@@ -77,13 +78,8 @@ class MidiDriver:
         self._couple_up: dict[str, bool] = {}
         self._couple_down: dict[str, bool] = {}
         self._last_physical_channel: dict[str, int] = {}
-        self._active_notes: dict[tuple[str, int, int], deque[list[int]]] = defaultdict(
-            deque
-        )
+        self._note_holds = NoteHoldTracker()
         self._channel_couplers: list[tuple[str, str, int]] | None = None
-        self._active_coupler_notes: dict[
-            tuple[str, int, int], deque[list[tuple[str, int]]]
-        ] = defaultdict(deque)
         self._virtual_input: Any = None
         self._virtual_output: Any = None
         self._virtual_midi_error: str | None = None
@@ -347,6 +343,7 @@ class MidiDriver:
             if registered is None:
                 raise MissingDeviceError(f"MIDI device '{device_id}' is not registered")
             self._channels.pop(device_id, None)
+            self._note_holds.drop_device(device_id)
             self.connection_errors.pop(device_id, None)
             self._save_configuration()
         if disconnect:
@@ -471,6 +468,7 @@ class MidiDriver:
         worker.join()
         with self._lock:
             self._worker = None
+            self._note_holds.clear()
             virtual_input = self._virtual_input
             self._virtual_input = None
             self._virtual_input_available = False
@@ -493,15 +491,7 @@ class MidiDriver:
             if not packet:
                 return
             logical_message = self._map_to_logical(device_id, packet)
-            virtual_messages: list[list[int]] = []
-            if self._channel_couplers is None:
-                for coupled_message in self._couple_message(device_id, packet):
-                    mapped = self._map_to_logical(device_id, coupled_message)
-                    virtual_messages.append(mapped)
-            else:
-                virtual_messages.extend(
-                    self._channel_couple_messages(device_id, packet)
-                )
+            virtual_messages = self._couple_message(device_id, packet)
         for virtual_message in virtual_messages:
             self._send_virtual_message(virtual_message)
         self.router.process_message(device_id, logical_message)

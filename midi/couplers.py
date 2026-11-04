@@ -41,41 +41,114 @@ def set_channel_couplers(
                 normalized.append(route)
                 seen.add(route)
         driver._channel_couplers = normalized
+        pending = retarget_held_notes(driver)
+    for message in pending:
+        driver._send_virtual_message(message)
+
+
+def _held_outputs(driver: Any, key: tuple[str, int, int]) -> list[tuple[str, int]]:
+    """Output notes a held key should currently sound, own note included."""
+    device_id, _, note = key
+    if driver._channel_couplers is None:
+        notes = sorted({note, *driver._coupled_notes(device_id, note)})
+        return [(device_id, value) for value in notes]
+    routes = _routes_for(driver, device_id)
+    if not routes:
+        return []
+    return driver._channel_coupler_outputs(device_id, note, routes)
+
+
+def _routes_for(driver: Any, device_id: str) -> list[tuple[str, int]]:
+    return [
+        (output_id, octave_shift)
+        for output_id, input_id, octave_shift in driver._channel_couplers or ()
+        if input_id == device_id
+    ]
+
+
+def _note_message(
+    driver: Any,
+    key: tuple[str, int, int],
+    output: tuple[str, int],
+    command: int,
+    velocity: int,
+) -> list[int]:
+    device_id, channel, _ = key
+    output_id, note = output
+    if driver._channel_couplers is None:
+        return driver._map_to_logical(device_id, [command | channel, note, velocity])
+    return [command | (driver._channels[output_id] - 1), note, velocity]
 
 
 def couple_message(driver: Any, device_id: str, message: list[int]) -> list[list[int]]:
+    """Virtual messages for a device message, with held notes counted."""
     status = message[0]
-    if not 0x80 <= status < 0xF0:
-        return [message.copy()]
     command = status & STATUS_COMMAND_MASK
-    if command not in (NOTE_ON, NOTE_OFF) or len(message) < 3:
-        return [message.copy()]
+    is_note = (
+        0x80 <= status < 0xF0
+        and command in (NOTE_ON, NOTE_OFF)
+        and len(message) >= 3
+    )
+    if not is_note:
+        return _plain_messages(driver, device_id, message)
 
-    note = message[1]
+    key = (device_id, status & STATUS_CHANNEL_MASK, message[1])
     velocity = message[2]
-    is_note_on = command == NOTE_ON and velocity > 0
-    note_key = (device_id, status & STATUS_CHANNEL_MASK, note)
-    if is_note_on:
-        extra_notes = driver._coupled_notes(device_id, note)
-        driver._active_notes[note_key].append(extra_notes)
-    else:
-        matching_notes = driver._active_notes.get(note_key)
-        extra_notes = matching_notes.popleft() if matching_notes else []
-        if matching_notes is not None and not matching_notes:
-            driver._active_notes.pop(note_key, None)
+    if command == NOTE_ON and velocity > 0:
+        started = driver._note_holds.press(
+            key, velocity, _held_outputs(driver, key)
+        )
+        return [
+            _note_message(driver, key, output, NOTE_ON, velocity)
+            for output in started
+        ]
 
-    lower_notes = [value for value in extra_notes if value < note]
-    higher_notes = [value for value in extra_notes if value > note]
+    released = driver._note_holds.release(key)
+    if released is not None:
+        _, stopped = released
+    else:  # Note Off for a key we never saw pressed
+        stopped = _held_outputs(driver, key)
+    return [
+        _note_message(driver, key, output, command, velocity) for output in stopped
+    ]
+
+
+def _plain_messages(
+    driver: Any, device_id: str, message: list[int]
+) -> list[list[int]]:
+    status = message[0]
+    if driver._channel_couplers is None:
+        return [driver._map_to_logical(device_id, message.copy())]
+    routes = _routes_for(driver, device_id)
+    if not routes:
+        return []
+    outputs = [device_id]
+    for output_id, _ in routes:
+        if output_id not in outputs:
+            outputs.append(output_id)
+    result = []
+    for output_id in outputs:
+        routed = message.copy()
+        if 0x80 <= status < 0xF0:
+            routed[0] = (status & STATUS_COMMAND_MASK) | (
+                driver._channels[output_id] - 1
+            )
+        result.append(routed)
+    return result
+
+
+def retarget_held_notes(driver: Any) -> list[list[int]]:
+    """Messages for held keys after couplers changed; caller holds the lock."""
+    stopped, started = driver._note_holds.retarget(
+        lambda key: _held_outputs(driver, key)
+    )
     messages = []
-    for transformed_note in lower_notes:
-        transformed = message.copy()
-        transformed[1] = transformed_note
-        messages.append(transformed)
-    messages.append(message.copy())
-    for transformed_note in higher_notes:
-        transformed = message.copy()
-        transformed[1] = transformed_note
-        messages.append(transformed)
+    for key, _, outputs in stopped:
+        messages.extend(_note_message(driver, key, o, NOTE_OFF, 0) for o in outputs)
+    for key, press, outputs in started:
+        messages.extend(
+            _note_message(driver, key, o, NOTE_ON, press.velocity) for o in outputs
+        )
     return messages
 
 
@@ -95,57 +168,7 @@ def coupled_notes(driver: Any, device_id: str, note: int) -> list[int]:
 def channel_couple_messages(
     driver: Any, device_id: str, message: list[int]
 ) -> list[list[int]]:
-    routes = [
-        (output_id, octave_shift)
-        for output_id, input_id, octave_shift in driver._channel_couplers or ()
-        if input_id == device_id
-    ]
-    status = message[0]
-    command = status & STATUS_COMMAND_MASK
-    is_note = (
-        0x80 <= status < 0xF0
-        and command in (NOTE_ON, NOTE_OFF)
-        and len(message) >= 3
-    )
-    is_note_on = is_note and command == NOTE_ON and message[2] > 0
-    note_key = (device_id, status & STATUS_CHANNEL_MASK, message[1]) if is_note else None
-    if not routes and (not is_note or is_note_on):
-        return []
-
-    if is_note_on:
-        outputs = driver._channel_coupler_outputs(device_id, message[1], routes)
-        driver._active_coupler_notes[note_key].append(outputs)
-    elif is_note:
-        matching_notes = driver._active_coupler_notes.get(note_key)
-        outputs = matching_notes.popleft() if matching_notes else []
-        if matching_notes is not None and not matching_notes:
-            driver._active_coupler_notes.pop(note_key, None)
-        if not outputs:
-            if not routes:
-                return []
-            outputs = driver._channel_coupler_outputs(
-                device_id, message[1], routes
-            )
-        if not outputs:
-            return []
-    else:
-        outputs = [(device_id, 0)]
-        seen_outputs = {device_id}
-        for output_id, _ in routes:
-            if output_id not in seen_outputs:
-                outputs.append((output_id, 0))
-                seen_outputs.add(output_id)
-
-    result = []
-    for output_id, note in outputs:
-        routed_message = message.copy()
-        if is_note:
-            routed_message[1] = note
-        output_channel = driver._channels[output_id] - 1
-        if 0x80 <= status < 0xF0:
-            routed_message[0] = command | output_channel
-        result.append(routed_message)
-    return result
+    return couple_message(driver, device_id, message)
 
 
 def channel_coupler_outputs(
@@ -179,3 +202,6 @@ def set_coupling(
         target[device_id] = enabled
         driver._preferences[device_id][f"couple_{direction}"] = enabled
         driver._save_configuration()
+        pending = retarget_held_notes(driver) if driver._channel_couplers is None else []
+    for message in pending:
+        driver._send_virtual_message(message)

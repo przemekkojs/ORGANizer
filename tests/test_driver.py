@@ -173,8 +173,8 @@ def test_note_off_uses_notes_generated_at_note_on_and_zero_velocity_is_note_off(
         assert rtmidi.outputs[0].sent == [
             [0x90, 64, 100],
             [0x90, 76, 100],
+            [0x80, 76, 0],
             [0x90, 64, 0],
-            [0x90, 76, 0],
         ]
     finally:
         driver.stop()
@@ -196,7 +196,7 @@ def test_explicit_note_off_pairs_octave_note_and_preserves_velocity(tmp_path):
         assert rtmidi.outputs[0].sent == [
             [0x90, 52, 100],
             [0x90, 64, 100],
-            [0x80, 52, 37],
+            [0x80, 52, 0],
             [0x80, 64, 37],
             [0x80, 65, 37],
         ]
@@ -381,6 +381,10 @@ def test_channel_coupler_routes_only_from_destination_to_source(tmp_path):
         driver.process_device_message(device_a, [0x90, 64, 100])
         driver.process_device_message(device_b, [0x91, 65, 100])
         assert rtmidi.outputs[0].sent == [
+            [0x81, 60, 0],
+            [0x80, 60, 0],
+            [0x90, 62, 100],
+            [0x91, 62, 100],
             [0x90, 64, 100],
             [0x91, 64, 100],
         ]
@@ -401,8 +405,8 @@ def test_octave_coupler_routes_on_both_channels_and_pairs_note_off(tmp_path):
         assert rtmidi.outputs[0].sent == [
             [0x91, 60, 100],
             [0x90, 72, 100],
-            [0x81, 60, 45],
-            [0x80, 72, 45],
+            [0x81, 60, 0],
+            [0x80, 72, 0],
         ]
     finally:
         driver.stop()
@@ -426,8 +430,88 @@ def test_same_manual_coupler_gates_keyboard_and_octave_couplers(tmp_path):
 
         assert rtmidi.outputs[0].sent == [
             [0x90, 60, 100],
+            [0x90, 72, 100],
             [0x90, 64, 100],
             [0x90, 76, 100],
         ]
+    finally:
+        driver.stop()
+
+
+def _sent_after(rtmidi, mark):
+    return rtmidi.outputs[0].sent[mark:]
+
+
+def test_engaging_coupler_sounds_notes_already_held(tmp_path):
+    rtmidi = make_loopmidi_rtmidi(["A", "B"])
+    driver, device_a, device_b = make_devices(rtmidi, tmp_path / "midi.json")
+    driver.set_channel_couplers([("a", "a", 0)])
+    driver.start()
+    try:
+        driver.process_device_message(device_a, [0x90, 60, 100])
+        driver.set_channel_couplers([("a", "a", 0), ("b", "a", 0)])
+        assert rtmidi.outputs[0].sent == [[0x90, 60, 100], [0x91, 60, 100]]
+        driver.set_channel_couplers([("a", "a", 0)])
+        assert rtmidi.outputs[0].sent[2:] == [[0x81, 60, 0]]
+        driver.process_device_message(device_a, [0x80, 60, 0])
+        assert rtmidi.outputs[0].sent[3:] == [[0x80, 60, 0]]
+    finally:
+        driver.stop()
+
+
+def test_note_held_on_coupled_manual_survives_other_manual_release(tmp_path):
+    rtmidi = make_loopmidi_rtmidi(["A", "B"])
+    driver, device_a, device_b = make_devices(rtmidi, tmp_path / "midi.json")
+    # manual A (ch 1) is coupled onto B (ch 2): A plays B and A.
+    driver.set_channel_couplers([("b", "a", 0), ("a", "a", 0), ("b", "b", 0)])
+    driver.start()
+    try:
+        driver.process_device_message(device_b, [0x91, 60, 100])
+        driver.process_device_message(device_a, [0x90, 60, 100])
+        sent = rtmidi.outputs[0].sent
+        assert sent == [[0x91, 60, 100], [0x90, 60, 100]]
+        driver.process_device_message(device_a, [0x80, 60, 0])
+        assert rtmidi.outputs[0].sent[2:] == [[0x80, 60, 0]]
+        driver.process_device_message(device_b, [0x81, 60, 0])
+        assert rtmidi.outputs[0].sent[3:] == [[0x81, 60, 0]]
+    finally:
+        driver.stop()
+
+
+def test_octave_coupler_keeps_note_held_an_octave_apart(tmp_path):
+    rtmidi = make_loopmidi_rtmidi(["A"])
+    driver = MidiDriver(config_path=tmp_path / "midi.json", rtmidi_module=rtmidi)
+    device = MidiDevice("A", "a", rtmidi_module=rtmidi)
+    driver.register_device(device, channel=1)
+    driver.set_channel_couplers([("a", "a", 0), ("a", "a", 12)])
+    driver.start()
+    try:
+        driver.process_device_message(device, [0x90, 50, 100])
+        driver.process_device_message(device, [0x90, 62, 100])
+        assert rtmidi.outputs[0].sent == [
+            [0x90, 50, 100],
+            [0x90, 62, 100],
+            [0x90, 74, 100],
+        ]
+        driver.process_device_message(device, [0x80, 50, 0])
+        assert rtmidi.outputs[0].sent[3:] == [[0x80, 50, 0]]
+        driver.process_device_message(device, [0x80, 62, 0])
+        assert rtmidi.outputs[0].sent[4:] == [[0x80, 62, 0], [0x80, 74, 0]]
+    finally:
+        driver.stop()
+
+
+def test_octave_coupler_toggle_applies_to_held_notes_immediately(tmp_path):
+    rtmidi = make_loopmidi_rtmidi(["A"])
+    driver = MidiDriver(config_path=tmp_path / "midi.json", rtmidi_module=rtmidi)
+    device = MidiDevice("A", "a", rtmidi_module=rtmidi)
+    driver.register_device(device, channel=1)
+    driver.start()
+    try:
+        driver.process_device_message(device, [0x90, 64, 100])
+        driver.set_couple_up(device, True)
+        assert rtmidi.outputs[0].sent == [[0x90, 64, 100], [0x90, 76, 100]]
+        driver.set_couple_up(device, False)
+        assert rtmidi.outputs[0].sent[2:] == [[0x80, 76, 0]]
     finally:
         driver.stop()
