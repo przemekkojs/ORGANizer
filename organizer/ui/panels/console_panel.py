@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from organizer.models import combination_controls, midi_control_id
+from organizer.models import combination_controls, midi_control_id, voice_label
 from organizer.ui.console_layout import (
     column_height,
     coupler_columns,
@@ -313,7 +313,7 @@ class ConsolePanel:
             grid.setSpacing(GAP)
             height = column_height(len(voices))
             for index, voice in enumerate(voices):
-                toggle = ConsoleToggle(voice.name, "voice", len(generals))
+                toggle = ConsoleToggle(voice_label(voice), "voice", len(generals))
                 toggle.clicked_toggle.connect(
                     lambda item=voice: self._console_toggle_voice(item)
                 )

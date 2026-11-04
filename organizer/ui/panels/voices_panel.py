@@ -20,6 +20,7 @@ from organizer.models import (
     OrganKeyboard,
     Voice,
     midi_control_id,
+    voice_label,
 )
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
 from organizer.ui.dialogs.voice_dialog import VoiceDialog
@@ -73,12 +74,12 @@ class VoicesPanel:
         row = QWidget()
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
-        user_toggle = QCheckBox(voice.name)
+        user_toggle = QCheckBox(voice_label(voice))
         user_toggle.setChecked(voice.enabled)
         self._make_midi_assignable(
             user_toggle,
             midi_control_id("voice", voice.voice_id),
-            voice.name,
+            voice_label(voice),
         )
         user_toggle.toggled.connect(
             lambda enabled, voice_item=voice:
@@ -134,7 +135,7 @@ class VoicesPanel:
                     for item in self.organ_service.state.keyboards
                     if voice.voice_id in (item.voice_ids or [])
                 ]
-                base_label = f"{voice.name} — {', '.join(sections) or 'unassigned'}"
+                base_label = f"{voice_label(voice)} — {', '.join(sections) or 'unassigned'}"
                 label = base_label
                 duplicate = 1
                 while label in voice_by_label:
@@ -163,12 +164,14 @@ class VoicesPanel:
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         try:
-            name = dialog.get_values()
+            name, voice_type, footage = dialog.get_values()
         except ValueError as exc:
             QMessageBox.warning(self, "Invalid voice", str(exc))
             return
         if self._perform(
-            lambda: self.organ_service.add_voice(keyboard.object_id, name)
+            lambda: self.organ_service.add_voice(
+                keyboard.object_id, name, voice_type, footage
+            )
         ):
             self._render_all()
 
@@ -177,7 +180,7 @@ class VoicesPanel:
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         try:
-            name = dialog.get_values()
+            name, voice_type, footage = dialog.get_values()
         except ValueError as exc:
             QMessageBox.warning(self, "Invalid voice", str(exc))
             return
@@ -185,6 +188,8 @@ class VoicesPanel:
             lambda: self.organ_service.update_voice(
                 voice.voice_id,
                 name=name,
+                voice_type=voice_type,
+                footage=footage,
             )
         ):
             self._render_all()
@@ -208,7 +213,7 @@ class VoicesPanel:
             self._sync_voice_toggles(voice.voice_id)
 
     def _remove_voice(self, keyboard: OrganKeyboard, voice: Voice) -> None:
-        if not confirm_delete(self, voice.name, "voice"):
+        if not confirm_delete(self, voice_label(voice), "voice"):
             return
         other_references = sum(
             voice.voice_id in (item.voice_ids or [])

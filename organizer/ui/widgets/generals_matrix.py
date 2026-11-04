@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from organizer.models import Coupler, RegisterGeneral, Voice, midi_control_id
+from organizer.models import Coupler, RegisterGeneral, Voice, midi_control_id, voice_label
 
 
 class GeneralsMatrix(QWidget):
@@ -258,7 +258,7 @@ class GeneralsMatrix(QWidget):
             specs.extend(
                 (
                     "route",
-                    voice.name,
+                    voice_label(voice),
                     "voice",
                     voice.voice_id,
                     voice.voice_id in unavailable_voice_ids,
@@ -270,7 +270,7 @@ class GeneralsMatrix(QWidget):
             specs.extend(
                 (
                     "route",
-                    voice.name,
+                    voice_label(voice),
                     "voice",
                     voice.voice_id,
                     voice.voice_id in unavailable_voice_ids,

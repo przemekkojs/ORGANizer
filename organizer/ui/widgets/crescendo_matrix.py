@@ -18,6 +18,7 @@ from organizer.models import (
     Coupler,
     MAX_CRESCENDO_STAGES,
     Voice,
+    voice_label,
 )
 
 
@@ -193,12 +194,13 @@ class CrescendoMatrix(QWidget):
         for section_name, voices in sections:
             specs.append(("section", section_name, None, None))
             specs.extend(
-                ("route", voice.name, "voice", voice.voice_id) for voice in voices
+                ("route", voice_label(voice), "voice", voice.voice_id)
+                for voice in voices
             )
         if unassigned_voices:
             specs.append(("section", "Unassigned voices", None, None))
             specs.extend(
-                ("route", voice.name, "voice", voice.voice_id)
+                ("route", voice_label(voice), "voice", voice.voice_id)
                 for voice in unassigned_voices
             )
         if couplers:
