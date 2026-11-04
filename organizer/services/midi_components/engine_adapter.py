@@ -33,7 +33,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 
 from midi.constants import COUPLER_LOGICAL_CHANNEL, VOICE_LOGICAL_CHANNELS
 from midi.messages import ControlKey
-from organizer.models import combination_controls, midi_control_id
+from organizer.models import combination_controls, midi_control_id, voice_label
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +134,7 @@ def build_routes(
         )
 
     for voice_id, voice in state.voices.items():
-        protocol(midi_control_id("voice", voice_id), voice_key(voice_id), voice.name)
+        protocol(midi_control_id("voice", voice_id), voice_key(voice_id), voice_label(voice))
     keyboard_names = {item.object_id: item.name for item in state.keyboards}
     for coupler in state.couplers:
         source = keyboard_names.get(coupler.source_id, "?")

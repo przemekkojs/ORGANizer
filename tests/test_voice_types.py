@@ -127,3 +127,56 @@ def test_unknown_type_raises():
     data["voices"][0]["type"] = "bogus"
     with pytest.raises(ValueError):
         OrganState.from_dict(data)
+
+
+# --- service section -------------------------------------------------------
+
+from organizer.services.organ_service import OrganService  # noqa: E402
+
+
+def _service(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    kb = service.add_keyboard("Great", "Manual", "dev", 1)
+    return service, kb
+
+
+def test_add_voice_stores_type_and_normalized_footage(tmp_path):
+    service, kb = _service(tmp_path)
+    voice = service.add_voice(kb.object_id, "Trompete", VoiceType.REED, "8'")
+    assert voice.footage == "8"
+    assert voice.voice_type is VoiceType.REED
+
+
+def test_update_voice_clears_footage_with_none(tmp_path):
+    service, kb = _service(tmp_path)
+    voice = service.add_voice(kb.object_id, "Trompete", VoiceType.REED, "8")
+    service.update_voice(voice.voice_id, footage=None)
+    assert voice.footage is None
+
+
+def test_update_voice_bad_footage_leaves_voice_unchanged(tmp_path):
+    service, kb = _service(tmp_path)
+    voice = service.add_voice(kb.object_id, "Trompete", VoiceType.REED, "8")
+    with pytest.raises(ValueError):
+        service.update_voice(voice.voice_id, name="New", footage="IV")
+    assert voice.footage == "8"
+    assert voice.name == "Trompete"
+
+
+def test_voices_for_keyboard_sorted_but_storage_order_kept(tmp_path):
+    service, kb = _service(tmp_path)
+    small = service.add_voice(kb.object_id, "Octave", VoiceType.PRINCIPAL, "4")
+    big = service.add_voice(kb.object_id, "Bourdon", VoiceType.FLUTE, "16")
+    assert [v.voice_id for v in service.voices_for_keyboard(kb.object_id)] == [
+        big.voice_id, small.voice_id,
+    ]
+    assert kb.voice_ids == [small.voice_id, big.voice_id]
+
+
+def test_type_and_footage_survive_reload(tmp_path):
+    service, kb = _service(tmp_path)
+    voice = service.add_voice(kb.object_id, "Mixtur", VoiceType.MIXTURE, "1 1/3")
+    reloaded = OrganService(tmp_path / "organizer.json")
+    loaded = reloaded.state.voices[voice.voice_id]
+    assert loaded.voice_type is VoiceType.MIXTURE
+    assert loaded.footage == "1 1/3"

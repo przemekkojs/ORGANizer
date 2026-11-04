@@ -1,5 +1,6 @@
 """Voices: add/enable/assign/remove/update and lookup."""
-from organizer.models import Voice, midi_control_id
+from organizer.models import Voice, VoiceType, midi_control_id, voice_sort_key
+from organizer.models.voice_types import UNSET, normalize_footage
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import required_name
 
@@ -8,7 +9,13 @@ class VoiceManager:
     def __init__(self, ctx: OrganContext) -> None:
         self._ctx = ctx
 
-    def add_voice(self, keyboard_id: str, name: str) -> Voice:
+    def add_voice(
+        self,
+        keyboard_id: str,
+        name: str,
+        voice_type: VoiceType = VoiceType.PRINCIPAL,
+        footage: str | None = None,
+    ) -> Voice:
         with self._ctx.host._voice_lock:
             keyboard = self._ctx.host._keyboard(keyboard_id)
             voice_id = next(
@@ -17,7 +24,12 @@ class VoiceManager:
             )
             if voice_id is None:
                 raise ValueError("All 256 voice IDs are in use")
-            voice = Voice(voice_id, required_name(name))
+            voice = Voice(
+                voice_id,
+                required_name(name),
+                voice_type=VoiceType(voice_type),
+                footage=normalize_footage(footage),
+            )
             self._ctx.state.voices[voice_id] = voice
             if keyboard.voice_ids is None:
                 keyboard.voice_ids = []
@@ -34,11 +46,14 @@ class VoiceManager:
 
     def voices_for_keyboard(self, keyboard_id: str) -> list[Voice]:
         keyboard = self._ctx.host._keyboard(keyboard_id)
-        return [
-            self._ctx.state.voices[voice_id]
-            for voice_id in keyboard.voice_ids or []
-            if voice_id in self._ctx.state.voices
-        ]
+        return sorted(
+            (
+                self._ctx.state.voices[voice_id]
+                for voice_id in keyboard.voice_ids or []
+                if voice_id in self._ctx.state.voices
+            ),
+            key=voice_sort_key,
+        )
 
     def assign_voice(self, keyboard_id: str, voice_id: int) -> None:
         keyboard = self._ctx.host._keyboard(keyboard_id)
@@ -69,10 +84,22 @@ class VoiceManager:
         voice_id: int,
         *,
         name: str | None = None,
+        voice_type: VoiceType | None = None,
+        footage: "str | None | object" = UNSET,
     ) -> None:
         voice = self._voice(voice_id)
-        if name is not None:
-            voice.name = required_name(name)
+        # Validate everything before mutating anything.
+        new_name = required_name(name) if name is not None else None
+        new_type = VoiceType(voice_type) if voice_type is not None else None
+        new_footage = (
+            normalize_footage(footage) if footage is not UNSET else UNSET
+        )
+        if new_name is not None:
+            voice.name = new_name
+        if new_type is not None:
+            voice.voice_type = new_type
+        if new_footage is not UNSET:
+            voice.footage = new_footage
         self._ctx.host.save()
 
     def set_voice_enabled(self, voice_id: int, enabled: bool) -> bool:

@@ -18,6 +18,7 @@ from organizer.models import (
     RegisterGeneral,
     Voice,
 )
+from organizer.models.voice_types import UNSET, VoiceType
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.controllers import ControllerManager
 from organizer.services.organ_components.voices import VoiceManager
@@ -391,8 +392,14 @@ class OrganService:
     ) -> None:
         return self._controllers.assign_general_swell(object_id, swell_id, assigned)
 
-    def add_voice(self, keyboard_id: str, name: str) -> Voice:
-        return self._voices.add_voice(keyboard_id, name)
+    def add_voice(
+        self,
+        keyboard_id: str,
+        name: str,
+        voice_type: VoiceType = VoiceType.PRINCIPAL,
+        footage: str | None = None,
+    ) -> Voice:
+        return self._voices.add_voice(keyboard_id, name, voice_type, footage)
 
     def enable_voices(self, keyboard_id: str) -> None:
         return self._voices.enable_voices(keyboard_id)
@@ -414,8 +421,12 @@ class OrganService:
         voice_id: int,
         *,
         name: str | None = None,
+        voice_type: VoiceType | None = None,
+        footage: "str | None | object" = UNSET,
     ) -> None:
-        return self._voices.update_voice(voice_id, name=name)
+        return self._voices.update_voice(
+            voice_id, name=name, voice_type=voice_type, footage=footage
+        )
 
     def set_voice_enabled(self, voice_id: int, enabled: bool) -> bool:
         return self._voices.set_voice_enabled(voice_id, enabled)
