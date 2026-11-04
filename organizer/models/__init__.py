@@ -18,8 +18,18 @@ from organizer.models.organ_objects import (
     coupler_midi_note,
     midi_control_id,
 )
+from organizer.models.voice_types import (
+    VOICE_TYPE_LABELS,
+    VoiceType,
+    voice_label,
+    voice_sort_key,
+)
 
 __all__ = [
+    "VOICE_TYPE_LABELS",
+    "VoiceType",
+    "voice_label",
+    "voice_sort_key",
     "COMBINATION_SET_CONTROL_ID",
     "combination_controls",
     "CrescendoStage",

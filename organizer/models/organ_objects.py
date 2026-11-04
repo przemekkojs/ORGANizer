@@ -3,6 +3,8 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+from organizer.models.voice_types import VoiceType
+
 logger = logging.getLogger(__name__)
 
 MAX_ORGAN_KEYBOARDS = 6
@@ -20,6 +22,8 @@ class OrganKeyboard:
     channel: int
     voice_ids: list[int] | None = None
     coupler_slot: int = 0
+    reed_off: bool = False
+    mixture_off: bool = False
 
 
 @dataclass
@@ -63,12 +67,16 @@ class Voice:
     legacy_midi_message: object | None = None
     crescendo_enabled: bool = False
     general_enabled: bool | None = field(default=None, repr=False, compare=False)
+    voice_type: VoiceType = VoiceType.PRINCIPAL
+    footage: str | None = None
+    # Runtime only: silenced by a Reed/Mixture canceler. Never persisted.
+    cancelled: bool = field(default=False, repr=False, compare=False)
 
     @property
     def is_enabled(self) -> bool:
         # Crescendo outranks a General, which stands in for the hand register.
         base = self.enabled if self.general_enabled is None else self.general_enabled
-        return base or self.crescendo_enabled
+        return (base or self.crescendo_enabled) and not self.cancelled
 
     @property
     def midi_channel(self) -> int:
@@ -146,6 +154,28 @@ class OrganState:
     generals: list[RegisterGeneral] = field(default_factory=list)
     midi_assignments: dict[str, MidiControlAssignment] = field(default_factory=dict)
     console_keyboard_order: list[str] = field(default_factory=list)
+    general_reed_off: bool = False
+    general_mixture_off: bool = False
+
+    def refresh_cancellations(self) -> None:
+        reed_kb = {k.object_id for k in self.keyboards if k.reed_off}
+        mixture_kb = {k.object_id for k in self.keyboards if k.mixture_off}
+        cancelled: set[int] = set()
+        for keyboard in self.keyboards:
+            for voice_id in keyboard.voice_ids or []:
+                voice = self.voices.get(voice_id)
+                if voice is None:
+                    continue
+                if voice.voice_type is VoiceType.REED and (
+                    self.general_reed_off or keyboard.object_id in reed_kb
+                ):
+                    cancelled.add(voice_id)
+                elif voice.voice_type is VoiceType.MIXTURE and (
+                    self.general_mixture_off or keyboard.object_id in mixture_kb
+                ):
+                    cancelled.add(voice_id)
+        for voice_id, voice in self.voices.items():
+            voice.cancelled = voice_id in cancelled
 
     def to_dict(self) -> dict[str, Any]:
         result = {
@@ -161,6 +191,8 @@ class OrganState:
                     "device_id": item.device_id,
                     "channel": item.channel,
                     "coupler_slot": item.coupler_slot,
+                    "reed_off": item.reed_off,
+                    "mixture_off": item.mixture_off,
                     "voice_ids": (
                         None
                         if item.voice_ids is None
@@ -173,6 +205,8 @@ class OrganState:
                 {
                     "id": voice.voice_id,
                     "name": voice.name,
+                    "type": voice.voice_type.value,
+                    "footage": voice.footage,
                     "enabled": voice.enabled,
                     "crescendo_enabled": voice.crescendo_enabled,
                     "legacy_midi_message": voice.legacy_midi_message,
@@ -261,6 +295,10 @@ class OrganState:
                 for general in self.generals
             ],
         }
+        if self.general_reed_off:
+            result["general_reed_off"] = True
+        if self.general_mixture_off:
+            result["general_mixture_off"] = True
         if self.console_keyboard_order:
             result["console_keyboard_order"] = list(self.console_keyboard_order)
         return result
@@ -285,6 +323,8 @@ class OrganState:
                 voice_registry[voice_id] = Voice(
                     voice_id=voice_id,
                     name=_required_string(item, "name"),
+                    voice_type=_voice_type(item.get("type")),
+                    footage=_footage(item.get("footage")),
                     enabled=_boolean(item, "enabled", False),
                     crescendo_enabled=_boolean(
                         item, "crescendo_enabled", False
@@ -359,6 +399,8 @@ class OrganState:
                     channel=_integer(item, "channel", minimum=1, maximum=16),
                     voice_ids=voice_ids,
                     coupler_slot=coupler_slot,
+                    reed_off=_boolean(item, "reed_off", False),
+                    mixture_off=_boolean(item, "mixture_off", False),
                 )
             )
 
@@ -454,7 +496,7 @@ class OrganState:
         midi_assignments = _read_midi_assignments(
             data.get("midi_assignments", {})
         )
-        return cls(
+        state = cls(
             keyboards=keyboards,
             voices=voice_registry,
             combinations=combinations,
@@ -470,7 +512,11 @@ class OrganState:
             console_keyboard_order=_string_list(
                 data.get("console_keyboard_order", []), "console_keyboard_order"
             ),
+            general_reed_off=_boolean(data, "general_reed_off", False),
+            general_mixture_off=_boolean(data, "general_mixture_off", False),
         )
+        state.refresh_cancellations()
+        return state
 
 
 
@@ -546,6 +592,8 @@ def combination_controls() -> dict[str, str]:
 # above, so a top-level import here would be circular (see serialization.py).
 from organizer.models.serialization import (  # noqa: E402
     _boolean,
+    _footage,
+    _voice_type,
     _controller_to_dict,
     _integer,
     _list_of_dicts,
