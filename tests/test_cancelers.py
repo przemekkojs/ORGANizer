@@ -22,7 +22,7 @@ def _setup(tmp_path, voice_type=VoiceType.REED, enabled=True, adapter=True):
     voice.enabled = enabled
     engine = FakeEngine()
     if adapter:
-        EngineAdapter(engine, organ)
+        engine.adapter = EngineAdapter(engine, organ)
     return organ, kb, voice, engine
 
 
@@ -147,3 +147,87 @@ def test_unknown_kind_or_keyboard_rejected(tmp_path):
         organ.canceler_state("flute", kb.object_id)
     with pytest.raises(ValueError):
         organ.set_canceler("reed", "nope", True)
+
+
+# --- MIDI controls ---------------------------------------------------------
+
+from midi.messages import ControlKey  # noqa: E402
+from organizer.models import MidiControlAssignment, midi_control_id  # noqa: E402
+
+
+def _cid(kind, scope):
+    return midi_control_id("canceler", kind, scope)
+
+
+def test_canceler_ids_listed_assignable_and_pruned_with_keyboard(tmp_path):
+    organ, kb, _voice, _engine = _setup(tmp_path)
+    ids = organ.midi_control_ids()
+    for kind in ("reed", "mixture"):
+        assert _cid(kind, kb.object_id) in ids
+        assert _cid(kind, "general") in ids
+    organ.set_midi_assignment(
+        _cid("reed", kb.object_id), MidiControlAssignment(3, 10, ["pad"])
+    )
+    organ.add_keyboard("Swell", "Manual", "swell-device")
+    organ.remove_keyboard(kb.object_id)
+    assert _cid("reed", kb.object_id) not in organ.state.midi_assignments
+    assert _cid("reed", kb.object_id) not in organ.midi_control_ids()
+
+
+def test_canceler_route_never_includes_host(tmp_path):
+    organ, kb, _voice, engine = _setup(tmp_path)
+    organ.set_midi_assignment(
+        _cid("reed", kb.object_id),
+        MidiControlAssignment(3, 10, ["pad"], host_confirms=True),
+    )
+    engine.adapter.refresh()
+    assert engine.resolver(ControlKey("note", 3, 10)) == {"pad"}
+
+
+def test_assigned_canceler_is_requested_then_applied_on_confirmation(tmp_path):
+    organ, kb, voice, engine = _setup(tmp_path)
+    organ.set_midi_assignment(
+        _cid("reed", kb.object_id), MidiControlAssignment(3, 10, ["pad"])
+    )
+    key = ControlKey("note", 3, 10)
+    assert organ.set_canceler("reed", kb.object_id, True) is False
+    assert engine.requests == [(key, 1, 0)]
+    assert organ.canceler_state("reed", kb.object_id) is False
+
+    engine.on_apply(key, 1)
+
+    assert organ.canceler_state("reed", kb.object_id) is True
+    assert voice.cancelled is True
+    assert engine.unconfirmed == [(voice_key(voice.voice_id), 0, {"host"})]
+
+
+def test_device_press_on_cancelled_voice_edits_hand_register_only(tmp_path):
+    organ, kb, voice, engine = _setup(tmp_path, enabled=False)
+    organ.set_canceler("reed", kb.object_id, True)
+    key = voice_key(voice.voice_id)
+    assert engine.press_interceptor(key, 1, "pad") is True
+    _qt_app()
+    from PySide6.QtCore import QCoreApplication
+
+    QCoreApplication.processEvents()
+    assert voice.enabled is True
+    assert (key, 1, {"pad"}) in engine.unconfirmed
+    assert all(item[2] != {"host"} for item in engine.unconfirmed)
+    assert engine.requests == []
+
+
+def test_external_host_on_for_cancelled_voice_is_silenced_again(tmp_path):
+    organ, kb, voice, engine = _setup(tmp_path, enabled=False)
+    organ.set_canceler("reed", kb.object_id, True)
+    key = voice_key(voice.voice_id)
+    engine.on_external(key, 1)
+    assert voice.enabled is True
+    assert (key, 0, {"host"}) in engine.unconfirmed
+
+
+def test_set_midi_control_state_without_route_engages_model_only(tmp_path):
+    organ, kb, voice, engine = _setup(tmp_path)
+    assert organ.set_midi_control_state(_cid("reed", kb.object_id), True) is True
+    assert organ.canceler_state("reed", kb.object_id) is True
+    assert voice.cancelled is True
+    assert organ.midi_control_states()[_cid("reed", kb.object_id)] is True

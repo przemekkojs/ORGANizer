@@ -403,6 +403,17 @@ class OrganService:
     ) -> Voice:
         return self._voices.add_voice(keyboard_id, name, voice_type, footage)
 
+    def is_voice_cancelled(self, voice_id: int) -> bool:
+        voice = self.state.voices.get(voice_id)
+        return voice is not None and voice.cancelled
+
+    def cancelled_hand_state(self, control_id: str) -> bool | None:
+        """Hand-register state of a cancelled voice control, else ``None``."""
+        for voice_id, voice in self.state.voices.items():
+            if control_id == midi_control_id("voice", voice_id):
+                return voice.enabled if voice.cancelled else None
+        return None
+
     def canceler_state(self, kind: str, scope: str) -> bool:
         return self._cancelers.canceler_state(kind, scope)
 
@@ -494,6 +505,10 @@ class OrganService:
             self._controllers.set_value(parts[0], parts[1], value, confirmed=True)
         elif kind == "general":
             self._generals.set_general_active(parts[0], bool(value), confirmed=True)
+        elif kind == "canceler":
+            self._cancelers.set_canceler(
+                parts[0], parts[1], bool(value), confirmed=True
+            )
         elif kind == "controller-active":
             self._controllers.update_controller(
                 parts[0], parts[1], active=bool(value), confirmed=True
