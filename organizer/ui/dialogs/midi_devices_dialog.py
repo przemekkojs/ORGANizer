@@ -7,7 +7,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -15,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from midi import MidiDeviceInfo, MidiEndpointInfo
+from organizer.ui.dialogs.messages import show_warning
 from organizer.services.midi_service import MidiService
 
 
@@ -220,7 +220,7 @@ class MidiDevicesDialog(QDialog):
         try:
             self.midi_service.add_device_profile(self.name_input.text())
         except ValueError as exc:
-            QMessageBox.warning(self, "MIDI Device", str(exc))
+            show_warning(self, "MIDI Device", str(exc))
             self.name_input.setFocus()
             return
         self.name_input.clear()

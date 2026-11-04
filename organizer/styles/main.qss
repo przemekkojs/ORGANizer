@@ -1,0 +1,128 @@
+/* Shared stylesheet. Double-brace placeholders are replaced from the active
+   theme. Component files in components/ are appended in the order defined in
+   organizer/ui/theming/stylesheet.py (COMPONENT_ORDER). */
+
+QWidget {
+    color: {{text_primary}};
+    selection-background-color: {{selection}};
+    selection-color: {{text_primary}};
+}
+
+QMainWindow, QDialog {
+    background-color: {{background}};
+}
+
+QWidget:disabled {
+    color: {{disabled_text}};
+}
+
+QLabel {
+    background: transparent;
+}
+
+QLabel[secondary="true"] {
+    color: {{text_secondary}};
+}
+
+QLabel[heading="true"] {
+    font-size: {{font_size_title}}pt;
+    font-weight: {{font_weight_semibold}};
+}
+
+QStatusBar {
+    background-color: {{surface}};
+    color: {{text_secondary}};
+    border-top: {{border_width}}px solid {{border}};
+}
+
+QToolTip {
+    background-color: {{surface_elevated}};
+    color: {{text_primary}};
+    border: {{border_width}}px solid {{border}};
+    border-radius: {{radius_small}}px;
+    padding: 4px 6px;
+}
+
+QMenuBar {
+    background-color: {{surface}};
+    border-bottom: {{border_width}}px solid {{border}};
+}
+
+QMenuBar::item {
+    background: transparent;
+    padding: 5px 10px;
+    border-radius: {{radius_small}}px;
+}
+
+QMenuBar::item:selected, QMenuBar::item:pressed {
+    background-color: {{hover}};
+}
+
+QMenu {
+    background-color: {{surface_elevated}};
+    border: {{border_width}}px solid {{border}};
+    border-radius: {{radius_button}}px;
+    padding: 4px;
+}
+
+QMenu::item {
+    padding: 6px 22px 6px 14px;
+    border-radius: {{radius_small}}px;
+}
+
+QMenu::item:selected {
+    background-color: {{hover}};
+}
+
+QMenu::item:disabled {
+    color: {{disabled_text}};
+}
+
+QMenu::separator {
+    height: 1px;
+    background: {{border}};
+    margin: 4px 8px;
+}
+
+QGroupBox {
+    background-color: {{surface}};
+    border: {{border_width}}px solid {{border}};
+    border-radius: {{radius_panel}}px;
+    margin-top: 14px;
+    padding: 12px 8px 8px 8px;
+}
+
+QGroupBox::title {
+    subcontrol-origin: margin;
+    subcontrol-position: top left;
+    left: 12px;
+    padding: 0 6px;
+    color: {{text_secondary}};
+    font-weight: {{font_weight_medium}};
+}
+
+QSplitter::handle {
+    background-color: {{border}};
+}
+
+QScrollArea {
+    background: transparent;
+    border: none;
+}
+
+QScrollArea > QWidget > QWidget {
+    background: transparent;
+}
+
+QProgressBar {
+    background-color: {{surface_elevated}};
+    border: {{border_width}}px solid {{border}};
+    border-radius: {{radius_small}}px;
+    text-align: center;
+    min-height: 14px;
+}
+
+QProgressBar::chunk {
+    background-color: {{accent}};
+    border-radius: {{radius_small}}px;
+}

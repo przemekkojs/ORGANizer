@@ -2,20 +2,22 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from organizer.ui.console_layout import MIN_TOGGLE
+from organizer.ui.theming.manager import current_theme_manager
 
-# Main toggle: hand register (green). Cubes: Crescendo (orange), General (blue,
-# dimmed when the General would set the register but is not the active one).
-HAND_COLOR = QColor(46, 160, 67)
-CUBE_COLORS = {
-    "reed": QColor(150, 150, 150),
-    "mixture": QColor(150, 150, 150),
-    "crescendo": QColor(230, 140, 20),
-    "general": QColor(40, 110, 220),
+# Colors are semantic theme roles (see organizer/themes/*/colors.json), read at
+# paint time so a runtime theme switch only needs a repaint. Main toggle: hand
+# register ("toggle_on"). Cubes: Reed/Mixture/Crescendo/General (the General is
+# dimmed when it would set the register but is not the active one).
+CUBE_ROLES = {
+    "reed": "indicator_reed",
+    "mixture": "indicator_mixture",
+    "crescendo": "indicator_crescendo",
+    "general": "indicator_general",
 }
 
 
@@ -32,6 +34,7 @@ class _Indicator(QWidget):
         self.setProperty("hint", False)
         self._checked = False
         self._hint = False
+        current_theme_manager().theme_changed.connect(self.update)
 
     def isChecked(self) -> bool:
         return self._checked
@@ -54,7 +57,8 @@ class _Indicator(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
-        color = QColor(CUBE_COLORS.get(self.property("kind"), HAND_COLOR))
+        manager = current_theme_manager()
+        color = QColor(manager.color(CUBE_ROLES.get(self.property("kind"), "toggle_on")))
         painter.setPen(QPen(color, 1))
         if self._checked:
             painter.setBrush(color)
@@ -139,6 +143,7 @@ class ConsoleToggle(QWidget):
         )
         layout.addWidget(self.name_label, 1)
         self.setMinimumSize(MIN_TOGGLE, MIN_TOGGLE)
+        current_theme_manager().theme_changed.connect(self.update)
 
     def isChecked(self) -> bool:
         return self._checked
@@ -171,7 +176,13 @@ class ConsoleToggle(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
-        palette = self.palette()
-        painter.setBrush(HAND_COLOR if self._checked else palette.button())
-        painter.setPen(palette.windowText().color())
-        painter.drawRoundedRect(0, 0, self.width() - 1, self.height() - 1, 6, 6)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        manager = current_theme_manager()
+        painter.setBrush(
+            manager.color("toggle_on" if self._checked else "surface_elevated")
+        )
+        painter.setPen(QPen(manager.color("border"), 1))
+        radius = manager.metric("radius_button", 6)
+        painter.drawRoundedRect(
+            QRectF(0.5, 0.5, self.width() - 1, self.height() - 1), radius, radius
+        )

@@ -1,0 +1,41 @@
+QTabWidget::pane {
+    background-color: {{surface}};
+    border: {{border_width}}px solid {{border}};
+    border-radius: {{radius_panel}}px;
+    top: -1px;
+}
+
+QTabBar {
+    background: transparent;
+}
+
+QTabBar::tab {
+    background-color: {{background}};
+    color: {{text_secondary}};
+    border: {{border_width}}px solid transparent;
+    border-top-left-radius: {{radius_button}}px;
+    border-top-right-radius: {{radius_button}}px;
+    padding: 7px 16px;
+    margin-right: 2px;
+    font-weight: {{font_weight_medium}};
+}
+
+QTabBar::tab:hover {
+    background-color: {{hover}};
+    color: {{text_primary}};
+}
+
+QTabBar::tab:selected {
+    background-color: {{surface}};
+    color: {{text_primary}};
+    border-color: {{border}};
+    border-bottom-color: {{surface}};
+}
+
+QTabBar::tab:selected:focus {
+    border-top-color: {{accent}};
+}
+
+QTabBar::tab:disabled {
+    color: {{disabled_text}};
+}

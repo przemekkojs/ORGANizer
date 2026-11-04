@@ -10,7 +10,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
-    QMessageBox,
     QPushButton,
     QScrollArea,
     QSlider,
@@ -20,6 +19,11 @@ from PySide6.QtWidgets import (
 )
 
 from midi.exceptions import MidiException
+from organizer.ui.dialogs.preferences_dialog import PreferencesDialog
+from organizer.ui.theming.manager import current_theme_manager
+from organizer.ui.theming.settings import UiSettings
+from organizer.ui.window_chrome import WindowChrome
+from organizer.ui.dialogs.messages import show_warning
 from organizer.models import (
     COMBINATION_SET_CONTROL_ID,
     midi_control_id,
@@ -54,8 +58,10 @@ class MainWindow(
         organ_service: OrganService | None = None,
         midi_service: MidiService | None = None,
         parent=None,
+        ui_settings: UiSettings | None = None,
     ) -> None:
         super().__init__(parent)
+        self._ui_settings = ui_settings
         self.organ_service = organ_service or OrganService()
         self.midi_service = midi_service or MidiService(self.organ_service)
         self.setWindowTitle("ORGANizer")
@@ -189,7 +195,6 @@ class MainWindow(
         instrument_layout.addLayout(profile_actions)
         self.profile_error_label = QLabel()
         self.profile_error_label.setWordWrap(True)
-        self.profile_error_label.setStyleSheet("color: #9c2f2f;")
         instrument_layout.addWidget(self.profile_error_label)
         instrument_layout.addWidget(
             QLabel(
@@ -231,15 +236,6 @@ class MainWindow(
 
         self.setCentralWidget(central)
         self.statusBar().showMessage("Ready")
-        self.setStyleSheet(
-            """
-            QGroupBox { font-weight: 600; margin-top: 8px; }
-            QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; }
-            QPushButton, QToolButton { padding: 5px 9px; }
-            QToolButton:checked, QCheckBox:checked { color: #155724; font-weight: 600; }
-            QLabel[role="status"] { padding: 2px 6px; border-radius: 3px; }
-            """
-        )
 
     def _add_panel_tab(self, title: str, sections: tuple[QWidget, ...]) -> None:
         content = QWidget()
@@ -279,6 +275,17 @@ class MainWindow(
         manage_devices_action.triggered.connect(self._manage_midi_devices)
         midi_menu.addAction(manage_devices_action)
 
+        settings_menu = self.menuBar().addMenu("&Settings")
+        preferences_action = QAction("Preferences...", self)
+        preferences_action.triggered.connect(self._open_preferences)
+        settings_menu.addAction(preferences_action)
+        self._chrome = WindowChrome(self)
+
+    def _open_preferences(self) -> None:
+        if self._ui_settings is None:
+            self._ui_settings = UiSettings()
+        PreferencesDialog(current_theme_manager(), self._ui_settings, self).exec()
+
     def _connect_services(self) -> None:
         self.rescan_button.clicked.connect(self.midi_service.rescan)
         self.through_button.toggled.connect(self.midi_service.set_midi_through)
@@ -309,7 +316,6 @@ class MainWindow(
         layout = QVBoxLayout(section)
         header = QHBoxLayout()
         label = QLabel(title)
-        label.setStyleSheet("font-size: 15px; font-weight: 600;")
         header.addWidget(label)
         header.addStretch(1)
         add_button = None
@@ -524,7 +530,7 @@ class MainWindow(
             self.midi_service.ensure_assigned_devices()
 
     def _show_error(self, message: str) -> None:
-        QMessageBox.warning(self, "ORGANizer", message)
+        show_warning(self, "ORGANizer", message)
 
     @property
     def _active_combination(self) -> int | None:

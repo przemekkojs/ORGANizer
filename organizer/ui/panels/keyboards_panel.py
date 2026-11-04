@@ -12,10 +12,10 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QVBoxLayout,
-    QInputDialog,
 )
 
 from midi.device import MidiDeviceInfo
+from organizer.ui.dialogs.messages import ask_text
 from organizer.models import (
     Coupler,
     OrganKeyboard,
@@ -184,7 +184,7 @@ class KeyboardsPanel:
         self._assign_keyboard(keyboard, info.device_id, channel)
 
     def _rename_keyboard(self, keyboard: OrganKeyboard) -> None:
-        name, accepted = QInputDialog.getText(
+        name, accepted = ask_text(
             self, "Rename Keyboard", "Keyboard name:", text=keyboard.name
         )
         if accepted:

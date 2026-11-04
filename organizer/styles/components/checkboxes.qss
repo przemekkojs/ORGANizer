@@ -1,0 +1,50 @@
+QCheckBox, QRadioButton {
+    spacing: 8px;
+    background: transparent;
+}
+
+QCheckBox::indicator, QRadioButton::indicator {
+    width: 16px;
+    height: 16px;
+    background-color: {{surface}};
+    border: {{border_width}}px solid {{text_secondary}};
+}
+
+QCheckBox::indicator {
+    border-radius: {{radius_small}}px;
+}
+
+QRadioButton::indicator {
+    border-radius: 9px;
+}
+
+QCheckBox::indicator:hover, QRadioButton::indicator:hover {
+    border-color: {{accent}};
+}
+
+QCheckBox::indicator:pressed, QRadioButton::indicator:pressed {
+    background-color: {{pressed}};
+}
+
+QCheckBox::indicator:checked, QRadioButton::indicator:checked {
+    background-color: {{accent}};
+    border-color: {{accent}};
+}
+
+QCheckBox::indicator:indeterminate {
+    background-color: {{selection}};
+    border-color: {{accent}};
+}
+
+QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {
+    background-color: {{background}};
+    border-color: {{border}};
+}
+
+QCheckBox::indicator:focus, QRadioButton::indicator:focus {
+    border-color: {{focus}};
+}
+
+QCheckBox:disabled, QRadioButton:disabled {
+    color: {{disabled_text}};
+}

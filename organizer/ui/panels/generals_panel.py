@@ -5,9 +5,9 @@ widgets so they stay callable as ``MainWindow.<method>``."""
 
 from PySide6.QtWidgets import (
     QLabel,
-    QInputDialog,
 )
 
+from organizer.ui.dialogs.messages import ask_text
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
 from organizer.ui.widgets.generals_matrix import GeneralsMatrix
 
@@ -67,7 +67,7 @@ class GeneralsPanel:
         self.generals_body.addWidget(matrix)
 
     def _add_general(self) -> None:
-        name, accepted = QInputDialog.getText(
+        name, accepted = ask_text(
             self,
             "Add General",
             "General name:",

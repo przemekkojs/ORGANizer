@@ -6,12 +6,12 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
-    QMessageBox,
     QPushButton,
     QVBoxLayout,
 )
 
 from midi.device import MidiDeviceInfo
+from organizer.ui.dialogs.messages import show_warning
 from organizer.models import MidiControlAssignment
 from organizer.models.organ_objects import default_host_confirms
 from organizer.services.midi_service import MidiService
@@ -198,14 +198,14 @@ class MidiAssignmentDialog(QDialog):
     def _save_assignment(self) -> None:
         assignment = self.assignment()
         if assignment is None:
-            QMessageBox.warning(
+            show_warning(
                 self,
                 "MIDI Control Assignment",
                 "Scan for a MIDI note before saving an assignment.",
             )
             return
         if assignment.device_ids == []:
-            QMessageBox.warning(
+            show_warning(
                 self,
                 "MIDI Control Assignment",
                 "Select at least one authorized MIDI input device.",

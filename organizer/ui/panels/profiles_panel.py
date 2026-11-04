@@ -7,9 +7,8 @@ from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QFileDialog,
-    QMessageBox,
-    QInputDialog,
 )
+from organizer.ui.dialogs.messages import ask_text, confirm, show_warning
 from organizer.ui.dialogs.midi_devices_dialog import MidiDevicesDialog
 
 
@@ -80,7 +79,7 @@ class ProfilesPanel:
         self.statusBar().showMessage(message, 10000)
 
     def _show_virtual_midi_unavailable(self, detail: str) -> None:
-        QMessageBox.warning(
+        show_warning(
             self,
             "ORGANizer Virtual MIDI port unavailable",
             "The ORGANizer Virtual MIDI port is missing or unavailable.\n\n"
@@ -90,7 +89,7 @@ class ProfilesPanel:
         )
 
     def _create_profile(self) -> None:
-        name, accepted = QInputDialog.getText(
+        name, accepted = ask_text(
             self, "Save as new profile", "Instrument profile name:"
         )
         if accepted and self._perform(
@@ -117,20 +116,19 @@ class ProfilesPanel:
             or state.generals
         )
         if has_current_configuration:
-            answer = QMessageBox.question(
+            confirmed = confirm(
                 self,
                 "Create empty profile",
                 "This creates and loads a blank instrument profile, replacing "
                 "the current instrument configuration. Save the current setup "
                 "as a profile first if you want to keep it. Continue?",
-                QMessageBox.StandardButton.Yes
-                | QMessageBox.StandardButton.Cancel,
-                QMessageBox.StandardButton.Cancel,
+                confirm_text="Continue",
+                default_cancel=True,
             )
-            if answer != QMessageBox.StandardButton.Yes:
+            if not confirmed:
                 return
 
-        name, accepted = QInputDialog.getText(
+        name, accepted = ask_text(
             self, "Create empty profile", "Instrument profile name:"
         )
         if not accepted:
@@ -184,17 +182,16 @@ class ProfilesPanel:
             self.organ_service.active_profile_id is not None
             or has_current_configuration
         ):
-            answer = QMessageBox.question(
+            confirmed = confirm(
                 self,
                 "Load instrument profile",
                 "Loading this profile replaces the current instrument "
                 "configuration. Save the current configuration as a profile "
                 "first if you want to keep it. Continue?",
-                QMessageBox.StandardButton.Yes
-                | QMessageBox.StandardButton.Cancel,
-                QMessageBox.StandardButton.Cancel,
+                confirm_text="Continue",
+                default_cancel=True,
             )
-            if answer != QMessageBox.StandardButton.Yes:
+            if not confirmed:
                 return
         previous = self._crescendo_state_snapshot()
         old_voice_states = {
@@ -222,7 +219,7 @@ class ProfilesPanel:
         profile_id = self.profile_selector.currentData()
         if not profile_id:
             return
-        name, accepted = QInputDialog.getText(
+        name, accepted = ask_text(
             self,
             "Rename instrument profile",
             "Profile name:",
@@ -238,15 +235,15 @@ class ProfilesPanel:
         if not profile_id:
             return
         name = self.profile_selector.currentText()
-        answer = QMessageBox.question(
+        confirmed = confirm(
             self,
             "Delete instrument profile",
             f'Delete profile "{name}" and all of its combinations, Crescendo, '
             "and General configurations? This cannot be undone.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
+            destructive=True,
+            confirm_text="Delete",
         )
-        if answer == QMessageBox.StandardButton.Yes and self._perform(
+        if confirmed and self._perform(
             lambda: self.organ_service.delete_profile(profile_id)
         ):
             self._render_all()

@@ -9,8 +9,8 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QPushButton,
-    QInputDialog,
 )
+from organizer.ui.dialogs.messages import ask_text
 from organizer.models import (
     Coupler,
     Voice,
@@ -113,7 +113,7 @@ class CrescendoPanel:
             self._render_all()
 
     def _create_crescendo_config(self) -> None:
-        name, accepted = QInputDialog.getText(
+        name, accepted = ask_text(
             self, "New Crescendo configuration", "Configuration name:"
         )
         if accepted and self._perform(
@@ -148,7 +148,7 @@ class CrescendoPanel:
         )
         if config is None:
             return
-        name, accepted = QInputDialog.getText(
+        name, accepted = ask_text(
             self,
             "Rename Crescendo configuration",
             "Configuration name:",

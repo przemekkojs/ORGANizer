@@ -9,13 +9,12 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
-    QMessageBox,
     QPushButton,
     QVBoxLayout,
     QWidget,
-    QInputDialog,
 )
 
+from organizer.ui.dialogs.messages import ask_item, show_warning
 from organizer.models import (
     OrganKeyboard,
     Voice,
@@ -205,8 +204,8 @@ class VoicesPanel:
                     label = f"{base_label} ({duplicate})"
                 labels.append(label)
                 voice_by_label[label] = voice
-            selected, accepted = QInputDialog.getItem(
-                self, "Assign Existing Voice", "Voice:", labels, 0, False
+            selected, accepted = ask_item(
+                self, "Assign Existing Voice", "Voice:", labels, 0
             )
             if accepted and selected in voice_by_label and self._perform(
                 lambda: self.organ_service.assign_voice(
@@ -228,7 +227,7 @@ class VoicesPanel:
         try:
             name, voice_type, footage = dialog.get_values()
         except ValueError as exc:
-            QMessageBox.warning(self, "Invalid voice", str(exc))
+            show_warning(self, "Invalid voice", str(exc))
             return
         if self._perform(
             lambda: self.organ_service.add_voice(
@@ -244,7 +243,7 @@ class VoicesPanel:
         try:
             name, voice_type, footage = dialog.get_values()
         except ValueError as exc:
-            QMessageBox.warning(self, "Invalid voice", str(exc))
+            show_warning(self, "Invalid voice", str(exc))
             return
         if self._perform(
             lambda: self.organ_service.update_voice(

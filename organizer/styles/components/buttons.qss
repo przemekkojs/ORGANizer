@@ -1,0 +1,84 @@
+QPushButton, QToolButton {
+    background-color: {{surface_elevated}};
+    color: {{text_primary}};
+    border: {{border_width}}px solid {{border}};
+    border-radius: {{radius_button}}px;
+    padding: 6px 14px;
+    font-weight: {{font_weight_medium}};
+}
+
+QPushButton:hover, QToolButton:hover {
+    background-color: {{hover}};
+}
+
+QPushButton:pressed, QToolButton:pressed {
+    background-color: {{pressed}};
+}
+
+QPushButton:checked, QToolButton:checked {
+    background-color: {{selection}};
+    border-color: {{accent}};
+}
+
+QPushButton:focus, QToolButton:focus {
+    border-color: {{focus}};
+}
+
+QPushButton:disabled, QToolButton:disabled {
+    background-color: {{surface}};
+    color: {{disabled_text}};
+    border-color: {{border}};
+}
+
+QPushButton[role="confirm"] {
+    background-color: {{accent}};
+    color: {{text_on_accent}};
+    border-color: {{accent}};
+    font-weight: {{font_weight_semibold}};
+}
+
+QPushButton[role="confirm"]:hover {
+    background-color: {{accent}};
+    border-color: {{text_primary}};
+}
+
+QPushButton[role="confirm"]:pressed {
+    background-color: {{accent}};
+    border-color: {{text_secondary}};
+}
+
+QPushButton[role="confirm"]:disabled {
+    background-color: {{surface}};
+    color: {{disabled_text}};
+    border-color: {{border}};
+}
+
+QPushButton[role="destructive"] {
+    background-color: {{surface_elevated}};
+    color: {{error}};
+    border-color: {{error}};
+}
+
+QPushButton[role="destructive"]:hover {
+    background-color: {{error}};
+    color: {{text_on_accent}};
+}
+
+QPushButton[role="destructive"]:pressed {
+    background-color: {{error}};
+    color: {{text_on_accent}};
+    border-color: {{text_primary}};
+}
+
+QPushButton[role="flat"], QToolButton[role="flat"] {
+    background: transparent;
+    border-color: transparent;
+}
+
+QPushButton[role="flat"]:hover, QToolButton[role="flat"]:hover {
+    background-color: {{hover}};
+}
+
+QDialogButtonBox QPushButton {
+    min-width: 72px;
+}

@@ -13,8 +13,8 @@ from PySide6.QtWidgets import (
     QPushButton,
     QVBoxLayout,
     QWidget,
-    QInputDialog,
 )
+from organizer.ui.dialogs.messages import ask_text
 from organizer.models import (
     COMBINATION_SET_CONTROL_ID,
     combination_controls,
@@ -32,9 +32,6 @@ class CombinationsPanel:
         number_row = QHBoxLayout()
         number_row.addWidget(QLabel("Selected:"))
         self.combination_number_label = QLabel()
-        self.combination_number_label.setStyleSheet(
-            "font-size: 18px; font-weight: 700;"
-        )
         number_row.addWidget(self.combination_number_label)
         number_row.addSpacing(12)
         number_row.addWidget(QLabel("Active:"))
@@ -195,13 +192,9 @@ class CombinationsPanel:
             "(none)",
         )
         self.combination_name_label.setText(active_config)
-        self.combination_number_label.setStyleSheet(
-            "font-size: 18px; font-weight: 700; "
-            + ("color: #155724;" if active == selected else "color: #856404;")
-        )
 
     def _create_combination_config(self) -> None:
-        name, accepted = QInputDialog.getText(
+        name, accepted = ask_text(
             self,
             "New combination set",
             "Set name:",
@@ -236,7 +229,7 @@ class CombinationsPanel:
         )
         if config is None:
             return
-        name, accepted = QInputDialog.getText(
+        name, accepted = ask_text(
             self,
             "Rename combination set",
             "Set name:",

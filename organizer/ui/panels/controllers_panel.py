@@ -15,10 +15,10 @@ from PySide6.QtWidgets import (
     QSlider,
     QSpinBox,
     QVBoxLayout,
-    QInputDialog,
 )
 
 from midi.device import MidiDeviceInfo
+from organizer.ui.dialogs.messages import ask_text
 from organizer.models import (
     ControllerObject,
     GeneralSwellObject,
@@ -298,7 +298,7 @@ class ControllersPanel:
     def _rename_controller(
         self, kind: str, controller: ControllerObject
     ) -> None:
-        name, accepted = QInputDialog.getText(
+        name, accepted = ask_text(
             self, f"Rename {kind}", "Object name:", text=controller.name
         )
         if accepted and self._perform(

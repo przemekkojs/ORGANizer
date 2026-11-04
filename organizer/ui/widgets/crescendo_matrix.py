@@ -68,7 +68,6 @@ class CrescendoMatrix(QWidget):
         label_layout.setSpacing(0)
         heading = QLabel("Voices and couplers")
         heading.setFixedHeight(self._HEADER_HEIGHT)
-        heading.setStyleSheet("font-weight: 600;")
         label_layout.addWidget(heading)
 
         matrix_content = QWidget()
@@ -82,14 +81,9 @@ class CrescendoMatrix(QWidget):
             if kind == "section":
                 section = QLabel(label)
                 section.setFixedHeight(self._SECTION_HEIGHT)
-                section.setStyleSheet(
-                    "font-weight: 600; border-top: 1px solid palette(mid); "
-                    "padding-top: 3px;"
-                )
                 label_layout.addWidget(section)
                 divider = QWidget()
                 divider.setFixedHeight(self._SECTION_HEIGHT)
-                divider.setStyleSheet("border-top: 1px solid palette(mid);")
                 matrix_layout.addWidget(divider, row, 0, 1, column_count)
             else:
                 route_label = QLabel(label)

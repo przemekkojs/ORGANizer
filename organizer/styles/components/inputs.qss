@@ -1,0 +1,61 @@
+QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {
+    background-color: {{surface}};
+    color: {{text_primary}};
+    border: {{border_width}}px solid {{border}};
+    border-radius: {{radius_input}}px;
+    padding: 5px 8px;
+}
+
+QLineEdit:hover, QTextEdit:hover, QPlainTextEdit:hover,
+QSpinBox:hover, QDoubleSpinBox:hover, QComboBox:hover {
+    border-color: {{text_secondary}};
+}
+
+QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus,
+QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {
+    border-color: {{focus}};
+}
+
+QLineEdit:disabled, QTextEdit:disabled, QPlainTextEdit:disabled,
+QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled {
+    background-color: {{background}};
+    color: {{disabled_text}};
+}
+
+QLineEdit[invalid="true"] {
+    border-color: {{error}};
+}
+
+QComboBox {
+    padding-right: 24px;
+}
+
+QComboBox::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+    width: 22px;
+    border: none;
+}
+
+QComboBox::down-arrow {
+    width: 0;
+    height: 0;
+    border-left: 4px solid transparent;
+    border-right: 4px solid transparent;
+    border-top: 5px solid {{text_secondary}};
+}
+
+QComboBox QAbstractItemView {
+    background-color: {{surface_elevated}};
+    border: {{border_width}}px solid {{border}};
+    border-radius: {{radius_small}}px;
+    selection-background-color: {{selection}};
+    outline: none;
+}
+
+QSpinBox::up-button, QSpinBox::down-button,
+QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {
+    background: transparent;
+    border: none;
+    width: 16px;
+}

@@ -264,3 +264,11 @@ either source can keep a coupler active. Stage routes are saved with named
 Crescendo configurations in the active profile and stay associated with stable
 voice and coupler identifiers. Use the Crescendo configuration controls to
 create, save, load, rename, or delete independent configurations.
+
+## Theming and dialogs
+
+The interface is styled by a shared QSS stylesheet plus JSON themes (`organizer/themes/`: Graphite
+default, Light, Midnight), applied at startup and switchable at runtime without recreating the window.
+Messages, confirmations and prompts use custom frameless dialogs (no native message boxes, no system
+sounds). See [docs/ui-theming.md](docs/ui-theming.md) for adding themes, editing the JSON files and
+replacing icons.
