@@ -128,6 +128,24 @@ toggle. Legacy voices are migrated from their former per-keyboard records,
 preserving names, enabled state, section assignments, and raw bytes as unused
 migration metadata.
 
+### Voice types, footage and cancelers
+
+A voice has a type (Flue – Flute, Flue – String, Flue – Principal, Mixture or
+Reed; default Principal) and an optional footage such as `8`, `2 2/3` or
+`1/2`. It is shown as `Name Footage'` (for example `Trompete 8'`) and each
+section lists its voices organ-style: footage descending (no footage last), then
+type (flute, string, principal, mixture, reed), then name.
+
+**Reeds off** and **Mixtures off** cancelers exist per keyboard and as a
+General pair (Registers tab and Console). While engaged, reed (or mixture)
+voices on that keyboard - or on every keyboard for the General canceler - are
+silenced toward Hauptwerk (Note Off, unconfirmed) without touching their hand
+registers; combination recall and Crescendo can still turn them on in the model
+but nothing reaches the host. Releasing a canceler sounds the voices that are
+still on. Each canceler is MIDI-assignable (right-click); its route never
+includes the host. A voice that Hauptwerk turns on while cancelled is silenced
+again. In the Console, cancelled reeds/mixtures light their grey indicator.
+
 ## MIDI traffic log
 
 Every MIDI message the app receives or sends is printed to the terminal it was

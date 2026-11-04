@@ -43,6 +43,7 @@ Two top-level packages with a one-way dependency: `organizer` (Qt app) depends o
 - Voice toggle = Note On/Off on logical channel 14 or 15, note derived from the voice ID; incoming host messages on those channels update the toggle.
 - Coupler notes on channel 12: block of 21 per destination slot; per source slot unison, super, sub in that order.
 - Ordinary devices use channels 1–11 and 16; 12–15 are reserved.
+- `Voice.is_enabled` includes the runtime `cancelled` flag (set by `OrganState.refresh_cancellations` from per-keyboard and General Reed/Mixture cancelers), so every send path respects cancelers. `CancelerManager.transition` wraps mutations that can change cancellation; sounding changes caused by a canceler go to the host only, unconfirmed, via `EngineAdapter.send_host`. Canceler controls (`midi_control_id("canceler", kind, keyboard_id|"general")`) never route to the host, and a hand toggle on a cancelled voice is model-only. Voice type/footage live in `models/voice_types.py` (label and sort).
 - Recalling a combination overrides Crescendo's current contributions so the stored on/off state is applied exactly.
 
 ### Configuring confirming devices
