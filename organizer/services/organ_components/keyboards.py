@@ -79,8 +79,12 @@ class KeyboardManager:
 
     def remove_keyboard(self, object_id: str) -> None:
         keyboard = self._keyboard(object_id)
-        self._ctx.state.keyboards.remove(keyboard)
-        self._ctx.host._remove_unreferenced_voices(keyboard.voice_ids or [])
+
+        def detach() -> None:
+            self._ctx.state.keyboards.remove(keyboard)
+            self._ctx.host._remove_unreferenced_voices(keyboard.voice_ids or [])
+
+        self._ctx.host._cancelers.transition(detach)
         self._ctx.state.couplers = [
             item
             for item in self._ctx.state.couplers

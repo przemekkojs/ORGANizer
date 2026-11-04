@@ -21,6 +21,7 @@ from organizer.models import (
 from organizer.models.voice_types import UNSET, VoiceType
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.controllers import ControllerManager
+from organizer.services.organ_components.cancelers import CancelerManager
 from organizer.services.organ_components.voices import VoiceManager
 from organizer.services.organ_components.keyboards import KeyboardManager
 from organizer.services.organ_components.generals import GeneralManager
@@ -39,6 +40,7 @@ class OrganService:
         self._organ_ctx = OrganContext(self)
         self._controllers = ControllerManager(self._organ_ctx)
         self._voices = VoiceManager(self._organ_ctx)
+        self._cancelers = CancelerManager(self._organ_ctx)
         self._keyboards = KeyboardManager(self._organ_ctx)
         self._generals = GeneralManager(self._organ_ctx)
         self._profiles = ProfileManager(self._organ_ctx)
@@ -400,6 +402,14 @@ class OrganService:
         footage: str | None = None,
     ) -> Voice:
         return self._voices.add_voice(keyboard_id, name, voice_type, footage)
+
+    def canceler_state(self, kind: str, scope: str) -> bool:
+        return self._cancelers.canceler_state(kind, scope)
+
+    def set_canceler(
+        self, kind: str, scope: str, engaged: bool, confirmed: bool = False
+    ) -> bool:
+        return self._cancelers.set_canceler(kind, scope, engaged, confirmed)
 
     def enable_voices(self, keyboard_id: str) -> None:
         return self._voices.enable_voices(keyboard_id)

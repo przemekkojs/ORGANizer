@@ -402,6 +402,17 @@ class EngineAdapter(QObject):
             self._engine.flush_controls(batch)
         return sent
 
+    def send_host(self, control_id: str, value: int) -> bool:
+        """Tell only the host a control's value, without a confirmation round
+        (a canceler silences a voice toward Hauptwerk, not toward devices)."""
+        self._ensure_routes()
+        route = self._by_id.get(control_id)
+        send = getattr(self._engine, "send_unconfirmed", None)
+        if route is None or send is None:
+            return False
+        send(route.key, int(value), {HOST})
+        return True
+
     def notify_off(self, control_id: str) -> bool:
         """Send Off to a control's confirmers without a confirmation round.
 

@@ -30,10 +30,14 @@ class VoiceManager:
                 voice_type=VoiceType(voice_type),
                 footage=normalize_footage(footage),
             )
-            self._ctx.state.voices[voice_id] = voice
-            if keyboard.voice_ids is None:
-                keyboard.voice_ids = []
-            keyboard.voice_ids.append(voice_id)
+
+            def attach() -> None:
+                self._ctx.state.voices[voice_id] = voice
+                if keyboard.voice_ids is None:
+                    keyboard.voice_ids = []
+                keyboard.voice_ids.append(voice_id)
+
+            self._ctx.host._cancelers.transition(attach)
             self._ctx.host._sync_general_routes()
             self._ctx.host.save()
             return voice
@@ -62,22 +66,28 @@ class VoiceManager:
         if keyboard.voice_ids is None:
             keyboard.voice_ids = []
         if voice_id not in keyboard.voice_ids:
-            keyboard.voice_ids.append(voice_id)
-            self._ctx.host.save()
+            self._ctx.host._cancelers.transition(
+                lambda: keyboard.voice_ids.append(voice_id)
+            )
 
     def remove_voice(self, keyboard_id: str, voice_id: int) -> None:
         keyboard = self._ctx.host._keyboard(keyboard_id)
         if keyboard.voice_ids is not None and voice_id in keyboard.voice_ids:
-            keyboard.voice_ids.remove(voice_id)
-            self._remove_unreferenced_voices([voice_id])
-            self._ctx.host.save()
+            def detach() -> None:
+                keyboard.voice_ids.remove(voice_id)
+                self._remove_unreferenced_voices([voice_id])
+
+            self._ctx.host._cancelers.transition(detach)
 
     def remove_voices(self, keyboard_id: str) -> None:
         keyboard = self._ctx.host._keyboard(keyboard_id)
         removed = keyboard.voice_ids or []
-        keyboard.voice_ids = None
-        self._remove_unreferenced_voices(removed)
-        self._ctx.host.save()
+
+        def detach() -> None:
+            keyboard.voice_ids = None
+            self._remove_unreferenced_voices(removed)
+
+        self._ctx.host._cancelers.transition(detach)
 
     def update_voice(
         self,
@@ -94,19 +104,26 @@ class VoiceManager:
         new_footage = (
             normalize_footage(footage) if footage is not UNSET else UNSET
         )
-        if new_name is not None:
-            voice.name = new_name
-        if new_type is not None:
-            voice.voice_type = new_type
-        if new_footage is not UNSET:
-            voice.footage = new_footage
-        self._ctx.host.save()
+        def apply() -> None:
+            if new_name is not None:
+                voice.name = new_name
+            if new_type is not None:
+                voice.voice_type = new_type
+            if new_footage is not UNSET:
+                voice.footage = new_footage
+
+        self._ctx.host._cancelers.transition(apply)
 
     def set_voice_enabled(self, voice_id: int, enabled: bool) -> bool:
         voice = self._voice(voice_id)
         enabled = bool(enabled)
         if voice.enabled == enabled:
             return False
+        if voice.cancelled:
+            # The hand register is recorded; the host hears nothing (silenced).
+            voice.enabled = enabled
+            self._ctx.host.save()
+            return True
         if self._ctx.host._requests.is_suppressed("voices"):
             return self.set_voice_enabled_silently(voice_id, enabled)
         if (
