@@ -17,8 +17,13 @@
   "info": "#8B9FB7",
   "selection": "#4A453B",
   "toggle_on": "#8FA58B",
-  "indicator_reed": "#8A8984",
-  "indicator_mixture": "#8A8984",
-  "indicator_crescendo": "#C2956B",
-  "indicator_general": "#7F9BBF"
+  "toggle_on_flute": "#4E6B52",
+  "toggle_on_principal": "#8FA58B",
+  "toggle_on_string": "#C3D9BE",
+  "toggle_on_mixture": "#5B8CFF",
+  "toggle_on_reed": "#E0485A",
+  "indicator_reed": "#FF2D2D",
+  "indicator_mixture": "#00E5FF",
+  "indicator_crescendo": "#FFC400",
+  "indicator_general": "#E040FB"
 }

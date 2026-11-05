@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QColor, QPainter, QPen, QRadialGradient
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from organizer.ui.console_layout import MIN_TOGGLE
+from organizer.ui.console_layout import (
+    INDICATOR_SPACING,
+    MIN_INDICATOR,
+    MIN_TOGGLE,
+    TOGGLE_MARGIN,
+    min_toggle_width,
+)
 from organizer.ui.theming.manager import current_theme_manager
 
 # Colors are semantic theme roles (see organizer/themes/*/colors.json), read at
@@ -20,9 +26,23 @@ CUBE_ROLES = {
     "general": "indicator_general",
 }
 
+# "On" fill of a register toggle by voice type (flute darkest ... string
+# lightest); anything else (couplers, cancelers) uses "toggle_on".
+ON_ROLES = {
+    "flute": "toggle_on_flute",
+    "principal": "toggle_on_principal",
+    "string": "toggle_on_string",
+    "mixture": "toggle_on_mixture",
+    "reed": "toggle_on_reed",
+}
+
+OFF_ALPHA = 45
+HINT_ALPHA = 110
+CORE_RATIO = 0.62  # lamp core diameter relative to the widget; the rest is glow
+
 
 class _Indicator(QWidget):
-    """Tiny read-only checkbox-like square; no text."""
+    """Tiny read-only round lamp; no text, no border."""
 
     def __init__(self, name: str, kind: str, parent=None) -> None:
         super().__init__(parent)
@@ -30,7 +50,7 @@ class _Indicator(QWidget):
         self.setProperty("kind", kind)
         self.setProperty("checked", False)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.setFixedSize(10, 10)
+        self.setFixedSize(MIN_INDICATOR, MIN_INDICATOR)
         self.setProperty("hint", False)
         self._checked = False
         self._hint = False
@@ -57,17 +77,41 @@ class _Indicator(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         manager = current_theme_manager()
         color = QColor(manager.color(CUBE_ROLES.get(self.property("kind"), "toggle_on")))
-        painter.setPen(QPen(color, 1))
+        rect = QRectF(0, 0, self.width(), self.height())
+        core = rect.width() * CORE_RATIO
+        core_rect = QRectF(
+            (rect.width() - core) / 2, (rect.height() - core) / 2, core, core
+        )
+        painter.setPen(Qt.PenStyle.NoPen)
         if self._checked:
+            # LED: soft halo, saturated core and a small bright highlight.
+            halo = QRadialGradient(rect.center(), rect.width() / 2)
+            glow = QColor(color)
+            glow.setAlpha(150)
+            halo.setColorAt(0.35, glow)
+            clear = QColor(color)
+            clear.setAlpha(0)
+            halo.setColorAt(1.0, clear)
+            painter.setBrush(halo)
+            painter.drawEllipse(rect)
             painter.setBrush(color)
-        elif self._hint:
-            color.setAlpha(80)
-            painter.setBrush(color)
-        else:
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRect(0, 0, self.width() - 1, self.height() - 1)
+            painter.drawEllipse(core_rect)
+            spot = QColor(color.lighter(190))
+            spot.setAlpha(200)
+            painter.setBrush(spot)
+            size = core * 0.28
+            painter.drawEllipse(
+                QRectF(core_rect.left() + core * 0.12, core_rect.top() + core * 0.1,
+                       size, size)
+            )
+            return
+        # Off: dimmest shade; hint: a General would light it but is not active.
+        color.setAlpha(HINT_ALPHA if self._hint else OFF_ALPHA)
+        painter.setBrush(color)
+        painter.drawEllipse(core_rect)
 
 
 class IndicatorRow(QWidget):
@@ -79,7 +123,7 @@ class IndicatorRow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(3)
+        layout.setSpacing(INDICATOR_SPACING)
         layout.addStretch(1)
         self.reed = _Indicator("indicator-reed", "reed")
         self.mixture = _Indicator("indicator-mixture", "mixture")
@@ -122,15 +166,21 @@ class IndicatorRow(QWidget):
 class ConsoleToggle(QWidget):
     clicked_toggle = Signal()
 
-    def __init__(self, title: str, role: str, general_count: int, parent=None) -> None:
+    def __init__(
+        self, title: str, role: str, general_count: int, parent=None,
+        variant: str | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setObjectName(f"console-{role}")
         self.setProperty("role", role)
+        self.setProperty("variant", variant)
+        self._variant = variant
+        self._min_width = min_toggle_width(general_count)
         self.setProperty("checked", False)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._checked = False
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(3, 3, 3, 3)
+        layout.setContentsMargins(TOGGLE_MARGIN, TOGGLE_MARGIN, TOGGLE_MARGIN, TOGGLE_MARGIN)
         layout.setSpacing(2)
         self.indicators = IndicatorRow(general_count)
         layout.addWidget(self.indicators)
@@ -142,8 +192,9 @@ class ConsoleToggle(QWidget):
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
         )
         layout.addWidget(self.name_label, 1)
-        self.setMinimumSize(MIN_TOGGLE, MIN_TOGGLE)
-        current_theme_manager().theme_changed.connect(self.update)
+        self.setMinimumSize(self._min_width, MIN_TOGGLE)
+        self._apply_label_color()
+        current_theme_manager().theme_changed.connect(self._on_theme_changed)
 
     def isChecked(self) -> bool:
         return self._checked
@@ -156,16 +207,39 @@ class ConsoleToggle(QWidget):
         self.setProperty("checked", value)
         self.style().unpolish(self)
         self.style().polish(self)
+        self._apply_label_color()
+        self.update()
+
+    def on_color(self) -> QColor:
+        manager = current_theme_manager()
+        return QColor(manager.color(ON_ROLES.get(self._variant or "", "toggle_on")))
+
+    def _apply_label_color(self) -> None:
+        """Readable text on the current fill (light text on dark, dark on light)."""
+        manager = current_theme_manager()
+        fill = self.on_color() if self._checked else QColor(manager.color("surface_elevated"))
+        light = QColor(manager.color("text_primary"))
+        dark = QColor(manager.color("text_on_accent"))
+        best = max((light, dark), key=lambda c: abs(c.lightnessF() - fill.lightnessF()))
+        self.name_label.setStyleSheet(f"color: {best.name()};")
+
+    def _on_theme_changed(self, *_args) -> None:
+        self._apply_label_color()
         self.update()
 
     def set_scale(self, width: int, height: int) -> None:
-        width = max(width, MIN_TOGGLE)
+        width = max(width, self._min_width)
         height = max(height, MIN_TOGGLE)
         self.setFixedSize(width, height)
         font = self.name_label.font()
         font.setPixelSize(max(8, min(width, height) // 7))
         self.name_label.setFont(font)
-        self.indicators.set_indicator_size(max(6, min(width, height) // 9))
+        count = len(self.indicators.indicators)
+        room = (
+            width - 2 * TOGGLE_MARGIN - (count - 1) * INDICATOR_SPACING
+        ) // count
+        wanted = max(MIN_INDICATOR, min(width, height) // 9 + 4)
+        self.indicators.set_indicator_size(max(MIN_INDICATOR, min(wanted, room)))
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
@@ -179,7 +253,7 @@ class ConsoleToggle(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         manager = current_theme_manager()
         painter.setBrush(
-            manager.color("toggle_on" if self._checked else "surface_elevated")
+            self.on_color() if self._checked else manager.color("surface_elevated")
         )
         painter.setPen(QPen(manager.color("border"), 1))
         radius = manager.metric("radius_button", 6)

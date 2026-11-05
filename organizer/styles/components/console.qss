@@ -1,0 +1,65 @@
+/* Console tab: titles, combination display, panels, active toggles. */
+
+QLabel#console-profile-name {
+    font-size: 30px;
+    font-weight: {{font_weight_semibold}};
+    letter-spacing: 3px;
+    padding: 6px 0;
+}
+
+QGroupBox#console-combinations,
+QGroupBox#console-generals,
+QGroupBox#console-couplers,
+QGroupBox#console-cancelers-general {
+    padding-top: 16px;
+}
+
+QGroupBox#console-combinations::title,
+QGroupBox#console-generals::title,
+QGroupBox#console-couplers::title,
+QGroupBox#console-cancelers-general::title {
+    font-size: 11px;
+    text-transform: uppercase;
+}
+
+QLabel#console-comb-number {
+    background-color: {{surface_elevated}};
+    color: {{text_primary}};
+    border: {{border_width}}px solid {{border}};
+    border-radius: {{radius_button}}px;
+    font-size: 44px;
+    font-weight: {{font_weight_semibold}};
+    padding: 4px 12px;
+}
+
+QLabel#console-comb-active {
+    background-color: {{surface}};
+    color: {{text_secondary}};
+    border: {{border_width}}px solid {{border}};
+    border-radius: {{radius_button}}px;
+    font-size: 18px;
+    min-height: 26px;
+    padding: 2px 12px;
+}
+
+/* Primary buttons that are toggles (HR): outlined when off, filled when on. */
+QPushButton[role="confirm"]:checkable:!checked {
+    background-color: {{surface_elevated}};
+    color: {{accent}};
+}
+
+QPushButton[role="confirm"]:checkable:checked {
+    background-color: {{accent}};
+    color: {{text_on_accent}};
+}
+
+/* Square on/off switch for Crescendo and the swells (no text). */
+QPushButton#console-controller-toggle {
+    padding: 0;
+    border-radius: {{radius_button}}px;
+}
+
+QPushButton#console-controller-toggle:checked {
+    background-color: {{toggle_on}};
+    border-color: {{accent}};
+}

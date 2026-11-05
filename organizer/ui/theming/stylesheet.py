@@ -21,6 +21,7 @@ COMPONENT_ORDER = (
     "scrollbars",
     "dialogs",
     "chrome",
+    "console",
 )
 
 _PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z0-9_]+)\s*\}\}")

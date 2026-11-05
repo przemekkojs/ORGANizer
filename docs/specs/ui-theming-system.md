@@ -43,7 +43,7 @@ organizer/
 
 ### 3.2 Theme files
 
-- `colors.json`: required semantic roles `background, surface, surface_elevated, text_primary, text_secondary, accent, border, error`; additional roles `text_on_accent, hover, pressed, focus, disabled_text, success, warning, info, selection, toggle_on, indicator_reed, indicator_mixture, indicator_crescendo, indicator_general`. Values `#RRGGBB` / `#RRGGBBAA`.
+- `colors.json`: required semantic roles `background, surface, surface_elevated, text_primary, text_secondary, accent, border, error`; additional roles `text_on_accent, hover, pressed, focus, disabled_text, success, warning, info, selection, toggle_on, toggle_on_flute, toggle_on_principal, toggle_on_string, toggle_on_mixture, toggle_on_reed, indicator_reed, indicator_mixture, indicator_crescendo, indicator_general`. Values `#RRGGBB` / `#RRGGBBAA`.
 - `typography.json`: `family` (default "Inter"), `fallback_families`, `size` (pt), `size_small`, `size_title`, `weight_regular` 400, `weight_medium` 500, `weight_semibold` 600.
 - `metrics.json`: `radius_small` 4, `radius_button` 6, `radius_input` 6, `radius_panel` 10, `radius_dialog` 12, `spacing`, `padding`, `icon_size`, `dialog_margin`, `border_width`.
 - Validation: unreadable/malformed JSON, non-object root, wrong types, invalid color string, non-positive numbers => `ThemeError`. **Missing keys** are filled from the Graphite baseline with a logged warning (incomplete theme still loads). Unknown keys are ignored with a warning.

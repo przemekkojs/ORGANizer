@@ -135,12 +135,12 @@ def test_toggle_click_emits_once():
     assert got == [1]
 
 
-def test_toggle_min_size_75():
+def test_toggle_min_size_100():
     _app()
     toggle = ConsoleToggle("X", "coupler", 0)
     toggle.set_scale(10, 10)
-    assert toggle.width() == 75 and toggle.height() == 75
-    assert toggle.minimumWidth() == 75
+    assert toggle.width() == 100 and toggle.height() == 100
+    assert toggle.minimumWidth() == 100
 
 
 def test_checked_property_updates():
@@ -153,6 +153,8 @@ def test_checked_property_updates():
 
 
 # ---------------------------------------------------------------- Task 6
+from PySide6.QtGui import QFont  # noqa: E402
+from organizer.models import VoiceType  # noqa: E402
 from PySide6.QtWidgets import QPushButton, QWidget  # noqa: E402
 
 
@@ -169,7 +171,7 @@ def test_console_builds_all_sections(env):
     window, _, _ = env
     page = show_console(window)
     for name in (
-        "console-profile-name", "console-combinations", "console-steering",
+        "console-profile-name", "console-combinations", "console-generals",
         "console-couplers", "console-voices", "console-bottom",
     ):
         assert page.findChild(QWidget, name) is not None, name
@@ -179,6 +181,10 @@ def test_profile_name_shown(env):
     window, _, _ = env
     show_console(window)
     assert window.console_profile_label.text() == "Smoke"
+    assert (
+        window.console_profile_label.font().capitalization()
+        == QFont.Capitalization.AllUppercase
+    )
 
 
 def test_coupler_grid_max_10_per_row(tmp_path):
@@ -203,10 +209,11 @@ def test_coupler_grid_max_10_per_row(tmp_path):
         close(window, midi)
 
 
-def test_voice_group_columns(tmp_path):
+def test_voice_group_flows_row_by_row_in_console_order(tmp_path):
     def populate(organ):
         kb = organ.add_keyboard("Great", "Manual", "great")
-        for i in range(30):
+        organ.add_voice(kb.object_id, "Trompete", voice_type=VoiceType.REED, footage="8")
+        for i in range(29):
             organ.add_voice(kb.object_id, f"V{i}")
 
     window, organ, midi = make_window(tmp_path, populate)
@@ -217,10 +224,56 @@ def test_voice_group_columns(tmp_path):
         voice_toggles = group.findChildren(QWidget, "console-voice")
         assert len(voice_toggles) == 30
         grid = group.layout().itemAt(2).layout()  # header, canceler row, grid
-        columns = {grid.getItemPosition(grid.indexOf(t))[1] for t in voice_toggles}
-        assert len(columns) == 2
+        _, columns = window._console_voice_grids[0][0], window._console_plan.columns[0]
+        assert columns >= 1
+        placed = []
+        for index in range(grid.count()):
+            row, col, _, _ = grid.getItemPosition(index)
+            placed.append((row, col, grid.itemAt(index).widget()))
+        placed.sort(key=lambda item: (item[0], item[1]))
+        # Row-major, only wraps after `columns` registers.
+        assert [(r, c) for r, c, _ in placed] == [
+            (i // columns, i % columns) for i in range(30)
+        ]
+        # Reeds stay together at the very end.
+        labels = [w.name_label.text() for _, _, w in placed]
+        assert labels[-1].startswith("Trompete")
     finally:
         close(window, midi)
+
+
+def test_toggle_widths_never_below_100_and_fit_all_general_lamps(tmp_path):
+    def populate(organ):
+        kb = organ.add_keyboard("Great", "Manual", "great")
+        organ.add_voice(kb.object_id, "V")
+        for i in range(8):
+            organ.create_general(f"G{i}")
+
+    window, organ, midi = make_window(tmp_path, populate)
+    try:
+        show_console(window)
+        toggle = next(iter(window._console_voice_toggles.values()))[0]
+        assert toggle.width() >= 100
+        row = toggle.indicators
+        assert len(row.indicators) == 3 + len(organ.state.generals)
+        needed = sum(i.width() for i in row.indicators)
+        assert needed + 3 * (len(row.indicators) - 1) <= toggle.width()
+        assert all(i.width() >= 12 for i in row.indicators)
+    finally:
+        close(window, midi)
+
+
+def test_voice_toggle_colors_follow_type(env):
+    window, organ, _ = env
+    show_console(window)
+    from organizer.ui.theming.manager import current_theme_manager
+    manager = current_theme_manager()
+    kinds = {}
+    for toggles in window._console_voice_toggles.values():
+        kinds[toggles[0]._variant] = toggles[0].on_color().name()
+    assert kinds
+    for variant, name in kinds.items():
+        assert name == manager.color(f"toggle_on_{variant}").name()
 
 
 def test_group_order_buttons_reorder_display_only(env):
@@ -238,20 +291,20 @@ def test_group_order_buttons_reorder_display_only(env):
     assert not first.findChild(QPushButton, "console-group-prev").isEnabled()
 
 
-def test_steering_strip_hand_vs_general(env):
+def test_hr_button_lit_without_general_and_turns_generals_off(env):
     window, organ, _ = env
     show_console(window)
-    hand = window.console_page.findChild(QWidget, "console-steering-hand")
-    g0 = window.console_page.findChild(QWidget, "console-steering-general-0")
-    assert hand.isChecked() and not g0.isChecked()
-    assert not hand.isEnabled() or hand.testAttribute(
-        Qt.WidgetAttribute.WA_TransparentForMouseEvents
-    )
+    hr = window.console_page.findChild(QPushButton, "console-general-hr")
+    g0 = window.console_page.findChild(QPushButton, "console-general-0")
+    assert hr.isChecked() and not g0.isChecked()
+    assert window.console_page.findChild(QWidget, "console-steering-hand") is None
     organ.active_general_id = organ.state.generals[0].general_id
-    window._console_build()
-    hand = window.console_page.findChild(QWidget, "console-steering-hand")
-    g0 = window.console_page.findChild(QWidget, "console-steering-general-0")
-    assert not hand.isChecked() and g0.isChecked()
+    window._console_refresh()
+    assert not hr.isChecked() and g0.isChecked()
+    got = []
+    window._trigger_general = lambda gid, enabled: got.append((gid, enabled))
+    hr.click()
+    assert got == [(organ.state.generals[0].general_id, False)]
 
 
 def test_click_voice_toggles_model(env):
@@ -362,7 +415,7 @@ def test_general_added_rebuilds_indicator_rows(env):
     window._console_refresh()
     toggle = next(iter(window._console_voice_toggles.values()))[0]
     assert len(toggle.indicators.generals) == 2
-    assert window.console_page.findChild(QWidget, "console-steering-general-1")
+    assert window.console_page.findChild(QPushButton, "console-general-1")
 
 
 def test_refresh_ignored_when_console_inactive(env):
@@ -384,13 +437,13 @@ def test_combination_number_display_follows_controller(env):
     assert "0042" in window.console_comb_active.text()
 
 
-def test_active_general_checks_steering_and_indicators(env):
+def test_active_general_checks_hr_and_general_button(env):
     window, organ, _ = env
     show_console(window)
     organ.active_general_id = organ.state.generals[0].general_id
     window._console_refresh()
-    assert not window.console_page.findChild(QWidget, "console-steering-hand").isChecked()
-    assert window.console_page.findChild(QWidget, "console-steering-general-0").isChecked()
+    assert not window.console_page.findChild(QPushButton, "console-general-hr").isChecked()
+    assert window.console_page.findChild(QPushButton, "console-general-0").isChecked()
 
 
 # ---------------------------------------------------------------- Task 8
