@@ -81,7 +81,9 @@ application stylesheet.
 and adds minimize / full screen / close buttons in the top-right corner of the menu bar (icons
 `action-minimize|fullscreen|fullscreen-exit|close`, QSS in `styles/components/chrome.qss`). Dragging an
 empty part of the menu bar moves the window and double-click toggles maximize; the 6 px window border
-resizes (native `startSystemMove/startSystemResize`). Trade-off of a frameless window on Windows: native
+resizes through eight transparent grip widgets with static resize cursors (native
+`startSystemMove/startSystemResize`). The chrome's event filter sits on the window and the menu bar only,
+not on the `QApplication`, so ordinary widget events never pass through Python. Trade-off of a frameless window on Windows: native
 Aero Snap gestures via the title bar are not available (Win+Arrow keys still work).
 
 ## Limitations
