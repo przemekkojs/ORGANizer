@@ -433,10 +433,10 @@ CASES = [
      "deleting the active config replaces the OrganState object"),
     (delete_inactive_crescendo_config, {CR},
      "only the configuration selector; the stages stay"),
-    (add_crescendo_stage, {CR},
-     "stage matrix and stage label (Registers boxes are synced in place)"),
-    (remove_crescendo_stage, {CR},
-     "stage matrix and stage label (Registers boxes are synced in place)"),
+    (add_crescendo_stage, set(),
+     "matrix column, stage label and Registers boxes all change in place"),
+    (remove_crescendo_stage, set(),
+     "matrix column, stage label and Registers boxes all change in place"),
     (invalid_crescendo_route, {CR}, "reset the stage matrix checkbox"),
     (create_combination_config, {CO}, "combination set selector"),
     (load_combination_config, {CO}, "combination set selector/name"),
@@ -522,6 +522,52 @@ def test_stage_change_syncs_registers_crescendo_boxes(env, monkeypatch):
     assert not voice.crescendo_enabled
     assert "VOICES" not in window.render_stats
     assert not box.isChecked()
+
+
+def test_stage_add_and_remove_change_the_matrix_in_place(env, monkeypatch):
+    window, organ, _midi, _ = env
+    _show(window, Panel.CRESCENDO)
+    window._render_all()
+    matrix = window.crescendo_matrix
+    first = organ.state.crescendo_stages[0].stage_id
+    old_cell = matrix.cell(first, "voice", _voice(organ).voice_id)
+    window.reset_render_stats()
+
+    window._add_crescendo_stage()
+
+    assert window.crescendo_matrix is matrix
+    assert matrix.cell(first, "voice", _voice(organ).voice_id) is old_cell
+    assert matrix.header_texts() == ["0", "1"]
+    added = organ.state.crescendo_stages[-1].stage_id
+    assert matrix.cell(added, "voice", _voice(organ).voice_id) is not None
+    slider, label = window._controller_views[organ.state.crescendo.object_id]
+    assert label.text() == window._controller_value_text(
+        "Crescendo", organ.state.crescendo
+    )
+
+    monkeypatch.setattr(
+        "organizer.ui.panels.crescendo_panel.confirm_delete", _accept
+    )
+    window._remove_crescendo_stage(first)
+
+    assert matrix.header_texts() == ["0"]
+    assert matrix.cell(first, "voice", _voice(organ).voice_id) is None
+    assert window.render_stats == {}
+
+
+def test_stage_add_falls_back_to_full_render_when_matrix_is_stale(env):
+    window, organ, _midi, _ = env
+    _show(window, Panel.VOICES)
+    window._render_all()
+    window._dirty.mark(Panel.CRESCENDO)  # a pending Crescendo render
+    window.reset_render_stats()
+
+    window._add_crescendo_stage()
+
+    assert window._dirty.is_dirty(Panel.CRESCENDO)
+    _show(window, Panel.CRESCENDO)
+    assert window.render_stats.get("CRESCENDO") == 1
+    assert window.crescendo_matrix.header_texts() == ["0", "1"]
 
 
 def test_refreshed_hidden_panel_shows_new_data_when_tab_selected(env, monkeypatch):

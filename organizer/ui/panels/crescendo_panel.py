@@ -4,6 +4,7 @@ Mixed into MainWindow; methods operate on the window's state and
 widgets so they stay callable as ``MainWindow.<method>``."""
 
 from PySide6.QtCore import Qt
+from shiboken6 import isValid as shiboken_valid
 from PySide6.QtWidgets import (
     QComboBox,
     QGroupBox,
@@ -110,14 +111,43 @@ class CrescendoPanel:
         ]
 
     def _add_crescendo_stage(self) -> None:
-        if self._perform(self.organ_service.add_crescendo_stage):
-            self._stages_changed()
+        added = []
+        if self._perform(
+            lambda: added.append(self.organ_service.add_crescendo_stage())
+        ):
+            self._stages_changed(
+                lambda matrix: matrix.append_stage(added[0])
+            )
 
-    def _stages_changed(self) -> None:
+    def _incremental_crescendo_matrix(self):
+        """The rendered matrix when a stage column can be changed in place:
+        it exists, still lives and no full Crescendo render is pending."""
+        matrix = getattr(self, "crescendo_matrix", None)
+        if (
+            matrix is None
+            or not shiboken_valid(matrix)
+            or self._dirty.is_dirty(Panel.CRESCENDO)
+            or not matrix.can_update_incrementally()
+        ):
+            return None
+        return matrix
+
+    def _stages_changed(self, update_matrix=None) -> None:
         """The stage count changed, so an active Crescendo may now sit on
-        another stage: rebuild the matrix and sync the Registers 'Crescendo'
-        boxes in place (their rows are unchanged)."""
-        self._refresh(Panel.CRESCENDO)
+        another stage: change the matrix column in place (or rebuild the
+        panel when that is not possible), update the stage label and sync
+        the Registers 'Crescendo' boxes in place (their rows are unchanged)."""
+        matrix = self._incremental_crescendo_matrix()
+        if matrix is not None and update_matrix is not None:
+            update_matrix(matrix)
+            self._refresh_non_ui()
+            crescendo = self.organ_service.state.crescendo
+            if crescendo is not None:
+                self._sync_controller_values([crescendo])
+            if self._console_active():
+                self._console_refresh()
+        else:
+            self._refresh(Panel.CRESCENDO)
         for voice_id in self.organ_service.state.voices:
             self._sync_voice_toggles(voice_id)
         for coupler in self.organ_service.state.couplers:
@@ -219,7 +249,7 @@ class CrescendoPanel:
         if self._perform(
             lambda: self.organ_service.remove_crescendo_stage(stage_id)
         ):
-            self._stages_changed()
+            self._stages_changed(lambda matrix: matrix.remove_stage(stage_id))
 
     def _set_crescendo_route(
         self,
