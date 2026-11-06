@@ -91,7 +91,11 @@ class GeneralsMatrix(QWidget):
             route_label.setFixedHeight(self._ROUTE_HEIGHT)
             route_label.setToolTip(
                 f"{route_kind.capitalize()} routing identifier: {route_id}"
-                + ("; MIDI device is unavailable." if unavailable else "")
+                + (
+                    "; not on any keyboard, or the host MIDI port is down."
+                    if unavailable
+                    else ""
+                )
             )
             label_layout.addWidget(route_label)
 

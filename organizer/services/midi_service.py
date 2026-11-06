@@ -258,6 +258,10 @@ class MidiService(QObject):
     def is_output_connected(self, device_id: str) -> bool:
         return self._endpoints.is_output_connected(device_id)
 
+    def host_available(self) -> bool:
+        """The virtual host (Hauptwerk) ports opened without error."""
+        return not self.driver.virtual_midi_error
+
     def is_registered(self, device_id: str) -> bool:
         return self._endpoints.is_registered(device_id)
 

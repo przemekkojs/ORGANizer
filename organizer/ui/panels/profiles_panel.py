@@ -43,7 +43,8 @@ class ProfilesPanel:
 
     def _devices_changed(self) -> None:
         # Device combos and endpoint status on every device card; Generals
-        # greys out registers whose keyboard output is not connected.
+        # marks registers unavailable while the host port is down (the
+        # driver starts, and records virtual_midi_error, during a rescan).
         self._refresh(
             Panel.KEYBOARDS,
             Panel.CONTROLLERS,

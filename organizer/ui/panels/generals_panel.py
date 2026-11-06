@@ -13,6 +13,38 @@ from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
 from organizer.ui.widgets.generals_matrix import GeneralsMatrix
 
 
+def unavailable_register_ids(
+    state, host_available: bool
+) -> tuple[set[int], set[tuple[str, str, int]]]:
+    """Voice IDs and coupler keys a General cannot drive.
+
+    Registers and couplers are played by the host (Hauptwerk) through the
+    virtual port, so a keyboard device's physical MIDI OUT is irrelevant.
+    A voice is unavailable when no keyboard carries it, a coupler when
+    either of its keyboards is missing, and everything when the host
+    port is down."""
+    if not host_available:
+        return (
+            set(state.voices),
+            {coupler.key for coupler in state.couplers},
+        )
+    assigned = {
+        voice_id
+        for keyboard in state.keyboards
+        for voice_id in keyboard.voice_ids or []
+    }
+    keyboard_ids = {keyboard.object_id for keyboard in state.keyboards}
+    return (
+        {voice_id for voice_id in state.voices if voice_id not in assigned},
+        {
+            coupler.key
+            for coupler in state.couplers
+            if coupler.source_id not in keyboard_ids
+            or coupler.destination_id not in keyboard_ids
+        },
+    )
+
+
 class GeneralsPanel:
     def _render_generals(self) -> None:
         state = self.organ_service.state
@@ -22,32 +54,12 @@ class GeneralsPanel:
         )
         guidance.setWordWrap(True)
         self.generals_body.addWidget(guidance)
-        keyboards = {item.object_id: item for item in state.keyboards}
-        unavailable_voice_ids = set()
-        for voice_id in state.voices:
-            assigned = [
-                keyboard
-                for keyboard in state.keyboards
-                if voice_id in (keyboard.voice_ids or [])
-            ]
-            if not assigned or not any(
-                self.midi_service.is_output_connected(item.device_id)
-                for item in assigned
-            ):
-                unavailable_voice_ids.add(voice_id)
+        unavailable_voice_ids, unavailable_coupler_keys = (
+            unavailable_register_ids(
+                state, self.midi_service.host_available()
+            )
+        )
         couplers = self._crescendo_couplers()
-        unavailable_coupler_keys = {
-            coupler.key
-            for coupler, _ in couplers
-            if coupler.source_id not in keyboards
-            or coupler.destination_id not in keyboards
-            or not self.midi_service.is_output_connected(
-                keyboards[coupler.source_id].device_id
-            )
-            or not self.midi_service.is_output_connected(
-                keyboards[coupler.destination_id].device_id
-            )
-        }
 
         matrix = GeneralsMatrix(self.generals_section)
         matrix.trigger_requested.connect(self._trigger_general)
