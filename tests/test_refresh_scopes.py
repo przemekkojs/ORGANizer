@@ -509,8 +509,7 @@ def test_stage_change_syncs_registers_crescendo_boxes(env, monkeypatch):
     assert voice.crescendo_enabled
     _show(window, Panel.VOICES)
     window._render_all()
-    box = window._crescendo_voice_toggles[voice.voice_id][0]
-    assert box.isChecked()
+    assert not hasattr(window, "_crescendo_voice_toggles")
     _show(window, Panel.CRESCENDO)
     window.reset_render_stats()
     monkeypatch.setattr(
@@ -521,7 +520,6 @@ def test_stage_change_syncs_registers_crescendo_boxes(env, monkeypatch):
 
     assert not voice.crescendo_enabled
     assert "VOICES" not in window.render_stats
-    assert not box.isChecked()
 
 
 def test_stage_add_and_remove_change_the_matrix_in_place(env, monkeypatch):

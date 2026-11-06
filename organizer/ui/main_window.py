@@ -72,10 +72,6 @@ class MainWindow(
         self.setMinimumSize(780, 560)
         self._controller_views: dict[str, tuple[QSlider, QLabel]] = {}
         self._voice_toggles: dict[int, list[QCheckBox]] = {}
-        self._crescendo_voice_toggles: dict[int, list[QCheckBox]] = {}
-        self._general_voice_toggles: dict[int, list[QCheckBox]] = {}
-        self._reed_cancelled_toggles: dict[int, list[QCheckBox]] = {}
-        self._mixture_cancelled_toggles: dict[int, list[QCheckBox]] = {}
         self._canceler_toggles: dict[tuple[str, str], list[QCheckBox]] = {}
         self._coupler_toggles: dict[
             tuple[str, str, int], list[QCheckBox]
@@ -428,10 +424,6 @@ class MainWindow(
         if panel is Panel.VOICES:
             return (
                 self._voice_toggles,
-                self._crescendo_voice_toggles,
-                self._general_voice_toggles,
-                self._reed_cancelled_toggles,
-                self._mixture_cancelled_toggles,
                 self._canceler_toggles,
                 self._coupler_toggles,
                 self._crescendo_coupler_toggles,

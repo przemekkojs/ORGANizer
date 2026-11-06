@@ -62,11 +62,9 @@ def test_keyboard_reed_canceler_cancels_reed_but_not_hand_toggle(tmp_path):
         assert organ.canceler_state("reed", great.object_id) is True
         assert reed.cancelled is True and reed.enabled is True
         assert flute.cancelled is False and swell_reed.cancelled is False
-        cancelled_box = window._reed_cancelled_toggles[reed.voice_id][0]
-        assert cancelled_box.isChecked() and not cancelled_box.isEnabled()
-        assert cancelled_box.text() == "Reed cancelled"
+        assert not hasattr(window, "_reed_cancelled_toggles")
+        assert not reed.is_enabled and swell_reed.cancelled is False
         assert window._voice_toggles[reed.voice_id][0].isChecked() is True
-        assert not window._reed_cancelled_toggles[swell_reed.voice_id][0].isChecked()
     finally:
         _close(window, midi)
 
@@ -79,8 +77,8 @@ def test_general_canceler_affects_every_keyboard(tmp_path):
         assert not flute.cancelled and not mixture.cancelled
         _boxes(window, "canceler-general-mixture")[0].setChecked(True)
         assert mixture.cancelled
-        assert window._mixture_cancelled_toggles[mixture.voice_id][0].isChecked()
-        assert window._mixture_cancelled_toggles[mixture.voice_id][0].text() == "Mixture cancelled"
+        assert not hasattr(window, "_mixture_cancelled_toggles")
+        assert not mixture.is_enabled
     finally:
         _close(window, midi)
 
