@@ -6,9 +6,10 @@ from dataclasses import dataclass, field
 
 from organizer.models.voice_types import VoiceType
 
-MIN_TOGGLE = 100
-MAX_TOGGLE = 150
-MAX_COUPLERS_PER_ROW = 10
+# Tiles are 3:2 rectangles (width:height), never smaller than 90x60.
+MIN_TOGGLE_W = 90
+MIN_TOGGLE_H = 60
+MAX_TOGGLE_W = 150
 # Indicator lamps never get smaller than this, so a toggle's minimum width
 # grows with the number of Generals instead of clipping them.
 MIN_INDICATOR = 12
@@ -27,7 +28,12 @@ def indicator_min_width(general_count: int) -> int:
 
 
 def min_toggle_width(general_count: int = 0) -> int:
-    return max(MIN_TOGGLE, indicator_min_width(general_count))
+    return max(MIN_TOGGLE_W, indicator_min_width(general_count))
+
+
+def toggle_height(width: int) -> int:
+    """Height of a 3:2 tile of the given width."""
+    return round(width * 2 / 3)
 
 
 def console_voice_order(voices: list) -> list:
@@ -37,16 +43,6 @@ def console_voice_order(voices: list) -> list:
     return others + reeds
 
 
-def coupler_rows(count: int) -> int:
-    return -(-count // MAX_COUPLERS_PER_ROW) if count > 0 else 0
-
-
-def coupler_columns(count: int) -> int:
-    """Couplers per row (<= 10), balanced across rows."""
-    rows = coupler_rows(count)
-    return -(-count // rows) if rows else 0
-
-
 @dataclass(frozen=True)
 class LayoutPlan:
     toggle_w: int
@@ -54,6 +50,8 @@ class LayoutPlan:
     scroll: bool
     # Registers per row for each keyboard group (0 for an empty group).
     columns: tuple[int, ...] = field(default_factory=tuple)
+    # Couplers per row: as many as fit at ``toggle_w`` (0 without couplers).
+    coupler_columns: int = 0
 
 
 def distribute_columns(counts: list[int], total: int) -> list[int]:
@@ -86,17 +84,25 @@ def _rows(counts: list[int], columns: list[int]) -> int:
 def fit(width: int, height: int, group_voice_counts: list[int], coupler_count: int,
         fixed_height: int, gap: int, general_count: int = 0,
         group_gap: int | None = None) -> LayoutPlan:
-    """Largest square toggle whose wrapped layout fits.
+    """Largest 3:2 toggle whose wrapped layout fits.
 
     Keyboards sit side by side; each fills the columns it is given before it
-    wraps. Never narrower than ``min_toggle_width`` (then ``scroll`` is True).
+    wraps. Couplers fill as many columns as fit at the tile width. Never
+    narrower than ``min_toggle_width`` (then ``scroll`` is True).
     """
     group_gap = gap * 3 if group_gap is None else group_gap
     counts = list(group_voice_counts)
     groups = sum(1 for n in counts if n > 0)
-    coup_cols = coupler_columns(coupler_count)
-    coup_rows = coupler_rows(coupler_count)
     min_w = min_toggle_width(general_count)
+
+    def per_row(w: int) -> int:
+        return max((width + gap) // (w + gap), 0)
+
+    def couplers(w: int) -> tuple[int, int]:
+        if not coupler_count:
+            return 0, 0
+        cols = max(1, min(coupler_count, per_row(w)))
+        return cols, -(-coupler_count // cols)
 
     def arrange(w: int) -> tuple[list[int], bool]:
         if not groups:
@@ -104,20 +110,28 @@ def fit(width: int, height: int, group_voice_counts: list[int], coupler_count: i
         budget = (width - (groups - 1) * group_gap + groups * gap) // (w + gap)
         return distribute_columns(counts, budget), budget >= groups
 
-    def height_fits(w: int, rows: int) -> bool:
+    def height_fits(h: int, coup_rows: int, rows: int) -> bool:
         total_rows = coup_rows + rows
-        sections = (1 if coupler_count else 0) + (1 if rows else 0)
+        sections = (1 if coup_rows else 0) + (1 if rows else 0)
         gaps_h = max(total_rows - sections, 0) * gap + max(sections - 1, 0) * gap
-        return height - fixed_height - gaps_h >= total_rows * w
+        return height - fixed_height - gaps_h >= total_rows * h
 
-    for w in range(MAX_TOGGLE, min_w - 1, -1):
-        if coup_cols and coup_cols * (w + gap) - gap > width:
-            continue
+    def fits(w: int) -> tuple[bool, list[int], int]:
+        coup_cols, coup_rows = couplers(w)
         columns, width_ok = arrange(w)
-        if width_ok and height_fits(w, _rows(counts, columns)):
-            return LayoutPlan(w, w, False, tuple(columns))
-    columns, _ = arrange(min_w)
-    return LayoutPlan(min_w, min_w, bool(groups or coupler_count), tuple(columns))
+        ok = (
+            width_ok
+            and (not coupler_count or per_row(w) >= 1)
+            and height_fits(toggle_height(w), coup_rows, _rows(counts, columns))
+        )
+        return ok, columns, coup_cols
+
+    for w in range(MAX_TOGGLE_W, min_w - 1, -1):
+        ok, columns, coup_cols = fits(w)
+        if ok:
+            return LayoutPlan(w, toggle_height(w), False, tuple(columns), coup_cols)
+    ok, columns, coup_cols = fits(min_w)
+    return LayoutPlan(min_w, toggle_height(min_w), not ok, tuple(columns), coup_cols)
 
 
 def merge_order(saved: list[str], keyboard_ids: list[str]) -> list[str]:

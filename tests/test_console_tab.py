@@ -127,20 +127,29 @@ def test_indicators_ignore_clicks():
 def test_toggle_click_emits_once():
     _app()
     toggle = ConsoleToggle("Principal", "voice", 0)
-    toggle.set_scale(90, 90)
+    toggle.set_scale(90, 60)
     toggle.show()
     got = []
     toggle.clicked_toggle.connect(lambda: got.append(1))
-    QTest.mouseClick(toggle, Qt.MouseButton.LeftButton, pos=QPoint(45, 60))
+    QTest.mouseClick(toggle, Qt.MouseButton.LeftButton, pos=QPoint(45, 40))
     assert got == [1]
 
 
-def test_toggle_min_size_100():
+def test_toggle_min_size_90x60():
     _app()
     toggle = ConsoleToggle("X", "coupler", 0)
     toggle.set_scale(10, 10)
-    assert toggle.width() == 100 and toggle.height() == 100
-    assert toggle.minimumWidth() == 100
+    assert toggle.width() == 90 and toggle.height() == 60
+    assert toggle.minimumWidth() == 90 and toggle.minimumHeight() == 60
+
+
+def test_toggle_scale_keeps_three_to_two():
+    _app()
+    toggle = ConsoleToggle("X", "voice", 0)
+    for width in (90, 100, 123, 150):
+        toggle.set_scale(width, round(width * 2 / 3))
+        assert toggle.width() == width
+        assert toggle.height() == round(width * 2 / 3)
 
 
 def test_checked_property_updates():
@@ -187,24 +196,51 @@ def test_profile_name_shown(env):
     )
 
 
-def test_coupler_grid_max_10_per_row(tmp_path):
+def _coupler_positions(couplers):
+    positions = []
+    for toggle in couplers:
+        layout = toggle.parentWidget().layout()
+        positions.append(layout.getItemPosition(layout.indexOf(toggle))[:2])
+    return positions
+
+
+def test_coupler_grid_uses_plan_columns(tmp_path):
     def populate(organ):
         for name in ("A", "B", "C"):
             organ.add_keyboard(name, "Manual", name)
 
     window, organ, midi = make_window(tmp_path, populate)
     try:
+        window.resize(2600, 1400)
         show_console(window)
+        window._console_apply_scale()
         couplers = toggles(window, "coupler")
         assert len(couplers) == len(organ.state.couplers) > 10
-        rows = {}
+        columns = window._console_plan.coupler_columns
+        assert columns >= 1
+        positions = sorted(_coupler_positions(couplers))
+        assert positions == [(i // columns, i % columns) for i in range(len(couplers))]
         for toggle in couplers:
-            rows.setdefault(toggle.parentWidget().layout().getItemPosition(
-                toggle.parentWidget().layout().indexOf(toggle))[0], 0)
-            rows[toggle.parentWidget().layout().getItemPosition(
-                toggle.parentWidget().layout().indexOf(toggle))[0]] += 1
-        assert max(rows.values()) <= 10
-        assert len(rows) >= 2
+            assert toggle.height() == round(toggle.width() * 2 / 3)
+    finally:
+        close(window, midi)
+
+
+def test_coupler_toggles_get_octave_variants(tmp_path):
+    def populate(organ):
+        for name in ("A", "B"):
+            organ.add_keyboard(name, "Manual", name)
+
+    window, organ, midi = make_window(tmp_path, populate)
+    try:
+        show_console(window)
+        expected = {12: "coupler-super", 0: "coupler", -12: "coupler-sub"}
+        seen = set()
+        for coupler in organ.state.couplers:
+            for toggle in window._console_coupler_toggles[coupler.key]:
+                assert toggle._variant == expected[coupler.octave_shift]
+                seen.add(toggle._variant)
+        assert seen == set(expected.values())
     finally:
         close(window, midi)
 
@@ -242,7 +278,7 @@ def test_voice_group_flows_row_by_row_in_console_order(tmp_path):
         close(window, midi)
 
 
-def test_toggle_widths_never_below_100_and_fit_all_general_lamps(tmp_path):
+def test_toggle_widths_never_below_90_and_fit_all_general_lamps(tmp_path):
     def populate(organ):
         kb = organ.add_keyboard("Great", "Manual", "great")
         organ.add_voice(kb.object_id, "V")
@@ -253,7 +289,7 @@ def test_toggle_widths_never_below_100_and_fit_all_general_lamps(tmp_path):
     try:
         show_console(window)
         toggle = next(iter(window._console_voice_toggles.values()))[0]
-        assert toggle.width() >= 100
+        assert toggle.width() >= 90 and toggle.height() >= 60
         row = toggle.indicators
         assert len(row.indicators) == 3 + len(organ.state.generals)
         needed = sum(i.width() for i in row.indicators)

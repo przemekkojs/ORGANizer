@@ -28,13 +28,14 @@ from organizer.models import (
     voice_label,
 )
 from organizer.ui.console_layout import (
-    MIN_TOGGLE,
+    MIN_TOGGLE_W,
     console_voice_order,
-    coupler_columns,
     fit,
+    min_toggle_width,
+    toggle_height,
 )
 from organizer.ui.labels import coupler_label
-from organizer.ui.widgets.console_toggle import ConsoleToggle
+from organizer.ui.widgets.console_toggle import ConsoleToggle, coupler_variant
 
 GAP = 4
 HEADER_HEIGHT = 30
@@ -168,8 +169,8 @@ class ConsolePanel:
             + HEADER_HEIGHT
             + GAP * 2 * 6
             + 16
-            # General canceler row + the per-group canceler row (fixed height)
-            + 2 * (MIN_TOGGLE + GAP)
+            # General canceler row + the per-group canceler row (smallest tile)
+            + 2 * (toggle_height(min_toggle_width(len(generals))) + GAP)
             # titled panels (Couplers, Voice cancellers) and Voices padding
             + 2 * PANEL_EXTRA_HEIGHT
             + 2 * VOICES_PADDING
@@ -311,13 +312,15 @@ class ConsolePanel:
         panel = _panel("Couplers", "console-couplers")
         grid = QGridLayout(panel)
         grid.setSpacing(GAP)
+        grid.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         keyboards = {k.object_id: k for k in state.keyboards}
         couplers = [
             c for c in state.couplers
             if c.source_id in keyboards and c.destination_id in keyboards
         ]
         self._console_coupler_count = len(couplers)
-        per_row = coupler_columns(len(couplers)) or 1
+        self._console_coupler_grid = grid
+        self._console_coupler_list: list[ConsoleToggle] = []
         for index, coupler in enumerate(couplers):
             toggle = ConsoleToggle(
                 coupler_label(
@@ -327,13 +330,14 @@ class ConsolePanel:
                 ),
                 "coupler",
                 len(generals),
+                variant=coupler_variant(coupler.octave_shift),
             )
             toggle.clicked_toggle.connect(
                 lambda item=coupler: self._console_toggle_coupler(item)
             )
             self._console_coupler_toggles.setdefault(coupler.key, []).append(toggle)
-            grid.addWidget(toggle, index // per_row, index % per_row)
-        grid.setColumnStretch(max(per_row, 1), 1)
+            self._console_coupler_list.append(toggle)
+            grid.addWidget(toggle, 0, index)  # re-flowed by _console_apply_scale
         return panel
 
     def _console_canceler_row(
@@ -536,6 +540,10 @@ class ConsolePanel:
             self._console_voice_grids, plan.columns
         ):
             self._console_reflow(grid, group_toggles, columns)
+        self._console_reflow(
+            self._console_coupler_grid, self._console_coupler_list,
+            plan.coupler_columns,
+        )
         for toggles in (
             *self._console_voice_toggles.values(),
             *self._console_coupler_toggles.values(),
@@ -543,7 +551,8 @@ class ConsolePanel:
             for toggle in toggles:
                 toggle.set_scale(plan.toggle_w, plan.toggle_h)
         for toggle in self._console_canceler_toggles.values():
-            toggle.set_scale(plan.toggle_w, MIN_TOGGLE)
+            # Cancelers stay at the smallest 3:2 tile (counted in fixed height).
+            toggle.set_scale(MIN_TOGGLE_W, toggle_height(MIN_TOGGLE_W))
         policy = (
             Qt.ScrollBarPolicy.ScrollBarAsNeeded
             if plan.scroll
