@@ -83,12 +83,14 @@ def _rows(counts: list[int], columns: list[int]) -> int:
 
 def fit(width: int, height: int, group_voice_counts: list[int], coupler_count: int,
         fixed_height: int, gap: int, general_count: int = 0,
-        group_gap: int | None = None) -> LayoutPlan:
+        group_gap: int | None = None, extra_rows: int = 0) -> LayoutPlan:
     """Largest 3:2 toggle whose wrapped layout fits.
 
     Keyboards sit side by side; each fills the columns it is given before it
-    wraps. Couplers fill as many columns as fit at the tile width. Never
-    narrower than ``min_toggle_width`` (then ``scroll`` is True).
+    wraps. Couplers fill as many columns as fit at the tile width.
+    ``extra_rows`` are further single rows of plan-sized tiles (the canceler
+    rows), each counted with its gap. Never narrower than
+    ``min_toggle_width`` (then ``scroll`` is True).
     """
     group_gap = gap * 3 if group_gap is None else group_gap
     counts = list(group_voice_counts)
@@ -114,7 +116,8 @@ def fit(width: int, height: int, group_voice_counts: list[int], coupler_count: i
         total_rows = coup_rows + rows
         sections = (1 if coup_rows else 0) + (1 if rows else 0)
         gaps_h = max(total_rows - sections, 0) * gap + max(sections - 1, 0) * gap
-        return height - fixed_height - gaps_h >= total_rows * h
+        gaps_h += extra_rows * gap
+        return height - fixed_height - gaps_h >= (total_rows + extra_rows) * h
 
     def fits(w: int) -> tuple[bool, list[int], int]:
         coup_cols, coup_rows = couplers(w)

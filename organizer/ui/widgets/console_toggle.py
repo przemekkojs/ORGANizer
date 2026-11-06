@@ -41,6 +41,21 @@ ON_ROLES = {
 }
 
 
+def contrast_ratio(a: QColor, b: QColor) -> float:
+    """WCAG 2 contrast ratio of two colors (1.0 .. 21.0)."""
+    def luminance(color: QColor) -> float:
+        def channel(value: int) -> float:
+            v = value / 255
+            return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+        return (
+            0.2126 * channel(color.red())
+            + 0.7152 * channel(color.green())
+            + 0.0722 * channel(color.blue())
+        )
+    high, low = sorted((luminance(a), luminance(b)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
 def coupler_variant(octave_shift: int) -> str:
     """ON_ROLES variant of a coupler: +12 super, -12 sub, otherwise plain."""
     if octave_shift > 0:
@@ -254,12 +269,12 @@ class ConsoleToggle(QWidget):
         )
 
     def _apply_label_color(self) -> None:
-        """Readable text on the current fill (light text on dark, dark on light)."""
+        """Label color with the higher WCAG contrast on the current fill."""
         manager = current_theme_manager()
         fill = self.fill_color()
         light = QColor(manager.color("text_primary"))
         dark = QColor(manager.color("text_on_accent"))
-        best = max((light, dark), key=lambda c: abs(c.lightnessF() - fill.lightnessF()))
+        best = max((light, dark), key=lambda c: contrast_ratio(c, fill))
         self.name_label.setStyleSheet(f"color: {best.name()};")
 
     def _on_theme_changed(self, *_args) -> None:
@@ -267,8 +282,13 @@ class ConsoleToggle(QWidget):
         self.update()
 
     def set_scale(self, width: int, height: int) -> None:
-        """Size as a 3:2 tile: the height follows the (clamped) width."""
-        del height  # always toggle_height(width), so the ratio never drifts
+        """Size as a 3:2 tile: the height follows the (clamped) width.
+
+        ``height`` is accepted so callers can pass a ``LayoutPlan``'s
+        ``(toggle_w, toggle_h)`` pair, but it is ignored: the height is always
+        ``toggle_height(width)``, so the ratio never drifts.
+        """
+        del height
         width = max(width, self._min_width)
         height = toggle_height(width)
         self.setFixedSize(width, height)

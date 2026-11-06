@@ -27,13 +27,7 @@ from organizer.models import (
     midi_control_id,
     voice_label,
 )
-from organizer.ui.console_layout import (
-    MIN_TOGGLE_W,
-    console_voice_order,
-    fit,
-    min_toggle_width,
-    toggle_height,
-)
+from organizer.ui.console_layout import console_voice_order, fit
 from organizer.ui.labels import coupler_label
 from organizer.ui.widgets.console_toggle import ConsoleToggle, coupler_variant
 
@@ -159,6 +153,9 @@ class ConsolePanel:
         root.addWidget(self._console_build_couplers(generals), 0)
         root.addWidget(self._console_build_general_cancelers(generals), 0)
         root.addWidget(self._console_build_voices(generals), 0)
+        # Canceler rows sized like the grid: the General row, plus the
+        # per-keyboard row when there is any keyboard group.
+        self._console_extra_rows = 1 + (1 if self._console_group_counts else 0)
         bottom = self._console_build_bottom()
         root.addWidget(bottom)
         fixed.append(bottom)
@@ -169,8 +166,6 @@ class ConsolePanel:
             + HEADER_HEIGHT
             + GAP * 2 * 6
             + 16
-            # General canceler row + the per-group canceler row (smallest tile)
-            + 2 * (toggle_height(min_toggle_width(len(generals))) + GAP)
             # titled panels (Couplers, Voice cancellers) and Voices padding
             + 2 * PANEL_EXTRA_HEIGHT
             + 2 * VOICES_PADDING
@@ -535,6 +530,7 @@ class ConsolePanel:
             GAP,
             self._console_general_count,
             GROUP_GAP,
+            self._console_extra_rows,
         )
         for (grid, group_toggles), columns in zip(
             self._console_voice_grids, plan.columns
@@ -547,12 +543,10 @@ class ConsolePanel:
         for toggles in (
             *self._console_voice_toggles.values(),
             *self._console_coupler_toggles.values(),
+            *([t] for t in self._console_canceler_toggles.values()),
         ):
             for toggle in toggles:
                 toggle.set_scale(plan.toggle_w, plan.toggle_h)
-        for toggle in self._console_canceler_toggles.values():
-            # Cancelers stay at the smallest 3:2 tile (counted in fixed height).
-            toggle.set_scale(MIN_TOGGLE_W, toggle_height(MIN_TOGGLE_W))
         policy = (
             Qt.ScrollBarPolicy.ScrollBarAsNeeded
             if plan.scroll

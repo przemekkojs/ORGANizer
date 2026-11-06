@@ -132,3 +132,13 @@ def test_console_order_keeps_order_but_moves_reeds_to_the_end():
     ]
     ordered = [v.name for v in console_voice_order(voices)]
     assert ordered == ["Principal 8", "Mixture", "Flute 4", "Reed 8", "Reed 4"]
+
+
+def test_extra_rows_count_in_the_height():
+    # The two canceler rows are tiles of the plan size, so they take height.
+    plain = fit(1000, 350, [10], 0, 0, 4)
+    extra = fit(1000, 350, [10], 0, 0, 4, extra_rows=2)
+    assert plain.toggle_w == 150
+    assert extra.toggle_w < plain.toggle_w and not extra.scroll
+    rows = -(-10 // extra.columns[0]) + 2
+    assert rows * extra.toggle_h + (rows - 1) * 4 <= 350

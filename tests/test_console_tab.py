@@ -196,6 +196,34 @@ def test_profile_name_shown(env):
     )
 
 
+def _show_large(window):
+    window.resize(2560, 1440)
+    window.show()
+    show_console(window)
+    QApplication.processEvents()
+    window._console_apply_scale()
+    QApplication.processEvents()
+
+
+def test_cancelers_follow_the_grid_size(tmp_path):
+    def populate(organ):
+        kb = organ.add_keyboard("Great", "Manual", "great")
+        for i in range(4):
+            organ.add_voice(kb.object_id, f"V{i}")
+
+    window, organ, midi = make_window(tmp_path, populate)
+    try:
+        _show_large(window)
+        plan = window._console_plan
+        assert plan.scroll is False and plan.toggle_w > 90
+        voice = next(iter(window._console_voice_toggles.values()))[0]
+        assert voice.size().width() == plan.toggle_w
+        for toggle in window._console_canceler_toggles.values():
+            assert toggle.size() == voice.size()
+    finally:
+        close(window, midi)
+
+
 def _coupler_positions(couplers):
     positions = []
     for toggle in couplers:
@@ -211,13 +239,13 @@ def test_coupler_grid_uses_plan_columns(tmp_path):
 
     window, organ, midi = make_window(tmp_path, populate)
     try:
-        window.resize(2600, 1400)
-        show_console(window)
-        window._console_apply_scale()
+        _show_large(window)
         couplers = toggles(window, "coupler")
         assert len(couplers) == len(organ.state.couplers) > 10
-        columns = window._console_plan.coupler_columns
-        assert columns >= 1
+        plan = window._console_plan
+        assert plan.scroll is False
+        columns = plan.coupler_columns
+        assert columns > 10  # no per-row cap in a wide window
         positions = sorted(_coupler_positions(couplers))
         assert positions == [(i // columns, i % columns) for i in range(len(couplers))]
         for toggle in couplers:
