@@ -36,8 +36,7 @@ ON_ROLES = {
     "reed": "toggle_on_reed",
 }
 
-OFF_ALPHA = 45
-HINT_ALPHA = 110
+DIM_MIX = 0.20  # share of the type color in an unlit typed toggle's fill
 CORE_RATIO = 0.62  # lamp core diameter relative to the widget; the rest is glow
 
 
@@ -79,7 +78,10 @@ class _Indicator(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         manager = current_theme_manager()
-        color = QColor(manager.color(CUBE_ROLES.get(self.property("kind"), "toggle_on")))
+        # Lamps are monochrome: the theme background when off, its inversion
+        # when lit (a General that would light it but is not active: halfway).
+        off = QColor(manager.color("background"))
+        color = QColor(255 - off.red(), 255 - off.green(), 255 - off.blue())
         rect = QRectF(0, 0, self.width(), self.height())
         core = rect.width() * CORE_RATIO
         core_rect = QRectF(
@@ -109,8 +111,13 @@ class _Indicator(QWidget):
             )
             return
         # Off: dimmest shade; hint: a General would light it but is not active.
-        color.setAlpha(HINT_ALPHA if self._hint else OFF_ALPHA)
-        painter.setBrush(color)
+        if self._hint:
+            off = QColor(
+                (off.red() + color.red()) // 2,
+                (off.green() + color.green()) // 2,
+                (off.blue() + color.blue()) // 2,
+            )
+        painter.setBrush(off)
         painter.drawEllipse(core_rect)
 
 
@@ -214,10 +221,29 @@ class ConsoleToggle(QWidget):
         manager = current_theme_manager()
         return QColor(manager.color(ON_ROLES.get(self._variant or "", "toggle_on")))
 
+    def is_typed(self) -> bool:
+        return (self._variant or "") in ON_ROLES
+
+    def fill_color(self) -> QColor:
+        """Lit: the type color. Unlit typed toggles: a dim tint of it."""
+        manager = current_theme_manager()
+        base = QColor(manager.color("surface_elevated"))
+        if self._checked:
+            return self.on_color()
+        if not self.is_typed():
+            return base
+        accent = self.on_color()
+        mix = lambda a, b: round(a * (1 - DIM_MIX) + b * DIM_MIX)  # noqa: E731
+        return QColor(
+            mix(base.red(), accent.red()),
+            mix(base.green(), accent.green()),
+            mix(base.blue(), accent.blue()),
+        )
+
     def _apply_label_color(self) -> None:
         """Readable text on the current fill (light text on dark, dark on light)."""
         manager = current_theme_manager()
-        fill = self.on_color() if self._checked else QColor(manager.color("surface_elevated"))
+        fill = self.fill_color()
         light = QColor(manager.color("text_primary"))
         dark = QColor(manager.color("text_on_accent"))
         best = max((light, dark), key=lambda c: abs(c.lightnessF() - fill.lightnessF()))
@@ -253,9 +279,13 @@ class ConsoleToggle(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         manager = current_theme_manager()
         painter.setBrush(
-            self.on_color() if self._checked else manager.color("surface_elevated")
+            self.fill_color()
         )
-        painter.setPen(QPen(manager.color("border"), 1))
+        # Typed registers keep a border in their type color, lit or not.
+        painter.setPen(
+            QPen(self.on_color(), 2) if self.is_typed()
+            else QPen(manager.color("border"), 1)
+        )
         radius = manager.metric("radius_button", 6)
         painter.drawRoundedRect(
             QRectF(0.5, 0.5, self.width() - 1, self.height() - 1), radius, radius

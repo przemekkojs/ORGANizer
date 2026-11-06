@@ -51,17 +51,18 @@ def run_burst(out, events: list, t0: list, args) -> None:
     got = [m[2] for _, where, m in events if where == "on Input"
            and m[0] == (0xB0 | channel) and m[1] == cc]
     last = [(t, m[2]) for t, where, m in events if where == "on Input"]
-    print(f"burst: sent {len(sent)} CC{cc} on wire ch {channel}, gap {gap * 1000:.1f} ms, "
-          f"send took {send_times[-1] * 1000:.1f} ms")
-    print(f"mirrored on Input: {len(got)} messages")
-    missing = [v for v in sent if v not in got]
-    print(f"in order, no loss: {got == sent}")
-    print(f"last mirrored value: {got[-1] if got else None} (last sent {sent[-1]})")
-    if got != sent:
-        print(f"missing values: {missing}")
-        print(f"mirrored sequence: {got}")
-    if last:
-        print(f"last mirror arrived {last[-1][0] * 1000:.1f} ms after burst start")
+    
+    # print(f"burst: sent {len(sent)} CC{cc} on wire ch {channel}, gap {gap * 1000:.1f} ms, "
+    #       f"send took {send_times[-1] * 1000:.1f} ms")
+    # print(f"mirrored on Input: {len(got)} messages")
+    # missing = [v for v in sent if v not in got]
+    # print(f"in order, no loss: {got == sent}")
+    # print(f"last mirrored value: {got[-1] if got else None} (last sent {sent[-1]})")
+    # if got != sent:
+    #     print(f"missing values: {missing}")
+    #     print(f"mirrored sequence: {got}")
+    # if last:
+    #     print(f"last mirror arrived {last[-1][0] * 1000:.1f} ms after burst start")
 
 
 def main() -> None:
@@ -125,12 +126,12 @@ def main() -> None:
         t0[0] = time.perf_counter()
         events.clear()
         out.send_message(message)
-        print(f"SENT {label}: {format_hex(message)}")
+        #print(f"SENT {label}: {format_hex(message)}")
         time.sleep(args.wait)
-        if not events:
-            print("  (nothing received)")
-        for elapsed, where, got in list(events):
-            print(f"  {elapsed * 1000:7.1f} ms  {where}: {format_hex(got)}")
+        # if not events:
+            #print("  (nothing received)")
+        # for elapsed, where, got in list(events):
+            # print(f"  {elapsed * 1000:7.1f} ms  {where}: {format_hex(got)}")
 
     for listener in listeners:
         listener.cancel_callback()

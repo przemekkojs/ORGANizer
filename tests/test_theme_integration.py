@@ -91,21 +91,22 @@ def test_unchecked_toggle_uses_surface_elevated(app, tmp_path):
     toggle.close()
 
 
-def test_indicators_use_semantic_roles(app, tmp_path):
+def test_indicators_are_background_when_off_and_inverted_when_lit(app, tmp_path):
     manager = install_theme(app, UiSettings(tmp_path / "ui.json"))
     row = IndicatorRow(1)
     row.set_indicator_size(14)
-    row.set_states(True, True, True, [True])
     row.show()
     row.resize(row.sizeHint())
-    for indicator, role in (
-        (row.reed, "indicator_reed"),
-        (row.mixture, "indicator_mixture"),
-        (row.crescendo, "indicator_crescendo"),
-        (row.generals[0], "indicator_general"),
-    ):
-        image = indicator.grab().toImage()
-        assert image.pixelColor(7, 7).name() == manager.color(role).name()
+    background = manager.color("background")
+    inverse = (255 - background.red(), 255 - background.green(), 255 - background.blue())
+    row.set_states(False, False, False, [False])
+    for indicator in row.indicators:
+        c = indicator.grab().toImage().pixelColor(7, 7)
+        assert c.name() == background.name()
+    row.set_states(True, True, True, [True])
+    for indicator in row.indicators:
+        c = indicator.grab().toImage().pixelColor(7, 7)
+        assert (c.red(), c.green(), c.blue()) == inverse
     row.close()
 
 
