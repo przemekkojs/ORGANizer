@@ -3,12 +3,15 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import shiboken6  # noqa: E402
+from PySide6.QtCore import QThreadPool  # noqa: E402
 from PySide6.QtWidgets import QApplication, QCheckBox  # noqa: E402
 
 from organizer.services.midi_service import MidiService  # noqa: E402
 from organizer.services.organ_service import OrganService  # noqa: E402
 from organizer.ui.main_window import MainWindow  # noqa: E402
 from tests.fakes import FakeRtMidi  # noqa: E402
+from tests.qt_support import dispose_window  # noqa: E402
 
 
 def _app() -> QApplication:
@@ -53,10 +56,7 @@ def test_main_window_renders_populated_state(tmp_path):
         app.processEvents()
         assert window.tab_widget.count() == 8
     finally:
-        if window is not None:
-            window._message_timer.stop()
-            window.close()
-        midi.shutdown()
+        dispose_window(window, midi)
 
 
 def test_main_window_poll_does_not_sync_outputs(tmp_path):
@@ -74,6 +74,33 @@ def test_main_window_poll_does_not_sync_outputs(tmp_path):
         assert calls == []
         assert not hasattr(MainWindow, "_sync_control_outputs")
     finally:
-        if window is not None:
-            window.close()
-        midi.shutdown()
+        dispose_window(window, midi)
+
+
+def _engine_threads(midi):
+    driver = midi.driver
+    threads = (driver._input_thread, driver._output_thread, driver._timer_thread)
+    return [thread for thread in threads if thread is not None and thread.is_alive()]
+
+
+def test_closed_window_does_not_start_engine_later(tmp_path):
+    """MidiService.start is queued with QTimer.singleShot(0) at construction;
+    a window closed before the event loop runs must not start the engine
+    afterwards (leaked engine threads slowed and crashed the GUI tests)."""
+    app = _app()
+    organ = OrganService(tmp_path / "organizer.json")
+    midi = MidiService(
+        organ,
+        rtmidi_module=FakeRtMidi(["Device", "ORGANizer-Input", "ORGANizer-Output"]),
+    )
+    organ.create_empty_profile("Closed")
+    window = MainWindow(organ, midi)
+    dispose_window(window, midi)
+    assert not shiboken6.isValid(window)  # really deleted, not leaked
+
+    app.processEvents()
+    QThreadPool.globalInstance().waitForDone(2000)
+    app.processEvents()
+
+    assert not midi.driver.running
+    assert _engine_threads(midi) == []

@@ -235,9 +235,9 @@ class KeyboardsPanel:
             self.midi_service.assign_channel(device_id, channel)
         else:
             self.midi_service.ensure_assigned_devices()
-        # The card's device/channel; Generals greys out registers whose
-        # keyboard output is not connected.
-        self._refresh(Panel.KEYBOARDS, Panel.GENERALS)
+        # Only the card's device/channel: Generals availability depends on
+        # keyboards and the host port, not on a keyboard's device.
+        self._refresh(Panel.KEYBOARDS)
 
     @staticmethod
     def _keyboard_structure_panels() -> tuple[Panel, ...]:

@@ -249,8 +249,9 @@ read-only Crescendo/Swell/General Swell displays. Voice, coupler and canceler
 buttons are 3:2 rectangles (width:height), at least 90 x 60 px (wider when many
 Generals need indicator room) and at most 150 px wide; they shrink to fit the
 window, and only if that is impossible does the screen scroll. Couplers are
-shaded gray by octave: Super lightest, unison in between, Sub darkest. Each button shows read-only indicators (Reed and
-Mixture placeholders, Crescendo, one per General). The Console never saves
+shaded gray by octave: Super lightest, unison in between, Sub darkest. Each
+button shows read-only indicators (Reed and Mixture, lit grey while that reed
+or mixture is cancelled; Crescendo; one per General). The Console never saves
 combinations (no Set mode). The `<` / `>` buttons reorder the keyboard groups
 for display only; the order is stored per profile. Only the visible tab
 refreshes: other tabs catch up when you leave the Console.

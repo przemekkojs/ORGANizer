@@ -17,6 +17,7 @@ from organizer.services.organ_service import OrganService  # noqa: E402
 from organizer.ui.main_window import MainWindow  # noqa: E402
 from organizer.ui.render_scope import PANEL_TAB_KEYS, Panel  # noqa: E402
 from tests.fakes import FakeRtMidi  # noqa: E402
+from tests.qt_support import dispose_window  # noqa: E402
 
 K, C, CR, G, V, CO, P = (
     Panel.KEYBOARDS,
@@ -63,8 +64,7 @@ def env(tmp_path):
     window = MainWindow(organ, midi)
     window._message_timer.stop()
     yield window, organ, midi, tmp_path
-    window.close()
-    midi.shutdown()
+    dispose_window(window, midi)
 
 
 def _accept(*_args, **_kwargs):
@@ -334,6 +334,19 @@ def crescendo_active_applied_by_engine(w, o, mp, _t):
     )
 
 
+def toggle_swell_active(w, o, mp, _t):
+    w._update_controller("Swell", _swell(o), active=not _swell(o).active)
+
+
+def toggle_crescendo_active(w, o, mp, _t):
+    crescendo = o.state.crescendo
+    w._update_controller("Crescendo", crescendo, active=not crescendo.active)
+
+
+def console_toggle_crescendo_active(w, o, mp, _t):
+    w._console_toggle_controller_active("Crescendo", o.state.crescendo)
+
+
 def general_pressed_on_device(w, o, mp, _t):
     w._assignment_message_received(
         "great",
@@ -402,9 +415,9 @@ CASES = [
      "keyboard name is on its card, coupler labels, voice groups, matrices"),
     (remove_keyboard, {K} | REGISTER_VIEWS,
      "card, its couplers and voice section disappear everywhere"),
-    (change_keyboard_device, {K, G},
-     "device combo/status on the card; Generals matrix re-renders with the "
-     "device list (availability itself is keyboard/host based)"),
+    (change_keyboard_device, {K},
+     "device combo/status on the card only: Generals availability is "
+     "keyboard/host based, not device based"),
     (add_swell, {C}, "Swell card; General Swell cards list the Swells"),
     (add_general_swell, {C}, "General Swell card on the Swells tab"),
     (rename_swell, {C}, "Swell card and General Swell checkbox labels"),
@@ -452,6 +465,11 @@ CASES = [
     (swell_active_applied_by_engine, {C}, "Swell 'Active' box"),
     (crescendo_active_applied_by_engine, {CR, V},
      "Crescendo 'Active' box; Registers coupler 'Crescendo' boxes"),
+    (toggle_swell_active, {C}, "Swell 'Active' box"),
+    (toggle_crescendo_active, {CR, V},
+     "Crescendo 'Active' box; Registers coupler 'Crescendo' boxes"),
+    (console_toggle_crescendo_active, {CR, V},
+     "Console toggle: the Crescendo tab's 'Active' box must follow"),
     (general_pressed_on_device, {G, V},
      "active General; Registers coupler 'General' boxes"),
     (rename_profile, {P}, "profile selector and active profile label"),

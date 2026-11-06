@@ -377,6 +377,13 @@ class ControllersPanel:
             return
         if device_id is not None:
             self.midi_service.ensure_assigned_devices()
+        if active is not None:
+            # The card's 'Active' box (stale when toggled from the Console);
+            # the Crescendo's also drives Registers coupler 'Crescendo' boxes.
+            panels = self._controller_panels(kind)
+            if kind == "Crescendo":
+                panels += (Panel.VOICES,)
+            self._refresh(*panels)
 
     def _set_controller_value(
         self, kind: str, controller: ControllerObject, value: int
