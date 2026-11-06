@@ -14,6 +14,7 @@ from organizer.ui.theming.manager import ThemeManager, current_theme_manager  # 
 from organizer.ui.theming.settings import UiSettings  # noqa: E402
 from organizer.ui.widgets.console_toggle import ConsoleToggle, IndicatorRow  # noqa: E402
 from tests.fakes import FakeRtMidi  # noqa: E402
+from tests.qt_support import dispose_window  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -150,10 +151,7 @@ def test_theme_switch_keeps_window_and_state(app, tmp_path):
         assert window._voice_toggles[voice.voice_id][0] is toggle
         assert window.findChildren(QCheckBox) == widgets_before
     finally:
-        if window is not None:
-            window._message_timer.stop()
-            window.close()
-        midi.shutdown()
+        dispose_window(window, midi)
 
 
 def test_full_window_builds_with_stylesheet_applied(app, tmp_path):
@@ -174,8 +172,7 @@ def test_full_window_builds_with_stylesheet_applied(app, tmp_path):
             window.tab_widget.setCurrentIndex(index)
             app.processEvents()
     finally:
-        if window is not None:
-            window.close()
+        dispose_window(window, midi)
 
 
 def _wcag(a, b):

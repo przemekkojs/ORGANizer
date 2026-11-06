@@ -10,6 +10,7 @@ from organizer.services.midi_service import MidiService  # noqa: E402
 from organizer.services.organ_service import OrganService  # noqa: E402
 from organizer.ui.main_window import MainWindow  # noqa: E402
 from tests.fakes import FakeRtMidi  # noqa: E402
+from tests.qt_support import dispose_window  # noqa: E402
 
 
 def _app() -> QApplication:
@@ -31,9 +32,7 @@ def make_window(tmp_path, populate=None):
 
 
 def close(window, midi):
-    window._message_timer.stop()
-    window.close()
-    midi.shutdown()
+    dispose_window(window, midi)
 
 
 @pytest.fixture

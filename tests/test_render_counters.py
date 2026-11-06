@@ -11,6 +11,7 @@ from organizer.services.organ_service import OrganService  # noqa: E402
 from organizer.ui.main_window import MainWindow  # noqa: E402
 from organizer.ui.render_scope import PANEL_TAB_KEYS, Panel  # noqa: E402
 from tests.fakes import FakeRtMidi  # noqa: E402
+from tests.qt_support import dispose_window  # noqa: E402
 
 
 def _make(tmp_path, populate=None):
@@ -29,8 +30,7 @@ def _make(tmp_path, populate=None):
 
 
 def _close(window, midi):
-    window.close()
-    midi.shutdown()
+    dispose_window(window, midi)
 
 
 def _populate(organ):

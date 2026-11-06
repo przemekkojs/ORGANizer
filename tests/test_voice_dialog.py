@@ -11,6 +11,7 @@ from organizer.services.organ_service import OrganService  # noqa: E402
 from organizer.ui.dialogs.voice_dialog import VoiceDialog  # noqa: E402
 from organizer.ui.main_window import MainWindow  # noqa: E402
 from tests.fakes import FakeRtMidi  # noqa: E402
+from tests.qt_support import dispose_window  # noqa: E402
 
 
 def _app() -> QApplication:
@@ -78,7 +79,4 @@ def test_registers_tab_shows_footage_labels_in_sort_order(tmp_path):
         ]
         assert texts == ["Trompete 8'", "Octave 4'"]
     finally:
-        if window is not None:
-            window._message_timer.stop()
-            window.close()
-        midi.shutdown()
+        dispose_window(window, midi)

@@ -23,6 +23,7 @@ from organizer.ui.theming.bootstrap import install_theme  # noqa: E402
 from organizer.ui.theming.settings import UiSettings  # noqa: E402
 from organizer.ui.window_chrome import WindowChrome, resize_edges  # noqa: E402
 from tests.fakes import FakeRtMidi  # noqa: E402
+from tests.qt_support import dispose_window  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -66,9 +67,7 @@ def _make_window(app, tmp_path, settings):
 
 
 def _close(window, midi):
-    window._message_timer.stop()
-    window.close()
-    midi.shutdown()
+    dispose_window(window, midi)
 
 
 @pytest.mark.parametrize("name", ["graphite", "light", "midnight"])
@@ -187,7 +186,8 @@ def _chrome_window(app, size=(600, 400)):
 def _dispose(app, window):
     window.close()
     window.deleteLater()
-    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    # Only this window: a global flush also deletes other tests' leftovers.
+    app.sendPostedEvents(window, QEvent.Type.DeferredDelete)
     app.processEvents()
 
 
