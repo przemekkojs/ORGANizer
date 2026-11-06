@@ -535,9 +535,9 @@ class MainWindow(
             ]
             self._sync_controller_values(changed)
             if state.crescendo is not None and state.crescendo in changed:
-                # A confirmed Crescendo value moved stages in the model.
-                for voice_id in state.voices:
-                    self._sync_voice_toggles(voice_id)
+                # A confirmed Crescendo value moved stages in the model: the
+                # Registers coupler 'Crescendo' boxes follow (voice rows have
+                # no Crescendo box).
                 for coupler in state.couplers:
                     self._sync_coupler_toggles(coupler)
         elif kind in {"general", "controller-active"}:
@@ -589,10 +589,11 @@ class MainWindow(
         """Panels showing the state an assignable control changes."""
         kind, _, parts = control_id.partition(":")
         if kind in {"voice", "coupler", "canceler"}:
-            # Registers rows/grid ('Crescendo'/'General' boxes, cancelled).
+            # Registers voice rows / coupler grid (coupler 'Crescendo'/
+            # 'General' boxes).
             return (Panel.VOICES,)
         if kind == "general":
-            # Active General in the matrix; Registers 'General' boxes.
+            # Active General in the matrix; Registers coupler 'General' boxes.
             return (Panel.GENERALS, Panel.VOICES)
         if kind == "controller-active":
             try:
@@ -600,7 +601,7 @@ class MainWindow(
             except (ValueError, IndexError, TypeError):
                 return tuple(Panel)
             if controller_kind == "Crescendo":
-                # Its 'Active' box; contributions in Registers boxes.
+                # Its 'Active' box; Registers coupler 'Crescendo' boxes.
                 return (Panel.CRESCENDO, Panel.VOICES)
             return (Panel.CONTROLLERS,)
         return tuple(Panel)

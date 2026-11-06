@@ -54,14 +54,16 @@ class LayoutPlan:
     coupler_columns: int = 0
 
 
-def distribute_columns(counts: list[int], total: int) -> list[int]:
+def distribute_columns(counts: list[int], total: int, minimum: int = 0) -> list[int]:
     """Split ``total`` columns across groups so the tallest group is shortest.
 
-    Every non-empty group gets at least one column. Spare columns go to the
-    group with the most rows until every group fits on one row.
+    Every non-empty group gets at least one column. ``minimum`` columns of
+    width are reserved for every group (even an empty one), and a group uses
+    its reserved columns before any spare one. Spare columns go to the group
+    with the most rows until every group fits on one row.
     """
-    columns = [1 if n > 0 else 0 for n in counts]
-    remaining = total - sum(columns)
+    columns = [min(n, max(1, minimum)) if n > 0 else 0 for n in counts]
+    remaining = total - group_slots(columns, minimum)
     while remaining > 0:
         best = None
         for index, (n, c) in enumerate(zip(counts, columns)):
@@ -77,24 +79,37 @@ def distribute_columns(counts: list[int], total: int) -> list[int]:
     return columns
 
 
+def group_slots(columns: list[int], minimum: int = 0) -> int:
+    """Tile widths the groups occupy: their columns, at least ``minimum``."""
+    if minimum <= 0:
+        return sum(columns)
+    return sum(max(c, minimum) for c in columns)
+
+
 def _rows(counts: list[int], columns: list[int]) -> int:
     return max((-(-n // c) for n, c in zip(counts, columns) if c), default=0)
 
 
 def fit(width: int, height: int, group_voice_counts: list[int], coupler_count: int,
         fixed_height: int, gap: int, general_count: int = 0,
-        group_gap: int | None = None, extra_rows: int = 0) -> LayoutPlan:
+        group_gap: int | None = None, extra_rows: int = 0,
+        min_group_columns: int = 0) -> LayoutPlan:
     """Largest 3:2 toggle whose wrapped layout fits.
 
     Keyboards sit side by side; each fills the columns it is given before it
     wraps. Couplers fill as many columns as fit at the tile width.
     ``extra_rows`` are further single rows of plan-sized tiles (the canceler
-    rows), each counted with its gap. Never narrower than
+    rows), each counted with its gap. ``min_group_columns`` tile widths are
+    reserved for every group, empty ones included (the Console's 2-tile
+    canceler row heads each keyboard group). Never narrower than
     ``min_toggle_width`` (then ``scroll`` is True).
     """
     group_gap = gap * 3 if group_gap is None else group_gap
     counts = list(group_voice_counts)
-    groups = sum(1 for n in counts if n > 0)
+    if min_group_columns > 0:
+        groups = len(counts)
+    else:
+        groups = sum(1 for n in counts if n > 0)
     min_w = min_toggle_width(general_count)
 
     def per_row(w: int) -> int:
@@ -110,7 +125,8 @@ def fit(width: int, height: int, group_voice_counts: list[int], coupler_count: i
         if not groups:
             return [0] * len(counts), True
         budget = (width - (groups - 1) * group_gap + groups * gap) // (w + gap)
-        return distribute_columns(counts, budget), budget >= groups
+        columns = distribute_columns(counts, budget, min_group_columns)
+        return columns, budget >= group_slots(columns, min_group_columns)
 
     def height_fits(h: int, coup_rows: int, rows: int) -> bool:
         total_rows = coup_rows + rows

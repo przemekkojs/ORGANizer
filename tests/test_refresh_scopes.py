@@ -403,8 +403,8 @@ CASES = [
     (remove_keyboard, {K} | REGISTER_VIEWS,
      "card, its couplers and voice section disappear everywhere"),
     (change_keyboard_device, {K, G},
-     "device combo/status on the card; Generals greys out voices whose "
-     "keyboard output is not connected"),
+     "device combo/status on the card; Generals matrix re-renders with the "
+     "device list (availability itself is keyboard/host based)"),
     (add_swell, {C}, "Swell card; General Swell cards list the Swells"),
     (add_general_swell, {C}, "General Swell card on the Swells tab"),
     (rename_swell, {C}, "Swell card and General Swell checkbox labels"),
@@ -412,7 +412,8 @@ CASES = [
     (scan_swell_cc, {C}, "Swell card device/CC"),
     (rename_crescendo_device, {CR}, "Crescendo card only"),
     (remove_crescendo_device, {CR, V},
-     "Crescendo card; its contributions (Registers 'Crescendo' boxes) go"),
+     "Crescendo card; its contributions (Registers coupler 'Crescendo' "
+     "boxes) go"),
     (remove_combinations_device, {CO}, "Combinations device card"),
     (add_voice, REGISTER_VIEWS, "voice row, Crescendo/Generals matrix row"),
     (edit_voice, REGISTER_VIEWS, "voice label/type in rows and matrices"),
@@ -422,9 +423,9 @@ CASES = [
     (add_general, {G}, "Generals matrix column"),
     (rename_general, {G}, "Generals matrix header"),
     (trigger_general, {G, V},
-     "active General in the matrix; Registers 'General' boxes"),
+     "active General in the matrix; Registers coupler 'General' boxes"),
     (delete_general, {G, V},
-     "matrix column; an active General's Registers 'General' boxes"),
+     "matrix column; an active General's Registers coupler 'General' boxes"),
     (create_crescendo_config, {CR}, "Crescendo configuration selector"),
     (rename_crescendo_config, {CR}, "Crescendo configuration selector"),
     (load_crescendo_config, ALL,
@@ -434,9 +435,11 @@ CASES = [
     (delete_inactive_crescendo_config, {CR},
      "only the configuration selector; the stages stay"),
     (add_crescendo_stage, set(),
-     "matrix column, stage label and Registers boxes all change in place"),
+     "matrix column, stage label and coupler 'Crescendo' boxes change in "
+     "place"),
     (remove_crescendo_stage, set(),
-     "matrix column, stage label and Registers boxes all change in place"),
+     "matrix column, stage label and coupler 'Crescendo' boxes change in "
+     "place"),
     (invalid_crescendo_route, {CR}, "reset the stage matrix checkbox"),
     (create_combination_config, {CO}, "combination set selector"),
     (load_combination_config, {CO}, "combination set selector/name"),
@@ -445,12 +448,12 @@ CASES = [
     (devices_changed, {K, C, CR, CO, G},
      "device combos/status on every device card; Generals availability"),
     (general_applied_by_engine, {G, V},
-     "active General; Registers 'General' boxes"),
+     "active General; Registers coupler 'General' boxes"),
     (swell_active_applied_by_engine, {C}, "Swell 'Active' box"),
     (crescendo_active_applied_by_engine, {CR, V},
-     "Crescendo 'Active' box; Registers 'Crescendo' boxes"),
+     "Crescendo 'Active' box; Registers coupler 'Crescendo' boxes"),
     (general_pressed_on_device, {G, V},
-     "active General; Registers 'General' boxes"),
+     "active General; Registers coupler 'General' boxes"),
     (rename_profile, {P}, "profile selector and active profile label"),
     (create_profile, ALL, "profile switch"),
     (create_empty_profile, ALL, "profile switch"),
@@ -495,31 +498,73 @@ def _show(window, panel):
     raise AssertionError(panel)
 
 
-def test_stage_change_syncs_registers_crescendo_boxes(env, monkeypatch):
+def test_stage_change_syncs_coupler_crescendo_boxes_without_registers_render(
+    env, monkeypatch
+):
     """Removing a stage moves the Crescendo to another stage; the Registers
-    'Crescendo' boxes follow without re-rendering Registers."""
+    coupler 'Crescendo' boxes follow in place. Voice rows have no Crescendo
+    box any more, so voice toggles are not touched and Registers is not
+    re-rendered."""
     window, organ, _midi, _ = env
     voice = _voice(organ)
+    coupler = organ.state.couplers[0]
     stages = organ.state.crescendo_stages
     while len(stages) < 2:
         organ.add_crescendo_stage()
     organ.set_crescendo_route(stages[-1].stage_id, "voice", voice.voice_id, True)
+    organ.set_crescendo_route(stages[-1].stage_id, "coupler", coupler.key, True)
     organ.update_controller("Crescendo", organ.state.crescendo.object_id, active=True)
     organ.set_value("Crescendo", organ.state.crescendo.object_id, 127)
-    assert voice.crescendo_enabled
+    assert voice.crescendo_enabled and coupler.crescendo_enabled
     _show(window, Panel.VOICES)
     window._render_all()
     assert not hasattr(window, "_crescendo_voice_toggles")
+    box = window._crescendo_coupler_toggles[coupler.key][0]
+    assert box.isChecked()
     _show(window, Panel.CRESCENDO)
     window.reset_render_stats()
     monkeypatch.setattr(
         "organizer.ui.panels.crescendo_panel.confirm_delete", _accept
     )
+    voice_syncs = []
+    monkeypatch.setattr(window, "_sync_voice_toggles", voice_syncs.append)
 
     window._remove_crescendo_stage(stages[-1].stage_id)
 
-    assert not voice.crescendo_enabled
+    assert not voice.crescendo_enabled and not coupler.crescendo_enabled
+    assert not box.isChecked()
+    assert voice_syncs == []
     assert "VOICES" not in window.render_stats
+
+
+def test_applied_crescendo_value_syncs_coupler_boxes_not_voice_toggles(
+    env, monkeypatch
+):
+    window, organ, _midi, _ = env
+    coupler = organ.state.couplers[0]
+    crescendo = organ.state.crescendo
+    while len(organ.state.crescendo_stages) < 2:
+        organ.add_crescendo_stage()
+    stage = organ.state.crescendo_stages[-1]
+    organ.set_crescendo_route(stage.stage_id, "coupler", coupler.key, True)
+    organ.update_controller("Crescendo", crescendo.object_id, active=True)
+    _show(window, Panel.VOICES)
+    window._render_all()
+    box = window._crescendo_coupler_toggles[coupler.key][0]
+    assert not box.isChecked()
+    voice_syncs = []
+    monkeypatch.setattr(window, "_sync_voice_toggles", voice_syncs.append)
+    organ.set_value("Crescendo", crescendo.object_id, 127)
+    assert coupler.crescendo_enabled
+
+    window._control_state_changed(
+        midi_control_id("controller-value", "Crescendo", crescendo.object_id),
+        127,
+        True,
+    )
+
+    assert box.isChecked()
+    assert voice_syncs == []
 
 
 def test_stage_add_and_remove_change_the_matrix_in_place(env, monkeypatch):

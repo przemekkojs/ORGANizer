@@ -136,7 +136,8 @@ class CrescendoPanel:
         """The stage count changed, so an active Crescendo may now sit on
         another stage: change the matrix column in place (or rebuild the
         panel when that is not possible), update the stage label and sync
-        the Registers 'Crescendo' boxes in place (their rows are unchanged)."""
+        the Registers coupler 'Crescendo' boxes in place (their rows are
+        unchanged; voice rows have no Crescendo box)."""
         matrix = self._incremental_crescendo_matrix()
         if matrix is not None and update_matrix is not None:
             update_matrix(matrix)
@@ -148,8 +149,6 @@ class CrescendoPanel:
                 self._console_refresh()
         else:
             self._refresh(Panel.CRESCENDO)
-        for voice_id in self.organ_service.state.voices:
-            self._sync_voice_toggles(voice_id)
         for coupler in self.organ_service.state.couplers:
             self._sync_coupler_toggles(coupler)
 
@@ -277,19 +276,13 @@ class CrescendoPanel:
 
     def _crescendo_state_snapshot(
         self,
-    ) -> tuple[
-        dict[int, bool],
-        dict[int, bool],
-        dict[tuple[str, str, int], bool],
-    ]:
+    ) -> tuple[dict[int, bool], dict[tuple[str, str, int], bool]]:
+        """Effective voice and coupler states before a Crescendo/General
+        change, for ``_sync_crescendo_outputs``."""
         state = self.organ_service.state
         return (
             {
                 voice_id: voice.is_enabled
-                for voice_id, voice in state.voices.items()
-            },
-            {
-                voice_id: voice.crescendo_enabled
                 for voice_id, voice in state.voices.items()
             },
             {coupler.key: coupler.is_enabled for coupler in state.couplers},
@@ -297,13 +290,12 @@ class CrescendoPanel:
 
     def _sync_crescendo_outputs(
         self,
-        before: tuple[
-            dict[int, bool],
-            dict[int, bool],
-            dict[tuple[str, str, int], bool],
-        ],
+        before: tuple[dict[int, bool], dict[tuple[str, str, int], bool]],
     ) -> None:
-        previous_voices, previous_crescendo_voices, previous_couplers = before
+        """Send Crescendo/General-driven differences and sync the widgets
+        that show them. Voice rows show only the user's own state, so only
+        the coupler 'Crescendo'/'General' boxes need syncing."""
+        previous_voices, previous_couplers = before
         state = self.organ_service.state
         # Crescendo-driven differences are already in the model: request them
         # as derived changes (pending duplicates are skipped by the service).
@@ -315,16 +307,11 @@ class CrescendoPanel:
                 )
             )
         )
-        for voice_id, voice in state.voices.items():
-            if previous_voices.get(voice_id) != voice.is_enabled:
-                if getattr(self, "_active_combination", None) is not None:
-                    self._mark_combination_modified()
-            if (
-                previous_crescendo_voices.get(voice_id)
-                != voice.crescendo_enabled
-                or previous_voices.get(voice_id) != voice.is_enabled
-            ):
-                self._sync_voice_toggles(voice_id)
+        if getattr(self, "_active_combination", None) is not None and any(
+            previous_voices.get(voice_id) != voice.is_enabled
+            for voice_id, voice in state.voices.items()
+        ):
+            self._mark_combination_modified()
         changed_couplers = [
             coupler
             for coupler in state.couplers

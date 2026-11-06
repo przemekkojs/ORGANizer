@@ -32,12 +32,6 @@ from organizer.ui.widgets.crescendo_matrix import CrescendoMatrix
 
 
 class ControllersPanel:
-    def _render_controllers(self) -> None:
-        """All controller sections (each also renders on its own)."""
-        self._render_combinations_device()
-        self._render_crescendo()
-        self._render_swells()
-
     def _render_combinations_device(self) -> None:
         """Combinations tab: the Combinations device card and controls."""
         state = self.organ_service.state
@@ -267,7 +261,7 @@ class ControllersPanel:
     @classmethod
     def _controller_structure_panels(cls, kind: str) -> tuple[Panel, ...]:
         """Adding/removing a controller: its card, and for the Crescendo
-        its contributions ('Crescendo' boxes on Registers)."""
+        its contributions (coupler 'Crescendo' boxes on Registers)."""
         panels = cls._controller_panels(kind)
         if kind == "Crescendo":
             panels += (Panel.VOICES,)

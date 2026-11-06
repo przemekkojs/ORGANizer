@@ -137,7 +137,7 @@ class GeneralsPanel:
             self._refresh(Panel.GENERALS)
             return
         self._sync_crescendo_outputs(previous)
-        # The active General in the matrix; Registers 'General' boxes.
+        # The active General in the matrix; Registers coupler 'General' boxes.
         self._refresh(Panel.GENERALS, Panel.VOICES)
 
     def _delete_general(self, general_id: str) -> None:
@@ -160,5 +160,5 @@ class GeneralsPanel:
             self._perform(
                 lambda: self.organ_service.flush_effective_changes(previous)
             )
-            # Matrix column; an active General's Registers 'General' boxes.
+            # Matrix column; an active General's Registers coupler boxes.
             self._refresh(Panel.GENERALS, Panel.VOICES)

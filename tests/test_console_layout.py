@@ -142,3 +142,38 @@ def test_extra_rows_count_in_the_height():
     assert extra.toggle_w < plain.toggle_w and not extra.scroll
     rows = -(-10 // extra.columns[0]) + 2
     assert rows * extra.toggle_h + (rows - 1) * 4 <= 350
+
+
+def _group_width(columns, minimum, w, gap):
+    slots = max(columns, minimum)
+    return slots * w + (slots - 1) * gap
+
+
+def test_canceler_row_reserves_two_columns_per_group():
+    # Each keyboard group has a 2-tile canceler row (Reeds/Mixtures off), so
+    # a one-voice (or empty) group still needs two tile widths: the groups'
+    # total width must stay within the window instead of overflowing.
+    gap, group_gap, width = 4, 12, 700
+    counts = [1, 0, 12]
+    plan = fit(width, 4000, counts, 0, 0, gap, group_gap=group_gap,
+               min_group_columns=2)
+    total = sum(
+        _group_width(c, 2, plan.toggle_w, gap) for c in plan.columns
+    ) + (len(counts) - 1) * group_gap
+    assert total <= width
+    assert not plan.scroll
+    assert plan.columns[0] == 1 and plan.columns[1] == 0
+
+
+def test_canceler_minimum_makes_tiles_smaller_than_without():
+    plain = fit(700, 4000, [1, 1, 1], 0, 0, 4, group_gap=12)
+    reserved = fit(700, 4000, [1, 1, 1], 0, 0, 4, group_gap=12,
+                   min_group_columns=2)
+    assert reserved.toggle_w < plain.toggle_w
+
+
+def test_distribute_columns_fills_reserved_columns_for_free():
+    # Two reserved columns per group: a group may use both before any spare
+    # column is spent on it.
+    assert distribute_columns([5, 1, 0], 6, minimum=2) == [2, 1, 0]
+    assert distribute_columns([5, 1, 0], 9, minimum=2) == [5, 1, 0]

@@ -5,7 +5,6 @@ from tests.test_cancelers_ui import _build, _close
 
 
 def _rows(window):
-    from PySide6.QtWidgets import QWidget
     return [window._voice_row(k, v) for k in window.organ_service.state.keyboards
             for v in window.organ_service.voices_for_keyboard(k.object_id)]
 
@@ -32,5 +31,17 @@ def test_cancellation_still_silences_voice_in_model_and_console(tmp_path):
         assert reed.cancelled and not reed.is_enabled
         window._render_all()
         assert reed.cancelled and not reed.is_enabled
+        # The Registers row no longer shows it, but the Console does: the
+        # drawn toggle stays on and its Reed lamp is lit.
+        window.tab_widget.setCurrentWidget(window.console_page)
+        toggle = window._console_voice_toggles[reed.voice_id][0]
+        assert toggle.isChecked()
+        assert toggle.indicators.reed.isChecked()
+        assert not toggle.indicators.mixture.isChecked()
+        organ.set_canceler("reed", great.object_id, False)
+        window._console_refresh()
+        assert reed.is_enabled
+        assert not toggle.indicators.reed.isChecked()
     finally:
+        window.tab_widget.setCurrentIndex(0)
         _close(window, midi)

@@ -663,3 +663,55 @@ def test_console_canceler_toggle_engages_and_lights_reed_indicator(canceler_env)
     assert not reed_toggle.indicators.mixture.isChecked()
     assert not mixture_toggle.indicators.reed.isChecked()
     assert reed_toggle.isChecked() == reed.enabled
+
+
+def test_one_voice_groups_fit_their_canceler_rows_side_by_side(tmp_path):
+    # Every keyboard group is headed by a 2-tile canceler row, so a group
+    # with one register must still be planned two tiles wide: groups must not
+    # overlap or run past the viewport in a narrow window.
+    names = ["Great", "Swell", "Choir", "Solo", "Echo"]
+
+    def populate(organ):
+        for name in names:
+            kb = organ.add_keyboard(name, "Manual", name.lower())
+            organ.add_voice(kb.object_id, f"{name} 8")
+
+    window, organ, midi = make_window(tmp_path, populate)
+    try:
+        window.resize(1100, 1400)
+        window.show()
+        show_console(window)
+        QApplication.processEvents()
+        window._console_apply_scale()
+        QApplication.processEvents()
+        plan = window._console_plan
+        assert plan.scroll is False
+        groups = [
+            window.console_page.findChild(QWidget, f"console-group-{kb.object_id}")
+            for kb in organ.state.keyboards
+        ]
+        rows = [
+            window.console_page.findChild(
+                QWidget, f"console-cancelers-{kb.object_id}"
+            )
+            for kb in organ.state.keyboards
+        ]
+        for row in rows:
+            tiles = [c for c in row.findChildren(ConsoleToggle)]
+            assert all(t.width() == plan.toggle_w for t in tiles)
+        spans = sorted(
+            (g.mapTo(window.console_page, QPoint(0, 0)).x(), g.width())
+            for g in groups
+        )
+        for (x, w), (next_x, _w) in zip(spans, spans[1:]):
+            assert x + w <= next_x
+        for group, row in zip(groups, rows):
+            assert row.sizeHint().width() <= group.width()
+        viewport = window._console_scroll.viewport()
+        last_x, last_w = spans[-1]
+        right = window.console_page.mapTo(
+            viewport, QPoint(last_x + last_w, 0)
+        ).x()
+        assert right <= viewport.width()
+    finally:
+        close(window, midi)

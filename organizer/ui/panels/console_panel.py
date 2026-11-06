@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSlider,
     QVBoxLayout,
     QWidget,
@@ -40,6 +41,10 @@ VOICES_PADDING = 12
 ACTIVE_TOGGLE_SIZE = 50
 CONSOLE_MARGIN = 48  # scroll content margins + panel frames
 GROUP_GAP = GAP * 3
+# Tiles in a canceler row (Reeds off, Mixtures off): every keyboard group is
+# at least this many tiles wide, even with fewer registers.
+CANCELER_TILES = 2
+GROUP_BUTTON_WIDTH = 28  # "<" / ">" in a group header
 MINUS = "\u2212"
 
 
@@ -390,6 +395,8 @@ class ConsolePanel:
             next_button = QPushButton(">")
             next_button.setObjectName("console-group-next")
             next_button.setEnabled(position < len(order) - 1)
+            for button in (prev_button, next_button):
+                button.setFixedWidth(GROUP_BUTTON_WIDTH)
             prev_button.clicked.connect(
                 lambda checked=False, kid=keyboard_id: self._console_move_group(kid, -1)
             )
@@ -398,6 +405,11 @@ class ConsolePanel:
             )
             name = QLabel(keyboard.name)
             name.setObjectName("console-group-name")
+            # The header never widens the group past its planned tiles.
+            name.setToolTip(keyboard.name)
+            name.setSizePolicy(
+                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+            )
             header.addWidget(prev_button)
             header.addWidget(name, 1)
             header.addWidget(next_button)
@@ -531,6 +543,7 @@ class ConsolePanel:
             self._console_general_count,
             GROUP_GAP,
             self._console_extra_rows,
+            min_group_columns=CANCELER_TILES,
         )
         for (grid, group_toggles), columns in zip(
             self._console_voice_grids, plan.columns
