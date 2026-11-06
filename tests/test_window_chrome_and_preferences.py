@@ -4,9 +4,16 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
-from PySide6.QtCore import QPoint, QSize, Qt  # noqa: E402
-from PySide6.QtGui import QPalette  # noqa: E402
-from PySide6.QtWidgets import QApplication, QDialog, QMainWindow  # noqa: E402
+from PySide6.QtCore import QEvent, QPoint, QPointF, QSize, Qt  # noqa: E402
+from PySide6.QtGui import QMouseEvent, QPalette, QWindow  # noqa: E402
+from PySide6.QtWidgets import (  # noqa: E402
+    QApplication,
+    QDialog,
+    QLabel,
+    QMainWindow,
+    QVBoxLayout,
+    QWidget,
+)
 
 from organizer.services.midi_service import MidiService  # noqa: E402
 from organizer.services.organ_service import OrganService  # noqa: E402
@@ -150,6 +157,147 @@ def test_chrome_icons_follow_theme(themed, app):
     after = chrome.close_button.icon().pixmap(16, 16).toImage()
     assert before != after
     window.close()
+
+
+def _mouse(kind, pos, button=Qt.MouseButton.LeftButton, widget=None):
+    local = QPointF(pos)
+    global_pos = QPointF(widget.mapToGlobal(pos)) if widget is not None else local
+    buttons = button if kind != QEvent.Type.MouseMove else Qt.MouseButton.NoButton
+    return QMouseEvent(kind, local, global_pos, button, buttons, Qt.KeyboardModifier.NoModifier)
+
+
+def _chrome_window(app, size=(600, 400)):
+    window = QMainWindow()
+    window.menuBar().addMenu("File")
+    central = QWidget()
+    layout = QVBoxLayout(central)
+    inner = QWidget()
+    inner_layout = QVBoxLayout(inner)
+    label = QLabel("deep child")
+    inner_layout.addWidget(label)
+    layout.addWidget(inner)
+    window.setCentralWidget(central)
+    window.resize(*size)
+    chrome = WindowChrome(window)
+    window.show()
+    app.processEvents()
+    return window, chrome, label
+
+
+def _dispose(app, window):
+    window.close()
+    window.deleteLater()
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+
+
+def test_chrome_filter_not_called_for_child_events(themed, app, monkeypatch):
+    seen = []
+    original = WindowChrome.eventFilter
+
+    def spy(self, watched, event):
+        seen.append(watched)
+        return original(self, watched, event)
+
+    monkeypatch.setattr(WindowChrome, "eventFilter", spy)
+    window, chrome, label = _chrome_window(app)
+    try:
+        seen.clear()
+        for i in range(1000):
+            app.sendEvent(label, _mouse(QEvent.Type.MouseMove, QPoint(5 + i % 20, 5)))
+        label.setText("changed")
+        label.update()
+        app.processEvents()
+        assert not any(watched is label for watched in seen)
+        # only the window (ignored child mouse events propagate up to it) and
+        # the menu bar; never the child itself, as an app-wide filter would
+        assert all(watched is window or watched is window.menuBar() for watched in seen)
+    finally:
+        _dispose(app, window)
+
+
+def test_menubar_press_on_empty_area_starts_system_move(themed, app, monkeypatch):
+    window, chrome, _ = _chrome_window(app)
+    try:
+        moves = []
+        monkeypatch.setattr(QWindow, "startSystemMove", lambda self: moves.append(True) or True)
+        menubar = window.menuBar()
+        empty = QPoint(menubar.width() // 2, menubar.height() // 2)
+        assert menubar.actionAt(empty) is None
+        app.sendEvent(menubar, _mouse(QEvent.Type.MouseButtonPress, empty, widget=menubar))
+        assert moves == [True]
+        # pressing a menu title opens the menu instead of moving
+        title = menubar.actionGeometry(menubar.actions()[0]).center()
+        app.sendEvent(menubar, _mouse(QEvent.Type.MouseButtonPress, title, widget=menubar))
+        assert moves == [True]
+        if menubar.activeAction() is not None and menubar.activeAction().menu():
+            menubar.activeAction().menu().close()
+    finally:
+        _dispose(app, window)
+
+
+def test_menubar_double_click_toggles_maximize(themed, app, monkeypatch):
+    window, chrome, _ = _chrome_window(app)
+    try:
+        toggled = []
+        monkeypatch.setattr(chrome, "toggle_maximized", lambda: toggled.append(True))
+        menubar = window.menuBar()
+        empty = QPoint(menubar.width() // 2, menubar.height() // 2)
+        app.sendEvent(menubar, _mouse(QEvent.Type.MouseButtonDblClick, empty, widget=menubar))
+        assert toggled == [True]
+    finally:
+        _dispose(app, window)
+
+
+def test_edge_grips_show_resize_cursors_and_start_system_resize(themed, app, monkeypatch):
+    window, chrome, _ = _chrome_window(app, size=(600, 400))
+    try:
+        resizes = []
+        monkeypatch.setattr(
+            QWindow, "startSystemResize", lambda self, edges: resizes.append(edges) or True
+        )
+        expected = {
+            QPoint(300, 1): (Qt.Edge.TopEdge, Qt.CursorShape.SizeVerCursor),
+            QPoint(300, 398): (Qt.Edge.BottomEdge, Qt.CursorShape.SizeVerCursor),
+            QPoint(1, 200): (Qt.Edge.LeftEdge, Qt.CursorShape.SizeHorCursor),
+            QPoint(598, 200): (Qt.Edge.RightEdge, Qt.CursorShape.SizeHorCursor),
+            QPoint(1, 1): (Qt.Edge.LeftEdge | Qt.Edge.TopEdge, Qt.CursorShape.SizeFDiagCursor),
+            QPoint(598, 398): (
+                Qt.Edge.RightEdge | Qt.Edge.BottomEdge, Qt.CursorShape.SizeFDiagCursor,
+            ),
+            QPoint(598, 1): (Qt.Edge.RightEdge | Qt.Edge.TopEdge, Qt.CursorShape.SizeBDiagCursor),
+            QPoint(1, 398): (
+                Qt.Edge.LeftEdge | Qt.Edge.BottomEdge, Qt.CursorShape.SizeBDiagCursor,
+            ),
+        }
+        for point, (edges, cursor) in expected.items():
+            grip = window.childAt(point)
+            assert grip is not None and grip.cursor().shape() == cursor, point
+            resizes.clear()
+            local = grip.mapFrom(window, point)
+            app.sendEvent(grip, _mouse(QEvent.Type.MouseButtonPress, local, widget=grip))
+            assert resizes == [edges], point
+        # the interior is the ordinary content, not a grip
+        interior = window.childAt(QPoint(300, 200))
+        assert interior is not None and interior.cursor().shape() == Qt.CursorShape.ArrowCursor
+    finally:
+        _dispose(app, window)
+
+
+def test_edge_grips_follow_resize_and_hide_when_maximized(themed, app):
+    window, chrome, _ = _chrome_window(app, size=(600, 400))
+    try:
+        window.resize(700, 500)
+        app.processEvents()
+        assert window.childAt(QPoint(698, 250)).cursor().shape() == Qt.CursorShape.SizeHorCursor
+        window.showFullScreen()
+        app.processEvents()
+        assert all(not grip.isVisible() for grip in chrome.grips)
+        window.showNormal()
+        app.processEvents()
+        assert all(grip.isVisible() for grip in chrome.grips)
+    finally:
+        _dispose(app, window)
 
 
 def test_main_window_is_frameless_and_has_settings_menu(themed, app, tmp_path):

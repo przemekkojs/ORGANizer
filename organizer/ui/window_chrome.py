@@ -4,14 +4,15 @@
 top-right corner of the menu bar. Dragging an empty part of the menu bar moves
 the window (double-click toggles maximize), and the window edges resize it,
 both through the platform's native move/resize so behaviour stays natural.
+Edges are handled by transparent grip widgets, so the chrome filters only the
+window and the menu bar (no app-wide event filter on every widget's events).
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import (
-    QApplication,
     QHBoxLayout,
     QMainWindow,
     QToolButton,
@@ -48,11 +49,70 @@ def resize_edges(pos: QPoint, size: QSize, band: int = EDGE_BAND) -> Qt.Edge:
     return edges
 
 
+_GRIP_EDGES = (
+    Qt.Edge.LeftEdge,
+    Qt.Edge.RightEdge,
+    Qt.Edge.TopEdge,
+    Qt.Edge.BottomEdge,
+    Qt.Edge.LeftEdge | Qt.Edge.TopEdge,
+    Qt.Edge.RightEdge | Qt.Edge.TopEdge,
+    Qt.Edge.LeftEdge | Qt.Edge.BottomEdge,
+    Qt.Edge.RightEdge | Qt.Edge.BottomEdge,
+)
+
+# Window events after which the grips are re-placed and raised above content.
+_GRIP_EVENTS = frozenset(
+    (
+        QEvent.Type.Resize,
+        QEvent.Type.Show,
+        QEvent.Type.WindowStateChange,
+        QEvent.Type.ChildAdded,
+    )
+)
+
+
+class _ResizeGrip(QWidget):
+    """Invisible strip (or corner square) along one window edge.
+
+    It paints nothing and carries a static resize cursor; a left press starts
+    the platform's native resize for its edge(s).
+    """
+
+    def __init__(self, window: QMainWindow, edges: Qt.Edge) -> None:
+        super().__init__(window)
+        self.edges = edges
+        self.setObjectName("window-resize-grip")
+        self.setCursor(_CURSORS[edges])
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+
+    def rect_for(self, width: int, height: int, band: int) -> QRect:
+        edges = self.edges
+        horizontal = edges & (Qt.Edge.LeftEdge | Qt.Edge.RightEdge)
+        vertical = edges & (Qt.Edge.TopEdge | Qt.Edge.BottomEdge)
+        if horizontal:
+            x, w = (0 if edges & Qt.Edge.LeftEdge else width - band), band
+        else:
+            x, w = band, max(0, width - 2 * band)
+        if vertical:
+            y, h = (0 if edges & Qt.Edge.TopEdge else height - band), band
+        else:
+            y, h = band, max(0, height - 2 * band)
+        return QRect(x, y, w, h)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            handle = self.window().windowHandle()
+            if handle is not None:
+                handle.startSystemResize(self.edges)
+                event.accept()
+                return
+        event.ignore()
+
+
 class WindowChrome(QObject):
     def __init__(self, window: QMainWindow) -> None:
         super().__init__(window)
         self._window = window
-        self._cursor_set = False
         self._alive = True
         window.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
 
@@ -69,13 +129,16 @@ class WindowChrome(QObject):
         window.menuBar().setCornerWidget(self.container, Qt.Corner.TopRightCorner)
         self.container.show()
 
+        # Transparent edge/corner grips on top of the content: Qt shows their
+        # cursor natively and only a press on one reaches Python, so no
+        # app-wide event filter is needed for resizing.
+        self.grips = [_ResizeGrip(window, edges) for edges in _GRIP_EDGES]
+
         self._menubar = window.menuBar()
         self._menubar.installEventFilter(self)
         window.installEventFilter(self)
-        app = QApplication.instance()
-        if app is not None:
-            app.installEventFilter(self)
         window.destroyed.connect(self._detach)
+        self._layout_grips()
         current_theme_manager().theme_changed.connect(self._refresh)
         self._refresh()
 
@@ -126,11 +189,10 @@ class WindowChrome(QObject):
     # ---- move / resize ----------------------------------------------------
     def _detach(self, *_args) -> None:
         self._alive = False
-        app = QApplication.instance()
-        if app is not None:
-            app.removeEventFilter(self)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        # Installed on the window and the menu bar only (never app-wide), so
+        # events of the many child widgets never reach Python here.
         if not self._alive:
             return False
         try:
@@ -142,14 +204,27 @@ class WindowChrome(QObject):
     def _filter(self, watched: QObject, event: QEvent) -> bool:
         kind = event.type()
         if watched is self._window:
+            if kind in _GRIP_EVENTS:
+                self._layout_grips()
             if kind == QEvent.Type.WindowStateChange:
                 self._refresh()
             return False
         if watched is self._menubar:
             return self._menubar_event(event)
-        if kind in (QEvent.Type.MouseMove, QEvent.Type.MouseButtonPress):
-            return self._edge_event(watched, event)
         return False
+
+    def _layout_grips(self) -> None:
+        window = self._window
+        visible = not (window.isFullScreen() or window.isMaximized())
+        width, height = window.width(), window.height()
+        band = EDGE_BAND
+        for grip in self.grips:
+            if not visible:
+                grip.hide()
+                continue
+            grip.setGeometry(grip.rect_for(width, height, band))
+            grip.show()
+            grip.raise_()
 
     def _menubar_event(self, event: QEvent) -> bool:
         kind = event.type()
@@ -167,42 +242,3 @@ class WindowChrome(QObject):
             handle.startSystemMove()
             return True
         return False
-
-    def _edge_event(self, watched: QObject, event: QEvent) -> bool:
-        window = self._window
-        if (
-            not isinstance(watched, QWidget)
-            or watched.window() is not window
-            or window.isFullScreen()
-            or window.isMaximized()
-            or not isinstance(event, QMouseEvent)
-        ):
-            self._reset_cursor()
-            return False
-        local = window.mapFromGlobal(event.globalPosition().toPoint())
-        edges = resize_edges(local, window.size())
-        if event.type() == QEvent.Type.MouseMove:
-            self._set_cursor(edges)
-            return False
-        if edges and event.button() == Qt.MouseButton.LeftButton:
-            handle = window.windowHandle()
-            if handle is not None:
-                handle.startSystemResize(edges)
-                return True
-        return False
-
-    def _set_cursor(self, edges: Qt.Edge) -> None:
-        shape = _CURSORS.get(edges)
-        if shape is None:
-            self._reset_cursor()
-            return
-        if self._cursor_set:
-            QApplication.changeOverrideCursor(shape)
-        else:
-            QApplication.setOverrideCursor(shape)
-            self._cursor_set = True
-
-    def _reset_cursor(self) -> None:
-        if self._cursor_set:
-            QApplication.restoreOverrideCursor()
-            self._cursor_set = False
