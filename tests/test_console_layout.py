@@ -1,55 +1,91 @@
 from types import SimpleNamespace
 
 from organizer.models.voice_types import VoiceType
+import organizer.ui.console_layout as console_layout
 from organizer.ui.console_layout import (
-    MIN_TOGGLE,
+    MAX_TOGGLE_W,
+    MIN_TOGGLE_H,
+    MIN_TOGGLE_W,
     console_voice_order,
-    coupler_columns,
     distribute_columns,
     fit,
     min_toggle_width,
+    toggle_height,
 )
 
 
-def test_coupler_columns_caps_at_10():
-    assert coupler_columns(25) <= 10
-    assert coupler_columns(14) == 7
-    assert coupler_columns(0) == 0
-    assert coupler_columns(3) == 3
+def test_toggle_height_is_two_thirds_of_width():
+    assert toggle_height(90) == 60
+    assert toggle_height(150) == 100
+    assert toggle_height(100) == 67
+    assert MIN_TOGGLE_W == 90 and MIN_TOGGLE_H == 60 and MAX_TOGGLE_W == 150
+    assert toggle_height(MIN_TOGGLE_W) == MIN_TOGGLE_H
 
 
-def test_min_toggle_width_is_100_and_grows_with_generals():
-    assert MIN_TOGGLE == 100
-    assert min_toggle_width(0) == 100
-    assert min_toggle_width(3) == 100
-    assert min_toggle_width(4) > 100
-    assert min_toggle_width(10) > 100  # 13 lamps must not clip
+def test_per_row_cap_is_gone():
+    assert not hasattr(console_layout, "MAX_COUPLERS_PER_ROW")
+    assert not hasattr(console_layout, "coupler_rows")
+    assert not hasattr(console_layout, "coupler_columns")
+    assert not hasattr(console_layout, "MIN_TOGGLE")
 
 
-def test_fit_shrinks_to_fit_width():
-    big = fit(2000, 4000, [15, 15, 15], 6, 200, 4)
-    small = fit(800, 4000, [15, 15, 15], 6, 200, 4)
-    assert small.toggle_w < big.toggle_w
-    assert small.toggle_w >= MIN_TOGGLE
-    assert not small.scroll
+def test_min_width_still_grows_with_generals():
+    assert min_toggle_width(0) == MIN_TOGGLE_W
+    assert min_toggle_width(2) == MIN_TOGGLE_W
+    assert min_toggle_width(3) > MIN_TOGGLE_W  # 6 lamps need 93 px
+    assert min_toggle_width(10) > MIN_TOGGLE_W  # 13 lamps must not clip
+    plan = fit(300, 200, [80] * 6, 10, 200, 4, general_count=10)
+    assert plan.toggle_w == min_toggle_width(10)
+    assert plan.toggle_h == toggle_height(plan.toggle_w)
 
 
-def test_fit_never_below_min_and_sets_scroll():
-    plan = fit(400, 800, [80] * 6, 10, 200, 4)
-    assert plan.toggle_w == MIN_TOGGLE and plan.toggle_h == MIN_TOGGLE
+def test_fit_never_below_90x60_and_scrolls():
+    plan = fit(300, 200, [80] * 3, 10, 200, 4)
+    assert (plan.toggle_w, plan.toggle_h) == (90, 60)
     assert plan.scroll is True
 
 
-def test_fit_min_width_includes_all_general_lamps():
-    plan = fit(400, 800, [80] * 6, 10, 200, 4, general_count=10)
-    assert plan.toggle_w == min_toggle_width(10) > MIN_TOGGLE
+def test_fit_plan_height_matches_ratio():
+    for width, height in ((2000, 4000), (1200, 900), (800, 700), (500, 3000)):
+        plan = fit(width, height, [15, 12, 9], 12, 200, 4)
+        assert plan.toggle_h == toggle_height(plan.toggle_w)
+        assert MIN_TOGGLE_W <= plan.toggle_w <= MAX_TOGGLE_W
+
+
+def test_couplers_have_no_per_row_cap():
+    gap = 4
+    width = 40 * (MAX_TOGGLE_W + gap) - gap  # exactly 40 tiles at max width
+    plan = fit(width, 10000, [], 60, 0, gap)
+    assert plan.toggle_w == MAX_TOGGLE_W
+    assert plan.coupler_columns == 40
+    plan = fit(10000, 10000, [], 60, 0, gap)
+    assert plan.coupler_columns == 60
+
+
+def test_couplers_wrap_into_the_height():
+    # Couplers are counted in the height: a short window shrinks the tiles.
+    tall = fit(1000, 4000, [], 30, 0, 4)
+    short = fit(1000, 300, [], 30, 0, 4)
+    assert short.toggle_w < tall.toggle_w
+    rows = -(-30 // short.coupler_columns)
+    assert rows * short.toggle_h + (rows - 1) * 4 <= 300
+    assert not short.scroll
+
+
+def test_fit_shrinks_to_fit_width():
+    big = fit(2000, 1000, [15, 15, 15], 6, 200, 4)
+    small = fit(800, 1000, [15, 15, 15], 6, 200, 4)
+    assert small.toggle_w < big.toggle_w
+    assert small.toggle_w >= MIN_TOGGLE_W
+    assert not small.scroll
 
 
 def test_fit_zero_groups_no_error():
     plan = fit(0, 0, [], 0, 0, 4)
-    assert plan.toggle_w >= MIN_TOGGLE
+    assert plan.toggle_w >= MIN_TOGGLE_W
     plan = fit(800, 600, [], 0, 100, 4)
-    assert plan.toggle_w >= MIN_TOGGLE and not plan.scroll
+    assert plan.toggle_w >= MIN_TOGGLE_W and not plan.scroll
+    assert plan.coupler_columns == 0
 
 
 def test_registers_fill_the_row_before_wrapping():
@@ -96,3 +132,48 @@ def test_console_order_keeps_order_but_moves_reeds_to_the_end():
     ]
     ordered = [v.name for v in console_voice_order(voices)]
     assert ordered == ["Principal 8", "Mixture", "Flute 4", "Reed 8", "Reed 4"]
+
+
+def test_extra_rows_count_in_the_height():
+    # The two canceler rows are tiles of the plan size, so they take height.
+    plain = fit(1000, 350, [10], 0, 0, 4)
+    extra = fit(1000, 350, [10], 0, 0, 4, extra_rows=2)
+    assert plain.toggle_w == 150
+    assert extra.toggle_w < plain.toggle_w and not extra.scroll
+    rows = -(-10 // extra.columns[0]) + 2
+    assert rows * extra.toggle_h + (rows - 1) * 4 <= 350
+
+
+def _group_width(columns, minimum, w, gap):
+    slots = max(columns, minimum)
+    return slots * w + (slots - 1) * gap
+
+
+def test_canceler_row_reserves_two_columns_per_group():
+    # Each keyboard group has a 2-tile canceler row (Reeds/Mixtures off), so
+    # a one-voice (or empty) group still needs two tile widths: the groups'
+    # total width must stay within the window instead of overflowing.
+    gap, group_gap, width = 4, 12, 700
+    counts = [1, 0, 12]
+    plan = fit(width, 4000, counts, 0, 0, gap, group_gap=group_gap,
+               min_group_columns=2)
+    total = sum(
+        _group_width(c, 2, plan.toggle_w, gap) for c in plan.columns
+    ) + (len(counts) - 1) * group_gap
+    assert total <= width
+    assert not plan.scroll
+    assert plan.columns[0] == 1 and plan.columns[1] == 0
+
+
+def test_canceler_minimum_makes_tiles_smaller_than_without():
+    plain = fit(700, 4000, [1, 1, 1], 0, 0, 4, group_gap=12)
+    reserved = fit(700, 4000, [1, 1, 1], 0, 0, 4, group_gap=12,
+                   min_group_columns=2)
+    assert reserved.toggle_w < plain.toggle_w
+
+
+def test_distribute_columns_fills_reserved_columns_for_free():
+    # Two reserved columns per group: a group may use both before any spare
+    # column is spent on it.
+    assert distribute_columns([5, 1, 0], 6, minimum=2) == [2, 1, 0]
+    assert distribute_columns([5, 1, 0], 9, minimum=2) == [5, 1, 0]

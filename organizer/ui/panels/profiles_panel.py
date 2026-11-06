@@ -8,6 +8,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QFileDialog,
 )
+from organizer.ui.render_scope import Panel
 from organizer.ui.dialogs.messages import ask_text, confirm, show_warning
 from organizer.ui.dialogs.midi_devices_dialog import MidiDevicesDialog
 
@@ -41,7 +42,16 @@ class ProfilesPanel:
         )
 
     def _devices_changed(self) -> None:
-        self._render_all()
+        # Device combos and endpoint status on every device card; Generals
+        # marks registers unavailable while the host port is down (the
+        # driver starts, and records virtual_midi_error, during a rescan).
+        self._refresh(
+            Panel.KEYBOARDS,
+            Panel.CONTROLLERS,
+            Panel.CRESCENDO,
+            Panel.COMBINATIONS,
+            Panel.GENERALS,
+        )
         self._update_connection_status()
 
     def _manage_midi_devices(self) -> None:
@@ -228,7 +238,7 @@ class ProfilesPanel:
         if accepted and self._perform(
             lambda: self.organ_service.rename_profile(profile_id, name)
         ):
-            self._render_all()
+            self._refresh(Panel.PROFILES)
 
     def _delete_profile(self) -> None:
         profile_id = self.profile_selector.currentData()

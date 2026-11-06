@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from midi.device import MidiDeviceInfo
+from organizer.ui.render_scope import Panel
 from organizer.ui.dialogs.messages import ask_text
 from organizer.models import (
     ControllerObject,
@@ -31,7 +32,8 @@ from organizer.ui.widgets.crescendo_matrix import CrescendoMatrix
 
 
 class ControllersPanel:
-    def _render_controllers(self) -> None:
+    def _render_combinations_device(self) -> None:
+        """Combinations tab: the Combinations device card and controls."""
         state = self.organ_service.state
         self._render_single_controller(
             "Combinations",
@@ -40,6 +42,13 @@ class ControllersPanel:
             with_slider=False,
         )
         self._render_combination_controls()
+        combinations_add = self._add_buttons.get("Combinations")
+        if combinations_add is not None:
+            combinations_add.setEnabled(state.combinations is None)
+
+    def _render_crescendo(self) -> None:
+        """Crescendo tab: device card, named configs and stage matrix."""
+        state = self.organ_service.state
         self._render_single_controller(
             "Crescendo", state.crescendo, self.crescendo_body, with_slider=True
         )
@@ -56,6 +65,13 @@ class ControllersPanel:
         )
         self.crescendo_matrix = matrix
         self.crescendo_body.addWidget(matrix)
+        crescendo_add = self._add_buttons.get("Crescendo")
+        if crescendo_add is not None:
+            crescendo_add.setEnabled(state.crescendo is None)
+
+    def _render_swells(self) -> None:
+        """Swells tab: Swell and General Swell cards."""
+        state = self.organ_service.state
         if not state.swells:
             self.swell_body.addWidget(QLabel("No Swell objects configured."))
         for controller in state.swells:
@@ -72,12 +88,6 @@ class ControllersPanel:
                     "General Swell", controller, with_slider=True
                 )
             )
-        combinations_add = self._add_buttons.get("Combinations")
-        if combinations_add is not None:
-            combinations_add.setEnabled(state.combinations is None)
-        crescendo_add = self._add_buttons.get("Crescendo")
-        if crescendo_add is not None:
-            crescendo_add.setEnabled(state.crescendo is None)
 
     def _render_single_controller(
         self, kind: str, controller, body: QVBoxLayout, *, with_slider: bool
@@ -234,7 +244,28 @@ class ControllersPanel:
             device_id=info.device_id,
             cc=message[1],
         )
-        self._render_all()
+        self._refresh(
+            *self._controller_panels(self._controller_kind(controller))
+        )
+
+    @staticmethod
+    def _controller_panels(kind: str) -> tuple[Panel, ...]:
+        """The panel holding a controller kind's card. Swells and General
+        Swells share the Swells tab (General Swell cards list the Swells)."""
+        if kind == "Crescendo":
+            return (Panel.CRESCENDO,)
+        if kind == "Combinations":
+            return (Panel.COMBINATIONS,)
+        return (Panel.CONTROLLERS,)
+
+    @classmethod
+    def _controller_structure_panels(cls, kind: str) -> tuple[Panel, ...]:
+        """Adding/removing a controller: its card, and for the Crescendo
+        its contributions (coupler 'Crescendo' boxes on Registers)."""
+        panels = cls._controller_panels(kind)
+        if kind == "Crescendo":
+            panels += (Panel.VOICES,)
+        return panels
 
     def _controller_kind(self, controller: ControllerObject) -> str:
         if self.organ_service.state.crescendo is controller:
@@ -271,7 +302,7 @@ class ControllersPanel:
                     dialog.cc,
                 )
             )
-        self._render_all()
+        self._refresh(*self._controller_structure_panels(kind))
         self.midi_service.ensure_assigned_devices()
 
     def _add_general_swell(self) -> None:
@@ -292,7 +323,7 @@ class ControllersPanel:
                 dialog.object_name, dialog.device_id, dialog.cc
             )
         )
-        self._render_all()
+        self._refresh(Panel.CONTROLLERS)
         self.midi_service.ensure_assigned_devices()
 
     def _rename_controller(
@@ -306,7 +337,7 @@ class ControllersPanel:
                 kind, controller.object_id, name=name
             )
         ):
-            self._render_all()
+            self._refresh(*self._controller_panels(kind))
 
     def _remove_controller(self, kind: str, controller: ControllerObject) -> None:
         if not confirm_delete(self, controller.name, kind):
@@ -314,7 +345,7 @@ class ControllersPanel:
         if self._perform(
             lambda: self.organ_service.remove_controller(kind, controller.object_id)
         ):
-            self._render_all()
+            self._refresh(*self._controller_structure_panels(kind))
             self.midi_service.ensure_assigned_devices()
 
     def _update_controller(
@@ -341,10 +372,18 @@ class ControllersPanel:
                 host_confirms=host_confirms,
             )
         ):
-            self._render_all()
+            # Reset the card's inputs to the unchanged model.
+            self._refresh(*self._controller_panels(kind))
             return
         if device_id is not None:
             self.midi_service.ensure_assigned_devices()
+        if active is not None:
+            # The card's 'Active' box (stale when toggled from the Console);
+            # the Crescendo's also drives Registers coupler 'Crescendo' boxes.
+            panels = self._controller_panels(kind)
+            if kind == "Crescendo":
+                panels += (Panel.VOICES,)
+            self._refresh(*panels)
 
     def _set_controller_value(
         self, kind: str, controller: ControllerObject, value: int

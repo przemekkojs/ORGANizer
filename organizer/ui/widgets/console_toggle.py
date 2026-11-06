@@ -9,9 +9,9 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from organizer.ui.console_layout import (
     INDICATOR_SPACING,
     MIN_INDICATOR,
-    MIN_TOGGLE,
     TOGGLE_MARGIN,
     min_toggle_width,
+    toggle_height,
 )
 from organizer.ui.theming.manager import current_theme_manager
 
@@ -27,14 +27,42 @@ CUBE_ROLES = {
 }
 
 # "On" fill of a register toggle by voice type (flute darkest ... string
-# lightest); anything else (couplers, cancelers) uses "toggle_on".
+# lightest), couplers by octave (grays: super lightest, sub darkest);
+# anything else (cancelers) uses "toggle_on".
 ON_ROLES = {
     "flute": "toggle_on_flute",
     "principal": "toggle_on_principal",
     "string": "toggle_on_string",
     "mixture": "toggle_on_mixture",
     "reed": "toggle_on_reed",
+    "coupler-super": "toggle_on_coupler_super",
+    "coupler": "toggle_on_coupler",
+    "coupler-sub": "toggle_on_coupler_sub",
 }
+
+
+def contrast_ratio(a: QColor, b: QColor) -> float:
+    """WCAG 2 contrast ratio of two colors (1.0 .. 21.0)."""
+    def luminance(color: QColor) -> float:
+        def channel(value: int) -> float:
+            v = value / 255
+            return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+        return (
+            0.2126 * channel(color.red())
+            + 0.7152 * channel(color.green())
+            + 0.0722 * channel(color.blue())
+        )
+    high, low = sorted((luminance(a), luminance(b)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def coupler_variant(octave_shift: int) -> str:
+    """ON_ROLES variant of a coupler: +12 super, -12 sub, otherwise plain."""
+    if octave_shift > 0:
+        return "coupler-super"
+    if octave_shift < 0:
+        return "coupler-sub"
+    return "coupler"
 
 DIM_MIX = 0.20  # share of the type color in an unlit typed toggle's fill
 CORE_RATIO = 0.62  # lamp core diameter relative to the widget; the rest is glow
@@ -199,7 +227,7 @@ class ConsoleToggle(QWidget):
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
         )
         layout.addWidget(self.name_label, 1)
-        self.setMinimumSize(self._min_width, MIN_TOGGLE)
+        self.setMinimumSize(self._min_width, toggle_height(self._min_width))
         self._apply_label_color()
         current_theme_manager().theme_changed.connect(self._on_theme_changed)
 
@@ -241,12 +269,12 @@ class ConsoleToggle(QWidget):
         )
 
     def _apply_label_color(self) -> None:
-        """Readable text on the current fill (light text on dark, dark on light)."""
+        """Label color with the higher WCAG contrast on the current fill."""
         manager = current_theme_manager()
         fill = self.fill_color()
         light = QColor(manager.color("text_primary"))
         dark = QColor(manager.color("text_on_accent"))
-        best = max((light, dark), key=lambda c: abs(c.lightnessF() - fill.lightnessF()))
+        best = max((light, dark), key=lambda c: contrast_ratio(c, fill))
         self.name_label.setStyleSheet(f"color: {best.name()};")
 
     def _on_theme_changed(self, *_args) -> None:
@@ -254,11 +282,18 @@ class ConsoleToggle(QWidget):
         self.update()
 
     def set_scale(self, width: int, height: int) -> None:
+        """Size as a 3:2 tile: the height follows the (clamped) width.
+
+        ``height`` is accepted so callers can pass a ``LayoutPlan``'s
+        ``(toggle_w, toggle_h)`` pair, but it is ignored: the height is always
+        ``toggle_height(width)``, so the ratio never drifts.
+        """
+        del height
         width = max(width, self._min_width)
-        height = max(height, MIN_TOGGLE)
+        height = toggle_height(width)
         self.setFixedSize(width, height)
         font = self.name_label.font()
-        font.setPixelSize(max(8, min(width, height) // 7))
+        font.setPixelSize(max(8, min(width // 9, height // 5)))
         self.name_label.setFont(font)
         count = len(self.indicators.indicators)
         room = (

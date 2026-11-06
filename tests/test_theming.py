@@ -58,6 +58,34 @@ def test_builtin_themes_are_listed_and_complete():
         assert theme.typography["family"]
 
 
+COUPLER_ROLES = ("toggle_on_coupler_super", "toggle_on_coupler", "toggle_on_coupler_sub")
+
+
+def test_theme_defines_coupler_roles():
+    from organizer.ui.theming.theme import OPTIONAL_COLOR_ROLES
+    for role in COUPLER_ROLES:
+        assert role in OPTIONAL_COLOR_ROLES
+    for name in ("graphite", "light", "midnight"):
+        raw = json.loads((THEMES / name / "colors.json").read_text(encoding="utf-8"))
+        for role in COUPLER_ROLES:
+            assert role in raw, (name, role)
+            assert QColor(raw[role]).isValid()
+
+
+def test_octave_variants_map_to_distinct_grayscale_roles():
+    from organizer.ui.widgets.console_toggle import ON_ROLES
+    assert ON_ROLES["coupler-super"] == "toggle_on_coupler_super"
+    assert ON_ROLES["coupler"] == "toggle_on_coupler"
+    assert ON_ROLES["coupler-sub"] == "toggle_on_coupler_sub"
+    for name in ("graphite", "light", "midnight"):
+        colors = load_theme(THEMES, name).colors
+        shades = [QColor(colors[role]) for role in COUPLER_ROLES]
+        for shade in shades:
+            assert shade.hslSaturationF() < 0.05, (name, shade.name())
+        super_, plain, sub = (shade.lightnessF() for shade in shades)
+        assert super_ > plain > sub, name
+
+
 def test_graphite_matches_specified_palette():
     colors = load_theme(THEMES, "graphite").colors
     assert colors["background"].lower() == "#20201f"

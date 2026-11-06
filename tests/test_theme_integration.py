@@ -14,6 +14,7 @@ from organizer.ui.theming.manager import ThemeManager, current_theme_manager  # 
 from organizer.ui.theming.settings import UiSettings  # noqa: E402
 from organizer.ui.widgets.console_toggle import ConsoleToggle, IndicatorRow  # noqa: E402
 from tests.fakes import FakeRtMidi  # noqa: E402
+from tests.qt_support import dispose_window  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -150,10 +151,7 @@ def test_theme_switch_keeps_window_and_state(app, tmp_path):
         assert window._voice_toggles[voice.voice_id][0] is toggle
         assert window.findChildren(QCheckBox) == widgets_before
     finally:
-        if window is not None:
-            window._message_timer.stop()
-            window.close()
-        midi.shutdown()
+        dispose_window(window, midi)
 
 
 def test_full_window_builds_with_stylesheet_applied(app, tmp_path):
@@ -174,5 +172,34 @@ def test_full_window_builds_with_stylesheet_applied(app, tmp_path):
             window.tab_widget.setCurrentIndex(index)
             app.processEvents()
     finally:
-        if window is not None:
-            window.close()
+        dispose_window(window, midi)
+
+
+def _wcag(a, b):
+    def lum(c):
+        def ch(v):
+            v = v / 255
+            return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+        return 0.2126 * ch(c.red()) + 0.7152 * ch(c.green()) + 0.0722 * ch(c.blue())
+    high, low = sorted((lum(a), lum(b)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def test_coupler_labels_reach_wcag_aa_in_every_theme(app, tmp_path):
+    import re
+    from PySide6.QtGui import QColor
+    manager = install_theme(app, UiSettings(tmp_path / "ui.json"))
+    try:
+        for theme in ("graphite", "midnight", "light"):
+            manager.set_theme(theme)
+            for variant in ("coupler-super", "coupler", "coupler-sub"):
+                toggle = ConsoleToggle("8' Super", "coupler", 0, variant=variant)
+                for lit in (False, True):
+                    toggle.set_checked(lit)
+                    label = QColor(re.search(
+                        r"color:\s*(#[0-9a-fA-F]{6})", toggle.name_label.styleSheet()
+                    ).group(1))
+                    ratio = _wcag(label, toggle.fill_color())
+                    assert ratio >= 4.5, (theme, variant, lit, round(ratio, 2))
+    finally:
+        manager.set_theme("graphite")

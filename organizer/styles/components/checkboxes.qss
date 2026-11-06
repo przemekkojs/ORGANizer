@@ -45,6 +45,15 @@ QCheckBox::indicator:focus, QRadioButton::indicator:focus {
     border-color: {{focus}};
 }
 
+/* Crescendo stage matrix cell: a bare checkbox filling its 58 px grid cell
+   (CrescendoMatrix._STAGE_WIDTH). The indicator is 16 px plus a 1 px border
+   on each side (border_width in every theme's metrics.json) = 18 px, so a
+   left padding of (58 - 18) / 2 = 20 px centres it. */
+QCheckBox#crescendo-cell {
+    spacing: 0px;
+    padding-left: 20px;
+}
+
 QCheckBox:disabled, QRadioButton:disabled {
     color: {{disabled_text}};
 }

@@ -72,6 +72,7 @@ class MidiService(QObject):
             self.driver.add_external_message_listener(self._host_message_received)
         )
         self._pool = QThreadPool.globalInstance()
+        self._shut_down = False
         self._busy_kind: str | None = None
         self._ctx = MidiContext(
             organ_service=organ_service,
@@ -258,6 +259,10 @@ class MidiService(QObject):
     def is_output_connected(self, device_id: str) -> bool:
         return self._endpoints.is_output_connected(device_id)
 
+    def host_available(self) -> bool:
+        """The virtual host (Hauptwerk) ports opened without error."""
+        return not self.driver.virtual_midi_error
+
     def is_registered(self, device_id: str) -> bool:
         return self._endpoints.is_registered(device_id)
 
@@ -318,6 +323,10 @@ class MidiService(QObject):
         )
 
     def start(self) -> None:
+        # MainWindow queues start() with QTimer.singleShot(0); a window
+        # closed before that fires must not start a new engine.
+        if self._shut_down:
+            return
         self.rescan()
 
     def rescan(self) -> None:
@@ -410,6 +419,7 @@ class MidiService(QObject):
         self._channels.validate_channel_assignment(device_id, channel)
 
     def shutdown(self) -> None:
+        self._shut_down = True
         self.cancel_automatic_scan()
         self._remove_external_listener()
         if self._engine_adapter is not None:

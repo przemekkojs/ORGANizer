@@ -35,8 +35,10 @@ repaint on `theme_changed`. Never hardcode colors in widget code.
 
 - `colors.json`: `#RRGGBB` values only. Required roles: `background, surface, surface_elevated,
   text_primary, text_secondary, accent, border, error`. Also: `text_on_accent, hover, pressed, focus,
-  disabled_text, success, warning, info, selection, toggle_on, toggle_on_flute, toggle_on_principal, toggle_on_string, toggle_on_mixture, toggle_on_reed, indicator_reed, indicator_mixture,
-  indicator_crescendo, indicator_general`.
+  disabled_text, success, warning, info, selection, toggle_on, toggle_on_flute, toggle_on_principal, toggle_on_string, toggle_on_mixture, toggle_on_reed, toggle_on_coupler_super, toggle_on_coupler,
+  toggle_on_coupler_sub, indicator_reed, indicator_mixture, indicator_crescendo, indicator_general`.
+  The three coupler roles are grays ordered by lightness: Super (+12) lightest, unison middle,
+  Sub (-12) darkest.
 - `typography.json`: `family` (default `Inter`), `fallback_families`, `size`/`size_small`/`size_title`
   (pt), `weight_regular|medium|semibold` (100-900). Inter is not bundled and font loading from
   `assets/fonts/` is not wired yet: install Inter system-wide, otherwise the fallbacks are used.
@@ -79,7 +81,9 @@ application stylesheet.
 and adds minimize / full screen / close buttons in the top-right corner of the menu bar (icons
 `action-minimize|fullscreen|fullscreen-exit|close`, QSS in `styles/components/chrome.qss`). Dragging an
 empty part of the menu bar moves the window and double-click toggles maximize; the 6 px window border
-resizes (native `startSystemMove/startSystemResize`). Trade-off of a frameless window on Windows: native
+resizes through eight transparent grip widgets with static resize cursors (native
+`startSystemMove/startSystemResize`). The chrome's event filter sits on the window and the menu bar only,
+not on the `QApplication`, so ordinary widget events never pass through Python. Trade-off of a frameless window on Windows: native
 Aero Snap gestures via the title bar are not available (Win+Arrow keys still work).
 
 ## Limitations

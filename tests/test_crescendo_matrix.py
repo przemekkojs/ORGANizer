@@ -1,0 +1,171 @@
+"""CrescendoMatrix builds stage columns incrementally, one QCheckBox per cell."""
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest  # noqa: E402
+from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtWidgets import QApplication, QCheckBox, QLabel  # noqa: E402
+
+from organizer.models import Coupler, CrescendoStage, Voice  # noqa: E402
+from organizer.ui.widgets import crescendo_matrix as module  # noqa: E402
+from organizer.ui.widgets.crescendo_matrix import CrescendoMatrix  # noqa: E402
+
+CHECKED = int(Qt.CheckState.Checked.value)
+
+
+@pytest.fixture(autouse=True)
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def built(monkeypatch):
+    """Count QCheckBox constructions inside the matrix module."""
+    counter = {"count": 0}
+
+    class CountingCheckBox(QCheckBox):
+        def __init__(self, *args, **kwargs):
+            counter["count"] += 1
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(module, "QCheckBox", CountingCheckBox)
+    return counter
+
+
+def _rows():
+    sections = [
+        ("Great", [Voice(1, "Principal", footage="8"), Voice(2, "Octave")]),
+        ("Swell", [Voice(3, "Gedackt")]),
+    ]
+    unassigned = [Voice(4, "Loose")]
+    couplers = [(Coupler("great", "swell", 0), "Great / Swell")]
+    return sections, unassigned, couplers
+
+
+ROUTE_ROWS = 5  # 4 voices + 1 coupler
+
+
+def _matrix(stages):
+    matrix = CrescendoMatrix()
+    matrix.render(*_rows(), stages)
+    return matrix
+
+
+def test_render_builds_one_checkbox_per_cell(built):
+    stages = [CrescendoStage("a"), CrescendoStage("b")]
+    matrix = _matrix(stages)
+    assert built["count"] == ROUTE_ROWS * 2
+    cell = matrix.cell("a", "voice", 1)
+    assert type(cell).__name__ == "CountingCheckBox"
+    # The checkbox sits directly in the grid, not in a wrapper widget.
+    assert cell.parentWidget() is matrix.cell("b", "voice", 1).parentWidget()
+    assert cell.size().width() == CrescendoMatrix._STAGE_WIDTH
+    assert cell.size().height() == CrescendoMatrix._ROUTE_HEIGHT
+
+
+def test_render_reflects_stage_actions_and_emits_routing(built):
+    stage = CrescendoStage(
+        "a", voice_actions={2: True}, coupler_actions={("great", "swell", 0): True}
+    )
+    matrix = _matrix([stage])
+    assert matrix.cell("a", "voice", 2).isChecked()
+    assert not matrix.cell("a", "voice", 1).isChecked()
+    assert matrix.cell("a", "coupler", ("great", "swell", 0)).isChecked()
+    emitted = []
+    matrix.routing_changed.connect(lambda *args: emitted.append(args))
+    matrix.cell("a", "voice", 1).setChecked(True)
+    assert emitted == [("a", "voice", 1, CHECKED)]
+
+
+def test_append_stage_builds_one_checkbox_per_route_row(built):
+    matrix = _matrix([CrescendoStage(str(index)) for index in range(4)])
+    built["count"] = 0
+    matrix.append_stage(CrescendoStage("new", voice_actions={3: True}))
+    assert built["count"] == ROUTE_ROWS
+    assert matrix.cell("new", "voice", 3).isChecked()
+    assert matrix.header_texts() == ["0", "1", "2", "3", "4"]
+
+
+def test_append_stage_keeps_existing_cells(built):
+    matrix = _matrix([CrescendoStage("a")])
+    old = matrix.cell("a", "voice", 1)
+    matrix.append_stage(CrescendoStage("b"))
+    assert matrix.cell("a", "voice", 1) is old
+    emitted = []
+    matrix.routing_changed.connect(lambda *args: emitted.append(args))
+    matrix.cell("b", "coupler", ("great", "swell", 0)).setChecked(True)
+    assert emitted == [("b", "coupler", ("great", "swell", 0), CHECKED)]
+
+
+def test_remove_stage_drops_only_that_column_and_renumbers_headers(built):
+    matrix = _matrix([CrescendoStage("a"), CrescendoStage("b"), CrescendoStage("c")])
+    kept = matrix.cell("c", "voice", 4)
+    built["count"] = 0
+    matrix.remove_stage("b")
+    assert built["count"] == 0
+    assert matrix.header_texts() == ["0", "1"]
+    assert matrix.cell("b", "voice", 4) is None
+    assert matrix.cell("c", "voice", 4) is kept
+    emitted = []
+    matrix.routing_changed.connect(lambda *args: emitted.append(args))
+    kept.setChecked(True)
+    matrix.cell("a", "voice", 1).setChecked(True)
+    assert emitted == [("c", "voice", 4, CHECKED), ("a", "voice", 1, CHECKED)]
+    removed = []
+    matrix.remove_stage_requested.connect(removed.append)
+    matrix.remove_buttons()[1].click()
+    assert removed == ["c"]
+    assert matrix.remove_buttons()[1].toolTip() == "Remove Crescendo stage 1"
+
+
+def test_remove_stage_moves_remaining_cells_into_place(built):
+    matrix = _matrix([CrescendoStage("a"), CrescendoStage("b"), CrescendoStage("c")])
+    matrix.remove_stage("a")
+    layout = matrix.grid_layout()
+    for column, stage_id in enumerate(("b", "c")):
+        index = layout.indexOf(matrix.cell(stage_id, "voice", 1))
+        _row, grid_column, _rs, _cs = layout.getItemPosition(index)
+        assert grid_column == column
+    width = matrix.grid_layout().parentWidget().width()
+    assert width == 2 * CrescendoMatrix._STAGE_WIDTH + 2
+
+
+def test_no_stages_shows_empty_label_and_append_replaces_it(built):
+    matrix = _matrix([])
+    assert built["count"] == 0
+    assert matrix.empty_label() is not None
+    matrix.append_stage(CrescendoStage("a"))
+    assert matrix.empty_label() is None
+    assert built["count"] == ROUTE_ROWS
+    assert matrix.header_texts() == ["0"]
+    matrix.remove_stage("a")
+    assert matrix.empty_label() is not None
+    assert matrix.header_texts() == []
+
+
+def test_render_with_no_rows_and_stages_does_not_raise(built):
+    matrix = CrescendoMatrix()
+    matrix.render([], [], [], [CrescendoStage("a")])
+    assert built["count"] == 0
+    matrix.append_stage(CrescendoStage("b"))
+    matrix.remove_stage("a")
+    assert matrix.header_texts() == ["0"]
+
+
+def test_add_button_follows_stage_limit(built, monkeypatch):
+    monkeypatch.setattr(module, "MAX_CRESCENDO_STAGES", 2)
+    matrix = _matrix([CrescendoStage("a")])
+    assert matrix.add_stage_button.isEnabled()
+    matrix.append_stage(CrescendoStage("b"))
+    assert not matrix.add_stage_button.isEnabled()
+    matrix.remove_stage("a")
+    assert matrix.add_stage_button.isEnabled()
+
+
+def test_incremental_unavailable_before_render():
+    matrix = CrescendoMatrix()
+    assert not matrix.can_update_incrementally()
+    matrix.render(*_rows(), [])
+    assert matrix.can_update_incrementally()
+    assert isinstance(matrix.empty_label(), QLabel)

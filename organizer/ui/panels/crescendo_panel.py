@@ -4,12 +4,14 @@ Mixed into MainWindow; methods operate on the window's state and
 widgets so they stay callable as ``MainWindow.<method>``."""
 
 from PySide6.QtCore import Qt
+from shiboken6 import isValid as shiboken_valid
 from PySide6.QtWidgets import (
     QComboBox,
     QGroupBox,
     QHBoxLayout,
     QPushButton,
 )
+from organizer.ui.render_scope import Panel
 from organizer.ui.dialogs.messages import ask_text
 from organizer.models import (
     Coupler,
@@ -109,8 +111,46 @@ class CrescendoPanel:
         ]
 
     def _add_crescendo_stage(self) -> None:
-        if self._perform(self.organ_service.add_crescendo_stage):
-            self._render_all()
+        added = []
+        if self._perform(
+            lambda: added.append(self.organ_service.add_crescendo_stage())
+        ):
+            self._stages_changed(
+                lambda matrix: matrix.append_stage(added[0])
+            )
+
+    def _incremental_crescendo_matrix(self):
+        """The rendered matrix when a stage column can be changed in place:
+        it exists, still lives and no full Crescendo render is pending."""
+        matrix = getattr(self, "crescendo_matrix", None)
+        if (
+            matrix is None
+            or not shiboken_valid(matrix)
+            or self._dirty.is_dirty(Panel.CRESCENDO)
+            or not matrix.can_update_incrementally()
+        ):
+            return None
+        return matrix
+
+    def _stages_changed(self, update_matrix=None) -> None:
+        """The stage count changed, so an active Crescendo may now sit on
+        another stage: change the matrix column in place (or rebuild the
+        panel when that is not possible), update the stage label and sync
+        the Registers coupler 'Crescendo' boxes in place (their rows are
+        unchanged; voice rows have no Crescendo box)."""
+        matrix = self._incremental_crescendo_matrix()
+        if matrix is not None and update_matrix is not None:
+            update_matrix(matrix)
+            self._refresh_non_ui()
+            crescendo = self.organ_service.state.crescendo
+            if crescendo is not None:
+                self._sync_controller_values([crescendo])
+            if self._console_active():
+                self._console_refresh()
+        else:
+            self._refresh(Panel.CRESCENDO)
+        for coupler in self.organ_service.state.couplers:
+            self._sync_coupler_toggles(coupler)
 
     def _create_crescendo_config(self) -> None:
         name, accepted = ask_text(
@@ -119,7 +159,7 @@ class CrescendoPanel:
         if accepted and self._perform(
             lambda: self.organ_service.create_crescendo_config(name)
         ):
-            self._render_all()
+            self._refresh(Panel.CRESCENDO)
 
     def _save_crescendo_config(self) -> None:
         if self._perform(self.organ_service.save_crescendo_config):
@@ -133,6 +173,8 @@ class CrescendoPanel:
             lambda: self.organ_service.load_crescendo_config(config_id)
         ):
             self._sync_crescendo_outputs(before)
+            # Loading replaces the OrganState object: every panel's widgets
+            # hold the old keyboards/voices/controllers, so rebuild them all.
             self._render_all()
 
     def _rename_crescendo_config(self, config_id: str | None) -> None:
@@ -157,7 +199,7 @@ class CrescendoPanel:
         if accepted and self._perform(
             lambda: self.organ_service.rename_crescendo_config(config_id, name)
         ):
-            self._render_all()
+            self._refresh(Panel.CRESCENDO)
 
     def _delete_crescendo_config(self, config_id: str | None) -> None:
         if not config_id:
@@ -175,11 +217,17 @@ class CrescendoPanel:
         ):
             return
         before = self._crescendo_state_snapshot()
+        was_active = config_id == self.organ_service.active_crescendo_id
         if self._perform(
             lambda: self.organ_service.delete_crescendo_config(config_id)
         ):
             self._sync_crescendo_outputs(before)
-            self._render_all()
+            if was_active:
+                # The next config is loaded, replacing the OrganState object
+                # every panel's widgets refer to.
+                self._render_all()
+            else:
+                self._refresh(Panel.CRESCENDO)
 
     def _remove_crescendo_stage(self, stage_id: str) -> None:
         stage_index = next(
@@ -200,7 +248,7 @@ class CrescendoPanel:
         if self._perform(
             lambda: self.organ_service.remove_crescendo_stage(stage_id)
         ):
-            self._render_all()
+            self._stages_changed(lambda matrix: matrix.remove_stage(stage_id))
 
     def _set_crescendo_route(
         self,
@@ -215,7 +263,7 @@ class CrescendoPanel:
             int(Qt.CheckState.Checked.value),
         }:
             self._show_error("Invalid Crescendo checkbox state.")
-            self._render_all()
+            self._refresh(Panel.CRESCENDO)
             return
         if self._perform(
             lambda: self.organ_service.set_crescendo_route(
@@ -223,23 +271,18 @@ class CrescendoPanel:
             )
         ):
             return
-        self._render_all()
+        # Reset the matrix checkbox to the unchanged route.
+        self._refresh(Panel.CRESCENDO)
 
     def _crescendo_state_snapshot(
         self,
-    ) -> tuple[
-        dict[int, bool],
-        dict[int, bool],
-        dict[tuple[str, str, int], bool],
-    ]:
+    ) -> tuple[dict[int, bool], dict[tuple[str, str, int], bool]]:
+        """Effective voice and coupler states before a Crescendo/General
+        change, for ``_sync_crescendo_outputs``."""
         state = self.organ_service.state
         return (
             {
                 voice_id: voice.is_enabled
-                for voice_id, voice in state.voices.items()
-            },
-            {
-                voice_id: voice.crescendo_enabled
                 for voice_id, voice in state.voices.items()
             },
             {coupler.key: coupler.is_enabled for coupler in state.couplers},
@@ -247,13 +290,12 @@ class CrescendoPanel:
 
     def _sync_crescendo_outputs(
         self,
-        before: tuple[
-            dict[int, bool],
-            dict[int, bool],
-            dict[tuple[str, str, int], bool],
-        ],
+        before: tuple[dict[int, bool], dict[tuple[str, str, int], bool]],
     ) -> None:
-        previous_voices, previous_crescendo_voices, previous_couplers = before
+        """Send Crescendo/General-driven differences and sync the widgets
+        that show them. Voice rows show only the user's own state, so only
+        the coupler 'Crescendo'/'General' boxes need syncing."""
+        previous_voices, previous_couplers = before
         state = self.organ_service.state
         # Crescendo-driven differences are already in the model: request them
         # as derived changes (pending duplicates are skipped by the service).
@@ -265,16 +307,11 @@ class CrescendoPanel:
                 )
             )
         )
-        for voice_id, voice in state.voices.items():
-            if previous_voices.get(voice_id) != voice.is_enabled:
-                if getattr(self, "_active_combination", None) is not None:
-                    self._mark_combination_modified()
-            if (
-                previous_crescendo_voices.get(voice_id)
-                != voice.crescendo_enabled
-                or previous_voices.get(voice_id) != voice.is_enabled
-            ):
-                self._sync_voice_toggles(voice_id)
+        if getattr(self, "_active_combination", None) is not None and any(
+            previous_voices.get(voice_id) != voice.is_enabled
+            for voice_id, voice in state.voices.items()
+        ):
+            self._mark_combination_modified()
         changed_couplers = [
             coupler
             for coupler in state.couplers

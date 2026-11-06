@@ -10,6 +10,7 @@ from organizer.services.midi_service import MidiService  # noqa: E402
 from organizer.services.organ_service import OrganService  # noqa: E402
 from organizer.ui.main_window import MainWindow  # noqa: E402
 from tests.fakes import FakeRtMidi  # noqa: E402
+from tests.qt_support import dispose_window  # noqa: E402
 
 
 def _app() -> QApplication:
@@ -31,9 +32,7 @@ def make_window(tmp_path, populate=None):
 
 
 def close(window, midi):
-    window._message_timer.stop()
-    window.close()
-    midi.shutdown()
+    dispose_window(window, midi)
 
 
 @pytest.fixture
@@ -127,20 +126,29 @@ def test_indicators_ignore_clicks():
 def test_toggle_click_emits_once():
     _app()
     toggle = ConsoleToggle("Principal", "voice", 0)
-    toggle.set_scale(90, 90)
+    toggle.set_scale(90, 60)
     toggle.show()
     got = []
     toggle.clicked_toggle.connect(lambda: got.append(1))
-    QTest.mouseClick(toggle, Qt.MouseButton.LeftButton, pos=QPoint(45, 60))
+    QTest.mouseClick(toggle, Qt.MouseButton.LeftButton, pos=QPoint(45, 40))
     assert got == [1]
 
 
-def test_toggle_min_size_100():
+def test_toggle_min_size_90x60():
     _app()
     toggle = ConsoleToggle("X", "coupler", 0)
     toggle.set_scale(10, 10)
-    assert toggle.width() == 100 and toggle.height() == 100
-    assert toggle.minimumWidth() == 100
+    assert toggle.width() == 90 and toggle.height() == 60
+    assert toggle.minimumWidth() == 90 and toggle.minimumHeight() == 60
+
+
+def test_toggle_scale_keeps_three_to_two():
+    _app()
+    toggle = ConsoleToggle("X", "voice", 0)
+    for width in (90, 100, 123, 150):
+        toggle.set_scale(width, round(width * 2 / 3))
+        assert toggle.width() == width
+        assert toggle.height() == round(width * 2 / 3)
 
 
 def test_checked_property_updates():
@@ -187,24 +195,79 @@ def test_profile_name_shown(env):
     )
 
 
-def test_coupler_grid_max_10_per_row(tmp_path):
+def _show_large(window):
+    window.resize(2560, 1440)
+    window.show()
+    show_console(window)
+    QApplication.processEvents()
+    window._console_apply_scale()
+    QApplication.processEvents()
+
+
+def test_cancelers_follow_the_grid_size(tmp_path):
+    def populate(organ):
+        kb = organ.add_keyboard("Great", "Manual", "great")
+        for i in range(4):
+            organ.add_voice(kb.object_id, f"V{i}")
+
+    window, organ, midi = make_window(tmp_path, populate)
+    try:
+        _show_large(window)
+        plan = window._console_plan
+        assert plan.scroll is False and plan.toggle_w > 90
+        voice = next(iter(window._console_voice_toggles.values()))[0]
+        assert voice.size().width() == plan.toggle_w
+        for toggle in window._console_canceler_toggles.values():
+            assert toggle.size() == voice.size()
+    finally:
+        close(window, midi)
+
+
+def _coupler_positions(couplers):
+    positions = []
+    for toggle in couplers:
+        layout = toggle.parentWidget().layout()
+        positions.append(layout.getItemPosition(layout.indexOf(toggle))[:2])
+    return positions
+
+
+def test_coupler_grid_uses_plan_columns(tmp_path):
     def populate(organ):
         for name in ("A", "B", "C"):
             organ.add_keyboard(name, "Manual", name)
 
     window, organ, midi = make_window(tmp_path, populate)
     try:
-        show_console(window)
+        _show_large(window)
         couplers = toggles(window, "coupler")
         assert len(couplers) == len(organ.state.couplers) > 10
-        rows = {}
+        plan = window._console_plan
+        assert plan.scroll is False
+        columns = plan.coupler_columns
+        assert columns > 10  # no per-row cap in a wide window
+        positions = sorted(_coupler_positions(couplers))
+        assert positions == [(i // columns, i % columns) for i in range(len(couplers))]
         for toggle in couplers:
-            rows.setdefault(toggle.parentWidget().layout().getItemPosition(
-                toggle.parentWidget().layout().indexOf(toggle))[0], 0)
-            rows[toggle.parentWidget().layout().getItemPosition(
-                toggle.parentWidget().layout().indexOf(toggle))[0]] += 1
-        assert max(rows.values()) <= 10
-        assert len(rows) >= 2
+            assert toggle.height() == round(toggle.width() * 2 / 3)
+    finally:
+        close(window, midi)
+
+
+def test_coupler_toggles_get_octave_variants(tmp_path):
+    def populate(organ):
+        for name in ("A", "B"):
+            organ.add_keyboard(name, "Manual", name)
+
+    window, organ, midi = make_window(tmp_path, populate)
+    try:
+        show_console(window)
+        expected = {12: "coupler-super", 0: "coupler", -12: "coupler-sub"}
+        seen = set()
+        for coupler in organ.state.couplers:
+            for toggle in window._console_coupler_toggles[coupler.key]:
+                assert toggle._variant == expected[coupler.octave_shift]
+                seen.add(toggle._variant)
+        assert seen == set(expected.values())
     finally:
         close(window, midi)
 
@@ -242,7 +305,7 @@ def test_voice_group_flows_row_by_row_in_console_order(tmp_path):
         close(window, midi)
 
 
-def test_toggle_widths_never_below_100_and_fit_all_general_lamps(tmp_path):
+def test_toggle_widths_never_below_90_and_fit_all_general_lamps(tmp_path):
     def populate(organ):
         kb = organ.add_keyboard("Great", "Manual", "great")
         organ.add_voice(kb.object_id, "V")
@@ -253,7 +316,7 @@ def test_toggle_widths_never_below_100_and_fit_all_general_lamps(tmp_path):
     try:
         show_console(window)
         toggle = next(iter(window._console_voice_toggles.values()))[0]
-        assert toggle.width() >= 100
+        assert toggle.width() >= 90 and toggle.height() >= 60
         row = toggle.indicators
         assert len(row.indicators) == 3 + len(organ.state.generals)
         needed = sum(i.width() for i in row.indicators)
@@ -599,3 +662,55 @@ def test_console_canceler_toggle_engages_and_lights_reed_indicator(canceler_env)
     assert not reed_toggle.indicators.mixture.isChecked()
     assert not mixture_toggle.indicators.reed.isChecked()
     assert reed_toggle.isChecked() == reed.enabled
+
+
+def test_one_voice_groups_fit_their_canceler_rows_side_by_side(tmp_path):
+    # Every keyboard group is headed by a 2-tile canceler row, so a group
+    # with one register must still be planned two tiles wide: groups must not
+    # overlap or run past the viewport in a narrow window.
+    names = ["Great", "Swell", "Choir", "Solo", "Echo"]
+
+    def populate(organ):
+        for name in names:
+            kb = organ.add_keyboard(name, "Manual", name.lower())
+            organ.add_voice(kb.object_id, f"{name} 8")
+
+    window, organ, midi = make_window(tmp_path, populate)
+    try:
+        window.resize(1100, 1400)
+        window.show()
+        show_console(window)
+        QApplication.processEvents()
+        window._console_apply_scale()
+        QApplication.processEvents()
+        plan = window._console_plan
+        assert plan.scroll is False
+        groups = [
+            window.console_page.findChild(QWidget, f"console-group-{kb.object_id}")
+            for kb in organ.state.keyboards
+        ]
+        rows = [
+            window.console_page.findChild(
+                QWidget, f"console-cancelers-{kb.object_id}"
+            )
+            for kb in organ.state.keyboards
+        ]
+        for row in rows:
+            tiles = [c for c in row.findChildren(ConsoleToggle)]
+            assert all(t.width() == plan.toggle_w for t in tiles)
+        spans = sorted(
+            (g.mapTo(window.console_page, QPoint(0, 0)).x(), g.width())
+            for g in groups
+        )
+        for (x, w), (next_x, _w) in zip(spans, spans[1:]):
+            assert x + w <= next_x
+        for group, row in zip(groups, rows):
+            assert row.sizeHint().width() <= group.width()
+        viewport = window._console_scroll.viewport()
+        last_x, last_w = spans[-1]
+        right = window.console_page.mapTo(
+            viewport, QPoint(last_x + last_w, 0)
+        ).x()
+        assert right <= viewport.width()
+    finally:
+        close(window, midi)
