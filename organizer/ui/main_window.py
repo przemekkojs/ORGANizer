@@ -31,6 +31,7 @@ from organizer.models import (
 from organizer.services.midi_service import MidiService
 from organizer.services.organ_service import OrganService
 from organizer.services.combination_controller import CombinationController
+from organizer.ui.render_scope import PANEL_TAB_KEYS, DirtyTracker, Panel
 from organizer.ui.dialogs.midi_assignment_dialog import MidiAssignmentDialog
 from organizer.ui.panels.voices_panel import VoicesPanel
 from organizer.ui.panels.console_panel import ConsolePanel
@@ -95,7 +96,9 @@ class MainWindow(
             self._combination_changed
         )
         self._combination_set_mode = False
+        # True while a full render waits for the Console to be left.
         self._widgets_stale = False
+        self._dirty = DirtyTracker()
         self._combination_actions: dict[str, Callable[[], None]] = {}
         self._combination_widgets: dict[str, QWidget] = {}
         self._build_ui()
@@ -348,49 +351,126 @@ class MainWindow(
         """Side effects of a render that are not widget work."""
         self.midi_service.refresh_engine_routes()
 
+    def _current_tab_key(self) -> str:
+        return self.tab_widget.tabText(self.tab_widget.currentIndex())
+
     def _on_tab_changed(self, _index: int) -> None:
         if self._console_active():
             self._console_show()
         elif self._widgets_stale:
-            self._widgets_stale = False
+            # A full render was deferred while the Console was shown.
             self._render_widgets()
+        else:
+            for panel in self._sorted_panels(
+                self._dirty.take_for_tab(self._current_tab_key())
+            ):
+                self._render_panel(panel)
+
+    def _refresh(self, *panels: Panel) -> None:
+        """Re-render ``panels``: now if on the current tab, else when shown.
+
+        Engine routes are refreshed regardless; with the Console current only
+        the Console is refreshed and every panel waits for its tab."""
+        self._dirty.mark(*panels)
+        self._refresh_non_ui()
+        self._update_connection_status()
+        if self._console_active():
+            self._console_refresh()
+            return
+        for panel in self._sorted_panels(
+            self._dirty.take_for_tab(self._current_tab_key())
+        ):
+            self._render_panel(panel)
 
     def _render_all(self) -> None:
+        """Render every panel now (profile load/create/delete/import).
+
+        With the Console current the widget work waits until it is left."""
+        self._dirty.mark_all()
         self._refresh_non_ui()
         if self._console_active():
             self._widgets_stale = True
             self._console_refresh()
             return
-        self._widgets_stale = False
         self._render_widgets()
 
     def _render_widgets(self) -> None:
         self._count_render("all")
-        self._clear_layout(self.keyboard_body)
-        self._clear_layout(self.coupler_body)
-        self._clear_layout(self.combinations_body)
-        self._clear_layout(self.crescendo_body)
-        self._clear_layout(self.generals_body)
-        self._clear_layout(self.swell_body)
-        self._clear_layout(self.general_swell_body)
-        self._clear_layout(self.voices_body)
-        self._controller_views.clear()
-        self._voice_toggles.clear()
-        self._crescendo_voice_toggles.clear()
-        self._general_voice_toggles.clear()
-        self._reed_cancelled_toggles.clear()
-        self._mixture_cancelled_toggles.clear()
-        self._canceler_toggles.clear()
-        self._coupler_toggles.clear()
-        self._crescendo_coupler_toggles.clear()
-        self._general_coupler_toggles.clear()
-        self._render_keyboards()
-        self._render_couplers()
-        self._render_controllers()
-        self._render_generals()
-        self._render_voices()
-        self._render_instrument_profiles()
+        self._widgets_stale = False
+        for panel in Panel:
+            self._dirty.take_for_tab(PANEL_TAB_KEYS[panel])
+            self._render_panel(panel)
         self._update_connection_status()
+
+    @staticmethod
+    def _sorted_panels(panels) -> list[Panel]:
+        return sorted(panels, key=lambda panel: panel.value)
+
+    def _panel_layouts(self, panel: Panel) -> tuple[QVBoxLayout, ...]:
+        return {
+            Panel.KEYBOARDS: (self.keyboard_body,),
+            Panel.CONTROLLERS: (self.swell_body, self.general_swell_body),
+            Panel.CRESCENDO: (self.crescendo_body,),
+            Panel.GENERALS: (self.generals_body,),
+            Panel.VOICES: (self.coupler_body, self.voices_body),
+            Panel.COMBINATIONS: (self.combinations_body,),
+            Panel.PROFILES: (),
+        }[panel]
+
+    def _panel_sections(self, panel: Panel) -> tuple[QWidget, ...]:
+        return {
+            Panel.CONTROLLERS: (self.swell_section, self.general_swell_section),
+            Panel.CRESCENDO: (self.crescendo_section,),
+        }.get(panel, ())
+
+    def _panel_registries(self, panel: Panel) -> tuple[dict, ...]:
+        if panel is Panel.VOICES:
+            return (
+                self._voice_toggles,
+                self._crescendo_voice_toggles,
+                self._general_voice_toggles,
+                self._reed_cancelled_toggles,
+                self._mixture_cancelled_toggles,
+                self._canceler_toggles,
+                self._coupler_toggles,
+                self._crescendo_coupler_toggles,
+                self._general_coupler_toggles,
+            )
+        return ()
+
+    def _panel_renderers(self, panel: Panel) -> tuple[Callable[[], None], ...]:
+        return {
+            Panel.KEYBOARDS: (self._render_keyboards,),
+            Panel.CONTROLLERS: (self._render_swells,),
+            Panel.CRESCENDO: (self._render_crescendo,),
+            Panel.GENERALS: (self._render_generals,),
+            Panel.VOICES: (self._render_couplers, self._render_voices),
+            Panel.COMBINATIONS: (self._render_combinations_device,),
+            Panel.PROFILES: (self._render_instrument_profiles,),
+        }[panel]
+
+    def _drop_controller_views(self, sections: tuple[QWidget, ...]) -> None:
+        """Forget slider views built inside ``sections`` (shared registry)."""
+        if not sections:
+            return
+        for key, (slider, _label) in list(self._controller_views.items()):
+            try:
+                owned = any(section.isAncestorOf(slider) for section in sections)
+            except RuntimeError:  # widget already deleted
+                owned = True
+            if owned:
+                del self._controller_views[key]
+
+    def _render_panel(self, panel: Panel) -> None:
+        """Clear only ``panel``'s layouts and registries, then rebuild it."""
+        self._count_render(panel.name)
+        self._drop_controller_views(self._panel_sections(panel))
+        for layout in self._panel_layouts(panel):
+            self._clear_layout(layout)
+        for registry in self._panel_registries(panel):
+            registry.clear()
+        for render in self._panel_renderers(panel):
+            render()
 
     def _midi_message_received(self, device_id: str, message: list[int]) -> None:
         crescendo = self.organ_service.state.crescendo

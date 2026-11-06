@@ -7,17 +7,21 @@ from enum import Enum, auto
 
 class Panel(Enum):
     KEYBOARDS = auto()
-    CONTROLLERS = auto()
+    CONTROLLERS = auto()  # Swell and General Swell cards ("Swells" tab)
+    CRESCENDO = auto()  # Crescendo card, config and stage matrix
     GENERALS = auto()
     VOICES = auto()
     COMBINATIONS = auto()
     PROFILES = auto()
 
 
-# Tab titles as constructed in MainWindow.
+# Tab titles as constructed in MainWindow (``MainWindow._build_ui``); every
+# tab except Console is owned by exactly one panel. Couplers live on the
+# "Registers" tab, so they belong to VOICES.
 PANEL_TAB_KEYS: dict[Panel, str] = {
     Panel.KEYBOARDS: "Keyboards",
     Panel.CONTROLLERS: "Swells",
+    Panel.CRESCENDO: "Crescendo",
     Panel.GENERALS: "Generals",
     Panel.VOICES: "Registers",
     Panel.COMBINATIONS: "Combinations",

@@ -32,6 +32,13 @@ from organizer.ui.widgets.crescendo_matrix import CrescendoMatrix
 
 class ControllersPanel:
     def _render_controllers(self) -> None:
+        """All controller sections (each also renders on its own)."""
+        self._render_combinations_device()
+        self._render_crescendo()
+        self._render_swells()
+
+    def _render_combinations_device(self) -> None:
+        """Combinations tab: the Combinations device card and controls."""
         state = self.organ_service.state
         self._render_single_controller(
             "Combinations",
@@ -40,6 +47,13 @@ class ControllersPanel:
             with_slider=False,
         )
         self._render_combination_controls()
+        combinations_add = self._add_buttons.get("Combinations")
+        if combinations_add is not None:
+            combinations_add.setEnabled(state.combinations is None)
+
+    def _render_crescendo(self) -> None:
+        """Crescendo tab: device card, named configs and stage matrix."""
+        state = self.organ_service.state
         self._render_single_controller(
             "Crescendo", state.crescendo, self.crescendo_body, with_slider=True
         )
@@ -56,6 +70,13 @@ class ControllersPanel:
         )
         self.crescendo_matrix = matrix
         self.crescendo_body.addWidget(matrix)
+        crescendo_add = self._add_buttons.get("Crescendo")
+        if crescendo_add is not None:
+            crescendo_add.setEnabled(state.crescendo is None)
+
+    def _render_swells(self) -> None:
+        """Swells tab: Swell and General Swell cards."""
+        state = self.organ_service.state
         if not state.swells:
             self.swell_body.addWidget(QLabel("No Swell objects configured."))
         for controller in state.swells:
@@ -72,12 +93,6 @@ class ControllersPanel:
                     "General Swell", controller, with_slider=True
                 )
             )
-        combinations_add = self._add_buttons.get("Combinations")
-        if combinations_add is not None:
-            combinations_add.setEnabled(state.combinations is None)
-        crescendo_add = self._add_buttons.get("Crescendo")
-        if crescendo_add is not None:
-            crescendo_add.setEnabled(state.crescendo is None)
 
     def _render_single_controller(
         self, kind: str, controller, body: QVBoxLayout, *, with_slider: bool

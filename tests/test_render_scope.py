@@ -29,6 +29,13 @@ def test_hidden_tab_panel_stays_dirty_until_its_tab_is_taken():
     assert tracker.take_for_tab(PANEL_TAB_KEYS[Panel.VOICES]) == {Panel.VOICES}
 
 
+def test_crescendo_is_its_own_tab_panel():
+    tracker = DirtyTracker()
+    tracker.mark(Panel.CONTROLLERS, Panel.CRESCENDO)
+    assert tracker.take_for_tab("Crescendo") == {Panel.CRESCENDO}
+    assert tracker.take_for_tab("Swells") == {Panel.CONTROLLERS}
+
+
 def test_take_on_clean_tab_returns_empty():
     tracker = DirtyTracker()
     assert tracker.take_for_tab("Keyboards") == set()
