@@ -62,6 +62,7 @@ class MainWindow(
     ) -> None:
         super().__init__(parent)
         self._ui_settings = ui_settings
+        self.render_stats: dict[str, int] = {}
         self.organ_service = organ_service or OrganService()
         self.midi_service = midi_service or MidiService(self.organ_service)
         self.setWindowTitle("ORGANizer")
@@ -334,6 +335,12 @@ class MainWindow(
         self._update_combination_display()
         self._console_refresh()
 
+    def reset_render_stats(self) -> None:
+        self.render_stats = {}
+
+    def _count_render(self, name: str) -> None:
+        self.render_stats[name] = self.render_stats.get(name, 0) + 1
+
     def _console_active(self) -> bool:
         return self.tab_widget.currentWidget() is self.console_page
 
@@ -358,6 +365,7 @@ class MainWindow(
         self._render_widgets()
 
     def _render_widgets(self) -> None:
+        self._count_render("all")
         self._clear_layout(self.keyboard_body)
         self._clear_layout(self.coupler_body)
         self._clear_layout(self.combinations_body)
