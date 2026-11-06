@@ -1683,6 +1683,14 @@ def test_crescendo_active_follows_a_latching_device_that_does_not_echo(tmp_path)
     setup.connect()
     window = MainWindow(setup.organ, setup.midi)
     window._message_timer.stop()
+    # Hidden tabs re-render only when shown: look at the Crescendo tab.
+    window.tab_widget.setCurrentIndex(
+        next(
+            index
+            for index in range(window.tab_widget.count())
+            if window.tab_widget.tabText(index) == "Crescendo"
+        )
+    )
 
     def checked():
         return [

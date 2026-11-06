@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from midi.device import MidiDeviceInfo
+from organizer.ui.render_scope import Panel
 from organizer.ui.dialogs.messages import ask_text
 from organizer.models import (
     ControllerObject,
@@ -249,7 +250,28 @@ class ControllersPanel:
             device_id=info.device_id,
             cc=message[1],
         )
-        self._render_all()
+        self._refresh(
+            *self._controller_panels(self._controller_kind(controller))
+        )
+
+    @staticmethod
+    def _controller_panels(kind: str) -> tuple[Panel, ...]:
+        """The panel holding a controller kind's card. Swells and General
+        Swells share the Swells tab (General Swell cards list the Swells)."""
+        if kind == "Crescendo":
+            return (Panel.CRESCENDO,)
+        if kind == "Combinations":
+            return (Panel.COMBINATIONS,)
+        return (Panel.CONTROLLERS,)
+
+    @classmethod
+    def _controller_structure_panels(cls, kind: str) -> tuple[Panel, ...]:
+        """Adding/removing a controller: its card, and for the Crescendo
+        its contributions ('Crescendo' boxes on Registers)."""
+        panels = cls._controller_panels(kind)
+        if kind == "Crescendo":
+            panels += (Panel.VOICES,)
+        return panels
 
     def _controller_kind(self, controller: ControllerObject) -> str:
         if self.organ_service.state.crescendo is controller:
@@ -286,7 +308,7 @@ class ControllersPanel:
                     dialog.cc,
                 )
             )
-        self._render_all()
+        self._refresh(*self._controller_structure_panels(kind))
         self.midi_service.ensure_assigned_devices()
 
     def _add_general_swell(self) -> None:
@@ -307,7 +329,7 @@ class ControllersPanel:
                 dialog.object_name, dialog.device_id, dialog.cc
             )
         )
-        self._render_all()
+        self._refresh(Panel.CONTROLLERS)
         self.midi_service.ensure_assigned_devices()
 
     def _rename_controller(
@@ -321,7 +343,7 @@ class ControllersPanel:
                 kind, controller.object_id, name=name
             )
         ):
-            self._render_all()
+            self._refresh(*self._controller_panels(kind))
 
     def _remove_controller(self, kind: str, controller: ControllerObject) -> None:
         if not confirm_delete(self, controller.name, kind):
@@ -329,7 +351,7 @@ class ControllersPanel:
         if self._perform(
             lambda: self.organ_service.remove_controller(kind, controller.object_id)
         ):
-            self._render_all()
+            self._refresh(*self._controller_structure_panels(kind))
             self.midi_service.ensure_assigned_devices()
 
     def _update_controller(
@@ -356,7 +378,8 @@ class ControllersPanel:
                 host_confirms=host_confirms,
             )
         ):
-            self._render_all()
+            # Reset the card's inputs to the unchanged model.
+            self._refresh(*self._controller_panels(kind))
             return
         if device_id is not None:
             self.midi_service.ensure_assigned_devices()

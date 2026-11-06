@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from midi.device import MidiDeviceInfo
+from organizer.ui.render_scope import Panel
 from organizer.ui.dialogs.messages import ask_text
 from organizer.models import (
     Coupler,
@@ -155,7 +156,7 @@ class KeyboardsPanel:
             )
         ):
             return
-        self._render_all()
+        self._refresh(*self._keyboard_structure_panels())
         self.midi_service.ensure_assigned_devices()
         self.midi_service.sync_couplers()
 
@@ -191,7 +192,7 @@ class KeyboardsPanel:
             if self._perform(
                 lambda: self.organ_service.rename_keyboard(keyboard.object_id, name)
             ):
-                self._render_all()
+                self._refresh(*self._keyboard_structure_panels())
 
     def _remove_keyboard(self, keyboard: OrganKeyboard) -> None:
         if not confirm_delete(self, keyboard.name, "keyboard"):
@@ -205,7 +206,7 @@ class KeyboardsPanel:
             if voice.is_enabled and not references:
                 self.midi_service.release_voice(voice.voice_id)
         if self._perform(lambda: self.organ_service.remove_keyboard(keyboard.object_id)):
-            self._render_all()
+            self._refresh(*self._keyboard_structure_panels())
             self.midi_service.ensure_assigned_devices()
             self.midi_service.sync_couplers()
 
@@ -220,20 +221,30 @@ class KeyboardsPanel:
             self.midi_service.validate_channel_assignment(device_id, channel)
         except ValueError as exc:
             self._show_error(str(exc))
-            self._render_all()
+            # Reset the card's device combo to the unchanged assignment.
+            self._refresh(Panel.KEYBOARDS)
             return
         if not self._perform(
             lambda: self.organ_service.assign_keyboard(
                 keyboard.object_id, device_id, channel
             )
         ):
-            self._render_all()
+            self._refresh(Panel.KEYBOARDS)
             return
         if old_device == device_id and channel != old_channel:
             self.midi_service.assign_channel(device_id, channel)
         else:
             self.midi_service.ensure_assigned_devices()
-        self._render_all()
+        # The card's device/channel; Generals greys out registers whose
+        # keyboard output is not connected.
+        self._refresh(Panel.KEYBOARDS, Panel.GENERALS)
+
+    @staticmethod
+    def _keyboard_structure_panels() -> tuple[Panel, ...]:
+        """Panels showing keyboards, their couplers or voice sections: the
+        Keyboards cards, Registers (coupler grid, voice groups) and the
+        Crescendo and Generals matrices (keyboard sections, coupler rows)."""
+        return (Panel.KEYBOARDS, Panel.VOICES, Panel.CRESCENDO, Panel.GENERALS)
 
     def _change_keyboard_device(
         self, keyboard: OrganKeyboard, device_id: str

@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QPushButton,
 )
+from organizer.ui.render_scope import Panel
 from organizer.ui.dialogs.messages import ask_text
 from organizer.models import (
     Coupler,
@@ -110,7 +111,17 @@ class CrescendoPanel:
 
     def _add_crescendo_stage(self) -> None:
         if self._perform(self.organ_service.add_crescendo_stage):
-            self._render_all()
+            self._stages_changed()
+
+    def _stages_changed(self) -> None:
+        """The stage count changed, so an active Crescendo may now sit on
+        another stage: rebuild the matrix and sync the Registers 'Crescendo'
+        boxes in place (their rows are unchanged)."""
+        self._refresh(Panel.CRESCENDO)
+        for voice_id in self.organ_service.state.voices:
+            self._sync_voice_toggles(voice_id)
+        for coupler in self.organ_service.state.couplers:
+            self._sync_coupler_toggles(coupler)
 
     def _create_crescendo_config(self) -> None:
         name, accepted = ask_text(
@@ -119,7 +130,7 @@ class CrescendoPanel:
         if accepted and self._perform(
             lambda: self.organ_service.create_crescendo_config(name)
         ):
-            self._render_all()
+            self._refresh(Panel.CRESCENDO)
 
     def _save_crescendo_config(self) -> None:
         if self._perform(self.organ_service.save_crescendo_config):
@@ -133,6 +144,8 @@ class CrescendoPanel:
             lambda: self.organ_service.load_crescendo_config(config_id)
         ):
             self._sync_crescendo_outputs(before)
+            # Loading replaces the OrganState object: every panel's widgets
+            # hold the old keyboards/voices/controllers, so rebuild them all.
             self._render_all()
 
     def _rename_crescendo_config(self, config_id: str | None) -> None:
@@ -157,7 +170,7 @@ class CrescendoPanel:
         if accepted and self._perform(
             lambda: self.organ_service.rename_crescendo_config(config_id, name)
         ):
-            self._render_all()
+            self._refresh(Panel.CRESCENDO)
 
     def _delete_crescendo_config(self, config_id: str | None) -> None:
         if not config_id:
@@ -175,11 +188,17 @@ class CrescendoPanel:
         ):
             return
         before = self._crescendo_state_snapshot()
+        was_active = config_id == self.organ_service.active_crescendo_id
         if self._perform(
             lambda: self.organ_service.delete_crescendo_config(config_id)
         ):
             self._sync_crescendo_outputs(before)
-            self._render_all()
+            if was_active:
+                # The next config is loaded, replacing the OrganState object
+                # every panel's widgets refer to.
+                self._render_all()
+            else:
+                self._refresh(Panel.CRESCENDO)
 
     def _remove_crescendo_stage(self, stage_id: str) -> None:
         stage_index = next(
@@ -200,7 +219,7 @@ class CrescendoPanel:
         if self._perform(
             lambda: self.organ_service.remove_crescendo_stage(stage_id)
         ):
-            self._render_all()
+            self._stages_changed()
 
     def _set_crescendo_route(
         self,
@@ -215,7 +234,7 @@ class CrescendoPanel:
             int(Qt.CheckState.Checked.value),
         }:
             self._show_error("Invalid Crescendo checkbox state.")
-            self._render_all()
+            self._refresh(Panel.CRESCENDO)
             return
         if self._perform(
             lambda: self.organ_service.set_crescendo_route(
@@ -223,7 +242,8 @@ class CrescendoPanel:
             )
         ):
             return
-        self._render_all()
+        # Reset the matrix checkbox to the unchanged route.
+        self._refresh(Panel.CRESCENDO)
 
     def _crescendo_state_snapshot(
         self,

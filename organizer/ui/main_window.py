@@ -1,3 +1,4 @@
+import json
 from collections.abc import Callable
 
 from PySide6.QtCore import Qt, QTimer
@@ -548,7 +549,7 @@ class MainWindow(
                 for coupler in state.couplers:
                     self._sync_coupler_toggles(coupler)
         elif kind in {"general", "controller-active"}:
-            self._render_all()
+            self._refresh(*self._control_panels(control_id))
         elif kind == "canceler":
             self._sync_cancelers()
         # combination buttons: one-shot feedback, nothing to refresh
@@ -564,6 +565,7 @@ class MainWindow(
         # device is the engine's (and send_state_feedback's) job.
         before = self._crescendo_state_snapshot()
         changed = False
+        panels: set[Panel] = set()
         for control_id in control_ids:
             if self._apply_combination_control(control_id, enabled):
                 if enabled and control_id != COMBINATION_SET_CONTROL_ID:
@@ -583,11 +585,33 @@ class MainWindow(
                 if control_id.startswith("canceler:"):
                     if result[0]:
                         self._sync_cancelers()
-                else:
-                    changed = result[0] or changed
+                elif result[0]:
+                    changed = True
+                    panels.update(self._control_panels(control_id))
         if changed:
             self._sync_crescendo_outputs(before)
-            self._render_all()
+            self._refresh(*panels)
+
+    @staticmethod
+    def _control_panels(control_id: str) -> tuple[Panel, ...]:
+        """Panels showing the state an assignable control changes."""
+        kind, _, parts = control_id.partition(":")
+        if kind in {"voice", "coupler", "canceler"}:
+            # Registers rows/grid ('Crescendo'/'General' boxes, cancelled).
+            return (Panel.VOICES,)
+        if kind == "general":
+            # Active General in the matrix; Registers 'General' boxes.
+            return (Panel.GENERALS, Panel.VOICES)
+        if kind == "controller-active":
+            try:
+                controller_kind = json.loads(parts)[0]
+            except (ValueError, IndexError, TypeError):
+                return tuple(Panel)
+            if controller_kind == "Crescendo":
+                # Its 'Active' box; contributions in Registers boxes.
+                return (Panel.CRESCENDO, Panel.VOICES)
+            return (Panel.CONTROLLERS,)
+        return tuple(Panel)
 
     def _make_midi_assignable(
         self, widget: QWidget, control_id: str, control_name: str

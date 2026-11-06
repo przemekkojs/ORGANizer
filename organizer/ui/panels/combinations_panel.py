@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from organizer.ui.render_scope import Panel
 from organizer.ui.dialogs.messages import ask_text
 from organizer.models import (
     COMBINATION_SET_CONTROL_ID,
@@ -202,7 +203,7 @@ class CombinationsPanel:
         if accepted and self._perform(
             lambda: self.organ_service.create_combination_config(name)
         ):
-            self._render_all()
+            self._refresh(Panel.COMBINATIONS)
 
     def _save_combination_config(self) -> None:
         if self._perform(self.organ_service.save_combination_config):
@@ -214,7 +215,7 @@ class CombinationsPanel:
         if self._perform(
             lambda: self.organ_service.load_combination_config(config_id)
         ):
-            self._render_all()
+            self._refresh(Panel.COMBINATIONS)
 
     def _rename_combination_config(self, config_id: str | None) -> None:
         if not config_id:
@@ -238,7 +239,7 @@ class CombinationsPanel:
         if accepted and self._perform(
             lambda: self.organ_service.rename_combination_config(config_id, name)
         ):
-            self._render_all()
+            self._refresh(Panel.COMBINATIONS)
 
     def _delete_combination_config(self, config_id: str | None) -> None:
         if not config_id:
@@ -258,7 +259,7 @@ class CombinationsPanel:
         if self._perform(
             lambda: self.organ_service.delete_combination_config(config_id)
         ):
-            self._render_all()
+            self._refresh(Panel.COMBINATIONS)
 
     def _set_combination_set_mode(self, enabled: bool) -> None:
         changed = self._combination_set_mode != bool(enabled)

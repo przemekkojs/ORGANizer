@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from organizer.ui.render_scope import Panel
 from organizer.ui.dialogs.messages import ask_item, show_warning
 from organizer.models import (
     OrganKeyboard,
@@ -71,6 +72,12 @@ class VoicesPanel:
             for voice in voices:
                 layout.addWidget(self._voice_row(keyboard, voice))
             self.voices_body.addWidget(group)
+
+    @staticmethod
+    def _register_panels() -> tuple[Panel, ...]:
+        """Panels listing voices per keyboard: Registers rows and the
+        Crescendo and Generals matrices (labels, sections, rows)."""
+        return (Panel.VOICES, Panel.CRESCENDO, Panel.GENERALS)
 
     def _voice_row(self, keyboard: OrganKeyboard, voice: Voice) -> QWidget:
         row = QWidget()
@@ -212,13 +219,13 @@ class VoicesPanel:
                     keyboard.object_id, voice_by_label[selected].voice_id
                 )
             ):
-                self._render_all()
+                self._refresh(*self._register_panels())
 
     def _enable_voices(self, keyboard: OrganKeyboard) -> None:
         if self._perform(
             lambda: self.organ_service.enable_voices(keyboard.object_id)
         ):
-            self._render_all()
+            self._refresh(*self._register_panels())
 
     def _add_voice(self, keyboard: OrganKeyboard) -> None:
         dialog = VoiceDialog(parent=self)
@@ -234,7 +241,7 @@ class VoicesPanel:
                 keyboard.object_id, name, voice_type, footage
             )
         ):
-            self._render_all()
+            self._refresh(*self._register_panels())
 
     def _edit_voice(self, voice: Voice) -> None:
         dialog = VoiceDialog(voice, self)
@@ -253,7 +260,7 @@ class VoicesPanel:
                 footage=footage,
             )
         ):
-            self._render_all()
+            self._refresh(*self._register_panels())
 
     def _update_voice(
         self,
@@ -288,7 +295,7 @@ class VoicesPanel:
                 keyboard.object_id, voice.voice_id
             )
         ):
-            self._render_all()
+            self._refresh(*self._register_panels())
 
     def _remove_voices(self, keyboard: OrganKeyboard) -> None:
         if not confirm_delete(self, f"Voices for {keyboard.name}", "Voices object"):
@@ -304,7 +311,7 @@ class VoicesPanel:
         if self._perform(
             lambda: self.organ_service.remove_voices(keyboard.object_id)
         ):
-            self._render_all()
+            self._refresh(*self._register_panels())
 
     def _sync_voice_toggles(self, voice_id: int) -> None:
         voice = self.organ_service.state.voices.get(voice_id)

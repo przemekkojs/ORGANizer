@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QLabel,
 )
 
+from organizer.ui.render_scope import Panel
 from organizer.ui.dialogs.messages import ask_text
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
 from organizer.ui.widgets.generals_matrix import GeneralsMatrix
@@ -76,13 +77,13 @@ class GeneralsPanel:
         if accepted and self._perform(
             lambda: self.organ_service.create_general(name)
         ):
-            self._render_all()
+            self._refresh(Panel.GENERALS)
 
     def _rename_general(self, general_id: str, name: str) -> None:
         self._perform(
             lambda: self.organ_service.rename_general(general_id, name)
         )
-        self._render_all()
+        self._refresh(Panel.GENERALS)
 
     def _set_general_route_state(
         self,
@@ -110,20 +111,22 @@ class GeneralsPanel:
             )
         else:
             self._show_error("Invalid General register or coupler.")
-            self._render_all()
+            self._refresh(Panel.GENERALS)
             return
         if not self._perform(operation):
-            self._render_all()
+            # Reset the matrix checkbox to the unchanged route.
+            self._refresh(Panel.GENERALS)
 
     def _trigger_general(self, general_id: str, enabled: bool) -> None:
         previous = self._crescendo_state_snapshot()
         if not self._perform(
             lambda: self.organ_service.set_general_active(general_id, enabled)
         ):
-            self._render_all()
+            self._refresh(Panel.GENERALS)
             return
         self._sync_crescendo_outputs(previous)
-        self._render_all()
+        # The active General in the matrix; Registers 'General' boxes.
+        self._refresh(Panel.GENERALS, Panel.VOICES)
 
     def _delete_general(self, general_id: str) -> None:
         general = next(
@@ -145,4 +148,5 @@ class GeneralsPanel:
             self._perform(
                 lambda: self.organ_service.flush_effective_changes(previous)
             )
-            self._render_all()
+            # Matrix column; an active General's Registers 'General' boxes.
+            self._refresh(Panel.GENERALS, Panel.VOICES)
