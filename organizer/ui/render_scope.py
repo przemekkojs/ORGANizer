@@ -1,0 +1,48 @@
+"""Tracks which UI panels need re-rendering (pure logic, no Qt)."""
+
+from __future__ import annotations
+
+from enum import Enum, auto
+
+
+class Panel(Enum):
+    KEYBOARDS = auto()
+    CONTROLLERS = auto()
+    GENERALS = auto()
+    VOICES = auto()
+    COMBINATIONS = auto()
+    PROFILES = auto()
+
+
+# Tab titles as constructed in MainWindow.
+PANEL_TAB_KEYS: dict[Panel, str] = {
+    Panel.KEYBOARDS: "Keyboards",
+    Panel.CONTROLLERS: "Swells",
+    Panel.GENERALS: "Generals",
+    Panel.VOICES: "Registers",
+    Panel.COMBINATIONS: "Combinations",
+    Panel.PROFILES: "Instrument",
+}
+
+
+class DirtyTracker:
+    def __init__(self) -> None:
+        self._dirty: set[Panel] = set()
+
+    def mark(self, *panels: Panel) -> None:
+        self._dirty.update(panels)
+
+    def mark_all(self) -> None:
+        self._dirty.update(Panel)
+
+    def is_dirty(self, panel: Panel) -> bool:
+        return panel in self._dirty
+
+    def take_for_tab(self, tab_key: str) -> set[Panel]:
+        taken = {
+            panel
+            for panel in self._dirty
+            if PANEL_TAB_KEYS[panel] == tab_key
+        }
+        self._dirty -= taken
+        return taken
