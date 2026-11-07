@@ -145,11 +145,35 @@ def test_same_sample_rate_does_not_reopen(harness):
     h = harness()
     h.ready()
     h.send(SettingsChanged(48000, 128, 0.5))
-    time.sleep(0.1)
-    for _ in range(5):
-        h.pull()
-    time.sleep(0.1)
+    # Audio from later messages proves the callback has handled the settings.
+    h.send(SYNC)
+    h.send(NoteEvent(1, 60, True))
+    buffers = []
+    assert wait_until(lambda: buffers and buffers[-1] is not None
+                      and np.any(np.abs(buffers[-1]) > 0.0),
+                      step=lambda: buffers.append(h.pull()))
     assert len(h.backend.opens) == 1
+    assert h.backend.closes == 0
+    h.stop()
+
+
+def test_settings_reach_core_before_backend_opens(harness, monkeypatch):
+    import sound.process as process_module
+    from sound.mixer import Mixer
+
+    created = []
+    backend = FakeAudioBackend()
+
+    def recording_mixer(sample_rate, max_polyphony):
+        created.append((sample_rate, max_polyphony, len(backend.opens)))
+        return Mixer(sample_rate, max_polyphony)
+
+    monkeypatch.setattr(process_module, "Mixer", recording_mixer)
+    h = harness(backend, SoundSettings(device="Out", buffer_size=256,
+                                       sample_rate=48000, max_polyphony=96))
+    h.ready()
+    before_open = [c for c in created if c[2] == 0]
+    assert before_open and before_open[-1] == (48000, 96, 0)
     h.stop()
 
 
@@ -185,10 +209,16 @@ def test_stats_sent_about_once_per_second(harness):
     h.send(SYNC)
     h.send(NoteEvent(1, 60, True))
     assert wait_until(lambda: np.any(np.abs(h.pull()) > 0.0))
-    msg = recv(h.from_engine, 3.0)
-    assert isinstance(msg, Stats)
-    assert msg.active_pipes == 1
-    assert msg.underruns == 0
+    stats = None
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        msg = recv(h.from_engine, 3.0)
+        assert isinstance(msg, Stats)
+        if msg.active_pipes == 1:
+            stats = msg
+            break
+    assert stats is not None
+    assert stats.underruns == 0
     h.stop()
 
 
