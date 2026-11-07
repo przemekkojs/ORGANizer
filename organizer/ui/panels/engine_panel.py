@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -40,8 +40,17 @@ _STATUS_TEXT = {
 
 
 class EnginePanel:
+    # Device, buffer size and sample rate restart the engine process, so
+    # their edits are collected and applied once after this quiet period.
+    ENGINE_DEBOUNCE_MS = 400
+
     # ---- construction (once, from _build_ui) -----------------------------
     def _build_engine_section(self) -> None:
+        self._engine_pending: dict = {}
+        self._engine_debounce = QTimer(self)
+        self._engine_debounce.setSingleShot(True)
+        self._engine_debounce.setInterval(self.ENGINE_DEBOUNCE_MS)
+        self._engine_debounce.timeout.connect(self._engine_flush)
         self._engine_devices_listed = False
         self._engine_error_text = ""
         self._engine_last_status = self.sound_service.status
@@ -109,12 +118,12 @@ class EnginePanel:
         self.engine_enabled.toggled.connect(
             lambda on: self._engine_apply(enabled=bool(on)))
         self.engine_device.currentIndexChanged.connect(
-            lambda _i: self._engine_apply(device=self.engine_device.currentData()))
+            lambda _i: self._engine_defer(device=self.engine_device.currentData()))
         self.engine_refresh_devices.clicked.connect(self._engine_list_devices)
         self.engine_buffer.valueChanged.connect(
-            lambda value: self._engine_apply(buffer_size=int(value)))
+            lambda value: self._engine_defer(buffer_size=int(value)))
         self.engine_rate.currentIndexChanged.connect(
-            lambda _i: self._engine_apply(sample_rate=int(self.engine_rate.currentData())))
+            lambda _i: self._engine_defer(sample_rate=int(self.engine_rate.currentData())))
         self.engine_polyphony.valueChanged.connect(
             lambda value: self._engine_apply(max_polyphony=int(value)))
         self.engine_volume.valueChanged.connect(self._engine_volume_changed)
@@ -129,6 +138,7 @@ class EnginePanel:
 
     # ---- render (sync widgets from settings) -----------------------------
     def _render_engine(self) -> None:
+        self._engine_flush()  # widgets must not revert a pending edit
         settings = self.sound_service.settings
         widgets = (
             self.engine_enabled, self.engine_device, self.engine_buffer,
@@ -190,6 +200,18 @@ class EnginePanel:
         if updated != current:
             self.sound_service.apply_settings(updated)
 
+    def _engine_defer(self, **changes) -> None:
+        """Restart-class edit: apply once the widgets have been quiet."""
+        self._engine_pending.update(changes)
+        self._engine_debounce.start()
+
+    def _engine_flush(self) -> None:
+        """Apply a pending restart-class edit now (timer, render, close)."""
+        self._engine_debounce.stop()
+        pending, self._engine_pending = self._engine_pending, {}
+        if pending:
+            self._engine_apply(**pending)
+
     def _engine_volume_changed(self, value: int) -> None:
         self._engine_volume_label_update()
         if not self.engine_volume.isSliderDown():  # drag applies on release
@@ -223,7 +245,9 @@ class EnginePanel:
             self._engine_open_dialog()
         elif status in ("running", "stopped"):
             self._engine_close_dialog()
-        elif status == "error":
+        elif status == "error" and self._engine_error_text:
+            # Normally the text arrives next via ``error_occurred``, which
+            # shows it; never flash a placeholder in between.
             dialog = self._engine_visible_dialog()
             if dialog is not None:
                 dialog.show_error(self._engine_error_text)

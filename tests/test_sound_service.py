@@ -348,6 +348,40 @@ def test_toggling_enabled_leaves_no_orphans(setup):
     assert all(not p.alive and p.closed for p in setup.processes)
 
 
+def _fail_start(s):
+    s.service.start()
+    s.process.outbox.append(Failed("no device"))
+    s.service.poll()
+    assert s.service.status == "error"
+
+
+def test_non_restart_change_in_error_state_does_not_start(setup):
+    _fail_start(setup)
+    setup.service.apply_settings(
+        SoundSettings(master_volume=0.3, max_polyphony=32))
+    assert len(setup.processes) == 1
+    assert setup.service.status == "error"
+    assert setup.statuses == ["starting", "error"]
+    assert setup.store.load().master_volume == pytest.approx(0.3)
+
+
+@pytest.mark.parametrize("change", [
+    {"buffer_size": 1024}, {"device": "Speakers"}, {"sample_rate": 44100}])
+def test_restart_class_change_in_error_state_retries(setup, change):
+    _fail_start(setup)
+    setup.service.apply_settings(SoundSettings(**change))
+    assert len(setup.processes) == 2
+    assert setup.statuses == ["starting", "error", "starting"]
+
+
+def test_enabling_in_error_state_retries(setup):
+    _fail_start(setup)
+    setup.service.apply_settings(SoundSettings(enabled=False))
+    assert setup.statuses[-1] == "stopped"
+    setup.service.apply_settings(SoundSettings(enabled=True))
+    assert len(setup.processes) == 2
+
+
 def test_volume_change_sends_settings_changed(setup):
     setup.run()
     setup.service.apply_settings(SoundSettings(master_volume=0.5, max_polyphony=64))

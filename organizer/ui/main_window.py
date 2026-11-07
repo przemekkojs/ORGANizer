@@ -693,6 +693,8 @@ class MainWindow(
         self._message_timer.stop()
         self.midi_service.shutdown()
         self.sound_service.shutdown()
+        # Persist a debounced Engine edit; after shutdown it cannot spawn.
+        self._engine_flush()
         self._perform(self.organ_service.flush)
         super().closeEvent(event)
 

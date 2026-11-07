@@ -265,7 +265,12 @@ class SoundService(QObject):
             self.stop()
             return
         if self._session is None:
-            self.start()
+            # After a failed start only enabling or a restart-class change
+            # (device, buffer, sample rate) retries; volume/polyphony do not.
+            restart_class = ((new.device, new.buffer_size, new.sample_rate)
+                             != (old.device, old.buffer_size, old.sample_rate))
+            if self._status != ERROR or not old.enabled or restart_class:
+                self.start()
             return
         if (new.device, new.buffer_size) != (old.device, old.buffer_size):
             self.restart()

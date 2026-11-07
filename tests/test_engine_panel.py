@@ -7,6 +7,7 @@ from dataclasses import replace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication,
     QCheckBox,
@@ -151,9 +152,11 @@ def test_widget_changes_apply_settings(env, monkeypatch):
     _show_engine(window)
     calls = _spy(window, monkeypatch)
     _w(window, QSpinBox, "engine-buffer").setValue(256)
+    window._engine_flush()
     assert calls[-1].buffer_size == 256
     rate = _w(window, QComboBox, "engine-rate")
     rate.setCurrentIndex(rate.findData(44100))
+    window._engine_flush()
     assert calls[-1].sample_rate == 44100
     _w(window, QSpinBox, "engine-polyphony").setValue(64)
     assert calls[-1].max_polyphony == 64
@@ -161,10 +164,58 @@ def test_widget_changes_apply_settings(env, monkeypatch):
     assert calls[-1].master_volume == pytest.approx(0.25)
     device = _w(window, QComboBox, "engine-device")
     device.setCurrentIndex(device.findText("Speakers"))
+    window._engine_flush()
     assert calls[-1].device == "Speakers"
     device.setCurrentIndex(device.findText("Default"))
+    window._engine_flush()
     assert calls[-1].device is None
     assert window.sound_service.settings == calls[-1]
+
+
+def test_rapid_restart_class_changes_apply_once_after_debounce(env, monkeypatch):
+    window, _ = env
+    _show_engine(window)
+    calls = _spy(window, monkeypatch)
+    buffer = _w(window, QSpinBox, "engine-buffer")
+    for _ in range(5):
+        buffer.stepUp()
+    rate = _w(window, QComboBox, "engine-rate")
+    rate.setCurrentIndex(rate.findData(96000))
+    rate.setCurrentIndex(rate.findData(44100))
+    device = _w(window, QComboBox, "engine-device")
+    device.setCurrentIndex(device.findText("Speakers"))
+    assert calls == []  # nothing until the debounce fires
+    assert window._engine_debounce.isActive()
+    window._engine_debounce.setInterval(1)  # let the real timer fire
+    window._engine_debounce.start()
+    QTest.qWait(50)
+    assert len(calls) == 1
+    assert (calls[0].buffer_size, calls[0].sample_rate, calls[0].device) == (
+        512 + 5, 44100, "Speakers")
+    window._engine_flush()
+    assert len(calls) == 1  # nothing pending any more
+
+
+def test_non_restart_changes_apply_immediately(env, monkeypatch):
+    window, _ = env
+    calls = _spy(window, monkeypatch)
+    _w(window, QSpinBox, "engine-polyphony").stepUp()
+    assert calls[-1].max_polyphony == 257
+    _w(window, QSlider, "engine-volume").setValue(10)
+    assert calls[-1].master_volume == pytest.approx(0.1)
+
+
+def test_pending_change_is_flushed_on_close(tmp_path):
+    window, midi, _ = _make(tmp_path)
+    try:
+        _w(window, QSpinBox, "engine-buffer").setValue(2048)
+        assert window._engine_debounce.isActive()
+        window.close()
+        assert SoundSettingsStore(tmp_path / "sound-engine.json").load(
+            ).buffer_size == 2048
+        assert window.sound_service.status == "stopped"  # no spawn on close
+    finally:
+        dispose_window(window, midi)
 
 
 def test_syncing_widgets_from_settings_does_not_apply(loaded, monkeypatch):
@@ -264,6 +315,34 @@ def test_dialog_not_reopened_after_user_closes_it_for_same_start(env):
     bar = window._engine_dialog.findChild(QProgressBar, "engine-progress")
     assert bar.isVisible() and bar.maximum() == 0
     assert not window._engine_dialog.error_label.isVisible()
+
+
+def test_error_after_running_does_not_reopen_dialog(env):
+    window, _ = env
+    service = window.sound_service
+    service.status_changed.emit("starting")
+    service.status_changed.emit("running")
+    dialog = window._engine_dialog
+    assert not dialog.isVisible()
+    service.status_changed.emit("error")
+    service.error_occurred.emit("Sound engine process exited unexpectedly")
+    assert not dialog.isVisible()
+    assert "exited unexpectedly" in _w(window, QLabel, "engine-status").text()
+
+
+def test_error_status_does_not_flash_unknown_error(env):
+    window, _ = env
+    service = window.sound_service
+    service.status_changed.emit("starting")
+    dialog = window._engine_dialog
+    shown = []
+    original = dialog.show_error
+    dialog.show_error = lambda text: (shown.append(text), original(text))
+    service.status_changed.emit("error")
+    assert shown == []
+    assert "Unknown error" not in dialog.error_label.text()
+    service.error_occurred.emit("no device")
+    assert shown == ["no device"]
 
 
 def test_stopped_closes_dialog(env):
