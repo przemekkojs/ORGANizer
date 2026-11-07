@@ -33,3 +33,4 @@ native/midi/cmake_install.cmake
 # Numba on-disk cache
 *.nbi
 *.nbc
+.superpowers/
