@@ -47,3 +47,17 @@ def test_unknown_keys_and_bad_types_ignored(tmp_path):
 
 def test_default_path():
     assert default_settings_path() == Path.home() / ".organizer" / "sound-engine.json"
+
+
+def test_bool_in_int_field_keeps_default(tmp_path):
+    p = tmp_path / "s.json"
+    p.write_text('{"buffer_size": true, "max_polyphony": false}', encoding="utf-8")
+    assert SoundSettingsStore(p).load() == SoundSettings()
+
+
+def test_non_finite_values_keep_defaults(tmp_path):
+    p = tmp_path / "s.json"
+    for key in ("buffer_size", "sample_rate", "max_polyphony", "master_volume"):
+        for bad in ("NaN", "Infinity", "-Infinity", "1e999"):
+            p.write_text('{"%s": %s}' % (key, bad), encoding="utf-8")
+            assert SoundSettingsStore(p).load() == SoundSettings()
