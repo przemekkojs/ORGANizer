@@ -268,6 +268,37 @@ Crescendo configurations in the active profile and stay associated with stable
 voice and coupler identifiers. Use the Crescendo configuration controls to
 create, save, load, rename, or delete independent configurations.
 
+## Engine tab (built-in sound engine)
+
+ORGANizer has a small built-in synthesizer that plays the drawn voices while
+you play the keyboards. It runs **alongside** Hauptwerk, not instead of it:
+every keyboard note (after channel couplers) still goes to Hauptwerk on
+`ORGANizer-Output`, and the same note also sounds every drawn voice of that
+keyboard here. Each voice sounds at its footage pitch (8' = concert pitch,
+4' an octave up, 2 2/3' a twelfth up) with a simple timbre from its voice type
+(flute, string, principal, mixture, reed). Generals, Swells and other control
+messages never sound; registers drawn by a General, Crescendo or combination
+sound like hand-drawn ones, and cancelled voices are silent.
+
+The engine runs in its own process. At startup a progress dialog shows its
+stages (starting, compiling the synthesis kernel - slow only the first time,
+the result is cached under `~/.organizer/numba-cache` - and opening the audio
+device) and closes when it is ready; if it fails, the dialog shows the error.
+The **Engine** tab has:
+
+- **Enable sound engine**: uncheck it to stop the engine completely (Hauptwerk
+  is unaffected); check it to start it again.
+- **Audio device** (Default or a listed output; **Refresh** relists them),
+  **Buffer size** and **Sample rate**: changing these restarts the engine.
+- **Max polyphony** (pipes sounding at once; the oldest is stolen beyond it)
+  and **Master volume**: applied without a restart.
+- **Status** and **Activity** (active pipes, audio underruns).
+
+Settings are saved in `~/.organizer/sound-engine.json`. Requirements: `numpy`,
+`numba` and `sounddevice` (in `requirements.txt`) and a working audio output
+device. Without one the engine reports an error and the rest of the app works
+as before.
+
 ## Theming and dialogs
 
 The interface is styled by a shared QSS stylesheet plus JSON themes (`organizer/themes/`: Graphite
