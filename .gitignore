@@ -30,3 +30,6 @@ native/midi/*.vcxproj
 native/midi/*.vcxproj.filters
 native/midi/pybind11.sln
 native/midi/cmake_install.cmake
+# Numba on-disk cache
+*.nbi
+*.nbc
