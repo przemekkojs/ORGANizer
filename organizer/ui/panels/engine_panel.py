@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from organizer.ui.dialogs.engine_startup_dialog import EngineStartupDialog
+from sound.devices import migrate_device_name
 from sound.settings import SAMPLE_RATES
 
 DEFAULT_DEVICE = "Default"
@@ -161,11 +162,18 @@ class EnginePanel:
         self._engine_show_status(self._engine_last_status)
 
     def _engine_select_device(self, device: str | None) -> None:
-        """Select ``device``; an unlisted saved device is kept as an item."""
+        """Select ``device``; an unlisted saved device is kept as an item.
+
+        A bare saved name (settings from before devices were named
+        ``"<name>, <host API>"``) shows as its first listed match, which is
+        also what the engine opens for it; it is saved in the new form once
+        the user picks a device."""
         combo = self.engine_device
         if device is None:
             combo.setCurrentIndex(0)
             return
+        listed = [combo.itemData(i) for i in range(1, combo.count())]
+        device = migrate_device_name(device, [d for d in listed if d])
         index = combo.findData(device)
         if index < 0:
             combo.addItem(device, device)

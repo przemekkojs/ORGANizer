@@ -147,6 +147,22 @@ def test_widgets_reflect_loaded_settings(loaded):
     assert _w(window, QSlider, "engine-volume").value() == 50
 
 
+def test_bare_saved_device_shows_as_first_host_api_match(loaded, monkeypatch):
+    window, lister = loaded  # saved device: bare "Headphones"
+    lister.names = ["Speakers, MME", "Headphones, MME", "Headphones, Windows WASAPI"]
+    calls = _spy(window, monkeypatch)
+    _show_engine(window)
+    device = _w(window, QComboBox, "engine-device")
+    assert device.currentText() == "Headphones, MME"
+    assert [device.itemText(i) for i in range(device.count())] == [
+        "Default", "Speakers, MME", "Headphones, MME", "Headphones, Windows WASAPI"]
+    window._engine_flush()
+    assert calls == []  # shown migrated, not re-applied (no engine restart)
+    device.setCurrentIndex(device.findText("Headphones, Windows WASAPI"))
+    window._engine_flush()
+    assert calls[-1].device == "Headphones, Windows WASAPI"
+
+
 def test_widget_changes_apply_settings(env, monkeypatch):
     window, _ = env
     _show_engine(window)
@@ -371,13 +387,14 @@ def test_dialog_standalone_set_stage_clamps_and_show_error(env):
 
 def test_list_output_devices_uses_sounddevice_lazily(monkeypatch):
     monkeypatch.delenv("ORGANIZER_DISABLE_SOUND", raising=False)
+    hostapis = ({"name": "MME"}, {"name": "Windows WASAPI"})
     fake = types.SimpleNamespace(query_devices=lambda: [
-        {"name": "Mic", "max_output_channels": 0},
-        {"name": "Speakers", "max_output_channels": 2},
-        {"name": "Speakers", "max_output_channels": 2},
-    ])
+        {"name": "Mic", "hostapi": 0, "max_output_channels": 0},
+        {"name": "Speakers", "hostapi": 0, "max_output_channels": 2},
+        {"name": "Speakers", "hostapi": 1, "max_output_channels": 2},
+    ], query_hostapis=lambda index=None: hostapis)
     monkeypatch.setitem(sys.modules, "sounddevice", fake)
-    assert devices.list_output_devices() == ["Speakers"]
+    assert devices.list_output_devices() == ["Speakers, MME", "Speakers, Windows WASAPI"]
 
 
 def test_list_output_devices_tolerates_failure(monkeypatch):

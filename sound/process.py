@@ -40,6 +40,7 @@ from typing import Protocol  # noqa: E402
 import numpy as np  # noqa: E402
 
 from sound.core import SoundEngineCore  # noqa: E402
+from sound.devices import list_output_devices, resolve_output_device  # noqa: E402
 from sound.kernel import render  # noqa: E402
 from sound.mixer import Mixer  # noqa: E402
 from sound.pipes import TABLE_SIZE  # noqa: E402
@@ -73,7 +74,8 @@ class SoundDeviceBackend:
         import sounddevice as sd  # lazy: the module must import without it
 
         self.close()
-        info = sd.query_devices(device or None, "output")
+        target = resolve_output_device(device, sd)
+        info = sd.query_devices(target, "output")
         channels = max(1, min(2, int(info["max_output_channels"])))
 
         def _fill(outdata, frames, _time, status):
@@ -87,7 +89,7 @@ class SoundDeviceBackend:
                 outdata.fill(0)
 
         stream = sd.OutputStream(
-            samplerate=sample_rate, blocksize=buffer_size, device=device or None,
+            samplerate=sample_rate, blocksize=buffer_size, device=target,
             channels=channels, dtype="float32", callback=_fill)
         stream.start()
         self._stream = stream
@@ -101,10 +103,7 @@ class SoundDeviceBackend:
                 stream.close()
 
     def list_devices(self) -> list[str]:
-        import sounddevice as sd
-
-        return [d["name"] for d in sd.query_devices()
-                if d["max_output_channels"] > 0]
+        return list_output_devices()
 
 
 def warm_up_kernel() -> None:
