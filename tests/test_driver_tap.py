@@ -3,6 +3,7 @@
 import time
 
 from midi import MidiCommunicationDriver, MidiDevice, MidiDriver
+from midi.messages import ControlKey
 from tests.fakes import FakeRtMidi
 
 INPUT = "ORGANizer-Input 9"
@@ -99,17 +100,18 @@ def test_reserved_channels_and_non_note_messages_are_ignored(tmp_path):
     calls = []
     driver.add_virtual_note_listener(lambda *args: calls.append(args))
 
+    # The keyboard send path (device input after couplers) filters too.
     for channel in (12, 13, 14, 15):
-        driver._send_virtual_message([0x90 | (channel - 1), 10, 1])
-        driver._send_virtual_message([0x80 | (channel - 1), 10, 0])
-    driver._send_virtual_message([0xB0, 7, 100])  # CC, channel 1
-    driver._send_virtual_message([0xC0, 3])  # program change
-    driver._send_virtual_message([0xE0, 0, 64])  # pitch bend
+        driver._send_keyboard_message([0x90 | (channel - 1), 10, 1])
+        driver._send_keyboard_message([0x80 | (channel - 1), 10, 0])
+    driver._send_keyboard_message([0xB0, 7, 100])  # CC, channel 1
+    driver._send_keyboard_message([0xC0, 3])  # program change
+    driver._send_keyboard_message([0xE0, 0, 64])  # pitch bend
     driver.process_device_message(device_a, [0xB0, 7, 90])
     assert calls == []
 
-    driver._send_virtual_message([0x9F, 40, 100])  # channel 16 is ordinary
-    driver._send_virtual_message([0x9A, 41, 100])  # channel 11
+    driver._send_keyboard_message([0x9F, 40, 100])  # channel 16 is ordinary
+    driver._send_keyboard_message([0x9A, 41, 100])  # channel 11
     assert calls == [(16, 40, True), (11, 41, True)]
 
 
@@ -117,10 +119,66 @@ def test_reserved_channels_are_ignored_by_base_driver(tmp_path):
     _, driver, _, _ = make_base(tmp_path)
     calls = []
     driver.add_virtual_note_listener(lambda *args: calls.append(args))
-    driver._send_virtual_message([0x9B, 10, 1])  # channel 12
-    driver._send_virtual_message([0x9D, 10, 1])  # channel 14
-    driver._send_virtual_message([0x9E, 10, 1])  # channel 15
+    driver._send_keyboard_message([0x9B, 10, 1])  # channel 12
+    driver._send_keyboard_message([0x9D, 10, 1])  # channel 14
+    driver._send_keyboard_message([0x9E, 10, 1])  # channel 15
     assert calls == []
+
+
+def test_engine_control_notes_on_keyboard_channel_are_not_reported(tmp_path):
+    # A host-confirmed General / controller toggle / Combination pulse on
+    # channel 1 must not sound keyboard 1.
+    rtmidi, driver, _, _ = make_comm(tmp_path)
+    general = ControlKey("note", 1, 36)
+    driver.set_control_confirmers(lambda key: {"host"} if key == general else set())
+    calls = []
+    driver.add_virtual_note_listener(lambda *args: calls.append(args))
+    driver.start()
+    try:
+        (out,) = rtmidi.outputs_opened_on(OUTPUT)
+        driver.request_change(general, 1, 0)
+        assert wait_for(lambda: [0x90, 36, 100] in out.sent)
+        driver.send_unconfirmed(general, 0, {"host"})  # e.g. notify_off
+        assert wait_for(lambda: [0x80, 36, 0] in out.sent)
+        driver._send_virtual_message([0x90, 37, 100])  # rollback/feedback path
+        assert wait_for(lambda: [0x90, 37, 100] in out.sent)
+        time.sleep(0.05)
+        assert calls == []
+    finally:
+        driver.stop()
+
+
+def test_public_send_virtual_message_is_not_reported(tmp_path):
+    for make in (make_base, make_comm):
+        _, driver, _, _ = make(tmp_path / make.__name__)
+        calls = []
+        driver.add_virtual_note_listener(lambda *args: calls.append(args))
+        driver.send_virtual_message([0x90, 60, 100])
+        driver.send_virtual_message([0x80, 60, 0])
+        assert calls == []
+
+
+def test_coupler_retarget_reports_held_note_on_and_off(tmp_path):
+    _, driver, _, device_b = make_comm(tmp_path, ports=("A", "B"))
+    driver.set_channel_couplers([("b", "b", 0)])
+    calls = []
+    driver.add_virtual_note_listener(lambda *args: calls.append(args))
+
+    driver.process_device_message(device_b, [0x90, 60, 100])  # held on B
+    assert calls == [(5, 60, True)]
+    calls.clear()
+
+    # A/B engaged while the key is held: B's note also sounds on A.
+    driver.set_channel_couplers([("b", "b", 0), ("a", "b", 0)])
+    assert calls == [(3, 60, True)]
+    calls.clear()
+
+    driver.set_channel_couplers([("b", "b", 0)])  # disengaged, still held
+    assert calls == [(3, 60, False)]
+    calls.clear()
+
+    driver.process_device_message(device_b, [0x80, 60, 0])
+    assert calls == [(5, 60, False)]
 
 
 def test_note_on_velocity_zero_is_off(tmp_path):

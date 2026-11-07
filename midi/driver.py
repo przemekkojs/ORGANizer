@@ -501,7 +501,7 @@ class MidiDriver:
             logical_message = self._map_to_logical(device_id, packet)
             virtual_messages = self._couple_message(device_id, packet)
         for virtual_message in virtual_messages:
-            self._send_virtual_message(virtual_message)
+            self._send_keyboard_message(virtual_message)
         self.router.process_message(device_id, logical_message)
 
     def process_external_message(self, message: Iterable[int]) -> None:
@@ -712,10 +712,13 @@ class MidiDriver:
     def add_virtual_note_listener(
         self, listener: Callable[[int, int, bool], None]
     ) -> Callable[[], None]:
-        """Call ``listener(logical_channel, note, on)`` for every Note On/Off
-        sent (or that would be sent) on the virtual output on an ordinary
-        channel (not 12-15), after couplers. Runs on the sending thread, so it
-        must be cheap and never block. Returns an idempotent remover."""
+        """Call ``listener(logical_channel, note, on)`` for every keyboard
+        Note On/Off (device input after couplers, and coupler held-note
+        retargets) on an ordinary channel (not 12-15), whether or not the
+        virtual output is available. Engine control sends and
+        ``send_virtual_message`` are not reported. Runs on the sending
+        thread, so it must be cheap and never block. Returns an idempotent
+        remover."""
         with self._virtual_note_listener_lock:
             self._virtual_note_listeners = (*self._virtual_note_listeners, listener)
         removed = False
@@ -755,8 +758,15 @@ class MidiDriver:
             except Exception:
                 logger.exception("Virtual note listener failed")
 
-    def _send_virtual_message(self, message: list[int]) -> None:
+    def _send_keyboard_message(self, message: list[int]) -> None:
+        """Send a keyboard-originated virtual message (device input after
+        couplers, or a coupler retarget) and report it to the note tap.
+        Control traffic uses ``_send_virtual_message`` directly and is not
+        reported."""
         self._notify_virtual_note(message)
+        self._send_virtual_message(message)
+
+    def _send_virtual_message(self, message: list[int]) -> None:
         with self._virtual_output_lock:
             if self._virtual_output is not None:
                 self._virtual_output.send_message(message)
