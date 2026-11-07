@@ -55,6 +55,15 @@ def test_bool_in_int_field_keeps_default(tmp_path):
     assert SoundSettingsStore(p).load() == SoundSettings()
 
 
+def test_huge_integers_keep_defaults(tmp_path):
+    # math.isfinite raises OverflowError for ints beyond float range.
+    p = tmp_path / "s.json"
+    huge = "9" * 400
+    for key in ("buffer_size", "sample_rate", "max_polyphony", "master_volume"):
+        p.write_text('{"%s": %s}' % (key, huge), encoding="utf-8")
+        assert SoundSettingsStore(p).load() == SoundSettings()
+
+
 def test_non_finite_values_keep_defaults(tmp_path):
     p = tmp_path / "s.json"
     for key in ("buffer_size", "sample_rate", "max_polyphony", "master_volume"):

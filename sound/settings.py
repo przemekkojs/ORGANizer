@@ -26,9 +26,14 @@ def default_settings_path() -> Path:
 
 
 def _is_num(v) -> bool:
-    # Fractional values are truncated intentionally; non-finite ones are ignored.
-    return (isinstance(v, (int, float)) and not isinstance(v, bool)
-            and math.isfinite(v))
+    # Fractional values are truncated intentionally; non-finite ones and ints
+    # beyond float range (isfinite raises OverflowError) are ignored.
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return False
+    try:
+        return math.isfinite(v)
+    except OverflowError:
+        return False
 
 
 class SoundSettingsStore:
