@@ -314,22 +314,29 @@ class SoundService(QObject):
         session = self._session
         if session is None:
             return
+        if not self._drain(session):
+            return
+        if not session.handle.is_alive():
+            # It may have sent its reason (Failed) just before exiting.
+            if self._drain(session):
+                self._fail("Sound engine process exited unexpectedly")
+            return
+        if self._status == RUNNING:
+            # Safety net: applied state changes that reached no hook.
+            self.sync()
+
+    def _drain(self, session: _Session) -> bool:
+        """Handle every waiting message; False once ``session`` is gone."""
         handle = session.handle
         try:
             while self._session is session and handle.poll():
                 self._handle_message(handle.recv())
         except (OSError, EOFError) as exc:
             if self._session is session:
-                self._fail(f"Sound engine connection lost: {exc or type(exc).__name__}")
-            return
-        if self._session is not session:
-            return
-        if not handle.is_alive():
-            self._fail("Sound engine process exited unexpectedly")
-            return
-        if self._status == RUNNING:
-            # Safety net: applied state changes that reached no hook.
-            self.sync()
+                self._fail(f"Sound engine connection lost: "
+                           f"{str(exc) or type(exc).__name__}")
+            return False
+        return self._session is session
 
     def _handle_message(self, msg: Any) -> None:
         if isinstance(msg, Stage):

@@ -195,6 +195,33 @@ def test_dead_process_gives_error(setup):
     assert setup.process.closed
 
 
+def test_connection_lost_error_names_the_exception_type(setup):
+    setup.run()
+
+    def broken():
+        raise EOFError()  # str() is empty
+
+    setup.process.outbox.append(Stats(0, 0))
+    setup.process.recv = broken
+    setup.service.poll()
+    assert setup.service.status == "error"
+    assert setup.errors == ["Sound engine connection lost: EOFError"]
+
+
+def test_failed_arriving_as_process_exits_is_reported(setup):
+    setup.run()
+    process = setup.process
+    late = iter([False])
+
+    # The engine sends Failed and exits between our poll() and is_alive().
+    process.poll = lambda: next(late, True) and bool(process.outbox)
+    process.outbox.append(Failed("device vanished"))
+    process.alive = False
+    setup.service.poll()
+    assert setup.service.status == "error"
+    assert setup.errors == ["device vanished"]
+
+
 def test_ready_sends_one_full_sync(setup):
     setup.v1.enabled = True
     setup.run()
