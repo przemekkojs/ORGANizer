@@ -1,0 +1,71 @@
+"""Persisted sound engine settings (Qt-free, JSON)."""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+SAMPLE_RATES = (44100, 48000, 96000)
+
+
+@dataclass
+class SoundSettings:
+    enabled: bool = True
+    device: str | None = None
+    buffer_size: int = 512
+    sample_rate: int = 48000
+    max_polyphony: int = 256
+    master_volume: float = 0.8
+
+
+def default_settings_path() -> Path:
+    return Path.home() / ".organizer" / "sound-engine.json"
+
+
+def _is_num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+class SoundSettingsStore:
+    def __init__(self, path: Path):
+        self.path = Path(path)
+
+    def load(self) -> SoundSettings:
+        s = SoundSettings()
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return s
+        if not isinstance(data, dict):
+            return s
+        if isinstance(data.get("enabled"), bool):
+            s.enabled = data["enabled"]
+        if isinstance(data.get("device"), str):
+            s.device = data["device"]
+        if _is_num(data.get("buffer_size")):
+            s.buffer_size = max(64, min(4096, int(data["buffer_size"])))
+        if _is_num(data.get("sample_rate")):
+            rate = int(data["sample_rate"])
+            if rate in SAMPLE_RATES:
+                s.sample_rate = rate
+        if _is_num(data.get("max_polyphony")):
+            s.max_polyphony = max(8, min(1024, int(data["max_polyphony"])))
+        if _is_num(data.get("master_volume")):
+            s.master_volume = max(0.0, min(1.0, float(data["master_volume"])))
+        return s
+
+    def save(self, settings: SoundSettings) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=self.path.parent, suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(asdict(settings), f, indent=2)
+            os.replace(tmp, self.path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
