@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from sound.mixer import DEFAULT_GAIN
+
 
 class RecordingMixer:
     """Records calls and tracks which keys sound, without any audio."""
@@ -14,7 +16,7 @@ class RecordingMixer:
         self.calls: list[tuple] = []
         self.sounding: dict = {}
 
-    def note_on(self, key, pipe, gain: float = 0.15) -> None:
+    def note_on(self, key, pipe, gain: float = DEFAULT_GAIN) -> None:
         self.calls.append(("on", key, pipe))
         self.sounding[key] = pipe
 

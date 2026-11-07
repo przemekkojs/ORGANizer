@@ -3,7 +3,9 @@ from fractions import Fraction
 import numpy as np
 
 from sound.mixer import Mixer
-from sound.pipes import FlueFlutePipe, FluePrincipalPipe
+from sound.pipes import (
+    FlueFlutePipe, FluePrincipalPipe, FlueStringPipe, MixturePipe, ReedPipe,
+)
 
 SR = 48000
 EIGHT = Fraction(8)
@@ -165,14 +167,81 @@ def test_process_reuses_buffer():
 
 
 def test_set_master_scales_output():
-    loud = Mixer(SR, 4)
-    quiet = Mixer(SR, 4)
+    loud = Mixer(SR, 4, seed=5)  # same seed: the same random start phase
+    quiet = Mixer(SR, 4, seed=5)
     quiet.set_master(0.5)
     for mixer in (loud, quiet):
         mixer.note_on("a", flute())
     a = loud.process(4800).copy()
     b = quiet.process(4800).copy()
     assert np.allclose(b, a * 0.5, atol=1e-4)
+
+
+CHORD = (48, 52, 55, 60, 64)  # C3 E3 G3 C4 E4
+STOPS = [(FluePrincipalPipe, Fraction(8)), (FluePrincipalPipe, Fraction(4)),
+         (FluePrincipalPipe, Fraction(16)), (FluePrincipalPipe, Fraction(2)),
+         (FlueFlutePipe, Fraction(8)), (FlueFlutePipe, Fraction(4)),
+         (FlueFlutePipe, Fraction(8, 3)), (FlueStringPipe, Fraction(8)),
+         (FlueStringPipe, Fraction(8)), (ReedPipe, Fraction(8)),
+         (ReedPipe, Fraction(16)), (ReedPipe, Fraction(4)),
+         (MixturePipe, Fraction(2)), (MixturePipe, Fraction(1)),
+         (FluePrincipalPipe, Fraction(8)), (FlueFlutePipe, Fraction(2)),
+         (FlueStringPipe, Fraction(4)), (ReedPipe, Fraction(8)),
+         (FluePrincipalPipe, Fraction(4)), (FlueFlutePipe, Fraction(16))]
+
+
+def _pre_limiter(mixer, frames=SR // 2):
+    """Settled output with the tanh limiter undone (master 1.0)."""
+    mixer.process(SR // 10)  # past the attack
+    out = mixer.process(frames).astype(np.float64)
+    assert np.abs(out).max() < 1.0
+    return np.arctanh(out)
+
+
+def test_full_chord_stays_below_limiter_and_single_pipe_is_audible():
+    # 100 pipes: a 5-note chord on 20 stops (the same pitch on several of
+    # them). Documented bounds before the limiter at master 1.0: RMS < 0.5,
+    # peak < 1.5; one pipe alone RMS > 0.01 (about -40 dBFS).
+    mixer = Mixer(SR, 256, seed=7)
+    for stop, (cls, footage) in enumerate(STOPS):
+        for note in CHORD:
+            mixer.note_on((stop, note), cls(note, footage, SR))
+    assert mixer.active_count == 100
+    chord = _pre_limiter(mixer)
+    rms = float(np.sqrt(np.mean(chord ** 2)))
+    assert rms < 0.5
+    assert np.abs(chord).max() < 1.5
+
+    single = Mixer(SR, 16, seed=7)
+    single.note_on("a", FluePrincipalPipe(60, Fraction(8), SR))
+    alone = _pre_limiter(single)
+    assert float(np.sqrt(np.mean(alone ** 2))) > 0.01
+
+
+def test_same_pitch_on_many_stops_does_not_add_coherently():
+    mixer = Mixer(SR, 64, seed=3)
+    for stop in range(10):
+        mixer.note_on(stop, FluePrincipalPipe(60, Fraction(8), SR))
+    ten = _pre_limiter(mixer)
+    one_mixer = Mixer(SR, 4, seed=3)
+    one_mixer.note_on(0, FluePrincipalPipe(60, Fraction(8), SR))
+    one = _pre_limiter(one_mixer)
+    rms = lambda x: float(np.sqrt(np.mean(x ** 2)))  # noqa: E731
+    # Coherent (all phase 0) would be 10x; random phases give about sqrt(10).
+    assert rms(ten) < 6.0 * rms(one)
+
+
+def test_initial_phases_are_random_but_seedable():
+    def phases(seed):
+        mixer = Mixer(SR, 8, seed=seed)
+        for key in range(4):
+            mixer.note_on(key, flute())
+        return mixer._phase[:4].copy()
+
+    assert np.array_equal(phases(1), phases(1))
+    assert not np.array_equal(phases(1), phases(2))
+    assert len(set(phases(1).tolist())) == 4
+    assert np.all((phases(1) >= 0.0) & (phases(1) < 1.0))
 
 
 def test_set_max_polyphony_lower_steals_and_higher_grows():

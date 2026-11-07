@@ -14,6 +14,10 @@ from sound.pipes import TABLE_SIZE, VirtualPipe
 
 _INITIAL_TABLES = 16
 _INITIAL_FRAMES = 1024
+# Per-pipe gain: one 8' pipe sounds at about -33 dBFS RMS (0.02-0.04), a
+# 100-pipe chord with random phases stays near RMS 0.3 (peaks ~1.2), so the kernel's tanh is only a safety
+# limiter (see tests/sound/test_mixer.py for the documented bounds).
+DEFAULT_GAIN = 0.05
 
 
 def _ramp_step(ms: float, sample_rate: int) -> float:
@@ -23,8 +27,12 @@ def _ramp_step(ms: float, sample_rate: int) -> float:
 
 class Mixer:
     def __init__(self, sample_rate: int, max_polyphony: int,
-                 attack_ms: float = 8.0, release_ms: float = 60.0):
+                 attack_ms: float = 8.0, release_ms: float = 60.0,
+                 seed: int | None = None):
         self.sample_rate = int(sample_rate)
+        # Random start phases: the same pitch on several stops (and octave
+        # partials of a chord) adds incoherently (~sqrt(N)), not N times.
+        self._rng = np.random.default_rng(seed)
         self._attack_step = _ramp_step(attack_ms, self.sample_rate)
         self._release_step = _ramp_step(release_ms, self.sample_rate)
         self._master = 1.0
@@ -40,7 +48,8 @@ class Mixer:
 
     # -- public API -----------------------------------------------------
 
-    def note_on(self, key: Hashable, pipe: VirtualPipe, gain: float = 0.15) -> None:
+    def note_on(self, key: Hashable, pipe: VirtualPipe,
+                gain: float = DEFAULT_GAIN) -> None:
         if not pipe.audible:
             return
         offset = self._table_offset(pipe)
@@ -59,7 +68,7 @@ class Mixer:
             self._steal()
         slot = self._free_slot()
         self._state[slot] = SOUNDING
-        self._phase[slot] = 0.0
+        self._phase[slot] = self._rng.random()  # attack ramps from 0: no click
         self._inc[slot] = inc
         self._gain[slot] = gain
         self._env[slot] = 0.0
