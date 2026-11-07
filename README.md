@@ -288,11 +288,22 @@ The **Engine** tab has:
 
 - **Enable sound engine**: uncheck it to stop the engine completely (Hauptwerk
   is unaffected); check it to start it again.
-- **Audio device** (Default or a listed output; **Refresh** relists them),
-  **Buffer size** and **Sample rate**: changing these restarts the engine.
-- **Max polyphony** (pipes sounding at once; the oldest is stolen beyond it)
-  and **Master volume**: applied without a restart.
+- **Audio device** (Default or a listed output, shown as
+  `name, host API` - for example `Speakers, Windows WASAPI` - because the same
+  device appears once per Windows audio API; **Refresh** relists them) and
+  **Buffer size**: changing these restarts the engine. A device saved by bare
+  name in older settings opens as its first match.
+- **Sample rate**: the engine reopens its audio stream at the new rate (a
+  short gap, no restart).
+- **Max polyphony** (pipes sounding at once; beyond it releasing pipes are
+  stolen first, then the oldest sounding one) and **Master volume**: applied
+  without a restart.
 - **Status** and **Activity** (active pipes, audio underruns).
+
+Held notes are released when MIDI input is restarted (rescan, profile
+devices reloaded, start/shutdown) or a device endpoint is disconnected,
+reconnected or reconfigured, so no note sticks when its Note Off can no
+longer arrive.
 
 Settings are saved in `~/.organizer/sound-engine.json`. Requirements: `numpy`,
 `numba` and `sounddevice` (in `requirements.txt`) and a working audio output
