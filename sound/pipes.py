@@ -1,0 +1,84 @@
+"""Virtual pipe models: band-limited single-period wavetables."""
+from __future__ import annotations
+
+from fractions import Fraction
+
+import numpy as np
+
+from sound.frequency import pipe_frequency
+
+TABLE_SIZE = 2048
+_PEAK = 0.9
+_AUDIBLE_RATIO = 0.45
+
+
+def additive_table(harmonics: dict[int, float]) -> np.ndarray:
+    """One period built from ``{harmonic: amplitude}``, normalised to peak 0.9."""
+    phase = 2.0 * np.pi * np.arange(TABLE_SIZE) / TABLE_SIZE
+    table = np.zeros(TABLE_SIZE, dtype=np.float64)
+    for harmonic, amplitude in harmonics.items():
+        table += amplitude * np.sin(harmonic * phase)
+    peak = np.abs(table).max()
+    if peak > 0:
+        table *= _PEAK / peak
+    return table.astype(np.float32)
+
+
+class VirtualPipe:
+    def __init__(self, note: int, footage: Fraction | None, sample_rate: int,
+                 params: dict | None = None):
+        self.note = note
+        self.sample_rate = sample_rate
+        self.params = dict(params or {})
+        self.frequency = pipe_frequency(note, footage)
+        self.audible = self.frequency < _AUDIBLE_RATIO * sample_rate
+
+    def _max_harmonic(self) -> int:
+        # Strictly below Nyquist and representable in the table.
+        limit = int(np.ceil(0.5 * self.sample_rate / self.frequency)) - 1
+        return max(1, min(limit, TABLE_SIZE // 2 - 1))
+
+    def _harmonics(self) -> dict[int, float]:
+        raise NotImplementedError
+
+    def make_sound(self) -> np.ndarray:
+        if not self.audible:
+            return np.zeros(0, dtype=np.float32)
+        return additive_table(self._harmonics())
+
+
+class FlueFlutePipe(VirtualPipe):
+    def _harmonics(self):
+        return {1: 1.0}
+
+
+class FluePrincipalPipe(VirtualPipe):
+    def _harmonics(self):
+        return {n: 1.0 / n for n in range(1, self._max_harmonic() + 1)}
+
+
+class FlueStringPipe(VirtualPipe):
+    def _harmonics(self):
+        return {n: (1.0 if n % 4 == 1 else -1.0) / (n * n)
+                for n in range(1, self._max_harmonic() + 1, 2)}
+
+
+class ReedPipe(VirtualPipe):
+    def _harmonics(self):
+        return {n: 1.0 / n for n in range(1, self._max_harmonic() + 1, 2)}
+
+
+class MixturePipe(VirtualPipe):
+    def _harmonics(self):
+        amps = self.params.get("partials", [1.0, 0.6, 0.4])
+        top = self._max_harmonic()
+        return {n: a for n, a in enumerate(amps, 1) if n <= top}
+
+
+PIPE_CLASSES: dict[str, type[VirtualPipe]] = {
+    "flute": FlueFlutePipe,
+    "string": FlueStringPipe,
+    "principal": FluePrincipalPipe,
+    "mixture": MixturePipe,
+    "reed": ReedPipe,
+}
