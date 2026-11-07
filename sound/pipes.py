@@ -13,11 +13,17 @@ _AUDIBLE_RATIO = 0.45
 
 
 def additive_table(harmonics: dict[int, float]) -> np.ndarray:
-    """One period built from ``{harmonic: amplitude}``, normalised to peak 0.9."""
-    phase = 2.0 * np.pi * np.arange(TABLE_SIZE) / TABLE_SIZE
-    table = np.zeros(TABLE_SIZE, dtype=np.float64)
+    """One period of ``sum(a * sin(n * phase))``, normalised to peak 0.9.
+
+    Built with one inverse real FFT (a sine of amplitude ``a`` at harmonic
+    ``n`` is the bin ``-1j * a * N / 2``), so even 1000 harmonics cost well
+    under a millisecond. Harmonics outside ``1 .. TABLE_SIZE // 2 - 1`` are
+    ignored (the pipes never produce them)."""
+    spectrum = np.zeros(TABLE_SIZE // 2 + 1, dtype=np.complex128)
     for harmonic, amplitude in harmonics.items():
-        table += amplitude * np.sin(harmonic * phase)
+        if 0 < harmonic < TABLE_SIZE // 2:
+            spectrum[harmonic] += -0.5j * TABLE_SIZE * amplitude
+    table = np.fft.irfft(spectrum, TABLE_SIZE)
     peak = np.abs(table).max()
     if peak > 0:
         table *= _PEAK / peak
