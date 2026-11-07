@@ -78,18 +78,21 @@ ProcessFactory = Callable[[SoundSettings], SoundProcessHandle]
 
 
 class _SpawnedProcess:
-    """``run_sound_process`` in a ``spawn`` child with two one-way pipes."""
+    """``sound.entry.run`` in a ``spawn`` child with two one-way pipes.
+
+    The target is the light ``sound.entry`` module, so this process never
+    imports numpy/numba; the child imports ``sound.process`` itself."""
 
     def __init__(self, settings: SoundSettings) -> None:
         import multiprocessing
 
-        from sound.process import run_sound_process  # heavy: numpy/numba
+        from sound.entry import run
 
         ctx = multiprocessing.get_context("spawn")
         engine_inbox, self._to_engine = ctx.Pipe(duplex=False)
         self._from_engine, engine_outbox = ctx.Pipe(duplex=False)
         self._process = ctx.Process(
-            target=run_sound_process,
+            target=run,
             args=(engine_inbox, engine_outbox, settings),
             name="organizer-sound",
             daemon=True,
