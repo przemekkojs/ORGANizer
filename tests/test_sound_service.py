@@ -8,6 +8,7 @@ import time  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
 import pytest  # noqa: E402
+from PySide6.QtCore import QObject, Signal  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from organizer.models.voice_types import VoiceType  # noqa: E402
@@ -15,7 +16,7 @@ from organizer.services.organ_service import OrganService  # noqa: E402
 from organizer.services.sound_service import SoundService  # noqa: E402
 from sound.protocol import (  # noqa: E402
     DrawnState, Failed, FullSync, KeyboardsChanged, NoteEvent, Ready,
-    SettingsChanged, Shutdown, Stage, Stats, VoiceAdded, VoiceChanged,
+    ReleaseAll, SettingsChanged, Shutdown, Stage, Stats, VoiceAdded, VoiceChanged,
     VoiceRemoved,
 )
 from sound.settings import SoundSettings, SoundSettingsStore  # noqa: E402
@@ -413,6 +414,61 @@ def test_shutdown_is_idempotent_and_terminates_stuck_process(tmp_path):
     assert s.statuses.count("stopped") == 1
     s.service.start()
     assert len(s.processes) == 1
+
+
+class _ResetSignals(QObject):
+    note_inputs_reset = Signal()
+
+
+def test_midi_input_reset_sends_release_all_in_order(tmp_path):
+    _app()
+    organ = OrganService(tmp_path / "organizer.json")
+    store = SoundSettingsStore(tmp_path / "sound-engine.json")
+    signals = _ResetSignals()
+    driver = FakeDriver()
+    midi = SimpleNamespace(driver=driver, note_inputs_reset=signals.note_inputs_reset)
+    processes = []
+    service = SoundService(organ, midi, store,
+                           process_factory=lambda s: processes.append(FakeProcess(s))
+                           or processes[-1])
+    try:
+        signals.note_inputs_reset.emit()  # not running: nothing to release
+        service.start()
+        processes[-1].outbox.append(Ready())
+        service.poll()
+        for listener in driver.listeners:
+            listener(1, 60, True)
+        signals.note_inputs_reset.emit()
+        process = processes[-1]
+        assert wait_for(lambda: process.messages(ReleaseAll))
+        kinds = [type(m) for m in process.sent if isinstance(m, (NoteEvent, ReleaseAll))]
+        assert kinds == [NoteEvent, ReleaseAll]
+        assert len(process.messages(ReleaseAll)) == 1
+    finally:
+        service.shutdown()
+
+
+def test_midi_service_emits_note_inputs_reset(tmp_path):
+    from organizer.services.midi_service import MidiService
+    from tests.fakes import FakeRtMidi
+
+    _app()
+    organ = OrganService(tmp_path / "organizer.json")
+    organ.create_empty_profile("Reset")
+    midi = MidiService(organ, rtmidi_module=FakeRtMidi(
+        ["Device", "ORGANizer-Input", "ORGANizer-Output"]))
+    resets = []
+    midi.note_inputs_reset.connect(lambda: resets.append(1))
+    try:
+        midi.reload_profile_devices()  # rescan: at start and at completion
+        assert resets == [1]
+        assert wait_for(lambda: (QApplication.processEvents(), len(resets) == 2)[1])
+        midi.disconnect_endpoint("missing", "input")  # fails, still a reset
+        assert wait_for(lambda: (QApplication.processEvents(), len(resets) == 3)[1])
+        midi.shutdown()
+        assert len(resets) == 4
+    finally:
+        midi.shutdown()
 
 
 def test_disable_env_blocks_real_spawn(tmp_path, monkeypatch):

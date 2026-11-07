@@ -54,6 +54,13 @@ class SettingsChanged:
 
 
 @dataclass(frozen=True)
+class ReleaseAll:
+    """Release every pipe and forget held notes (MIDI input stopped or was
+    lost, so their Note Offs may never come); voices, keyboards and the drawn
+    state are kept."""
+
+
+@dataclass(frozen=True)
 class Shutdown:
     pass
 

@@ -6,7 +6,7 @@ import pytest
 from sound.core import SoundEngineCore, parse_footage
 from sound.protocol import (
     DrawnState, Failed, FullSync, KeyboardsChanged, NoteEvent, Ready,
-    SettingsChanged, Shutdown, Stage, Stats, VoiceAdded, VoiceChanged,
+    ReleaseAll, SettingsChanged, Shutdown, Stage, Stats, VoiceAdded, VoiceChanged,
     VoiceRemoved,
 )
 from tests.sound.fakes import MixerFactory
@@ -46,6 +46,23 @@ def test_messages_are_frozen_and_picklable():
         assert pickle.loads(pickle.dumps(m)) == m
     with pytest.raises(Exception):
         PRINCIPAL.name = "other"
+
+
+def test_release_all_releases_held_notes_and_keeps_registry():
+    core, f = make_core()
+    core.handle(NoteEvent(1, 60, True))
+    core.handle(NoteEvent(1, 64, True))
+    assert f.mixer.sounding
+    core.handle(ReleaseAll())
+    assert f.mixer.sounding == {}
+    assert len(f.created) == 1  # same mixer: pipes ramp out, no click
+    # Held table cleared: a late Note Off is ignored, the same key re-sounds.
+    core.handle(NoteEvent(1, 60, False))
+    core.handle(DrawnState(frozenset({1, 2, 3})))
+    assert f.mixer.sounding == {}
+    core.handle(NoteEvent(1, 60, True))
+    assert set(f.mixer.sounding) == {("GO", 1, 60), ("GO", 2, 60), ("GO", 3, 60)}
+    assert pickle.loads(pickle.dumps(ReleaseAll())) == ReleaseAll()
 
 
 def test_note_on_starts_drawn_voices_with_footage_pitch():

@@ -14,7 +14,9 @@ and forwards keyboard notes from the driver tap. Threads:
 ``FullSync`` is sent on ``Ready`` (start/restart) and by ``sync_registry``
 (profile load/create/delete/import); everything else is incremental and
 diffed against the last sent snapshot. Every new process starts clean, so held
-notes are released implicitly on stop/restart/crash.
+notes are released implicitly on stop/restart/crash. ``ReleaseAll`` is sent
+when the MIDI service resets its note inputs (``note_inputs_reset``: rescan
+start/end, endpoint (re)connect/configure, shutdown).
 """
 from __future__ import annotations
 
@@ -36,6 +38,7 @@ from sound.protocol import (
     KeyboardsChanged,
     NoteEvent,
     Ready,
+    ReleaseAll,
     SettingsChanged,
     Shutdown,
     Stage,
@@ -201,6 +204,9 @@ class SoundService(QObject):
         applied = getattr(midi_service, "control_state_changed", None)
         if applied is not None:
             applied.connect(lambda *_args: self.sync_drawn())
+        inputs_reset = getattr(midi_service, "note_inputs_reset", None)
+        if inputs_reset is not None:
+            inputs_reset.connect(self.release_all)
 
     @staticmethod
     def default_store_path(organ_service) -> Path:
@@ -405,3 +411,9 @@ class SoundService(QObject):
     def sync(self) -> None:
         self.sync_structure()
         self.sync_drawn()
+
+    def release_all(self) -> None:
+        """Release every sounding pipe (MIDI input stopped or was lost, so
+        held keys' Note Offs may never come). Ordered after queued notes."""
+        if self._status == RUNNING:
+            self._send(ReleaseAll())

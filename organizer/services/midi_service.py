@@ -41,6 +41,8 @@ from organizer.services.organ_service import OrganService
 
 logger = logging.getLogger(__name__)
 
+_ENDPOINT_JOBS = ("configure MIDI endpoints", "disconnect MIDI", "reconnect MIDI")
+
 
 class MidiService(QObject):
     scan_state_changed = Signal(bool, str)
@@ -56,6 +58,10 @@ class MidiService(QObject):
     # (control_id, value): the engine applied, timed out or received an
     # external change; the model is already updated when this is emitted.
     control_state_changed = Signal(str, int, bool)  # (id, value, external)
+    # Keyboard input stopped, restarted or was (dis)connected, so Note Offs
+    # of held keys may never arrive (rescan start/end, endpoint
+    # (re)connect/configure, shutdown). The sound engine releases all notes.
+    note_inputs_reset = Signal()
 
     def __init__(
         self, organ_service: OrganService, *, rtmidi_module: Any = None
@@ -332,6 +338,7 @@ class MidiService(QObject):
     def rescan(self) -> None:
         if not self._begin_job("rescan"):
             return
+        self.note_inputs_reset.emit()  # devices are disconnected and reopened
         self._run_job("rescan", self._rescan)
 
     def scan_automatically(self) -> bool:
@@ -420,6 +427,7 @@ class MidiService(QObject):
 
     def shutdown(self) -> None:
         self._shut_down = True
+        self.note_inputs_reset.emit()
         self.cancel_automatic_scan()
         self._remove_external_listener()
         if self._engine_adapter is not None:
@@ -551,6 +559,9 @@ class MidiService(QObject):
     def _job_completed(self, kind: str, result: Any, error: Any) -> None:
         self._busy_kind = None
         self._auto_scan_cancel = None
+        if kind == "rescan":
+            # Notes pressed while the rescan reopened the inputs.
+            self.note_inputs_reset.emit()
         if error is not None:
             if kind == "control assignment scan":
                 self._assignment_scan_control_id = None
@@ -601,6 +612,8 @@ class MidiService(QObject):
     @Slot(str, object, object)
     def _auxiliary_completed(self, kind: str, result: Any, error: Any) -> None:
         del result
+        if kind.startswith(_ENDPOINT_JOBS):
+            self.note_inputs_reset.emit()
         if error is not None:
             self.error_occurred.emit(f"{kind.capitalize()} failed: {error}")
             self._set_status(f"{kind.capitalize()} failed")

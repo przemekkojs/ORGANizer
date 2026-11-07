@@ -13,8 +13,8 @@ import numpy as np
 
 from sound.mixer import Mixer
 from sound.protocol import (
-    DrawnState, FullSync, KeyboardsChanged, NoteEvent, SettingsChanged,
-    Shutdown, VoiceAdded, VoiceChanged, VoiceRemoved,
+    DrawnState, FullSync, KeyboardsChanged, NoteEvent, ReleaseAll,
+    SettingsChanged, Shutdown, VoiceAdded, VoiceChanged, VoiceRemoved,
 )
 from sound.voice import Voice
 
@@ -60,6 +60,7 @@ class SoundEngineCore:
             NoteEvent: self._note_event,
             SettingsChanged: self._settings_changed,
             Shutdown: self._shutdown,
+            ReleaseAll: lambda _msg: self._release_all(),
             FullSync: self._full_sync,
         }
 
