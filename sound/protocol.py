@@ -1,0 +1,90 @@
+"""Picklable messages between the app and the sound engine process."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+# -- app -> engine ------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class VoiceAdded:
+    voice_id: int
+    name: str
+    voice_type: str
+    footage: str | None
+
+
+@dataclass(frozen=True)
+class VoiceChanged:
+    voice_id: int
+    name: str
+    voice_type: str
+    footage: str | None
+
+
+@dataclass(frozen=True)
+class VoiceRemoved:
+    voice_id: int
+
+
+@dataclass(frozen=True)
+class KeyboardsChanged:
+    """Every keyboard as ``(keyboard_id, logical channel, voice_ids)``."""
+    keyboards: tuple[tuple[str, int, tuple[int, ...]], ...]
+
+
+@dataclass(frozen=True)
+class DrawnState:
+    """Voices that are effectively drawn (``Voice.is_enabled``)."""
+    drawn_voice_ids: frozenset[int]
+
+
+@dataclass(frozen=True)
+class NoteEvent:
+    channel: int
+    note: int
+    on: bool
+
+
+@dataclass(frozen=True)
+class SettingsChanged:
+    sample_rate: int
+    max_polyphony: int
+    master_volume: float
+
+
+@dataclass(frozen=True)
+class Shutdown:
+    pass
+
+
+@dataclass(frozen=True)
+class FullSync:
+    voices: tuple[VoiceAdded, ...]
+    keyboards: KeyboardsChanged
+    drawn: DrawnState
+
+
+# -- engine -> app ------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Stage:
+    name: str
+    fraction: float
+
+
+@dataclass(frozen=True)
+class Ready:
+    pass
+
+
+@dataclass(frozen=True)
+class Failed:
+    error: str
+
+
+@dataclass(frozen=True)
+class Stats:
+    active_pipes: int
+    underruns: int
