@@ -49,9 +49,9 @@ def env(tmp_path):
     close(window, midi)
 
 
-def test_tab_count_still_8(env):
+def test_tab_count_is_9(env):
     window, _, _ = env
-    assert window.tab_widget.count() == 8
+    assert window.tab_widget.count() == 9  # incl. Engine
 
 
 def test_render_all_skips_widgets_while_console_active(env):

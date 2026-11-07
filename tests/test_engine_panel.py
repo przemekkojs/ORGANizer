@@ -1,0 +1,321 @@
+"""Engine tab (sound engine settings/status) and the startup progress dialog."""
+import os
+import sys
+import types
+from dataclasses import replace
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest  # noqa: E402
+from PySide6.QtWidgets import (  # noqa: E402
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QLabel,
+    QProgressBar,
+    QPushButton,
+    QSlider,
+    QSpinBox,
+)
+
+from organizer.services.midi_service import MidiService  # noqa: E402
+from organizer.services.organ_service import OrganService  # noqa: E402
+from organizer.ui.dialogs.base_dialog import BaseDialog  # noqa: E402
+from organizer.ui.dialogs.engine_startup_dialog import EngineStartupDialog  # noqa: E402
+from organizer.ui.main_window import MainWindow  # noqa: E402
+from organizer.ui.render_scope import PANEL_TAB_KEYS, Panel  # noqa: E402
+from sound import devices  # noqa: E402
+from sound.settings import SoundSettings, SoundSettingsStore  # noqa: E402
+from tests.fakes import FakeRtMidi  # noqa: E402
+from tests.qt_support import dispose_window  # noqa: E402
+
+
+class FakeLister:
+    def __init__(self, names):
+        self.names = list(names)
+        self.calls = 0
+
+    def __call__(self):
+        self.calls += 1
+        return list(self.names)
+
+
+def _make(tmp_path, settings=None):
+    QApplication.instance() or QApplication([])
+    if settings is not None:
+        SoundSettingsStore(tmp_path / "sound-engine.json").save(settings)
+    organ = OrganService(tmp_path / "organizer.json")
+    midi = MidiService(
+        organ,
+        rtmidi_module=FakeRtMidi(["Device", "ORGANizer-Input", "ORGANizer-Output"]),
+    )
+    organ.create_empty_profile("Engine")
+    lister = FakeLister(["Speakers", "Headphones"])
+    window = MainWindow(organ, midi, device_lister=lister)
+    window._message_timer.stop()
+    return window, midi, lister
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    def no_exec(self):  # the startup dialog must never run a nested loop
+        raise AssertionError("exec() used")
+
+    monkeypatch.setattr(BaseDialog, "exec", no_exec)
+    window, midi, lister = _make(tmp_path)
+    yield window, lister
+    dispose_window(window, midi)
+
+
+@pytest.fixture
+def loaded(tmp_path):
+    window, midi, lister = _make(tmp_path, SoundSettings(
+        enabled=True, device="Headphones", buffer_size=1024,
+        sample_rate=96000, max_polyphony=128, master_volume=0.5,
+    ))
+    yield window, lister
+    dispose_window(window, midi)
+
+
+def _w(window, cls, name):
+    widget = window.findChild(cls, name)
+    assert widget is not None, name
+    return widget
+
+
+def _spy(window, monkeypatch):
+    calls = []
+    original = window.sound_service.apply_settings
+
+    def spy(settings):
+        calls.append(settings)
+        original(settings)
+
+    monkeypatch.setattr(window.sound_service, "apply_settings", spy)
+    return calls
+
+
+def _show_engine(window):
+    for index in range(window.tab_widget.count()):
+        if window.tab_widget.tabText(index) == "Engine":
+            window.tab_widget.setCurrentIndex(index)
+            return
+    raise AssertionError("no Engine tab")
+
+
+# ---- tab and widgets -------------------------------------------------------
+
+def test_engine_tab_exists_and_is_owned_by_engine_panel(env):
+    window, _ = env
+    titles = [window.tab_widget.tabText(i) for i in range(window.tab_widget.count())]
+    assert "Engine" in titles
+    assert PANEL_TAB_KEYS[Panel.ENGINE] == "Engine"
+
+
+def test_widgets_have_object_names_and_enabled_by_default(env):
+    window, _ = env
+    assert _w(window, QCheckBox, "engine-enabled").isChecked()
+    _w(window, QComboBox, "engine-device")
+    buffer = _w(window, QSpinBox, "engine-buffer")
+    assert (buffer.minimum(), buffer.maximum()) == (64, 4096)
+    rate = _w(window, QComboBox, "engine-rate")
+    assert [rate.itemData(i) for i in range(rate.count())] == [44100, 48000, 96000]
+    polyphony = _w(window, QSpinBox, "engine-polyphony")
+    assert (polyphony.minimum(), polyphony.maximum()) == (8, 1024)
+    volume = _w(window, QSlider, "engine-volume")
+    assert (volume.minimum(), volume.maximum()) == (0, 100)
+    _w(window, QLabel, "engine-status")
+    _w(window, QLabel, "engine-stats")
+
+
+def test_unchecking_enabled_applies_disabled_settings(env, monkeypatch):
+    window, _ = env
+    calls = _spy(window, monkeypatch)
+    _w(window, QCheckBox, "engine-enabled").setChecked(False)
+    assert len(calls) == 1
+    assert calls[0] == replace(SoundSettings(), enabled=False)
+    assert window.sound_service.settings.enabled is False
+
+
+def test_widgets_reflect_loaded_settings(loaded):
+    window, _ = loaded
+    assert _w(window, QComboBox, "engine-device").currentText() == "Headphones"
+    assert _w(window, QSpinBox, "engine-buffer").value() == 1024
+    assert _w(window, QComboBox, "engine-rate").currentData() == 96000
+    assert _w(window, QSpinBox, "engine-polyphony").value() == 128
+    assert _w(window, QSlider, "engine-volume").value() == 50
+
+
+def test_widget_changes_apply_settings(env, monkeypatch):
+    window, _ = env
+    _show_engine(window)
+    calls = _spy(window, monkeypatch)
+    _w(window, QSpinBox, "engine-buffer").setValue(256)
+    assert calls[-1].buffer_size == 256
+    rate = _w(window, QComboBox, "engine-rate")
+    rate.setCurrentIndex(rate.findData(44100))
+    assert calls[-1].sample_rate == 44100
+    _w(window, QSpinBox, "engine-polyphony").setValue(64)
+    assert calls[-1].max_polyphony == 64
+    _w(window, QSlider, "engine-volume").setValue(25)
+    assert calls[-1].master_volume == pytest.approx(0.25)
+    device = _w(window, QComboBox, "engine-device")
+    device.setCurrentIndex(device.findText("Speakers"))
+    assert calls[-1].device == "Speakers"
+    device.setCurrentIndex(device.findText("Default"))
+    assert calls[-1].device is None
+    assert window.sound_service.settings == calls[-1]
+
+
+def test_syncing_widgets_from_settings_does_not_apply(loaded, monkeypatch):
+    window, _ = loaded
+    calls = _spy(window, monkeypatch)
+    window._render_all()
+    _show_engine(window)
+    window._refresh(Panel.ENGINE)
+    assert calls == []
+
+
+def test_devices_enumerated_lazily_when_engine_tab_shown(env):
+    window, lister = env
+    assert lister.calls == 0
+    _show_engine(window)
+    device = _w(window, QComboBox, "engine-device")
+    assert [device.itemText(i) for i in range(device.count())] == [
+        "Default", "Speakers", "Headphones"]
+    assert device.currentText() == "Default"
+    window.tab_widget.setCurrentIndex(0)
+    _show_engine(window)
+    assert lister.calls == 1
+    _w(window, QPushButton, "engine-refresh-devices").click()
+    assert lister.calls == 2
+
+
+def test_status_and_stats_labels_follow_service(env):
+    window, _ = env
+    service = window.sound_service
+    status = _w(window, QLabel, "engine-status")
+    stats = _w(window, QLabel, "engine-stats")
+    service.status_changed.emit("starting")
+    assert "Starting" in status.text()
+    service.status_changed.emit("running")
+    assert "Running" in status.text()
+    service.stats_changed.emit(12, 3)
+    assert "12" in stats.text() and "3" in stats.text()
+    service.status_changed.emit("stopped")
+    assert "Stopped" in status.text()
+    service.status_changed.emit("error")
+    service.error_occurred.emit("no device")
+    assert "no device" in status.text()
+    assert status.property("state") == "error"
+
+
+# ---- startup dialog --------------------------------------------------------
+
+def test_starting_shows_dialog_and_stage_updates_it(env):
+    window, _ = env
+    service = window.sound_service
+    service.status_changed.emit("starting")
+    dialog = window._engine_dialog
+    assert isinstance(dialog, EngineStartupDialog)
+    assert dialog.isVisible()
+    assert not dialog.isModal()
+    bar = dialog.findChild(QProgressBar, "engine-progress")
+    assert bar.maximum() == 0  # busy until the first stage
+    service.stage_changed.emit("Loading samples", 0.5)
+    assert dialog.stage_label.text() == "Loading samples"
+    assert bar.maximum() == 100 and bar.value() == 50
+    service.status_changed.emit("running")
+    assert not dialog.isVisible()
+
+
+def test_error_shows_text_and_close_button_until_closed(env):
+    window, _ = env
+    service = window.sound_service
+    service.status_changed.emit("starting")
+    dialog = window._engine_dialog
+    service.status_changed.emit("error")
+    service.error_occurred.emit("PortAudio not found")
+    assert dialog.isVisible()
+    assert "PortAudio not found" in dialog.error_label.text()
+    assert dialog.error_label.isVisible()
+    assert dialog.close_action.isVisible()
+    bar = dialog.findChild(QProgressBar, "engine-progress")
+    assert not bar.isVisible()
+    dialog.close_action.click()
+    assert not dialog.isVisible()
+
+
+def test_dialog_not_reopened_after_user_closes_it_for_same_start(env):
+    window, _ = env
+    service = window.sound_service
+    service.status_changed.emit("starting")
+    dialog = window._engine_dialog
+    dialog.close_button.click()  # title bar close
+    assert not dialog.isVisible()
+    service.stage_changed.emit("Compiling", 0.3)
+    assert not dialog.isVisible()
+    service.status_changed.emit("error")
+    service.error_occurred.emit("boom")
+    assert not dialog.isVisible()
+    # A new start attempt shows it again, reset to busy.
+    service.status_changed.emit("starting")
+    assert window._engine_dialog.isVisible()
+    bar = window._engine_dialog.findChild(QProgressBar, "engine-progress")
+    assert bar.isVisible() and bar.maximum() == 0
+    assert not window._engine_dialog.error_label.isVisible()
+
+
+def test_stopped_closes_dialog(env):
+    window, _ = env
+    window.sound_service.status_changed.emit("starting")
+    window.sound_service.status_changed.emit("stopped")
+    assert not window._engine_dialog.isVisible()
+
+
+def test_dialog_standalone_set_stage_clamps_and_show_error(env):
+    window, _ = env
+    dialog = EngineStartupDialog(window)
+    dialog.show()
+    bar = dialog.findChild(QProgressBar, "engine-progress")
+    dialog.set_stage("Done", 1.7)
+    assert bar.value() == 100
+    dialog.set_stage("Start", -1.0)
+    assert bar.value() == 0
+    dialog.show_error("bad")
+    assert dialog.error_label.text().endswith("bad")
+    assert not bar.isVisible()
+    dialog.close()
+
+
+# ---- device enumeration (Qt-free, lazy) ------------------------------------
+
+def test_list_output_devices_uses_sounddevice_lazily(monkeypatch):
+    monkeypatch.delenv("ORGANIZER_DISABLE_SOUND", raising=False)
+    fake = types.SimpleNamespace(query_devices=lambda: [
+        {"name": "Mic", "max_output_channels": 0},
+        {"name": "Speakers", "max_output_channels": 2},
+        {"name": "Speakers", "max_output_channels": 2},
+    ])
+    monkeypatch.setitem(sys.modules, "sounddevice", fake)
+    assert devices.list_output_devices() == ["Speakers"]
+
+
+def test_list_output_devices_tolerates_failure(monkeypatch):
+    monkeypatch.delenv("ORGANIZER_DISABLE_SOUND", raising=False)
+
+    def broken():
+        raise OSError("PortAudio library not found")
+
+    monkeypatch.setitem(sys.modules, "sounddevice",
+                        types.SimpleNamespace(query_devices=broken))
+    assert devices.list_output_devices() == []
+    monkeypatch.setitem(sys.modules, "sounddevice", None)  # import fails
+    assert devices.list_output_devices() == []
+
+
+def test_list_output_devices_skipped_when_sound_disabled(monkeypatch):
+    monkeypatch.setenv("ORGANIZER_DISABLE_SOUND", "1")
+    monkeypatch.setitem(sys.modules, "sounddevice", types.SimpleNamespace(
+        query_devices=lambda: [{"name": "X", "max_output_channels": 2}]))
+    assert devices.list_output_devices() == []

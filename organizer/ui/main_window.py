@@ -43,9 +43,12 @@ from organizer.ui.panels.controllers_panel import ControllersPanel
 from organizer.ui.panels.crescendo_panel import CrescendoPanel
 from organizer.ui.panels.combinations_panel import CombinationsPanel
 from organizer.ui.panels.profiles_panel import ProfilesPanel
+from organizer.ui.panels.engine_panel import EnginePanel
+from sound.devices import list_output_devices
 
 
 class MainWindow(
+    EnginePanel,
     ProfilesPanel,
     CombinationsPanel,
     CrescendoPanel,
@@ -63,6 +66,7 @@ class MainWindow(
         parent=None,
         ui_settings: UiSettings | None = None,
         sound_service: SoundService | None = None,
+        device_lister: Callable[[], list[str]] | None = None,
     ) -> None:
         super().__init__(parent)
         self._ui_settings = ui_settings
@@ -72,6 +76,8 @@ class MainWindow(
         self.sound_service = sound_service or SoundService(
             self.organ_service, self.midi_service, parent=self
         )
+        # Audio output device names for the Engine tab (lazy, injectable).
+        self._device_lister = device_lister or list_output_devices
         self.setWindowTitle("ORGANizer")
         self.resize(1180, 820)
         self.setMinimumSize(780, 560)
@@ -236,6 +242,8 @@ class MainWindow(
             "Combinations",
             (self.combinations_section,),
         )
+        self._build_engine_section()
+        self._add_panel_tab("Engine", (self.engine_section,))
         self.console_page = QWidget()
         self.tab_widget.addTab(self.console_page, "Console")
         self._console_prepare()
@@ -317,9 +325,8 @@ class MainWindow(
         self.midi_service.control_state_changed.connect(self._console_refresh)
         self.midi_service.device_detected.connect(self._device_detected)
         self.midi_service.scan_result.connect(self._scan_result)
-        # Sound engine status; the Engine tab (Task 10) shows it properly.
-        self.sound_service.status_changed.connect(self._sound_status_changed)
         self.sound_service.error_occurred.connect(self._sound_error)
+        self._connect_engine()
 
     def _make_section(self, title: str, add_callback=None):
         section = QGroupBox()
@@ -339,9 +346,6 @@ class MainWindow(
         body.setContentsMargins(6, 2, 6, 6)
         layout.addLayout(body)
         return section, body
-
-    def _sound_status_changed(self, status: str) -> None:
-        self._sound_status = status
 
     def _sound_error(self, message: str) -> None:
         self._show_service_error(f"Sound engine: {message}")
@@ -370,6 +374,8 @@ class MainWindow(
         return self.tab_widget.tabText(self.tab_widget.currentIndex())
 
     def _on_tab_changed(self, _index: int) -> None:
+        if self._current_tab_key() == PANEL_TAB_KEYS[Panel.ENGINE]:
+            self._engine_tab_shown()
         if self._console_active():
             self._console_show()
         elif self._widgets_stale:
@@ -430,6 +436,7 @@ class MainWindow(
             Panel.VOICES: (self.coupler_body, self.voices_body),
             Panel.COMBINATIONS: (self.combinations_body,),
             Panel.PROFILES: (),
+            Panel.ENGINE: (),  # widgets built once; a render syncs them
         }[panel]
 
     def _panel_sections(self, panel: Panel) -> tuple[QWidget, ...]:
@@ -458,6 +465,7 @@ class MainWindow(
             Panel.VOICES: (self._render_couplers, self._render_voices),
             Panel.COMBINATIONS: (self._render_combinations_device,),
             Panel.PROFILES: (self._render_instrument_profiles,),
+            Panel.ENGINE: (self._render_engine,),
         }[panel]
 
     def _drop_controller_views(self, sections: tuple[QWidget, ...]) -> None:

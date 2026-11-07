@@ -1,0 +1,275 @@
+"""Engine tab: sound engine settings, status and the startup dialog.
+
+Mixed into MainWindow; methods operate on the window's state and
+widgets so they stay callable as ``MainWindow.<method>``.
+
+Widgets are built once (``_build_engine_section``); a render only syncs them
+from ``sound_service.settings`` with signals blocked, so syncing never applies
+settings back. Audio devices are listed lazily the first time the tab is
+shown (or on Refresh) through the injected ``_device_lister``. Status slots
+only update widgets: they never call ``sound_service.sync*`` or ``_refresh``.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSlider,
+    QSpinBox,
+    QWidget,
+)
+
+from organizer.ui.dialogs.engine_startup_dialog import EngineStartupDialog
+from sound.settings import SAMPLE_RATES
+
+DEFAULT_DEVICE = "Default"
+_STATUS_TEXT = {
+    "stopped": "Stopped",
+    "starting": "Starting...",
+    "running": "Running",
+    "error": "Error",
+}
+
+
+class EnginePanel:
+    # ---- construction (once, from _build_ui) -----------------------------
+    def _build_engine_section(self) -> None:
+        self._engine_devices_listed = False
+        self._engine_error_text = ""
+        self._engine_last_status = self.sound_service.status
+        self._engine_dialog: EngineStartupDialog | None = None
+        self._engine_dialog_dismissed = False
+        self.engine_section, self.engine_body = self._make_section("Sound Engine")
+        form_host = QWidget()
+        form = QFormLayout(form_host)
+        form.setContentsMargins(0, 0, 0, 0)
+
+        self.engine_enabled = QCheckBox("Enable sound engine")
+        self.engine_enabled.setObjectName("engine-enabled")
+        self.engine_enabled.setChecked(True)
+        form.addRow("", self.engine_enabled)
+
+        device_row = QHBoxLayout()
+        self.engine_device = QComboBox()
+        self.engine_device.setObjectName("engine-device")
+        self.engine_device.addItem(DEFAULT_DEVICE, None)
+        self.engine_refresh_devices = QPushButton("Refresh")
+        self.engine_refresh_devices.setObjectName("engine-refresh-devices")
+        device_row.addWidget(self.engine_device, 1)
+        device_row.addWidget(self.engine_refresh_devices)
+        form.addRow("Audio device:", device_row)
+
+        self.engine_buffer = QSpinBox()
+        self.engine_buffer.setObjectName("engine-buffer")
+        self.engine_buffer.setRange(64, 4096)
+        self.engine_buffer.setSuffix(" samples")
+        self.engine_buffer.setKeyboardTracking(False)
+        form.addRow("Buffer size:", self.engine_buffer)
+
+        self.engine_rate = QComboBox()
+        self.engine_rate.setObjectName("engine-rate")
+        for rate in SAMPLE_RATES:
+            self.engine_rate.addItem(f"{rate} Hz", rate)
+        form.addRow("Sample rate:", self.engine_rate)
+
+        self.engine_polyphony = QSpinBox()
+        self.engine_polyphony.setObjectName("engine-polyphony")
+        self.engine_polyphony.setRange(8, 1024)
+        self.engine_polyphony.setSuffix(" pipes")
+        self.engine_polyphony.setKeyboardTracking(False)
+        form.addRow("Max polyphony:", self.engine_polyphony)
+
+        volume_row = QHBoxLayout()
+        self.engine_volume = QSlider(Qt.Orientation.Horizontal)
+        self.engine_volume.setObjectName("engine-volume")
+        self.engine_volume.setRange(0, 100)
+        self.engine_volume_label = QLabel()
+        self.engine_volume_label.setMinimumWidth(40)
+        volume_row.addWidget(self.engine_volume, 1)
+        volume_row.addWidget(self.engine_volume_label)
+        form.addRow("Master volume:", volume_row)
+
+        self.engine_status = QLabel()
+        self.engine_status.setObjectName("engine-status")
+        self.engine_status.setWordWrap(True)
+        form.addRow("Status:", self.engine_status)
+        self.engine_stats = QLabel()
+        self.engine_stats.setObjectName("engine-stats")
+        form.addRow("Activity:", self.engine_stats)
+        self.engine_body.addWidget(form_host)
+
+        self.engine_enabled.toggled.connect(
+            lambda on: self._engine_apply(enabled=bool(on)))
+        self.engine_device.currentIndexChanged.connect(
+            lambda _i: self._engine_apply(device=self.engine_device.currentData()))
+        self.engine_refresh_devices.clicked.connect(self._engine_list_devices)
+        self.engine_buffer.valueChanged.connect(
+            lambda value: self._engine_apply(buffer_size=int(value)))
+        self.engine_rate.currentIndexChanged.connect(
+            lambda _i: self._engine_apply(sample_rate=int(self.engine_rate.currentData())))
+        self.engine_polyphony.valueChanged.connect(
+            lambda value: self._engine_apply(max_polyphony=int(value)))
+        self.engine_volume.valueChanged.connect(self._engine_volume_changed)
+        self.engine_volume.sliderReleased.connect(self._engine_volume_released)
+
+    def _connect_engine(self) -> None:
+        service = self.sound_service
+        service.status_changed.connect(self._engine_status_changed)
+        service.stage_changed.connect(self._engine_stage_changed)
+        service.error_occurred.connect(self._engine_error)
+        service.stats_changed.connect(self._engine_stats_changed)
+
+    # ---- render (sync widgets from settings) -----------------------------
+    def _render_engine(self) -> None:
+        settings = self.sound_service.settings
+        widgets = (
+            self.engine_enabled, self.engine_device, self.engine_buffer,
+            self.engine_rate, self.engine_polyphony, self.engine_volume,
+        )
+        for widget in widgets:
+            widget.blockSignals(True)
+        try:
+            self.engine_enabled.setChecked(settings.enabled)
+            self._engine_select_device(settings.device)
+            self.engine_buffer.setValue(settings.buffer_size)
+            index = self.engine_rate.findData(settings.sample_rate)
+            self.engine_rate.setCurrentIndex(max(index, 0))
+            self.engine_polyphony.setValue(settings.max_polyphony)
+            self.engine_volume.setValue(round(settings.master_volume * 100))
+        finally:
+            for widget in widgets:
+                widget.blockSignals(False)
+        self._engine_volume_label_update()
+        self._engine_show_status(self._engine_last_status)
+
+    def _engine_select_device(self, device: str | None) -> None:
+        """Select ``device``; an unlisted saved device is kept as an item."""
+        combo = self.engine_device
+        if device is None:
+            combo.setCurrentIndex(0)
+            return
+        index = combo.findData(device)
+        if index < 0:
+            combo.addItem(device, device)
+            index = combo.count() - 1
+        combo.setCurrentIndex(index)
+
+    def _engine_tab_shown(self) -> None:
+        if not self._engine_devices_listed:
+            self._engine_list_devices()
+
+    def _engine_list_devices(self) -> None:
+        self._engine_devices_listed = True
+        try:
+            names = list(self._device_lister())
+        except Exception:  # noqa: BLE001 - no audio stack: default only
+            names = []
+        combo = self.engine_device
+        combo.blockSignals(True)
+        try:
+            combo.clear()
+            combo.addItem(DEFAULT_DEVICE, None)
+            for name in names:
+                combo.addItem(name, name)
+            self._engine_select_device(self.sound_service.settings.device)
+        finally:
+            combo.blockSignals(False)
+
+    # ---- widget -> settings ----------------------------------------------
+    def _engine_apply(self, **changes) -> None:
+        current = self.sound_service.settings
+        updated = replace(current, **changes)
+        if updated != current:
+            self.sound_service.apply_settings(updated)
+
+    def _engine_volume_changed(self, value: int) -> None:
+        self._engine_volume_label_update()
+        if not self.engine_volume.isSliderDown():  # drag applies on release
+            self._engine_apply(master_volume=value / 100)
+
+    def _engine_volume_released(self) -> None:
+        self._engine_apply(master_volume=self.engine_volume.value() / 100)
+
+    def _engine_volume_label_update(self) -> None:
+        self.engine_volume_label.setText(f"{self.engine_volume.value()}%")
+
+    # ---- service -> widgets ----------------------------------------------
+    def _engine_show_status(self, status: str) -> None:
+        text = _STATUS_TEXT.get(status, status)
+        if status == "error" and self._engine_error_text:
+            text = f"Error: {self._engine_error_text}"
+        self.engine_status.setText(text)
+        self.engine_status.setProperty("state", status)
+        style = self.engine_status.style()
+        style.unpolish(self.engine_status)
+        style.polish(self.engine_status)
+        if status != "running":
+            self.engine_stats.setText("-")
+
+    def _engine_status_changed(self, status: str) -> None:
+        self._engine_last_status = status
+        if status == "starting":
+            self._engine_error_text = ""
+        self._engine_show_status(status)
+        if status == "starting":
+            self._engine_open_dialog()
+        elif status in ("running", "stopped"):
+            self._engine_close_dialog()
+        elif status == "error":
+            dialog = self._engine_visible_dialog()
+            if dialog is not None:
+                dialog.show_error(self._engine_error_text)
+
+    def _engine_stage_changed(self, text: str, fraction: float) -> None:
+        dialog = self._engine_visible_dialog()
+        if dialog is not None:
+            dialog.set_stage(text, fraction)
+
+    def _engine_error(self, message: str) -> None:
+        self._engine_error_text = message
+        # ``error_occurred`` follows ``status_changed("error")``.
+        if self._engine_last_status == "error":
+            self._engine_show_status("error")
+            dialog = self._engine_visible_dialog()
+            if dialog is not None:
+                dialog.show_error(message)
+
+    def _engine_stats_changed(self, active_pipes: int, underruns: int) -> None:
+        self.engine_stats.setText(
+            f"{active_pipes} pipes sounding, {underruns} underruns")
+
+    # ---- startup dialog --------------------------------------------------
+    def _engine_open_dialog(self) -> None:
+        """A new start attempt: show the (reset) dialog, never blocking."""
+        if self._engine_dialog is None:
+            dialog = EngineStartupDialog(self)
+            dialog.finished.connect(self._engine_dialog_finished)
+            self._engine_dialog = dialog
+        self._engine_dialog_dismissed = False
+        self._engine_dialog.reset()
+        self._engine_dialog.show()
+        self._engine_dialog.raise_()
+
+    def _engine_visible_dialog(self) -> EngineStartupDialog | None:
+        dialog = self._engine_dialog
+        if dialog is None or self._engine_dialog_dismissed or not dialog.isVisible():
+            return None
+        return dialog
+
+    def _engine_close_dialog(self) -> None:
+        dialog = self._engine_dialog
+        if dialog is not None and dialog.isVisible():
+            self._engine_dialog_dismissed = True
+            dialog.done(EngineStartupDialog.DialogCode.Accepted)
+
+    def _engine_dialog_finished(self, _result: int) -> None:
+        # Closed by the user (or by us): not reopened for this start attempt.
+        self._engine_dialog_dismissed = True

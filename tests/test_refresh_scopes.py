@@ -19,7 +19,7 @@ from organizer.ui.render_scope import PANEL_TAB_KEYS, Panel  # noqa: E402
 from tests.fakes import FakeRtMidi  # noqa: E402
 from tests.qt_support import dispose_window  # noqa: E402
 
-K, C, CR, G, V, CO, P = (
+K, C, CR, G, V, CO, P, E = (
     Panel.KEYBOARDS,
     Panel.CONTROLLERS,
     Panel.CRESCENDO,
@@ -27,6 +27,7 @@ K, C, CR, G, V, CO, P = (
     Panel.VOICES,
     Panel.COMBINATIONS,
     Panel.PROFILES,
+    Panel.ENGINE,
 )
 ALL = set(Panel)
 # Panels that show voices, couplers or keyboard names: Registers (voice rows,
@@ -356,6 +357,10 @@ def general_pressed_on_device(w, o, mp, _t):
     )
 
 
+def change_engine_volume(w, o, mp, _t):
+    w.engine_volume.setValue(w.engine_volume.value() // 2)
+
+
 def rename_profile(w, o, mp, _t):
     mp.setattr(PANELS + "profiles_panel.ask_text", _text("Renamed"))
     w._rename_profile()
@@ -472,6 +477,8 @@ CASES = [
      "Console toggle: the Crescendo tab's 'Active' box must follow"),
     (general_pressed_on_device, {G, V},
      "active General; Registers coupler 'General' boxes"),
+    (change_engine_volume, set(),
+     "Engine widgets change in place; no organ data changes"),
     (rename_profile, {P}, "profile selector and active profile label"),
     (create_profile, ALL, "profile switch"),
     (create_empty_profile, ALL, "profile switch"),
