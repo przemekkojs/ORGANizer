@@ -5,6 +5,7 @@ import time
 import numpy as np
 import pytest
 
+from sound.entry import run as entry_run
 from sound.process import run_sound_process
 from sound.protocol import (
     DrawnState, Failed, FullSync, KeyboardsChanged, NoteEvent, Ready,
@@ -223,11 +224,12 @@ def test_stats_sent_about_once_per_second(harness):
 
 
 @pytest.mark.slow
-def test_real_spawned_process_starts_and_shuts_down():
+@pytest.mark.parametrize("target", [run_sound_process, entry_run])
+def test_real_spawned_process_starts_and_shuts_down(target):
     ctx = multiprocessing.get_context("spawn")
     engine_in, to_engine = ctx.Pipe(duplex=False)
     from_engine, engine_out = ctx.Pipe(duplex=False)
-    proc = ctx.Process(target=run_sound_process,
+    proc = ctx.Process(target=target,
                        args=(engine_in, engine_out, SoundSettings(),
                              make_fake_backend),
                        daemon=True)
