@@ -31,6 +31,7 @@ from organizer.models import (
 )
 from organizer.services.midi_service import MidiService
 from organizer.services.organ_service import OrganService
+from organizer.services.sound_service import SoundService
 from organizer.services.combination_controller import CombinationController
 from organizer.ui.render_scope import PANEL_TAB_KEYS, DirtyTracker, Panel
 from organizer.ui.dialogs.midi_assignment_dialog import MidiAssignmentDialog
@@ -61,12 +62,16 @@ class MainWindow(
         midi_service: MidiService | None = None,
         parent=None,
         ui_settings: UiSettings | None = None,
+        sound_service: SoundService | None = None,
     ) -> None:
         super().__init__(parent)
         self._ui_settings = ui_settings
         self.render_stats: dict[str, int] = {}
         self.organ_service = organ_service or OrganService()
         self.midi_service = midi_service or MidiService(self.organ_service)
+        self.sound_service = sound_service or SoundService(
+            self.organ_service, self.midi_service, parent=self
+        )
         self.setWindowTitle("ORGANizer")
         self.resize(1180, 820)
         self.setMinimumSize(780, 560)
@@ -107,6 +112,7 @@ class MainWindow(
         self._message_timer.timeout.connect(self._poll_midi)
         self._message_timer.start()
         QTimer.singleShot(0, self.midi_service.start)
+        QTimer.singleShot(0, self.sound_service.start)
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -311,6 +317,9 @@ class MainWindow(
         self.midi_service.control_state_changed.connect(self._console_refresh)
         self.midi_service.device_detected.connect(self._device_detected)
         self.midi_service.scan_result.connect(self._scan_result)
+        # Sound engine status; the Engine tab (Task 10) shows it properly.
+        self.sound_service.status_changed.connect(self._sound_status_changed)
+        self.sound_service.error_occurred.connect(self._sound_error)
 
     def _make_section(self, title: str, add_callback=None):
         section = QGroupBox()
@@ -331,6 +340,12 @@ class MainWindow(
         layout.addLayout(body)
         return section, body
 
+    def _sound_status_changed(self, status: str) -> None:
+        self._sound_status = status
+
+    def _sound_error(self, message: str) -> None:
+        self._show_service_error(f"Sound engine: {message}")
+
     def _combination_changed(self) -> None:
         self._update_combination_display()
         self._console_refresh()
@@ -347,6 +362,9 @@ class MainWindow(
     def _refresh_non_ui(self) -> None:
         """Side effects of a render that are not widget work."""
         self.midi_service.refresh_engine_routes()
+        # Incremental structure + drawn state; the sound service's own poll
+        # tick catches applied changes that bypass ``_refresh``.
+        self.sound_service.sync()
 
     def _current_tab_key(self) -> str:
         return self.tab_widget.tabText(self.tab_widget.currentIndex())
@@ -666,6 +684,7 @@ class MainWindow(
     def closeEvent(self, event) -> None:
         self._message_timer.stop()
         self.midi_service.shutdown()
+        self.sound_service.shutdown()
         self._perform(self.organ_service.flush)
         super().closeEvent(event)
 

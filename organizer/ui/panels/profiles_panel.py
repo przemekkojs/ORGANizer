@@ -105,6 +105,7 @@ class ProfilesPanel:
         if accepted and self._perform(
             lambda: self.organ_service.create_profile(name)
         ):
+            self.sound_service.sync_registry()
             self._render_all()
             self._application_status_changed(
                 f"Profile '{name.strip()}' created"
@@ -159,6 +160,7 @@ class ProfilesPanel:
         self._active_combination = None
         self._combination_set_mode = False
         self.midi_service.reload_profile_devices()
+        self.sound_service.sync_registry()
         self._render_all()
         self._application_status_changed(
             f"Empty profile '{name.strip()}' created"
@@ -220,6 +222,7 @@ class ProfilesPanel:
         self._active_combination = None
         self._combination_set_mode = False
         self.midi_service.reload_profile_devices()
+        self.sound_service.sync_registry()
         self._render_all()
         self._application_status_changed(
             f"Loaded profile '{self.organ_service.active_profile_name}'"
@@ -256,6 +259,7 @@ class ProfilesPanel:
         if confirmed and self._perform(
             lambda: self.organ_service.delete_profile(profile_id)
         ):
+            self.sound_service.sync_registry()
             self._render_all()
 
     def _export_configuration(self) -> None:
@@ -280,6 +284,7 @@ class ProfilesPanel:
         if not path:
             return
         if self._perform(lambda: self.midi_service.import_configuration(path)):
+            self.sound_service.sync_registry()
             self._render_all()
 
     def _open_configuration_folder(self) -> None:
