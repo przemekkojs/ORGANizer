@@ -360,6 +360,9 @@ class MidiCommunicationDriver(MidiDriver):
         ``on_failure`` (if given) is called with a reason when the message is
         dropped or the port send fails in the output thread.
         """
+        # Overrides (does not call) the base method, so each message is
+        # reported to the note tap exactly once.
+        self._notify_virtual_note(message)
         if not self._virtual_output_available:
             if on_failure is not None:
                 on_failure(f"loopMIDI output port '{self.output_port_name}' is unavailable")

@@ -63,6 +63,21 @@ when at least one endpoint is open. Persist endpoint names and stable IDs, not
 runtime port indices. ORGANizer users can change assignments from **MIDI >
 Manage MIDI Device Endpoints**.
 
+### Note tap
+
+`remove = driver.add_virtual_note_listener(listener)` calls
+`listener(logical_channel, note, on)` for every Note On/Off the driver sends
+(or would send) on the virtual output, after couplers, so a coupled note gives
+one call per target channel. Only ordinary channels are reported (1-11 and 16;
+the reserved control channels 12-15 never are); Note On with velocity 0 is
+`on=False`; CC and other messages are ignored. It fires even when the virtual
+output port is absent, and each message is reported once in both
+`MidiDriver` and `MidiCommunicationDriver`. Listeners run synchronously on the
+sending thread (in the engine, the input thread), so they **must be cheap and
+never block** (e.g. push to a queue). Exceptions are logged, never raised into
+the driver. `remove()` is idempotent. With no listener registered the cost is
+one attribute check per sent message.
+
 ## MidiCommunicationDriver
 
 `MidiCommunicationDriver` (subclass of `MidiDriver`, no Qt) is the two-port,
