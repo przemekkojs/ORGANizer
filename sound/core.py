@@ -73,6 +73,11 @@ class SoundEngineCore:
     def process(self, frames: int) -> np.ndarray:
         return self._mixer.process(frames)
 
+    @property
+    def active_pipes(self) -> int:
+        """Slots the mixer is sounding or releasing (0 if it cannot tell)."""
+        return int(getattr(self._mixer, "active_count", 0))
+
     # -- messages -------------------------------------------------------
 
     def _voice_added(self, msg: VoiceAdded) -> None:

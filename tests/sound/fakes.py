@@ -55,3 +55,37 @@ class MixerFactory:
     @property
     def mixer(self) -> RecordingMixer:
         return self.created[-1]
+
+
+class FakeAudioBackend:
+    """Audio backend without a device: tests pull buffers via ``callback``."""
+
+    def __init__(self, fail_on_open: BaseException | None = None,
+                 devices: tuple[str, ...] = ("Fake Output",)):
+        self.fail_on_open = fail_on_open
+        self.devices = list(devices)
+        self.opens: list[tuple] = []
+        self.closes = 0
+        self.callback = None
+        self.is_open = False
+
+    def open(self, device, sample_rate, buffer_size, callback) -> None:
+        if self.fail_on_open is not None:
+            raise self.fail_on_open
+        self.opens.append((device, sample_rate, buffer_size))
+        self.callback = callback
+        self.is_open = True
+
+    def close(self) -> None:
+        if self.is_open:
+            self.closes += 1
+        self.is_open = False
+        self.callback = None
+
+    def list_devices(self) -> list[str]:
+        return list(self.devices)
+
+
+def make_fake_backend() -> FakeAudioBackend:
+    """Module-level backend factory, importable in a spawned process."""
+    return FakeAudioBackend()
