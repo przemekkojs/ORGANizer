@@ -70,10 +70,12 @@ class FakeAudioBackend:
         self.closes = 0
         self.callback = None
         self.is_open = False
+        self.last_exclusive = None
 
-    def open(self, device, sample_rate, buffer_size, callback) -> None:
+    def open(self, device, sample_rate, buffer_size, callback, exclusive=False) -> None:
         if self.fail_on_open is not None:
             raise self.fail_on_open
+        self.last_exclusive = exclusive
         self.opens.append((device, sample_rate, buffer_size))
         self.callback = callback
         self.is_open = True

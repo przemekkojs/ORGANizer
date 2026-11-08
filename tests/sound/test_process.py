@@ -11,7 +11,7 @@ from sound.protocol import (
     DrawnState, Failed, FullSync, KeyboardsChanged, NoteEvent, Ready,
     SettingsChanged, Shutdown, Stage, Stats, VoiceAdded,
 )
-from sound.settings import SoundSettings
+from sound.settings import DRIVER_WASAPI_EXCLUSIVE, SoundSettings
 from tests.sound.fakes import FakeAudioBackend, make_fake_backend
 
 STAGES = [
@@ -245,3 +245,104 @@ def test_real_spawned_process_starts_and_shuts_down(target):
         if proc.is_alive():
             proc.kill()
             proc.join()
+
+
+def _exclusive_settings():
+    return SoundSettings(device="Out", buffer_size=256, sample_rate=48000,
+                         driver=DRIVER_WASAPI_EXCLUSIVE)
+
+
+def test_exclusive_driver_is_passed_to_the_backend(harness):
+    h = harness(settings=_exclusive_settings())
+    h.ready()
+    assert h.backend.last_exclusive is True
+    h.stop()
+    h2 = harness()
+    h2.ready()
+    assert h2.backend.last_exclusive is False
+    h2.stop()
+
+
+def test_exclusive_open_failure_is_reported_as_failed(harness):
+    h = harness(FakeAudioBackend(fail_on_open=RuntimeError("busy")),
+                _exclusive_settings())
+    received = [recv(h.from_engine) for _ in range(4)]
+    assert received == STAGES + [Failed("busy")]
+    h.thread.join(5.0)
+
+
+def test_stats_arrive_several_times_per_second(harness):
+    h = harness()
+    h.ready()
+    count = 0
+    deadline = time.monotonic() + 1.05
+    while time.monotonic() < deadline:
+        if h.from_engine.poll(0.05):
+            if isinstance(h.from_engine.recv(), Stats):
+                count += 1
+    assert count >= 3
+    h.stop()
+
+
+class _FakeWasapiSettings:
+    def __init__(self, exclusive=False):
+        self.exclusive = exclusive
+
+
+class _FakeStream:
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+
+    def start(self):
+        pass
+
+    def stop(self):
+        pass
+
+    def close(self):
+        pass
+
+
+def _fake_sd(hostapis):
+    class FakeSd:
+        WasapiSettings = _FakeWasapiSettings
+        streams = []
+
+        @staticmethod
+        def query_hostapis():
+            return hostapis
+
+        @staticmethod
+        def query_devices(device=None, kind=None):
+            return {"name": "Speakers", "hostapi": 0, "max_output_channels": 2}
+
+        @staticmethod
+        def OutputStream(**kwargs):
+            s = _FakeStream(**kwargs)
+            FakeSd.streams.append(s)
+            return s
+    return FakeSd
+
+
+def _open_with(monkeypatch, sd, exclusive):
+    import sys
+    from sound.process import SoundDeviceBackend
+    monkeypatch.setitem(sys.modules, "sounddevice", sd)
+    backend = SoundDeviceBackend()
+    backend.open(None, 48000, 256, lambda frames: np.zeros(frames), exclusive=exclusive)
+    return sd.streams[-1].kwargs
+
+
+def test_backend_passes_wasapi_exclusive_settings(monkeypatch):
+    sd = _fake_sd([{"name": "Windows WASAPI", "default_output_device": 0}])
+    kwargs = _open_with(monkeypatch, sd, True)
+    assert isinstance(kwargs["extra_settings"], _FakeWasapiSettings)
+    assert kwargs["extra_settings"].exclusive is True
+    assert kwargs["device"] == 0
+    assert _open_with(monkeypatch, sd, False)["extra_settings"] is None
+
+
+def test_backend_exclusive_without_wasapi_raises(monkeypatch):
+    sd = _fake_sd([{"name": "MME", "default_output_device": 0}])
+    with pytest.raises(RuntimeError, match="WASAPI is not available"):
+        _open_with(monkeypatch, sd, True)

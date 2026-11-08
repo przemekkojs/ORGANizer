@@ -40,22 +40,25 @@ from typing import Protocol  # noqa: E402
 import numpy as np  # noqa: E402
 
 from sound.core import SoundEngineCore  # noqa: E402
-from sound.devices import list_output_devices, resolve_output_device  # noqa: E402
+from sound.devices import (  # noqa: E402
+    list_output_devices, resolve_output_device, wasapi_default_output,
+)
 from sound.kernel import render  # noqa: E402
 from sound.mixer import Mixer  # noqa: E402
 from sound.pipes import TABLE_SIZE  # noqa: E402
 from sound.protocol import (  # noqa: E402
     Failed, Ready, SettingsChanged, Shutdown, Stage, Stats,
 )
-from sound.settings import SoundSettings  # noqa: E402
+from sound.settings import DRIVER_WASAPI_EXCLUSIVE, SoundSettings  # noqa: E402
 
-STATS_INTERVAL = 1.0
+STATS_INTERVAL = 0.25
 _POLL_INTERVAL = 0.1
 
 
 class AudioBackend(Protocol):
     def open(self, device: str | None, sample_rate: int, buffer_size: int,
-             callback: Callable[[int], np.ndarray]) -> None: ...
+             callback: Callable[[int], np.ndarray],
+             exclusive: bool = False) -> None: ...
 
     def close(self) -> None: ...
 
@@ -70,11 +73,21 @@ class SoundDeviceBackend:
         self.underruns = 0
 
     def open(self, device: str | None, sample_rate: int, buffer_size: int,
-             callback: Callable[[int], np.ndarray]) -> None:
+             callback: Callable[[int], np.ndarray],
+             exclusive: bool = False) -> None:
         import sounddevice as sd  # lazy: the module must import without it
 
         self.close()
-        target = resolve_output_device(device, sd)
+        extra = None
+        if exclusive:
+            default = wasapi_default_output(sd)
+            if default is None:
+                raise RuntimeError("WASAPI is not available on this system")
+            extra = sd.WasapiSettings(exclusive=True)
+            target = (resolve_output_device(device, sd, DRIVER_WASAPI_EXCLUSIVE)
+                      if device else default)
+        else:
+            target = resolve_output_device(device, sd)
         info = sd.query_devices(target, "output")
         channels = max(1, min(2, int(info["max_output_channels"])))
 
@@ -90,7 +103,8 @@ class SoundDeviceBackend:
 
         stream = sd.OutputStream(
             samplerate=sample_rate, blocksize=buffer_size, device=target,
-            channels=channels, dtype="float32", callback=_fill)
+            channels=channels, dtype="float32", callback=_fill,
+            extra_settings=extra)
         stream.start()
         self._stream = stream
 
@@ -190,7 +204,8 @@ class _SoundProcess:
 
     def _open(self) -> None:
         s = self._settings
-        self._backend.open(s.device, self._rate, int(s.buffer_size), self._callback)
+        self._backend.open(s.device, self._rate, int(s.buffer_size), self._callback,
+                           exclusive=(s.driver == DRIVER_WASAPI_EXCLUSIVE))
 
     def _send(self, msg) -> None:
         self._outbox.send(msg)
