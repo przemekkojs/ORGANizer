@@ -23,7 +23,8 @@ its own process and is driven only by the messages in `protocol.py`.
   Slots start at a random phase; beyond the polyphony limit releasing slots
   are stolen first, then the oldest sounding one (fast ramp-out, no click).
   Per-note bookkeeping (free-slot stack, age heaps for stealing, incremental
-  active count) never scans all slots.
+  active count) never scans all slots and is independent of the slot count,
+  so the cap can be raised (`MAX_POLYPHONY` 16384) cheaply.
 - `kernel.py`: the numba `render` kernel (`cache=True`), ending in a `tanh`
   safety limiter; it returns the sounding plus releasing slot count.
 
@@ -44,10 +45,14 @@ its own process and is driven only by the messages in `protocol.py`.
   spawn target (the app never imports numba); it calls
   `process.run_sound_process`.
 - `process.py`: opens the audio backend (`SoundDeviceBackend` or an injected
-  one), reports `Stage`s then `Ready` or `Failed`, then `Stats` about once a
-  second. Only the audio callback thread touches the core; a new sample rate
+  one), reports `Stage`s then `Ready` or `Failed`, then `Stats` every
+  `STATS_INTERVAL` (0.25 s). Only the audio callback thread touches the core; a new sample rate
   reopens the stream in the same process.
 - `devices.py`: `list_output_devices()` returns `"<name>, <host API>"`;
   `resolve_output_device(name, sd)` maps a saved (qualified or bare) name to a
   PortAudio index.
-- `settings.py`: `SoundSettings` / `SoundSettingsStore` (JSON, clamped).
+- `settings.py`: `SoundSettings` / `SoundSettingsStore` (JSON, clamped);
+  `driver` is `"shared"` or `"wasapi-exclusive"`.
+- Exclusive mode: `process.py` opens a WASAPI exclusive stream
+  (`devices.filter_devices` / `resolve_output_device(..., driver)`); if it
+  fails the engine reports `Failed` (the app then falls back to shared).
