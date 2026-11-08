@@ -70,3 +70,31 @@ def test_non_finite_values_keep_defaults(tmp_path):
         for bad in ("NaN", "Infinity", "-Infinity", "1e999"):
             p.write_text('{"%s": %s}' % (key, bad), encoding="utf-8")
             assert SoundSettingsStore(p).load() == SoundSettings()
+
+
+def test_driver_defaults_to_shared():
+    from sound.settings import DRIVER_SHARED
+    assert SoundSettings().driver == DRIVER_SHARED == "shared"
+
+
+def test_driver_round_trips_exclusive(tmp_path):
+    from sound.settings import DRIVER_WASAPI_EXCLUSIVE
+    store = SoundSettingsStore(tmp_path / "s.json")
+    store.save(SoundSettings(driver=DRIVER_WASAPI_EXCLUSIVE))
+    assert store.load().driver == DRIVER_WASAPI_EXCLUSIVE
+
+
+def test_unknown_or_non_string_driver_loads_as_shared(tmp_path):
+    import json
+    p = tmp_path / "s.json"
+    for bad in ("asio", 5, None):
+        p.write_text(json.dumps({"driver": bad}), encoding="utf-8")
+        assert SoundSettingsStore(p).load().driver == "shared"
+
+
+def test_polyphony_clamped_to_16384(tmp_path):
+    import json
+    p = tmp_path / "s.json"
+    for raw, want in ((100000, 16384), (3, 8), (16384, 16384)):
+        p.write_text(json.dumps({"max_polyphony": raw}), encoding="utf-8")
+        assert SoundSettingsStore(p).load().max_polyphony == want

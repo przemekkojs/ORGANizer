@@ -9,6 +9,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 SAMPLE_RATES = (44100, 48000, 96000)
+DRIVER_SHARED = "shared"
+DRIVER_WASAPI_EXCLUSIVE = "wasapi-exclusive"
+DRIVERS: tuple[str, ...] = (DRIVER_SHARED, DRIVER_WASAPI_EXCLUSIVE)
+MIN_POLYPHONY = 8
+MAX_POLYPHONY = 16384
 
 
 @dataclass
@@ -19,6 +24,7 @@ class SoundSettings:
     sample_rate: int = 48000
     max_polyphony: int = 256
     master_volume: float = 0.8
+    driver: str = DRIVER_SHARED
 
 
 def default_settings_path() -> Path:
@@ -59,9 +65,11 @@ class SoundSettingsStore:
             if rate in SAMPLE_RATES:
                 s.sample_rate = rate
         if _is_num(data.get("max_polyphony")):
-            s.max_polyphony = max(8, min(1024, int(data["max_polyphony"])))
+            s.max_polyphony = max(MIN_POLYPHONY, min(MAX_POLYPHONY, int(data["max_polyphony"])))
         if _is_num(data.get("master_volume")):
             s.master_volume = max(0.0, min(1.0, float(data["master_volume"])))
+        if data.get("driver") in DRIVERS:
+            s.driver = data["driver"]
         return s
 
     def save(self, settings: SoundSettings) -> None:
