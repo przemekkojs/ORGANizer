@@ -126,3 +126,16 @@ QProgressBar::chunk {
     background-color: {{accent}};
     border-radius: {{radius_small}}px;
 }
+
+/* Engine tab status line (organizer/ui/panels/engine_panel.py). */
+QLabel#engine-status[state="running"] {
+    color: {{success}};
+}
+
+QLabel#engine-status[state="starting"] {
+    color: {{warning}};
+}
+
+QLabel#engine-status[state="error"] {
+    color: {{error}};
+}

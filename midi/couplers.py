@@ -43,7 +43,7 @@ def set_channel_couplers(
         driver._channel_couplers = normalized
         pending = retarget_held_notes(driver)
     for message in pending:
-        driver._send_virtual_message(message)
+        driver._send_keyboard_message(message)
 
 
 def _held_outputs(driver: Any, key: tuple[str, int, int]) -> list[tuple[str, int]]:
@@ -204,4 +204,4 @@ def set_coupling(
         driver._save_configuration()
         pending = retarget_held_notes(driver) if driver._channel_couplers is None else []
     for message in pending:
-        driver._send_virtual_message(message)
+        driver._send_keyboard_message(message)

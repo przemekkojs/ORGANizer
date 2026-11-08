@@ -31,6 +31,7 @@ from organizer.models import (
 )
 from organizer.services.midi_service import MidiService
 from organizer.services.organ_service import OrganService
+from organizer.services.sound_service import SoundService
 from organizer.services.combination_controller import CombinationController
 from organizer.ui.render_scope import PANEL_TAB_KEYS, DirtyTracker, Panel
 from organizer.ui.dialogs.midi_assignment_dialog import MidiAssignmentDialog
@@ -42,9 +43,12 @@ from organizer.ui.panels.controllers_panel import ControllersPanel
 from organizer.ui.panels.crescendo_panel import CrescendoPanel
 from organizer.ui.panels.combinations_panel import CombinationsPanel
 from organizer.ui.panels.profiles_panel import ProfilesPanel
+from organizer.ui.panels.engine_panel import EnginePanel
+from sound.devices import list_output_devices
 
 
 class MainWindow(
+    EnginePanel,
     ProfilesPanel,
     CombinationsPanel,
     CrescendoPanel,
@@ -61,12 +65,19 @@ class MainWindow(
         midi_service: MidiService | None = None,
         parent=None,
         ui_settings: UiSettings | None = None,
+        sound_service: SoundService | None = None,
+        device_lister: Callable[[], list[str]] | None = None,
     ) -> None:
         super().__init__(parent)
         self._ui_settings = ui_settings
         self.render_stats: dict[str, int] = {}
         self.organ_service = organ_service or OrganService()
         self.midi_service = midi_service or MidiService(self.organ_service)
+        self.sound_service = sound_service or SoundService(
+            self.organ_service, self.midi_service, parent=self
+        )
+        # Audio output device names for the Engine tab (lazy, injectable).
+        self._device_lister = device_lister or list_output_devices
         self.setWindowTitle("ORGANizer")
         self.resize(1180, 820)
         self.setMinimumSize(780, 560)
@@ -107,6 +118,7 @@ class MainWindow(
         self._message_timer.timeout.connect(self._poll_midi)
         self._message_timer.start()
         QTimer.singleShot(0, self.midi_service.start)
+        QTimer.singleShot(0, self.sound_service.start)
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -230,6 +242,8 @@ class MainWindow(
             "Combinations",
             (self.combinations_section,),
         )
+        self._build_engine_section()
+        self._add_panel_tab("Engine", (self.engine_section,))
         self.console_page = QWidget()
         self.tab_widget.addTab(self.console_page, "Console")
         self._console_prepare()
@@ -280,7 +294,7 @@ class MainWindow(
         preferences_action = QAction("Preferences...", self)
         preferences_action.triggered.connect(self._open_preferences)
         settings_menu.addAction(preferences_action)
-        self._chrome = WindowChrome(self)
+        self._chrome = WindowChrome(self, self.sound_service)
 
     def _open_preferences(self) -> None:
         if self._ui_settings is None:
@@ -311,6 +325,9 @@ class MainWindow(
         self.midi_service.control_state_changed.connect(self._console_refresh)
         self.midi_service.device_detected.connect(self._device_detected)
         self.midi_service.scan_result.connect(self._scan_result)
+        self.sound_service.error_occurred.connect(self._sound_error)
+        self._connect_engine()
+        self.sound_service.driver_fallback.connect(self._driver_fallback)
 
     def _make_section(self, title: str, add_callback=None):
         section = QGroupBox()
@@ -331,6 +348,20 @@ class MainWindow(
         layout.addLayout(body)
         return section, body
 
+    def _sound_error(self, message: str) -> None:
+        self._show_service_error(f"Sound engine: {message}")
+
+    def _driver_fallback(self, reason: str) -> None:
+        # Deferred: never open a modal dialog inside the service's poll slot.
+        QTimer.singleShot(0, lambda: self._show_driver_fallback(reason))
+
+    def _show_driver_fallback(self, reason: str) -> None:
+        show_warning(
+            self, "Sound engine",
+            "The sound engine could not start in WASAPI exclusive mode: "
+            f"{reason}.\n\nSwitched to Windows default (shared) mode.")
+        self._refresh(Panel.ENGINE)
+
     def _combination_changed(self) -> None:
         self._update_combination_display()
         self._console_refresh()
@@ -347,11 +378,16 @@ class MainWindow(
     def _refresh_non_ui(self) -> None:
         """Side effects of a render that are not widget work."""
         self.midi_service.refresh_engine_routes()
+        # Incremental structure + drawn state; the sound service's own poll
+        # tick catches applied changes that bypass ``_refresh``.
+        self.sound_service.sync()
 
     def _current_tab_key(self) -> str:
         return self.tab_widget.tabText(self.tab_widget.currentIndex())
 
     def _on_tab_changed(self, _index: int) -> None:
+        if self._current_tab_key() == PANEL_TAB_KEYS[Panel.ENGINE]:
+            self._engine_tab_shown()
         if self._console_active():
             self._console_show()
         elif self._widgets_stale:
@@ -412,6 +448,7 @@ class MainWindow(
             Panel.VOICES: (self.coupler_body, self.voices_body),
             Panel.COMBINATIONS: (self.combinations_body,),
             Panel.PROFILES: (),
+            Panel.ENGINE: (),  # widgets built once; a render syncs them
         }[panel]
 
     def _panel_sections(self, panel: Panel) -> tuple[QWidget, ...]:
@@ -440,6 +477,7 @@ class MainWindow(
             Panel.VOICES: (self._render_couplers, self._render_voices),
             Panel.COMBINATIONS: (self._render_combinations_device,),
             Panel.PROFILES: (self._render_instrument_profiles,),
+            Panel.ENGINE: (self._render_engine,),
         }[panel]
 
     def _drop_controller_views(self, sections: tuple[QWidget, ...]) -> None:
@@ -666,6 +704,9 @@ class MainWindow(
     def closeEvent(self, event) -> None:
         self._message_timer.stop()
         self.midi_service.shutdown()
+        self.sound_service.shutdown()
+        # Persist a debounced Engine edit; after shutdown it cannot spawn.
+        self._engine_flush()
         self._perform(self.organ_service.flush)
         super().closeEvent(event)
 

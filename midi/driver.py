@@ -19,7 +19,11 @@ from midi.constants import (
     DEFAULT_OCTAVE_INTERVAL,
     MAX_MIDI_NOTE,
     MIDI_CHANNELS,
+    NOTE_OFF,
+    NOTE_ON,
+    RESERVED_LOGICAL_CHANNELS,
     STATUS_CHANNEL_MASK,
+    STATUS_COMMAND_MASK,
 )
 from midi.device import MidiDevice, MidiDeviceInfo
 from midi.exceptions import (
@@ -89,6 +93,10 @@ class MidiDriver:
         self._external_messages: queue.Queue[list[int]] = queue.Queue()
         self._external_message_listeners: list[Callable[[list[int]], None]] = []
         self._external_listener_lock = threading.Lock()
+        # Note tap: an immutable tuple replaced on change, so the send path
+        # reads it without a lock (empty tuple = fast path).
+        self._virtual_note_listeners: tuple[Callable[[int, int, bool], None], ...] = ()
+        self._virtual_note_listener_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._worker: threading.Thread | None = None
         self.connection_errors: dict[str, DeviceConnectionError] = {}
@@ -493,7 +501,7 @@ class MidiDriver:
             logical_message = self._map_to_logical(device_id, packet)
             virtual_messages = self._couple_message(device_id, packet)
         for virtual_message in virtual_messages:
-            self._send_virtual_message(virtual_message)
+            self._send_keyboard_message(virtual_message)
         self.router.process_message(device_id, logical_message)
 
     def process_external_message(self, message: Iterable[int]) -> None:
@@ -700,6 +708,63 @@ class MidiDriver:
         self, device: MidiDevice | str, direction: str, enabled: bool
     ) -> None:
         return coupler_ops.set_coupling(self, device, direction, enabled)
+
+    def add_virtual_note_listener(
+        self, listener: Callable[[int, int, bool], None]
+    ) -> Callable[[], None]:
+        """Call ``listener(logical_channel, note, on)`` for every keyboard
+        Note On/Off (device input after couplers, and coupler held-note
+        retargets) on an ordinary channel (not 12-15), whether or not the
+        virtual output is available. Engine control sends and
+        ``send_virtual_message`` are not reported. Runs on the sending
+        thread, so it must be cheap and never block. Returns an idempotent
+        remover."""
+        with self._virtual_note_listener_lock:
+            self._virtual_note_listeners = (*self._virtual_note_listeners, listener)
+        removed = False
+
+        def remove() -> None:
+            nonlocal removed
+            with self._virtual_note_listener_lock:
+                if removed:
+                    return
+                removed = True
+                listeners = list(self._virtual_note_listeners)
+                for index, item in enumerate(listeners):
+                    if item is listener:
+                        del listeners[index]
+                        break
+                self._virtual_note_listeners = tuple(listeners)
+
+        return remove
+
+    def _notify_virtual_note(self, message: list[int]) -> None:
+        listeners = self._virtual_note_listeners
+        if not listeners:
+            return
+        if len(message) < 3:
+            return
+        command = message[0] & STATUS_COMMAND_MASK
+        if command != NOTE_ON and command != NOTE_OFF:
+            return
+        channel = (message[0] & STATUS_CHANNEL_MASK) + 1
+        if channel in RESERVED_LOGICAL_CHANNELS:
+            return
+        note = message[1]
+        on = command == NOTE_ON and message[2] > 0
+        for listener in listeners:
+            try:
+                listener(channel, note, on)
+            except Exception:
+                logger.exception("Virtual note listener failed")
+
+    def _send_keyboard_message(self, message: list[int]) -> None:
+        """Send a keyboard-originated virtual message (device input after
+        couplers, or a coupler retarget) and report it to the note tap.
+        Control traffic uses ``_send_virtual_message`` directly and is not
+        reported."""
+        self._notify_virtual_note(message)
+        self._send_virtual_message(message)
 
     def _send_virtual_message(self, message: list[int]) -> None:
         with self._virtual_output_lock:

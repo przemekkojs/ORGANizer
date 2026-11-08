@@ -4,8 +4,9 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
-from PySide6.QtCore import Qt  # noqa: E402
-from PySide6.QtWidgets import QApplication, QCheckBox, QLabel  # noqa: E402
+from PySide6.QtCore import QCoreApplication, QEvent, Qt  # noqa: E402
+from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QWidget  # noqa: E402
+from shiboken6 import Shiboken  # noqa: E402
 
 from organizer.models import Coupler, CrescendoStage, Voice  # noqa: E402
 from organizer.ui.widgets import crescendo_matrix as module  # noqa: E402
@@ -14,9 +15,29 @@ from organizer.ui.widgets.crescendo_matrix import CrescendoMatrix  # noqa: E402
 CHECKED = int(Qt.CheckState.Checked.value)
 
 
+# Matrices built by the current test, kept alive until its teardown.
+_LIVE: list[CrescendoMatrix] = []
+
+
 @pytest.fixture(autouse=True)
 def app():
-    return QApplication.instance() or QApplication([])
+    app = QApplication.instance() or QApplication([])
+    yield app
+    # Run the cells' pending deleteLater() while their matrix is still alive:
+    # a parentless matrix garbage-collected with DeferredDelete events
+    # pending for its children crashes the next event-loop spin (access
+    # violation), e.g. in a later test's QTest.qWait.
+    for matrix in _LIVE:
+        for child in matrix.findChildren(QWidget):
+            if Shiboken.isValid(child):
+                QCoreApplication.sendPostedEvents(child, QEvent.Type.DeferredDelete)
+    _LIVE.clear()
+
+
+def _new_matrix() -> CrescendoMatrix:
+    matrix = CrescendoMatrix()
+    _LIVE.append(matrix)
+    return matrix
 
 
 @pytest.fixture
@@ -47,7 +68,7 @@ ROUTE_ROWS = 5  # 4 voices + 1 coupler
 
 
 def _matrix(stages):
-    matrix = CrescendoMatrix()
+    matrix = _new_matrix()
     matrix.render(*_rows(), stages)
     return matrix
 
@@ -145,7 +166,7 @@ def test_no_stages_shows_empty_label_and_append_replaces_it(built):
 
 
 def test_render_with_no_rows_and_stages_does_not_raise(built):
-    matrix = CrescendoMatrix()
+    matrix = _new_matrix()
     matrix.render([], [], [], [CrescendoStage("a")])
     assert built["count"] == 0
     matrix.append_stage(CrescendoStage("b"))
@@ -164,7 +185,7 @@ def test_add_button_follows_stage_limit(built, monkeypatch):
 
 
 def test_incremental_unavailable_before_render():
-    matrix = CrescendoMatrix()
+    matrix = _new_matrix()
     assert not matrix.can_update_incrementally()
     matrix.render(*_rows(), [])
     assert matrix.can_update_incrementally()

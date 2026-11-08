@@ -268,6 +268,59 @@ Crescendo configurations in the active profile and stay associated with stable
 voice and coupler identifiers. Use the Crescendo configuration controls to
 create, save, load, rename, or delete independent configurations.
 
+## Engine tab (built-in sound engine)
+
+ORGANizer has a small built-in synthesizer that plays the drawn voices while
+you play the keyboards. It runs **alongside** Hauptwerk, not instead of it:
+every keyboard note (after channel couplers) still goes to Hauptwerk on
+`ORGANizer-Output`, and the same note also sounds every drawn voice of that
+keyboard here. Each voice sounds at its footage pitch (8' = concert pitch,
+4' an octave up, 2 2/3' a twelfth up) with a simple timbre from its voice type
+(flute, string, principal, mixture, reed). Generals, Swells and other control
+messages never sound; registers drawn by a General, Crescendo or combination
+sound like hand-drawn ones, and cancelled voices are silent.
+
+The engine runs in its own process. At startup a progress dialog shows its
+stages (starting, compiling the synthesis kernel - slow only the first time,
+the result is cached under `~/.organizer/numba-cache` - and opening the audio
+device) and closes when it is ready; if it fails, the dialog shows the error.
+The **Engine** tab has:
+
+- **Enable sound engine**: uncheck it to stop the engine completely (Hauptwerk
+  is unaffected); check it to start it again.
+- **Audio device** (Default or a listed output, shown as
+  `name, host API` - for example `Speakers, Windows WASAPI` - because the same
+  device appears once per Windows audio API; **Refresh** relists them) and
+  **Buffer size**: changing these restarts the engine. A device saved by bare
+  name in older settings opens as its first match.
+- **Driver**: *Windows default (shared)* (the normal Windows mixer) or *WASAPI
+  exclusive* (lowest latency; takes the device for itself and lists WASAPI
+  devices only). If the exclusive stream cannot be opened (for example another
+  app holds the device) the engine reports a failure, the app switches to
+  shared and restarts it, and a warning dialog says so. Changing it restarts the engine.
+- **Sample rate**: the engine reopens its audio stream at the new rate (a
+  short gap, no restart).
+- **Max polyphony** (up to 16384; pipes sounding at once; beyond it releasing pipes are
+  stolen first, then the oldest sounding one) and **Master volume**: applied
+  without a restart.
+- **Status** and **Activity** (active pipes, audio underruns).
+
+The menu bar shows three small meters in the middle, **RAM**, **CPU** and
+**POLY** (active pipes against max polyphony); they turn yellow and red as
+they fill, and are hidden when the window is too
+narrow. RAM and CPU update about once per second; POLY follows the
+engine's stats (about four times per second). Hover a bar for its values.
+
+Held notes are released when MIDI input is restarted (rescan, profile
+devices reloaded, start/shutdown) or a device endpoint is disconnected,
+reconnected or reconfigured, so no note sticks when its Note Off can no
+longer arrive.
+
+Settings are saved in `~/.organizer/sound-engine.json`. Requirements: `numpy`,
+`numba`, `sounddevice` and `psutil` (in `requirements.txt`) and a working audio output
+device. Without one the engine reports an error and the rest of the app works
+as before.
+
 ## Theming and dialogs
 
 The interface is styled by a shared QSS stylesheet plus JSON themes (`organizer/themes/`: Graphite

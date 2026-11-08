@@ -10,17 +10,20 @@ window and the menu bar (no app-wide event filter on every widget's events).
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QMainWindow,
     QToolButton,
+    QToolTip,
     QWidget,
 )
 
+from organizer.ui.meters import ResourceMeters
 from organizer.ui.theming.manager import current_theme_manager
 
+METER_MARGIN = 12
 EDGE_BAND = 6  # px of the window border that starts a resize
 
 _CURSORS = {
@@ -109,8 +112,12 @@ class _ResizeGrip(QWidget):
         event.ignore()
 
 
+def window_minimized(window: QMainWindow) -> bool:
+    return bool(window.windowState() & Qt.WindowState.WindowMinimized)
+
+
 class WindowChrome(QObject):
-    def __init__(self, window: QMainWindow) -> None:
+    def __init__(self, window: QMainWindow, sound_service=None) -> None:
         super().__init__(window)
         self._window = window
         self._alive = True
@@ -135,6 +142,8 @@ class WindowChrome(QObject):
         self.grips = [_ResizeGrip(window, edges) for edges in _GRIP_EDGES]
 
         self._menubar = window.menuBar()
+        self.meters = (ResourceMeters(sound_service, parent=self._menubar)
+                       if sound_service is not None else None)
         self._menubar.installEventFilter(self)
         window.installEventFilter(self)
         window.destroyed.connect(self._detach)
@@ -208,6 +217,8 @@ class WindowChrome(QObject):
                 self._layout_grips()
             if kind == QEvent.Type.WindowStateChange:
                 self._refresh()
+                if self.meters is not None:
+                    self.meters.set_sampling(not window_minimized(self._window))
             return False
         if watched is self._menubar:
             return self._menubar_event(event)
@@ -226,8 +237,41 @@ class WindowChrome(QObject):
             grip.show()
             grip.raise_()
 
+    def _place_meters_if_alive(self) -> None:
+        if self._alive:
+            try:
+                self._place_meters()
+            except RuntimeError:
+                self._detach()
+
+    def _place_meters(self) -> None:
+        if self.meters is None:
+            return
+        bar = self._menubar
+        actions = bar.actions()
+        left = bar.actionGeometry(actions[-1]).right() + METER_MARGIN if actions else 0
+        right = self.container.geometry().left() - METER_MARGIN
+        self.meters.place(bar.width(), left, right)
+
     def _menubar_event(self, event: QEvent) -> bool:
         kind = event.type()
+        if kind == QEvent.Type.Resize:
+            QTimer.singleShot(0, self._place_meters_if_alive)
+            return False
+        if kind == QEvent.Type.LayoutRequest:
+            self._place_meters()
+            return False
+        if kind == QEvent.Type.ToolTip and (
+                self.meters is not None and self.meters.isVisible()):
+            pos = event.pos()
+            if self.meters.geometry().contains(pos):
+                text = self.meters.tooltip_at(pos.x() - self.meters.x())
+                if text:
+                    QToolTip.showText(event.globalPos(), text, self._menubar)
+                else:
+                    QToolTip.hideText()
+                return True
+            return False
         if kind not in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick):
             return False
         if not isinstance(event, QMouseEvent) or event.button() != Qt.MouseButton.LeftButton:

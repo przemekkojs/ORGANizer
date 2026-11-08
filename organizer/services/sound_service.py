@@ -1,0 +1,457 @@
+"""Qt facade for the sound engine process.
+
+Owns the engine process and its two pipes, observes ``OrganService.state``
+and forwards keyboard notes from the driver tap. Threads:
+
+- Qt thread: ``start``/``stop``/``apply_settings``/``sync*`` and the 30 ms
+  ``poll`` timer (drains engine -> app messages, emits the signals).
+- MIDI input thread: the tap listener only does a non-blocking
+  ``SimpleQueue.put`` (or drops the note when the engine is not running).
+- Sender thread (one per process): the only place that calls ``send`` on the
+  app -> engine pipe, so a full pipe never blocks the Qt or MIDI thread and
+  every message keeps its order.
+
+``FullSync`` is sent on ``Ready`` (start/restart) and by ``sync_registry``
+(profile load/create/delete/import); everything else is incremental and
+diffed against the last sent snapshot. Every new process starts clean, so held
+notes are released implicitly on stop/restart/crash. ``ReleaseAll`` is sent
+when the MIDI service resets its note inputs (``note_inputs_reset``: rescan
+start/end, endpoint (re)connect/configure, shutdown).
+"""
+from __future__ import annotations
+
+import logging
+import os
+import queue
+import threading
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, Protocol
+
+from PySide6.QtCore import QObject, QTimer, Signal
+
+from sound.protocol import (
+    DrawnState,
+    Failed,
+    FullSync,
+    KeyboardsChanged,
+    NoteEvent,
+    Ready,
+    ReleaseAll,
+    SettingsChanged,
+    Shutdown,
+    Stage,
+    Stats,
+    VoiceAdded,
+    VoiceChanged,
+    VoiceRemoved,
+)
+from sound.settings import DRIVER_SHARED, DRIVER_WASAPI_EXCLUSIVE, SoundSettings, SoundSettingsStore, default_settings_path
+
+logger = logging.getLogger(__name__)
+
+DISABLE_ENV = "ORGANIZER_DISABLE_SOUND"
+POLL_INTERVAL_MS = 30
+JOIN_TIMEOUT = 2.0
+_STOP_SENDER = object()
+
+STOPPED = "stopped"
+STARTING = "starting"
+RUNNING = "running"
+ERROR = "error"
+
+
+class SoundProcessHandle(Protocol):
+    """A started engine process and its app-side pipe ends."""
+
+    def send(self, msg: Any) -> None: ...
+    def poll(self) -> bool: ...
+    def recv(self) -> Any: ...
+    def is_alive(self) -> bool: ...
+    def join(self, timeout: float | None = None) -> None: ...
+    def terminate(self) -> None: ...
+    def close(self) -> None: ...
+
+
+ProcessFactory = Callable[[SoundSettings], SoundProcessHandle]
+
+
+class _SpawnedProcess:
+    """``sound.entry.run`` in a ``spawn`` child with two one-way pipes.
+
+    The target is the light ``sound.entry`` module, so this process never
+    imports numpy/numba; the child imports ``sound.process`` itself."""
+
+    def __init__(self, settings: SoundSettings) -> None:
+        import multiprocessing
+
+        from sound.entry import run
+
+        ctx = multiprocessing.get_context("spawn")
+        engine_inbox, self._to_engine = ctx.Pipe(duplex=False)
+        self._from_engine, engine_outbox = ctx.Pipe(duplex=False)
+        self._process = ctx.Process(
+            target=run,
+            args=(engine_inbox, engine_outbox, settings),
+            name="organizer-sound",
+            daemon=True,
+        )
+        try:
+            self._process.start()
+        finally:
+            # The child owns these now; the parent must not keep them open.
+            engine_inbox.close()
+            engine_outbox.close()
+
+    def send(self, msg: Any) -> None:
+        self._to_engine.send(msg)
+
+    def poll(self) -> bool:
+        return self._from_engine.poll()
+
+    def recv(self) -> Any:
+        return self._from_engine.recv()
+
+    def is_alive(self) -> bool:
+        return self._process.is_alive()
+
+    def join(self, timeout: float | None = None) -> None:
+        self._process.join(timeout)
+
+    def terminate(self) -> None:
+        self._process.terminate()
+
+    def close(self) -> None:
+        for conn in (self._to_engine, self._from_engine):
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+
+class _Session:
+    """One engine process plus its sender thread."""
+
+    def __init__(self, handle: SoundProcessHandle) -> None:
+        self.handle = handle
+        self.queue: queue.SimpleQueue = queue.SimpleQueue()
+        self.thread = threading.Thread(
+            target=self._send_loop, name="sound-sender", daemon=True)
+        self.thread.start()
+
+    def _send_loop(self) -> None:
+        while True:
+            msg = self.queue.get()
+            if msg is _STOP_SENDER:
+                return
+            try:
+                self.handle.send(msg)
+            except (OSError, EOFError, ValueError):
+                return  # the engine is gone; poll() reports it
+
+    def close(self, graceful: bool) -> None:
+        if graceful:
+            self.queue.put(Shutdown())
+        self.queue.put(_STOP_SENDER)
+        self.thread.join(JOIN_TIMEOUT / 2)
+        handle = self.handle
+        try:
+            handle.join(JOIN_TIMEOUT)
+            if handle.is_alive():
+                handle.terminate()
+                handle.join(JOIN_TIMEOUT / 2)
+        except (OSError, ValueError, AssertionError):
+            pass
+        handle.close()
+
+
+def _voice_message(cls, voice):
+    return cls(voice.voice_id, voice.name, voice.voice_type.value, voice.footage)
+
+
+class SoundService(QObject):
+    status_changed = Signal(str)
+    stage_changed = Signal(str, float)
+    error_occurred = Signal(str)
+    stats_changed = Signal(int, int)
+    driver_fallback = Signal(str)
+
+    def __init__(
+        self,
+        organ_service,
+        midi_service,
+        settings_store: SoundSettingsStore | None = None,
+        process_factory: ProcessFactory | None = None,
+        parent: QObject | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._organ = organ_service
+        if settings_store is None:
+            settings_store = SoundSettingsStore(self.default_store_path(organ_service))
+        self._store = settings_store
+        self._settings = settings_store.load()
+        self._factory = process_factory
+        self._session: _Session | None = None
+        # Read by the MIDI thread: the queue to enqueue notes on, or None.
+        self._note_queue: queue.SimpleQueue | None = None
+        self._status = STOPPED
+        self._active_pipes = 0
+        self._shut_down = False
+        self._sent_voices: dict[int, VoiceAdded] = {}
+        self._sent_keyboards: KeyboardsChanged | None = None
+        self._sent_drawn: DrawnState | None = None
+        self._timer = QTimer(self)
+        self._timer.setInterval(POLL_INTERVAL_MS)
+        self._timer.timeout.connect(self.poll)
+        self._remove_listener = midi_service.driver.add_virtual_note_listener(
+            self._on_note)
+        applied = getattr(midi_service, "control_state_changed", None)
+        if applied is not None:
+            applied.connect(lambda *_args: self.sync_drawn())
+        inputs_reset = getattr(midi_service, "note_inputs_reset", None)
+        if inputs_reset is not None:
+            inputs_reset.connect(self.release_all)
+
+    @staticmethod
+    def default_store_path(organ_service) -> Path:
+        config_path = getattr(organ_service, "config_path", None)
+        if config_path is None:
+            return default_settings_path()
+        return Path(config_path).parent / "sound-engine.json"
+
+    # -- properties -----------------------------------------------------
+
+    @property
+    def settings(self) -> SoundSettings:
+        return replace(self._settings)
+
+    @property
+    def active_pipes(self) -> int:
+        return self._active_pipes if self._status == RUNNING else 0
+
+    @property
+    def status(self) -> str:
+        return self._status
+
+    # -- lifecycle (Qt thread) ------------------------------------------
+
+    def start(self) -> None:
+        if self._shut_down or self._session is not None or not self._settings.enabled:
+            return
+        if self._factory is None and os.environ.get(DISABLE_ENV):
+            return
+        factory = self._factory or _SpawnedProcess
+        self._set_status(STARTING)
+        try:
+            handle = factory(replace(self._settings))
+        except Exception as exc:  # noqa: BLE001 - reported to the UI
+            logger.exception("Could not start the sound engine")
+            reason = str(exc) or type(exc).__name__
+            if self._fallback_to_shared(reason):
+                return
+            self._set_status(ERROR)
+            self.error_occurred.emit(reason)
+            return
+        self._session = _Session(handle)
+        self._timer.start()
+
+    def stop(self) -> None:
+        if self._session is None:
+            if self._status == ERROR:
+                self._set_status(STOPPED)
+            return
+        self._teardown(graceful=True)
+        self._set_status(STOPPED)
+
+    def restart(self) -> None:
+        self.stop()
+        self.start()
+
+    def shutdown(self) -> None:
+        if self._shut_down:
+            return
+        self._shut_down = True
+        self._remove_listener()
+        self.stop()
+
+    def apply_settings(self, settings: SoundSettings) -> None:
+        old, new = self._settings, replace(settings)
+        self._store.save(new)
+        self._settings = new
+        if not new.enabled:
+            self.stop()
+            return
+        if self._session is None:
+            # After a failed start only enabling or a restart-class change
+            # (device, buffer, sample rate) retries; volume/polyphony do not.
+            restart_class = (
+                (new.device, new.buffer_size, new.sample_rate, new.driver)
+                != (old.device, old.buffer_size, old.sample_rate, old.driver))
+            if self._status != ERROR or not old.enabled or restart_class:
+                self.start()
+            return
+        if ((new.device, new.buffer_size, new.driver)
+                != (old.device, old.buffer_size, old.driver)):
+            self.restart()
+        elif ((new.sample_rate, new.max_polyphony, new.master_volume)
+              != (old.sample_rate, old.max_polyphony, old.master_volume)):
+            self._send(SettingsChanged(int(new.sample_rate), int(new.max_polyphony),
+                                       float(new.master_volume)))
+
+    def _teardown(self, graceful: bool) -> None:
+        session, self._session = self._session, None
+        self._note_queue = None
+        self._active_pipes = 0
+        self._timer.stop()
+        self._sent_voices = {}
+        self._sent_keyboards = None
+        self._sent_drawn = None
+        if session is not None:
+            session.close(graceful)
+
+    def _fallback_to_shared(self, reason: str) -> bool:
+        """Exclusive mode failed to open: save shared and start again.
+
+        Only runs while the setting is exclusive, so it cannot loop."""
+        if self._settings.driver != DRIVER_WASAPI_EXCLUSIVE:
+            return False
+        self._teardown(graceful=True)
+        self._settings = replace(self._settings, driver=DRIVER_SHARED)
+        self._store.save(self._settings)
+        self.driver_fallback.emit(reason)
+        self._set_status(STOPPED)
+        self.start()
+        return True
+
+    def _fail(self, error: str) -> None:
+        self._teardown(graceful=True)
+        self._set_status(ERROR)
+        self.error_occurred.emit(error)
+
+    def _set_status(self, status: str) -> None:
+        if status != self._status:
+            self._status = status
+            self.status_changed.emit(status)
+
+    # -- engine -> app (Qt timer) ---------------------------------------
+
+    def poll(self) -> None:
+        session = self._session
+        if session is None:
+            return
+        if not self._drain(session):
+            return
+        if not session.handle.is_alive():
+            # It may have sent its reason (Failed) just before exiting.
+            if self._drain(session):
+                self._fail("Sound engine process exited unexpectedly")
+            return
+        if self._status == RUNNING:
+            # Safety net: applied state changes that reached no hook.
+            self.sync()
+
+    def _drain(self, session: _Session) -> bool:
+        """Handle every waiting message; False once ``session`` is gone."""
+        handle = session.handle
+        try:
+            while self._session is session and handle.poll():
+                self._handle_message(handle.recv())
+        except (OSError, EOFError) as exc:
+            if self._session is session:
+                self._fail(f"Sound engine connection lost: "
+                           f"{str(exc) or type(exc).__name__}")
+            return False
+        return self._session is session
+
+    def _handle_message(self, msg: Any) -> None:
+        if isinstance(msg, Stage):
+            self.stage_changed.emit(msg.name, float(msg.fraction))
+        elif isinstance(msg, Ready):
+            self._set_status(RUNNING)
+            self.sync_registry()
+            if self._session is not None:
+                self._note_queue = self._session.queue
+        elif isinstance(msg, Failed):
+            if not self._fallback_to_shared(msg.error):
+                self._fail(msg.error)
+        elif isinstance(msg, Stats):
+            self._active_pipes = int(msg.active_pipes)
+            self.stats_changed.emit(int(msg.active_pipes), int(msg.underruns))
+
+    # -- app -> engine ---------------------------------------------------
+
+    def _send(self, msg: Any) -> None:
+        if self._session is not None:
+            self._session.queue.put(msg)
+
+    def _on_note(self, channel: int, note: int, on: bool) -> None:
+        """MIDI input thread: non-blocking enqueue, or drop."""
+        target = self._note_queue
+        if target is not None:
+            target.put(NoteEvent(channel, note, on))
+
+    def _snapshot(self):
+        state = self._organ.state
+        voices = {
+            voice_id: _voice_message(VoiceAdded, voice)
+            for voice_id, voice in state.voices.items()
+        }
+        keyboards = KeyboardsChanged(tuple(
+            (keyboard.object_id, int(keyboard.channel), tuple(keyboard.voice_ids or []))
+            for keyboard in state.keyboards
+        ))
+        return voices, keyboards
+
+    def _drawn(self) -> DrawnState:
+        return DrawnState(frozenset(
+            voice_id for voice_id, voice in self._organ.state.voices.items()
+            if voice.is_enabled))
+
+    def sync_registry(self) -> None:
+        """Send the whole registry and drawn state (clears held keys)."""
+        if self._status != RUNNING:
+            return
+        voices, keyboards = self._snapshot()
+        drawn = self._drawn()
+        self._send(FullSync(tuple(voices.values()), keyboards, drawn))
+        self._sent_voices, self._sent_keyboards, self._sent_drawn = voices, keyboards, drawn
+
+    def sync_structure(self) -> None:
+        """Send voice/keyboard differences from the last sent snapshot."""
+        if self._status != RUNNING:
+            return
+        voices, keyboards = self._snapshot()
+        sent = self._sent_voices
+        for voice_id in sent.keys() - voices.keys():
+            self._send(VoiceRemoved(voice_id))
+        for voice_id, added in voices.items():
+            previous = sent.get(voice_id)
+            if previous is None:
+                self._send(added)
+            elif previous != added:
+                self._send(VoiceChanged(added.voice_id, added.name,
+                                        added.voice_type, added.footage))
+        self._sent_voices = voices
+        if keyboards != self._sent_keyboards:
+            self._send(keyboards)
+            self._sent_keyboards = keyboards
+
+    def sync_drawn(self) -> None:
+        """Send ``DrawnState`` if the effectively drawn voices changed."""
+        if self._status != RUNNING:
+            return
+        drawn = self._drawn()
+        if drawn != self._sent_drawn:
+            self._send(drawn)
+            self._sent_drawn = drawn
+
+    def sync(self) -> None:
+        self.sync_structure()
+        self.sync_drawn()
+
+    def release_all(self) -> None:
+        """Release every sounding pipe (MIDI input stopped or was lost, so
+        held keys' Note Offs may never come). Ordered after queued notes."""
+        if self._status == RUNNING:
+            self._send(ReleaseAll())
