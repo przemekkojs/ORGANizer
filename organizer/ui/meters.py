@@ -132,40 +132,48 @@ class ResourceMeters(QWidget):
         self._timer.setInterval(SAMPLE_INTERVAL_MS)
         self._timer.timeout.connect(self.sample_now)
         sound_service.stats_changed.connect(self._on_stats)
-        current_theme_manager().theme_changed.connect(lambda *_a: self.update())
+        current_theme_manager().theme_changed.connect(self._on_theme_changed)
         self.sample_now()
         self._timer.start()
+
+    def _on_theme_changed(self, *_args) -> None:
+        self.update()
+
+    def tooltip_at(self, x: int) -> str | None:
+        """Tooltip text for ``x`` in widget coordinates; None in gaps/outside."""
+        if self.bar_width <= 0 or x < 0:
+            return None
+        step = self.bar_width + BAR_SPACING
+        index, offset = divmod(x, step)
+        if index >= len(_NAMES) or offset >= self.bar_width:
+            return None
+        return self.readings[_NAMES[index]].text
 
     def _max_polyphony(self) -> int:
         return int(getattr(self._service.settings, "max_polyphony", 0))
 
     def set_sampling(self, active: bool) -> None:
         if active:
-            self._timer.start()
-            self.sample_now()
+            if not self._timer.isActive():
+                self._timer.start()
+                self.sample_now()
         else:
             self._timer.stop()
 
     def sample_now(self) -> None:
         self.readings["RAM"] = self._sampler.ram()
         self.readings["CPU"] = self._sampler.cpu()
-        self._update_poly()
-        self._refresh_tooltip()
+        self._update_poly(self._service.active_pipes)
         self.update()
 
-    def _update_poly(self) -> None:
-        pipes = self._service.active_pipes if self._service.status == "running" else 0
-        self.readings["POLY"] = poly_reading(int(pipes), self._max_polyphony())
-
-    def _on_stats(self, active_pipes: int, _underruns: int = 0) -> None:
+    def _update_poly(self, active_pipes: int) -> None:
         running = self._service.status == "running"
         self.readings["POLY"] = poly_reading(
             int(active_pipes) if running else 0, self._max_polyphony())
-        self._refresh_tooltip()
-        self.update()
 
-    def _refresh_tooltip(self) -> None:
-        self.setToolTip(chr(10).join(self.readings[n].text for n in _NAMES))
+    def _on_stats(self, active_pipes: int, _underruns: int = 0) -> None:
+        self._update_poly(active_pipes)
+        self.update()
 
     def place(self, menubar_width: int, left_limit: int, right_limit: int) -> None:
         layout = meter_layout(menubar_width, left_limit, right_limit,

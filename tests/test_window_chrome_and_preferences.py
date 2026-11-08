@@ -404,3 +404,56 @@ def test_meters_hidden_at_minimum_width_without_overlap(themed, app, tmp_path):
             assert meters.geometry().right() < window._chrome.container.geometry().left()
     finally:
         _close(window, midi)
+
+
+def test_meter_tooltips_per_bar_and_filter(themed, app, tmp_path):
+    from PySide6.QtGui import QHelpEvent
+    from PySide6.QtWidgets import QToolTip
+    _, settings = themed
+    window, midi = _make_window(app, tmp_path, settings)
+    try:
+        window.resize(1180, 700)
+        app.processEvents()
+        chrome = window._chrome
+        meters = chrome.meters
+        w = meters.bar_width
+        assert meters.tooltip_at(w // 2).startswith("RAM")
+        assert meters.tooltip_at(w + 10 + w // 2).startswith("CPU")
+        assert meters.tooltip_at(2 * (w + 10) + 1).startswith("Polyphony")
+        assert meters.tooltip_at(w + 2) is None
+        assert meters.tooltip_at(-1) is None
+        bar = window.menuBar()
+        x = meters.x() + w // 2
+        y = meters.y() + 2
+        ev = QHelpEvent(QEvent.Type.ToolTip, QPoint(x, y), bar.mapToGlobal(QPoint(x, y)))
+        assert chrome.eventFilter(bar, ev) is True
+        assert QToolTip.text().startswith("RAM")
+        QToolTip.hideText()
+        ev2 = QHelpEvent(QEvent.Type.ToolTip, QPoint(2, 2), bar.mapToGlobal(QPoint(2, 2)))
+        assert chrome.eventFilter(bar, ev2) is False
+    finally:
+        _close(window, midi)
+
+
+def test_theme_change_after_dispose_does_not_raise(themed, app, tmp_path):
+    manager, settings = themed
+    window, midi = _make_window(app, tmp_path, settings)
+    _close(window, midi)
+    manager.set_theme("light")
+    manager.set_theme("graphite")
+
+
+@pytest.mark.parametrize("width", [1180, 780])
+def test_meter_placement_final_after_resize(themed, app, tmp_path, width):
+    _, settings = themed
+    window, midi = _make_window(app, tmp_path, settings)
+    try:
+        window.resize(width, 700)
+        app.processEvents()
+        app.processEvents()
+        meters = window._chrome.meters
+        if meters.isVisible():
+            assert meters.geometry().left() > _last_menu_right(window)
+            assert meters.geometry().right() < window._chrome.container.geometry().left()
+    finally:
+        _close(window, midi)

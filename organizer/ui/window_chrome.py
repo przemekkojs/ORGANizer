@@ -10,12 +10,13 @@ window and the menu bar (no app-wide event filter on every widget's events).
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QMainWindow,
     QToolButton,
+    QToolTip,
     QWidget,
 )
 
@@ -236,6 +237,13 @@ class WindowChrome(QObject):
             grip.show()
             grip.raise_()
 
+    def _place_meters_if_alive(self) -> None:
+        if self._alive:
+            try:
+                self._place_meters()
+            except RuntimeError:
+                self._detach()
+
     def _place_meters(self) -> None:
         if self.meters is None:
             return
@@ -247,8 +255,21 @@ class WindowChrome(QObject):
 
     def _menubar_event(self, event: QEvent) -> bool:
         kind = event.type()
-        if kind in (QEvent.Type.Resize, QEvent.Type.LayoutRequest):
+        if kind == QEvent.Type.Resize:
+            QTimer.singleShot(0, self._place_meters_if_alive)
+            return False
+        if kind == QEvent.Type.LayoutRequest:
             self._place_meters()
+            return False
+        if kind == QEvent.Type.ToolTip and self.meters is not None                 and self.meters.isVisible():
+            pos = event.pos()
+            if self.meters.geometry().contains(pos):
+                text = self.meters.tooltip_at(pos.x() - self.meters.x())
+                if text:
+                    QToolTip.showText(event.globalPos(), text, self._menubar)
+                else:
+                    QToolTip.hideText()
+                return True
             return False
         if kind not in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick):
             return False
