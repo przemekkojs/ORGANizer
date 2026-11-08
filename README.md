@@ -293,11 +293,11 @@ The **Engine** tab has:
   device appears once per Windows audio API; **Refresh** relists them) and
   **Buffer size**: changing these restarts the engine. A device saved by bare
   name in older settings opens as its first match.
-- **Driver**: *Shared* (default, the normal Windows mixer) or *WASAPI
+- **Driver**: *Windows default (shared)* (the normal Windows mixer) or *WASAPI
   exclusive* (lowest latency; takes the device for itself and lists WASAPI
   devices only). If the exclusive stream cannot be opened (for example another
-  app holds the device) the engine falls back to shared and a warning dialog
-  says so. Changing it restarts the engine.
+  app holds the device) the engine reports a failure, the app switches to
+  shared and restarts it, and a warning dialog says so. Changing it restarts the engine.
 - **Sample rate**: the engine reopens its audio stream at the new rate (a
   short gap, no restart).
 - **Max polyphony** (up to 16384; pipes sounding at once; beyond it releasing pipes are
@@ -307,8 +307,9 @@ The **Engine** tab has:
 
 The menu bar shows three small meters in the middle, **RAM**, **CPU** and
 **POLY** (active pipes against max polyphony); they turn yellow and red as
-they fill, update four times per second, and are hidden when the window is too
-narrow. Hover a bar for its values.
+they fill, and are hidden when the window is too
+narrow. RAM and CPU update about once per second; POLY follows the
+engine's stats (about four times per second). Hover a bar for its values.
 
 Held notes are released when MIDI input is restarted (rescan, profile
 devices reloaded, start/shutdown) or a device endpoint is disconnected,
