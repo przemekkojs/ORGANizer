@@ -1,6 +1,7 @@
 from fractions import Fraction
 
 import numpy as np
+import pytest
 
 from sound.mixer import Mixer
 from sound.pipes import (
@@ -274,6 +275,7 @@ def _timed_chord(mixer, pipes, rounds=3):
 
 
 def test_chord_at_large_capacity_is_not_much_slower():
+    # Loose timing smoke check; the scaling guard is the scan-count test.
     pipes = [flute(36 + i % 60, footage=Fraction(2 ** (i // 60))) for i in range(200)]
     small = Mixer(SR, 256, seed=0)
     large = Mixer(SR, 16384, seed=0)
@@ -288,6 +290,8 @@ def test_chord_at_large_capacity_is_not_much_slower():
 
 
 def test_lowering_polyphony_with_many_pipes_is_fast():
+    # Loose timing smoke check (and steal order); the scaling guard is
+    # test_lowering_polyphony_makes_constant_scans.
     import time
 
     pipes = [flute(36 + n) for n in range(60)]
@@ -301,6 +305,58 @@ def test_lowering_polyphony_with_many_pipes_is_fast():
     assert elapsed < 0.5
     assert mixer.active_count <= 8
     assert [k for k in range(16000) if mixer.is_sounding(k)] == list(range(15992, 16000))
+
+
+# Not np.nonzero: flatnonzero calls it, which would count one scan twice.
+_SCANS = ("flatnonzero", "count_nonzero", "argmin", "argsort")
+
+
+@pytest.fixture
+def scan_calls(monkeypatch):
+    """Count the numpy whole-array scans the mixer makes (deterministic,
+    unlike timing): a list that grows by one per call."""
+    import sound.mixer
+
+    calls = []
+    for name in _SCANS:
+        original = getattr(sound.mixer.np, name)
+
+        def counted(*args, _original=original, _name=name, **kwargs):
+            calls.append(_name)
+            return _original(*args, **kwargs)
+
+        monkeypatch.setattr(sound.mixer.np, name, counted)
+    return calls
+
+
+def test_chord_at_large_capacity_makes_no_per_note_scans(scan_calls):
+    pipes = [flute(36 + n) for n in range(60)]
+    mixer = Mixer(SR, 16384, release_ms=1.0, seed=0)
+    # Use every one of the 32768 slots once, so the kernel has to free them
+    # and the next chord must pick up the slots the kernel freed.
+    for batch in range(2):
+        for i in range(16384):
+            mixer.note_on((batch, i), pipes[i % 60])
+        mixer.release_all()
+        mixer.process(256)
+        assert mixer.active_count == 0
+    scan_calls.clear()
+    for i in range(200):
+        mixer.note_on(("chord", i), pipes[i % 60])
+    assert mixer.active_count == 200
+    assert all(mixer.is_sounding(("chord", i)) for i in range(200))
+    assert len(scan_calls) <= 1  # at most one refill after the render pass
+
+
+def test_lowering_polyphony_makes_constant_scans(scan_calls):
+    pipes = [flute(36 + n) for n in range(60)]
+    mixer = Mixer(SR, 16384, seed=0)
+    for key in range(16000):
+        mixer.note_on(key, pipes[key % 60])
+    scan_calls.clear()
+    mixer.set_max_polyphony(8)
+    assert mixer.active_count == 8
+    assert len(scan_calls) <= 4  # not one per steal (15992 steals)
 
 
 def test_bookkeeping_survives_kernel_freeing_slots():
