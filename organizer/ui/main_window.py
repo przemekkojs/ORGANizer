@@ -294,7 +294,7 @@ class MainWindow(
         preferences_action = QAction("Preferences...", self)
         preferences_action.triggered.connect(self._open_preferences)
         settings_menu.addAction(preferences_action)
-        self._chrome = WindowChrome(self)
+        self._chrome = WindowChrome(self, self.sound_service)
 
     def _open_preferences(self) -> None:
         if self._ui_settings is None:

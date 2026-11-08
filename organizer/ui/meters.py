@@ -93,3 +93,119 @@ def meter_layout(menubar_width: int, left_limit: int, right_limit: int,
     x = (menubar_width - width) // 2
     x = max(left_limit, min(x, right_limit - width))
     return MeterLayout(x, bar)
+
+
+# ---- Qt widget --------------------------------------------------------------
+
+from PySide6.QtCore import QRectF, Qt, QTimer  # noqa: E402
+from PySide6.QtGui import QColor, QFont, QPainter  # noqa: E402
+from PySide6.QtWidgets import QWidget  # noqa: E402
+
+from organizer.ui.theming.manager import current_theme_manager  # noqa: E402
+
+_STATE_ROLE = {"ok": "success", "warn": "warning", "high": "error"}
+_NAMES = ("RAM", "CPU", "POLY")
+BAR_HEIGHT = 16
+BAR_SPACING = 10
+SAMPLE_INTERVAL_MS = 1000
+
+
+class ResourceMeters(QWidget):
+    """RAM / CPU / POLY bars for the menu bar; transparent to the mouse."""
+
+    def __init__(self, sound_service, sampler: ResourceSampler | None = None,
+                 parent=None) -> None:
+        super().__init__(parent)
+        self._service = sound_service
+        self._sampler = sampler or ResourceSampler()
+        self.bar_width = 0
+        self.readings: dict[str, Reading] = {
+            "RAM": Reading(0.0, "RAM"),
+            "CPU": Reading(0.0, "CPU"),
+            "POLY": poly_reading(0, self._max_polyphony()),
+        }
+        self.setObjectName("resource-meters")
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setFixedHeight(BAR_HEIGHT)
+        self.hide()
+        self._timer = QTimer(self)
+        self._timer.setInterval(SAMPLE_INTERVAL_MS)
+        self._timer.timeout.connect(self.sample_now)
+        sound_service.stats_changed.connect(self._on_stats)
+        current_theme_manager().theme_changed.connect(lambda *_a: self.update())
+        self.sample_now()
+        self._timer.start()
+
+    def _max_polyphony(self) -> int:
+        return int(getattr(self._service.settings, "max_polyphony", 0))
+
+    def set_sampling(self, active: bool) -> None:
+        if active:
+            self._timer.start()
+            self.sample_now()
+        else:
+            self._timer.stop()
+
+    def sample_now(self) -> None:
+        self.readings["RAM"] = self._sampler.ram()
+        self.readings["CPU"] = self._sampler.cpu()
+        self._update_poly()
+        self._refresh_tooltip()
+        self.update()
+
+    def _update_poly(self) -> None:
+        pipes = self._service.active_pipes if self._service.status == "running" else 0
+        self.readings["POLY"] = poly_reading(int(pipes), self._max_polyphony())
+
+    def _on_stats(self, active_pipes: int, _underruns: int = 0) -> None:
+        running = self._service.status == "running"
+        self.readings["POLY"] = poly_reading(
+            int(active_pipes) if running else 0, self._max_polyphony())
+        self._refresh_tooltip()
+        self.update()
+
+    def _refresh_tooltip(self) -> None:
+        self.setToolTip(chr(10).join(self.readings[n].text for n in _NAMES))
+
+    def place(self, menubar_width: int, left_limit: int, right_limit: int) -> None:
+        layout = meter_layout(menubar_width, left_limit, right_limit,
+                              spacing=BAR_SPACING)
+        if layout is None:
+            self.hide()
+            return
+        self.bar_width = layout.bar_width
+        width = 3 * layout.bar_width + 2 * BAR_SPACING
+        parent = self.parentWidget()
+        height = parent.height() if parent is not None else BAR_HEIGHT
+        self.setGeometry(layout.x, max(0, (height - BAR_HEIGHT) // 2), width, BAR_HEIGHT)
+        self.show()
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        if self.bar_width <= 0:
+            return
+        manager = current_theme_manager()
+        track = manager.color("surface_elevated")
+        border = manager.color("border")
+        text = manager.color("text_primary")
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        font = QFont(self.font())
+        font.setPixelSize(10)
+        painter.setFont(font)
+        for index, name in enumerate(_NAMES):
+            reading = self.readings[name]
+            rect = QRectF(index * (self.bar_width + BAR_SPACING), 0,
+                          self.bar_width, BAR_HEIGHT).adjusted(0.5, 0.5, -0.5, -0.5)
+            painter.setPen(border)
+            painter.setBrush(track)
+            painter.drawRoundedRect(rect, 3, 3)
+            if reading.fraction > 0:
+                fill = QColor(manager.color(_STATE_ROLE[level_state(reading.fraction)]))
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(fill)
+                painter.drawRoundedRect(
+                    QRectF(rect.x(), rect.y(), rect.width() * reading.fraction, rect.height()),
+                    3, 3)
+            painter.setPen(text)
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, name)
+        painter.end()

@@ -196,6 +196,7 @@ class SoundService(QObject):
         # Read by the MIDI thread: the queue to enqueue notes on, or None.
         self._note_queue: queue.SimpleQueue | None = None
         self._status = STOPPED
+        self._active_pipes = 0
         self._shut_down = False
         self._sent_voices: dict[int, VoiceAdded] = {}
         self._sent_keyboards: KeyboardsChanged | None = None
@@ -224,6 +225,10 @@ class SoundService(QObject):
     @property
     def settings(self) -> SoundSettings:
         return replace(self._settings)
+
+    @property
+    def active_pipes(self) -> int:
+        return self._active_pipes if self._status == RUNNING else 0
 
     @property
     def status(self) -> str:
@@ -297,6 +302,7 @@ class SoundService(QObject):
     def _teardown(self, graceful: bool) -> None:
         session, self._session = self._session, None
         self._note_queue = None
+        self._active_pipes = 0
         self._timer.stop()
         self._sent_voices = {}
         self._sent_keyboards = None
@@ -370,6 +376,7 @@ class SoundService(QObject):
             if not self._fallback_to_shared(msg.error):
                 self._fail(msg.error)
         elif isinstance(msg, Stats):
+            self._active_pipes = int(msg.active_pipes)
             self.stats_changed.emit(int(msg.active_pipes), int(msg.underruns))
 
     # -- app -> engine ---------------------------------------------------

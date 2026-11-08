@@ -89,3 +89,81 @@ def test_layout_shrinks_bars():
 
 def test_layout_none_when_no_room():
     assert meter_layout(1000, 100, 200) is None
+
+
+# ---- widget (offscreen Qt) ------------------------------------------------
+
+import os  # noqa: E402
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest  # noqa: E402
+from PySide6.QtCore import QObject, Qt, Signal  # noqa: E402
+from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
+
+from organizer.ui.meters import Reading, ResourceMeters  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+class FakeService(QObject):
+    stats_changed = Signal(int, int)
+
+    def __init__(self, status="running", max_polyphony=16384):
+        super().__init__()
+        self.status = status
+        self.settings = SimpleNamespace(max_polyphony=max_polyphony)
+        self.active_pipes = 0
+
+
+class FakeSampler:
+    def ram(self):
+        return Reading(0.5, "RAM")
+
+    def cpu(self):
+        return Reading(0.1, "CPU")
+
+
+def _meters(app, service=None):
+    parent = QWidget()
+    parent.resize(1000, 30)
+    meters = ResourceMeters(service or FakeService(), FakeSampler(), parent)
+    parent.show()
+    return parent, meters
+
+
+def test_meters_show_three_equal_bars(app):
+    parent, meters = _meters(app)
+    meters.place(1000, 100, 900)
+    assert meters.isVisible()
+    assert set(meters.readings) == {"RAM", "CPU", "POLY"}
+    assert meters.bar_width > 0
+    assert meters.width() == 3 * meters.bar_width + 2 * 10
+
+
+def test_poly_bar_follows_stats(app):
+    service = FakeService()
+    parent, meters = _meters(app, service)
+    service.stats_changed.emit(717, 0)
+    assert meters.readings["POLY"].fraction == pytest.approx(717 / 16384)
+
+
+def test_poly_empty_when_engine_not_running(app):
+    service = FakeService(status="stopped")
+    parent, meters = _meters(app, service)
+    service.stats_changed.emit(717, 0)
+    assert meters.readings["POLY"].fraction == 0.0
+
+
+def test_meters_hidden_when_too_narrow(app):
+    parent, meters = _meters(app)
+    meters.place(300, 280, 290)
+    assert not meters.isVisible()
+
+
+def test_meters_ignore_mouse(app):
+    parent, meters = _meters(app)
+    assert meters.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)

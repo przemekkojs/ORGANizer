@@ -370,3 +370,37 @@ def test_preferences_opens_from_menu(themed, app, tmp_path, monkeypatch):
         assert len(opened) == 1
     finally:
         _close(window, midi)
+
+
+def _last_menu_right(window):
+    bar = window.menuBar()
+    return bar.actionGeometry(bar.actions()[-1]).right()
+
+
+def test_main_window_has_meters_in_menu_bar_and_they_do_not_overlap_menus(themed, app, tmp_path):
+    _, settings = themed
+    window, midi = _make_window(app, tmp_path, settings)
+    try:
+        window.resize(1180, 700)
+        app.processEvents()
+        meters = window._chrome.meters
+        assert meters.parent() is window.menuBar()
+        assert meters.isVisible()
+        assert meters.geometry().left() > _last_menu_right(window)
+        assert meters.geometry().right() < window._chrome.container.geometry().left()
+    finally:
+        _close(window, midi)
+
+
+def test_meters_hidden_at_minimum_width_without_overlap(themed, app, tmp_path):
+    _, settings = themed
+    window, midi = _make_window(app, tmp_path, settings)
+    try:
+        window.resize(780, 700)
+        app.processEvents()
+        meters = window._chrome.meters
+        if meters.isVisible():
+            assert meters.geometry().left() > _last_menu_right(window)
+            assert meters.geometry().right() < window._chrome.container.geometry().left()
+    finally:
+        _close(window, midi)
