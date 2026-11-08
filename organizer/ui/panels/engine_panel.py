@@ -28,8 +28,14 @@ from PySide6.QtWidgets import (
 )
 
 from organizer.ui.dialogs.engine_startup_dialog import EngineStartupDialog
-from sound.devices import migrate_device_name
-from sound.settings import SAMPLE_RATES
+from sound.devices import device_for_driver, filter_devices, migrate_device_name
+from sound.settings import (
+    DRIVER_SHARED,
+    DRIVER_WASAPI_EXCLUSIVE,
+    MAX_POLYPHONY,
+    MIN_POLYPHONY,
+    SAMPLE_RATES,
+)
 
 DEFAULT_DEVICE = "Default"
 _STATUS_TEXT = {
@@ -67,6 +73,13 @@ class EnginePanel:
         self.engine_enabled.setChecked(True)
         form.addRow("", self.engine_enabled)
 
+        self._engine_all_devices: list[str] = []
+        self.engine_driver = QComboBox()
+        self.engine_driver.setObjectName("engine-driver")
+        self.engine_driver.addItem("Windows default (shared)", DRIVER_SHARED)
+        self.engine_driver.addItem("WASAPI exclusive", DRIVER_WASAPI_EXCLUSIVE)
+        form.addRow("Driver:", self.engine_driver)
+
         device_row = QHBoxLayout()
         self.engine_device = QComboBox()
         self.engine_device.setObjectName("engine-device")
@@ -92,7 +105,7 @@ class EnginePanel:
 
         self.engine_polyphony = QSpinBox()
         self.engine_polyphony.setObjectName("engine-polyphony")
-        self.engine_polyphony.setRange(8, 1024)
+        self.engine_polyphony.setRange(MIN_POLYPHONY, MAX_POLYPHONY)
         self.engine_polyphony.setSuffix(" pipes")
         self.engine_polyphony.setKeyboardTracking(False)
         form.addRow("Max polyphony:", self.engine_polyphony)
@@ -118,6 +131,7 @@ class EnginePanel:
 
         self.engine_enabled.toggled.connect(
             lambda on: self._engine_apply(enabled=bool(on)))
+        self.engine_driver.currentIndexChanged.connect(self._engine_driver_changed)
         self.engine_device.currentIndexChanged.connect(
             lambda _i: self._engine_defer(device=self.engine_device.currentData()))
         self.engine_refresh_devices.clicked.connect(self._engine_list_devices)
@@ -142,13 +156,16 @@ class EnginePanel:
         self._engine_flush()  # widgets must not revert a pending edit
         settings = self.sound_service.settings
         widgets = (
-            self.engine_enabled, self.engine_device, self.engine_buffer,
+            self.engine_enabled, self.engine_driver, self.engine_device, self.engine_buffer,
             self.engine_rate, self.engine_polyphony, self.engine_volume,
         )
         for widget in widgets:
             widget.blockSignals(True)
         try:
             self.engine_enabled.setChecked(settings.enabled)
+            self.engine_driver.setCurrentIndex(
+                max(self.engine_driver.findData(settings.driver), 0))
+            self._engine_fill_devices()
             self._engine_select_device(settings.device)
             self.engine_buffer.setValue(settings.buffer_size)
             index = self.engine_rate.findData(settings.sample_rate)
@@ -190,16 +207,35 @@ class EnginePanel:
             names = list(self._device_lister())
         except Exception:  # noqa: BLE001 - no audio stack: default only
             names = []
+        self._engine_all_devices = names
         combo = self.engine_device
         combo.blockSignals(True)
         try:
-            combo.clear()
-            combo.addItem(DEFAULT_DEVICE, None)
-            for name in names:
-                combo.addItem(name, name)
+            self._engine_fill_devices()
             self._engine_select_device(self.sound_service.settings.device)
         finally:
             combo.blockSignals(False)
+
+    def _engine_fill_devices(self) -> None:
+        """List the devices the selected driver can use (signals: caller)."""
+        combo = self.engine_device
+        combo.clear()
+        combo.addItem(DEFAULT_DEVICE, None)
+        for name in filter_devices(self._engine_all_devices,
+                                   self.engine_driver.currentData()):
+            combo.addItem(name, name)
+
+    def _engine_driver_changed(self, _index: int) -> None:
+        driver = self.engine_driver.currentData()
+        current = self.engine_device.currentData()
+        device = device_for_driver(current, self._engine_all_devices, driver)
+        self.engine_device.blockSignals(True)
+        try:
+            self._engine_fill_devices()
+            self._engine_select_device(device)
+        finally:
+            self.engine_device.blockSignals(False)
+        self._engine_defer(driver=driver, device=device)
 
     # ---- widget -> settings ----------------------------------------------
     def _engine_apply(self, **changes) -> None:

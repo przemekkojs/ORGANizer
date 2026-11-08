@@ -122,7 +122,7 @@ def test_widgets_have_object_names_and_enabled_by_default(env):
     rate = _w(window, QComboBox, "engine-rate")
     assert [rate.itemData(i) for i in range(rate.count())] == [44100, 48000, 96000]
     polyphony = _w(window, QSpinBox, "engine-polyphony")
-    assert (polyphony.minimum(), polyphony.maximum()) == (8, 1024)
+    assert (polyphony.minimum(), polyphony.maximum()) == (8, 16384)
     volume = _w(window, QSlider, "engine-volume")
     assert (volume.minimum(), volume.maximum()) == (0, 100)
     _w(window, QLabel, "engine-status")
@@ -415,3 +415,85 @@ def test_list_output_devices_skipped_when_sound_disabled(monkeypatch):
     monkeypatch.setitem(sys.modules, "sounddevice", types.SimpleNamespace(
         query_devices=lambda: [{"name": "X", "max_output_channels": 2}]))
     assert devices.list_output_devices() == []
+
+
+# ---- driver ----------------------------------------------------------------
+
+def _driver_combo(window):
+    return _w(window, QComboBox, "engine-driver")
+
+
+def _choose_driver(window, data):
+    combo = _driver_combo(window)
+    combo.setCurrentIndex(combo.findData(data))
+
+
+def test_driver_combo_lists_both_drivers(env):
+    window, _ = env
+    combo = _driver_combo(window)
+    assert [combo.itemData(i) for i in range(combo.count())] == ["shared", "wasapi-exclusive"]
+    assert [combo.itemText(i) for i in range(combo.count())] == [
+        "Windows default (shared)", "WASAPI exclusive"]
+
+
+def test_driver_combo_reflects_saved_driver(tmp_path):
+    window, midi, _ = _make(tmp_path, SoundSettings(driver="wasapi-exclusive"))
+    try:
+        assert _driver_combo(window).currentData() == "wasapi-exclusive"
+    finally:
+        dispose_window(window, midi)
+
+
+def test_changing_driver_is_debounced_and_applied(env, monkeypatch):
+    window, _ = env
+    calls = _spy(window, monkeypatch)
+    _choose_driver(window, "wasapi-exclusive")
+    assert calls == []
+    QTest.qWait(window.ENGINE_DEBOUNCE_MS + 200)
+    assert len(calls) == 1
+    assert calls[0].driver == "wasapi-exclusive"
+
+
+def test_exclusive_lists_only_wasapi_devices(env):
+    window, lister = env
+    lister.names = ["Speakers, MME", "Speakers, Windows WASAPI"]
+    window._engine_list_devices()
+    _choose_driver(window, "wasapi-exclusive")
+    combo = _w(window, QComboBox, "engine-device")
+    assert [combo.itemText(i) for i in range(combo.count())] == [
+        "Default", "Speakers, Windows WASAPI"]
+
+
+def test_changing_driver_moves_device_to_first_matching(tmp_path):
+    window, midi, lister = _make(tmp_path, SoundSettings(device="Speakers, MME"))
+    try:
+        lister.names = ["Speakers, MME", "Speakers, Windows WASAPI"]
+        window._engine_list_devices()
+        _choose_driver(window, "wasapi-exclusive")
+        assert window._engine_pending["device"] == "Speakers, Windows WASAPI"
+        assert _w(window, QComboBox, "engine-device").currentData() == "Speakers, Windows WASAPI"
+    finally:
+        dispose_window(window, midi)
+
+
+def test_polyphony_spinbox_accepts_16384(env):
+    window, _ = env
+    spin = _w(window, QSpinBox, "engine-polyphony")
+    spin.setValue(16384)
+    assert spin.value() == 16384
+
+
+def test_driver_fallback_shows_warning_and_updates_combo(env, monkeypatch):
+    window, _ = env
+    shown = []
+    monkeypatch.setattr("organizer.ui.main_window.show_warning",
+                        lambda parent, title, text: shown.append(text))
+    _show_engine(window)
+    combo = _driver_combo(window)
+    combo.blockSignals(True)
+    combo.setCurrentIndex(combo.findData("wasapi-exclusive"))
+    combo.blockSignals(False)
+    window.sound_service.driver_fallback.emit("busy")
+    QApplication.processEvents()
+    assert len(shown) == 1 and "busy" in shown[0]
+    assert _driver_combo(window).currentData() == "shared"

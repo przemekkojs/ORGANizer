@@ -327,6 +327,7 @@ class MainWindow(
         self.midi_service.scan_result.connect(self._scan_result)
         self.sound_service.error_occurred.connect(self._sound_error)
         self._connect_engine()
+        self.sound_service.driver_fallback.connect(self._driver_fallback)
 
     def _make_section(self, title: str, add_callback=None):
         section = QGroupBox()
@@ -349,6 +350,17 @@ class MainWindow(
 
     def _sound_error(self, message: str) -> None:
         self._show_service_error(f"Sound engine: {message}")
+
+    def _driver_fallback(self, reason: str) -> None:
+        # Deferred: never open a modal dialog inside the service's poll slot.
+        QTimer.singleShot(0, lambda: self._show_driver_fallback(reason))
+
+    def _show_driver_fallback(self, reason: str) -> None:
+        show_warning(
+            self, "Sound engine",
+            f"WASAPI exclusive mode failed: {reason}\n\n"
+            "Shared mode is now in use.")
+        self._refresh(Panel.ENGINE)
 
     def _combination_changed(self) -> None:
         self._update_combination_display()
