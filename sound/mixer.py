@@ -2,9 +2,22 @@
 
 ``process`` runs the numba ``render`` kernel into one reused output buffer; the
 returned array is a view that the next ``process`` call overwrites.
+
+Per-note bookkeeping never scans all slots (up to ``2 * 16384``):
+
+- the active count is kept incrementally and reset from ``render``'s return
+  value after every pass (the kernel frees finished releases on its own);
+- free slots come from a stack; the slots the kernel freed are collected by
+  one scan only when the stack runs dry after a ``process`` (at most once per
+  audio callback, which already walks every slot);
+- stealing pops the oldest entry of two min-heaps of ``age << 32 | slot``
+  (releasing, sounding). Entries are dropped lazily: one is valid only while
+  its slot still has that state and age. A heap is rebuilt from the arrays
+  when stale entries make it longer than ``2 * capacity``.
 """
 from __future__ import annotations
 
+import heapq
 from collections.abc import Hashable
 
 import numpy as np
@@ -18,6 +31,8 @@ _INITIAL_FRAMES = 1024
 # 100-pipe chord with random phases stays near RMS 0.3 (peaks ~1.2), so the kernel's tanh is only a safety
 # limiter (see tests/sound/test_mixer.py for the documented bounds).
 DEFAULT_GAIN = 0.05
+_SLOT_BITS = 32
+_SLOT_MASK = (1 << _SLOT_BITS) - 1
 
 
 def _ramp_step(ms: float, sample_rate: int) -> float:
@@ -38,6 +53,12 @@ class Mixer:
         self._master = 1.0
         self._max = max(1, int(max_polyphony))
         self._capacity = 0
+        self._free: list[int] = []      # FREE slots, lowest index on top
+        self._maybe_freed = False       # render ran since the last free scan
+        self._quiet: list[int] = []     # STOLEN slots, quietest last
+        self._sounding_heap: list[int] = []
+        self._releasing_heap: list[int] = []
+        self._active_n = 0              # SOUNDING + RELEASING slots
         self._allocate_slots(self._capacity_for(self._max))
         self._pool = np.zeros(_INITIAL_TABLES * TABLE_SIZE, dtype=np.float32)
         self._pool_used = 0
@@ -60,11 +81,13 @@ class Mixer:
             if (st in (SOUNDING, RELEASING) and self._tbl_off[slot] == offset
                     and self._inc[slot] == inc):
                 # Same pipe again: resume from the current envelope, no click.
-                self._state[slot] = SOUNDING
+                if st == RELEASING:
+                    self._state[slot] = SOUNDING
+                    self._push(self._sounding_heap, slot)
                 self._gain[slot] = gain
                 return
             self._detach(key)
-        if self._active() >= self._max:
+        if self._active_n >= self._max:
             self._steal()
         slot = self._free_slot()
         self._state[slot] = SOUNDING
@@ -77,6 +100,8 @@ class Mixer:
         self._age[slot] = self._clock
         self._keys[slot] = key
         self._slot_of[key] = slot
+        self._active_n += 1
+        self._push(self._sounding_heap, slot)
 
     def note_off(self, key: Hashable) -> None:
         """Start the release; the key stays mapped so a re-press resumes the slot."""
@@ -86,6 +111,7 @@ class Mixer:
         st = self._state[slot]
         if st == SOUNDING:
             self._state[slot] = RELEASING
+            self._push(self._releasing_heap, slot)
         elif st != RELEASING:
             self._detach(key)
 
@@ -97,9 +123,12 @@ class Mixer:
         if frames > self._out.shape[0]:
             self._out = np.zeros(frames, dtype=np.float32)
         out = self._out[:frames]
-        render(out, self._pool, self._state, self._phase, self._inc, self._gain,
-               self._env, self._tbl_off, self._attack_step, self._release_step,
-               self._master)
+        self._active_n = int(render(
+            out, self._pool, self._state, self._phase, self._inc, self._gain,
+            self._env, self._tbl_off, self._attack_step, self._release_step,
+            self._master))
+        self._maybe_freed = True
+        self._quiet.clear()  # envelopes moved on
         return out
 
     def set_master(self, value: float) -> None:
@@ -108,14 +137,14 @@ class Mixer:
     @property
     def active_count(self) -> int:
         """Sounding plus normally releasing slots (stolen ramp-outs excluded)."""
-        return self._active()
+        return self._active_n
 
     def set_max_polyphony(self, n: int) -> None:
         self._max = max(1, int(n))
         needed = self._capacity_for(self._max)
         if needed > self._capacity:
             self._grow_slots(needed)
-        while self._active() > self._max:
+        while self._active_n > self._max:
             self._steal()
 
     def is_sounding(self, key: Hashable) -> bool:
@@ -139,20 +168,21 @@ class Mixer:
         self._tbl_off = np.zeros(n, dtype=np.int64)
         self._age = np.zeros(n, dtype=np.int64)
         self._keys: list[Hashable | None] = [None] * n
+        self._free = list(range(n - 1, -1, -1))
 
     def _grow_slots(self, n: int) -> None:
         old = (self._state, self._phase, self._inc, self._gain, self._env,
                self._tbl_off, self._age, self._keys)
         count = self._capacity
+        free = self._free
         self._allocate_slots(n)
         for new, prev in zip((self._state, self._phase, self._inc, self._gain,
                               self._env, self._tbl_off, self._age), old[:-1]):
             new[:count] = prev
         self._keys[:count] = old[-1]
-
-    def _active(self) -> int:
-        st = self._state
-        return int(np.count_nonzero(st == SOUNDING) + np.count_nonzero(st == RELEASING))
+        # Slot indices are unchanged, so the heaps stay valid; the new slots
+        # go below the old free ones on the stack.
+        self._free = list(range(n - 1, count - 1, -1)) + free
 
     def _detach(self, key: Hashable) -> None:
         """Drop ``key``'s mapping and start its release if it still sounds."""
@@ -162,33 +192,79 @@ class Mixer:
         self._keys[slot] = None
         if self._state[slot] == SOUNDING:
             self._state[slot] = RELEASING
+            self._push(self._releasing_heap, slot)
+
+    def _push(self, heap: list[int], slot: int) -> None:
+        heapq.heappush(heap, (int(self._age[slot]) << _SLOT_BITS) | slot)
+        if len(heap) > 2 * self._capacity + 64:
+            wanted = SOUNDING if heap is self._sounding_heap else RELEASING
+            self._rebuild_heap(heap, wanted)
+
+    def _rebuild_heap(self, heap: list[int], wanted: int) -> None:
+        """Replace ``heap`` by exactly its valid entries (a sorted list is a heap).
+
+        At most ``capacity`` entries remain, so this runs at most once per
+        ``capacity`` pushes."""
+        slots = np.flatnonzero(self._state == wanted)
+        entries = (self._age[slots] << _SLOT_BITS) | slots
+        entries.sort()
+        heap[:] = entries.tolist()
+
+    def _pop_oldest(self, heap: list[int], wanted: int) -> int:
+        """Pop the oldest slot still in state ``wanted`` (or -1), dropping stale entries."""
+        state, age = self._state, self._age
+        while heap:
+            entry = heapq.heappop(heap)
+            slot = entry & _SLOT_MASK
+            if state[slot] == wanted and age[slot] == entry >> _SLOT_BITS:
+                return slot
+        return -1
 
     def _steal(self) -> None:
         """Fast ramp-out of the oldest releasing slot, else the oldest sounding one."""
-        for wanted in (RELEASING, SOUNDING):
-            candidates = np.flatnonzero(self._state == wanted)
-            if candidates.size:
-                slot = int(candidates[np.argmin(self._age[candidates])])
-                key = self._keys[slot]
-                if key is not None:
-                    self._slot_of.pop(key, None)
-                    self._keys[slot] = None
-                self._state[slot] = STOLEN
+        slot = self._pop_oldest(self._releasing_heap, RELEASING)
+        if slot < 0:
+            slot = self._pop_oldest(self._sounding_heap, SOUNDING)
+            if slot < 0:
                 return
+        key = self._keys[slot]
+        if key is not None:
+            self._slot_of.pop(key, None)
+            self._keys[slot] = None
+        self._state[slot] = STOLEN
+        self._active_n -= 1
 
     def _free_slot(self) -> int:
-        free = np.flatnonzero(self._state == FREE)
-        if free.size:
-            slot = int(free[0])
+        if not self._free and self._maybe_freed:
+            # Collect what the kernel freed: every FREE slot, since none is on
+            # the (empty) stack. Only the kernel frees slots.
+            self._maybe_freed = False
+            self._free = np.flatnonzero(self._state == FREE)[::-1].tolist()
+        if self._free:
+            slot = self._free.pop()
         else:
             # Every slot is busy with ramp-outs: reuse the quietest one.
-            stolen = np.flatnonzero(self._state == STOLEN)
-            slot = int(stolen[np.argmin(self._env[stolen])])
+            slot = self._quietest_stolen()
         key = self._keys[slot]
         if key is not None:  # freed by the kernel at the end of its release
             self._slot_of.pop(key, None)
             self._keys[slot] = None
         return slot
+
+    def _quietest_stolen(self) -> int:
+        """Quietest STOLEN slot, from a list sorted at most once per ``process``.
+
+        Reached only when all ``2 * max_polyphony`` slots are busy, so at least
+        ``max_polyphony`` are stolen and one sort serves that many reuses.
+        Slots stolen after the sort wait for the next one."""
+        while self._quiet:
+            slot = self._quiet.pop()
+            if self._state[slot] == STOLEN:
+                return slot
+        stolen = np.flatnonzero(self._state == STOLEN)
+        order = np.argsort(-self._env[stolen], kind="stable")
+        self._quiet = stolen[order].tolist()
+        return self._quiet.pop()
 
     # -- table pool -----------------------------------------------------
 

@@ -256,3 +256,66 @@ def test_set_max_polyphony_lower_steals_and_higher_grows():
         mixer.note_on(key, flute(60 + key))
     assert mixer.active_count == 18
     assert np.all(np.isfinite(mixer.process(256)))
+
+
+def _timed_chord(mixer, pipes, rounds=3):
+    """Best-of-``rounds`` time of ``note_on`` for one key per pipe."""
+    import time
+
+    best = float("inf")
+    for r in range(rounds):
+        mixer.release_all()
+        mixer.process(int(0.07 * SR))  # every release finished: slots free
+        start = time.perf_counter()
+        for i, pipe in enumerate(pipes):
+            mixer.note_on((r, i), pipe)
+        best = min(best, time.perf_counter() - start)
+    return best
+
+
+def test_chord_at_large_capacity_is_not_much_slower():
+    pipes = [flute(36 + i % 60, footage=Fraction(2 ** (i // 60))) for i in range(200)]
+    small = Mixer(SR, 256, seed=0)
+    large = Mixer(SR, 16384, seed=0)
+    for mixer in (small, large):  # warm up: tables, numba, caches
+        for i, pipe in enumerate(pipes):
+            mixer.note_on(("warm", i), pipe)
+        mixer.process(256)
+    t_small = _timed_chord(small, pipes)
+    t_large = _timed_chord(large, pipes)
+    assert large.active_count == 200
+    assert t_large < 5 * t_small
+
+
+def test_lowering_polyphony_with_many_pipes_is_fast():
+    import time
+
+    pipes = [flute(36 + n) for n in range(60)]
+    mixer = Mixer(SR, 16384, seed=0)
+    for key in range(16000):
+        mixer.note_on(key, pipes[key % 60])
+    assert mixer.active_count == 16000
+    start = time.perf_counter()
+    mixer.set_max_polyphony(8)
+    elapsed = time.perf_counter() - start
+    assert elapsed < 0.5
+    assert mixer.active_count <= 8
+    assert [k for k in range(16000) if mixer.is_sounding(k)] == list(range(15992, 16000))
+
+
+def test_bookkeeping_survives_kernel_freeing_slots():
+    pipes = [flute(36 + n) for n in range(60)]
+    mixer = Mixer(SR, 300, release_ms=60.0, seed=0)
+    for batch in ("a", "b"):  # 600 slots used once each, then freed by the kernel
+        for i in range(300):
+            mixer.note_on((batch, i), pipes[i % 60])
+        mixer.process(256)
+        mixer.release_all()
+        mixer.process(int(0.07 * SR))
+        assert mixer.active_count == 0
+    for i in range(300):
+        mixer.note_on(("c", i), pipes[i % 60])
+    assert mixer.active_count == 300
+    assert all(mixer.is_sounding(("c", i)) for i in range(300))
+    assert np.all(np.isfinite(mixer.process(256)))
+    assert mixer.active_count == 300

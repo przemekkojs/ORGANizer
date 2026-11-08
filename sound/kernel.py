@@ -24,8 +24,11 @@ STEAL_SPEEDUP = 8.0
 @njit(cache=True, fastmath=True)
 def render(out: np.ndarray, pool: np.ndarray, state: np.ndarray, phase: np.ndarray,
            inc: np.ndarray, gain: np.ndarray, env: np.ndarray, tbl_off: np.ndarray,
-           attack_step: float, release_step: float, master: float) -> None:
+           attack_step: float, release_step: float, master: float) -> int:
+    """Mix every non-free slot into ``out``; return the sounding plus
+    releasing slot count afterwards (what ``Mixer.active_count`` reports)."""
     frames = out.shape[0]
+    active = 0
     for i in range(frames):
         out[i] = 0.0
     steal_step = release_step * STEAL_SPEEDUP
@@ -68,5 +71,8 @@ def render(out: np.ndarray, pool: np.ndarray, state: np.ndarray, phase: np.ndarr
         phase[s] = p
         env[s] = e
         state[s] = st
+        if st == SOUNDING or st == RELEASING:
+            active += 1
     for i in range(frames):
         out[i] = math.tanh(out[i]) * master
+    return active

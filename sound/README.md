@@ -22,8 +22,10 @@ its own process and is driven only by the messages in `protocol.py`.
   `process(frames)` (a reused buffer) and `set_master` / `set_max_polyphony`.
   Slots start at a random phase; beyond the polyphony limit releasing slots
   are stolen first, then the oldest sounding one (fast ramp-out, no click).
+  Per-note bookkeeping (free-slot stack, age heaps for stealing, incremental
+  active count) never scans all slots.
 - `kernel.py`: the numba `render` kernel (`cache=True`), ending in a `tanh`
-  safety limiter.
+  safety limiter; it returns the sounding plus releasing slot count.
 
 ## Protocol and core
 
