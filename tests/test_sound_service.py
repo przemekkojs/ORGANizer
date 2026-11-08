@@ -509,3 +509,99 @@ def test_disable_env_blocks_real_spawn(tmp_path, monkeypatch):
         assert service.status == "stopped"
     finally:
         service.shutdown()
+
+
+# -- audio driver: restart and fallback to shared ---------------------------
+
+def _exclusive(s, factory=None):
+    s.store.save(SoundSettings(enabled=True, driver="wasapi-exclusive"))
+    s.service._settings = s.store.load()
+    if factory is not None:
+        s.service._factory = factory
+    s.fallbacks = []
+    s.service.driver_fallback.connect(s.fallbacks.append)
+
+
+def _failing_factory(s, fail_when):
+    """Factory whose handle answers Failed when ``fail_when(settings)``."""
+    def factory(settings):
+        process = FakeProcess(settings)
+        s.processes.append(process)
+        if fail_when(settings):
+            process.outbox.append(Failed("device busy"))
+        return process
+    return factory
+
+
+def test_driver_change_restarts_the_engine(setup):
+    setup.run()
+    setup.service.apply_settings(SoundSettings(driver="wasapi-exclusive"))
+    assert len(setup.processes) == 2
+    assert setup.process.settings.driver == "wasapi-exclusive"
+
+
+def test_exclusive_failure_falls_back_to_shared(setup):
+    _exclusive(setup, _failing_factory(
+        setup, lambda st: st.driver == "wasapi-exclusive"))
+    setup.service.start()
+    setup.service.poll()
+    assert setup.service.settings.driver == "shared"
+    assert setup.store.load().driver == "shared"
+    assert len(setup.fallbacks) == 1 and "device busy" in setup.fallbacks[0]
+    assert len(setup.processes) == 2
+    assert setup.process.settings.driver == "shared"
+    assert setup.statuses == ["starting", "stopped", "starting"]
+    assert setup.errors == []
+
+
+def test_fallback_start_exception(setup):
+    def factory(settings):
+        if settings.driver == "wasapi-exclusive":
+            raise RuntimeError("device busy")
+        process = FakeProcess(settings)
+        setup.processes.append(process)
+        return process
+
+    _exclusive(setup, factory)
+    setup.service.start()
+    assert setup.service.settings.driver == "shared"
+    assert setup.store.load().driver == "shared"
+    assert len(setup.fallbacks) == 1 and "device busy" in setup.fallbacks[0]
+    assert len(setup.processes) == 1
+    assert setup.statuses == ["starting", "stopped", "starting"]
+
+
+def test_shared_failure_after_fallback_is_a_normal_error(setup):
+    calls = []
+    inner = _failing_factory(setup, lambda st: True)
+
+    def factory(settings):
+        calls.append(settings.driver)
+        return inner(settings)
+
+    _exclusive(setup, factory)
+    setup.service.start()
+    setup.service.poll()
+    setup.service.poll()
+    assert calls == ["wasapi-exclusive", "shared"]
+    assert setup.service.status == "error"
+    assert len(setup.errors) == 1
+    assert len(setup.fallbacks) == 1
+
+
+def test_shared_failure_does_not_fall_back(setup):
+    fallbacks = []
+    setup.service.driver_fallback.connect(fallbacks.append)
+    _fail_start(setup)
+    assert fallbacks == []
+    assert setup.service.status == "error"
+
+
+def test_unexpected_exit_in_exclusive_does_not_fall_back(setup):
+    _exclusive(setup)
+    setup.run()
+    setup.process.alive = False
+    setup.service.poll()
+    assert setup.service.status == "error"
+    assert setup.fallbacks == []
+    assert setup.service.settings.driver == "wasapi-exclusive"

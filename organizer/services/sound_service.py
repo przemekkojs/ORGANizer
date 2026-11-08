@@ -47,7 +47,7 @@ from sound.protocol import (
     VoiceChanged,
     VoiceRemoved,
 )
-from sound.settings import SoundSettings, SoundSettingsStore, default_settings_path
+from sound.settings import DRIVER_SHARED, DRIVER_WASAPI_EXCLUSIVE, SoundSettings, SoundSettingsStore, default_settings_path
 
 logger = logging.getLogger(__name__)
 
@@ -175,6 +175,7 @@ class SoundService(QObject):
     stage_changed = Signal(str, float)
     error_occurred = Signal(str)
     stats_changed = Signal(int, int)
+    driver_fallback = Signal(str)
 
     def __init__(
         self,
@@ -241,8 +242,11 @@ class SoundService(QObject):
             handle = factory(replace(self._settings))
         except Exception as exc:  # noqa: BLE001 - reported to the UI
             logger.exception("Could not start the sound engine")
+            reason = str(exc) or type(exc).__name__
+            if self._fallback_to_shared(reason):
+                return
             self._set_status(ERROR)
-            self.error_occurred.emit(str(exc) or type(exc).__name__)
+            self.error_occurred.emit(reason)
             return
         self._session = _Session(handle)
         self._timer.start()
@@ -276,12 +280,14 @@ class SoundService(QObject):
         if self._session is None:
             # After a failed start only enabling or a restart-class change
             # (device, buffer, sample rate) retries; volume/polyphony do not.
-            restart_class = ((new.device, new.buffer_size, new.sample_rate)
-                             != (old.device, old.buffer_size, old.sample_rate))
+            restart_class = (
+                (new.device, new.buffer_size, new.sample_rate, new.driver)
+                != (old.device, old.buffer_size, old.sample_rate, old.driver))
             if self._status != ERROR or not old.enabled or restart_class:
                 self.start()
             return
-        if (new.device, new.buffer_size) != (old.device, old.buffer_size):
+        if ((new.device, new.buffer_size, new.driver)
+                != (old.device, old.buffer_size, old.driver)):
             self.restart()
         elif ((new.sample_rate, new.max_polyphony, new.master_volume)
               != (old.sample_rate, old.max_polyphony, old.master_volume)):
@@ -297,6 +303,20 @@ class SoundService(QObject):
         self._sent_drawn = None
         if session is not None:
             session.close(graceful)
+
+    def _fallback_to_shared(self, reason: str) -> bool:
+        """Exclusive mode failed to open: save shared and start again.
+
+        Only runs while the setting is exclusive, so it cannot loop."""
+        if self._settings.driver != DRIVER_WASAPI_EXCLUSIVE:
+            return False
+        self._teardown(graceful=True)
+        self._settings = replace(self._settings, driver=DRIVER_SHARED)
+        self._store.save(self._settings)
+        self.driver_fallback.emit(reason)
+        self._set_status(STOPPED)
+        self.start()
+        return True
 
     def _fail(self, error: str) -> None:
         self._teardown(graceful=True)
@@ -347,7 +367,8 @@ class SoundService(QObject):
             if self._session is not None:
                 self._note_queue = self._session.queue
         elif isinstance(msg, Failed):
-            self._fail(msg.error)
+            if not self._fallback_to_shared(msg.error):
+                self._fail(msg.error)
         elif isinstance(msg, Stats):
             self.stats_changed.emit(int(msg.active_pipes), int(msg.underruns))
 
