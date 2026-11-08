@@ -261,7 +261,8 @@ class WindowChrome(QObject):
         if kind == QEvent.Type.LayoutRequest:
             self._place_meters()
             return False
-        if kind == QEvent.Type.ToolTip and self.meters is not None                 and self.meters.isVisible():
+        if kind == QEvent.Type.ToolTip and (
+                self.meters is not None and self.meters.isVisible()):
             pos = event.pos()
             if self.meters.geometry().contains(pos):
                 text = self.meters.tooltip_at(pos.x() - self.meters.x())

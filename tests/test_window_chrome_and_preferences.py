@@ -392,6 +392,24 @@ def test_main_window_has_meters_in_menu_bar_and_they_do_not_overlap_menus(themed
         _close(window, midi)
 
 
+def test_sampling_pauses_when_minimised_and_resumes_on_restore(themed, app, tmp_path):
+    _, settings = themed
+    window, midi = _make_window(app, tmp_path, settings)
+    try:
+        window.show()
+        app.processEvents()
+        meters = window._chrome.meters
+        assert meters._timer.isActive()
+        window.setWindowState(Qt.WindowState.WindowMinimized)
+        app.sendEvent(window, QEvent(QEvent.Type.WindowStateChange))
+        assert not meters._timer.isActive()
+        window.setWindowState(Qt.WindowState.WindowNoState)
+        app.sendEvent(window, QEvent(QEvent.Type.WindowStateChange))
+        assert meters._timer.isActive()
+    finally:
+        _close(window, midi)
+
+
 def test_meters_hidden_at_minimum_width_without_overlap(themed, app, tmp_path):
     _, settings = themed
     window, midi = _make_window(app, tmp_path, settings)

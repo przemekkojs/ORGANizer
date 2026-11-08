@@ -70,6 +70,8 @@ def filter_devices(names: Sequence[str], driver: str) -> list[str]:
 def device_for_driver(current: str | None, names: Sequence[str],
                       driver: str) -> str | None:
     """``current`` if it is usable by ``driver``, else the first usable name."""
+    if current is None:  # Default is valid under every driver
+        return None
     allowed = filter_devices(names, driver)
     migrated = migrate_device_name(current, names)
     if migrated is not None and migrated in allowed:

@@ -358,8 +358,8 @@ class MainWindow(
     def _show_driver_fallback(self, reason: str) -> None:
         show_warning(
             self, "Sound engine",
-            f"WASAPI exclusive mode failed: {reason}\n\n"
-            "Shared mode is now in use.")
+            "The sound engine could not start in WASAPI exclusive mode: "
+            f"{reason}.\n\nSwitched to Windows default (shared) mode.")
         self._refresh(Panel.ENGINE)
 
     def _combination_changed(self) -> None:

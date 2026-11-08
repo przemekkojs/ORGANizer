@@ -24,6 +24,7 @@ import numpy as np
 
 from sound.kernel import FREE, RELEASING, SOUNDING, STOLEN, render
 from sound.pipes import TABLE_SIZE, VirtualPipe
+from sound.settings import MAX_POLYPHONY
 
 _INITIAL_TABLES = 16
 _INITIAL_FRAMES = 1024
@@ -31,7 +32,9 @@ _INITIAL_FRAMES = 1024
 # 100-pipe chord with random phases stays near RMS 0.3 (peaks ~1.2), so the kernel's tanh is only a safety
 # limiter (see tests/sound/test_mixer.py for the documented bounds).
 DEFAULT_GAIN = 0.05
-_SLOT_BITS = 32
+_SLOT_BITS = 16
+# Heap entries pack (age << _SLOT_BITS) | slot into int64; slots must fit.
+assert 2 * MAX_POLYPHONY <= 1 << _SLOT_BITS
 _SLOT_MASK = (1 << _SLOT_BITS) - 1
 
 

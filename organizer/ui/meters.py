@@ -1,4 +1,5 @@
-"""Resource meters: Qt-free logic (sampler, colour state, layout)."""
+"""Resource meters: logic free of widget code (sampler, colour state, layout;
+unit-testable without a QApplication) and, below it, the meters widget."""
 from __future__ import annotations
 
 from dataclasses import dataclass

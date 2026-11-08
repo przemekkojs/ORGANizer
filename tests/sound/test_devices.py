@@ -129,6 +129,11 @@ def test_filter_devices_exclusive_keeps_only_wasapi():
         "Speakers, Windows WASAPI", "Headphones, Windows WASAPI"]
 
 
+def test_device_for_driver_keeps_default_under_both_drivers():
+    assert devices.device_for_driver(None, LISTED, DRIVER_WASAPI_EXCLUSIVE) is None
+    assert devices.device_for_driver(None, LISTED, "shared") is None
+
+
 def test_device_for_driver_keeps_current_when_valid():
     assert devices.device_for_driver(
         "Headphones, Windows WASAPI", LISTED, DRIVER_WASAPI_EXCLUSIVE

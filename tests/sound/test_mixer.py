@@ -94,6 +94,19 @@ def test_polyphony_limit_steals_oldest_sounding():
     assert [k for k in range(6) if mixer.is_sounding(k)] == [2, 3, 4, 5]
 
 
+def test_stealing_still_works_after_age_counter_passes_2_pow_31():
+    mixer = Mixer(SR, 8)
+    mixer._clock = 2**31
+    for key in range(8):
+        mixer.note_on(key, flute(40 + key))
+        mixer.process(64)
+    mixer.note_on(8, flute(80))
+    mixer.process(64)
+    assert mixer.active_count == 8
+    assert not mixer.is_sounding(0)
+    assert mixer.is_sounding(8)
+
+
 def test_releasing_slots_are_stolen_before_sounding():
     mixer = Mixer(SR, 4)
     for key in "abcd":

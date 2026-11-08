@@ -476,6 +476,17 @@ def test_changing_driver_moves_device_to_first_matching(tmp_path):
         dispose_window(window, midi)
 
 
+def test_default_device_survives_driver_round_trip(env):
+    window, lister = env
+    lister.names = ["Speakers, MME", "Speakers, Windows WASAPI"]
+    window._engine_list_devices()
+    _choose_driver(window, "wasapi-exclusive")
+    assert window._engine_pending["device"] is None
+    _choose_driver(window, "shared")
+    assert window._engine_pending["device"] is None
+    assert _w(window, QComboBox, "engine-device").currentText() == "Default"
+
+
 def test_polyphony_spinbox_accepts_16384(env):
     window, _ = env
     spin = _w(window, QSpinBox, "engine-polyphony")
