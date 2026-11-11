@@ -24,6 +24,9 @@ class OrganKeyboard:
     coupler_slot: int = 0
     reed_off: bool = False
     mixture_off: bool = False
+    # Runtime only (never persisted): group switches, ON = group sounds.
+    anches_on: bool = field(default=True, compare=False)
+    fonds_on: bool = field(default=True, compare=False)
 
 
 @dataclass
@@ -69,6 +72,7 @@ class Voice:
     general_enabled: bool | None = field(default=None, repr=False, compare=False)
     voice_type: VoiceType = VoiceType.PRINCIPAL
     footage: str | None = None
+    anches: bool = False
     # Runtime only: silenced by a Reed/Mixture canceler. Never persisted.
     cancelled: bool = field(default=False, repr=False, compare=False)
 
@@ -161,6 +165,8 @@ class OrganState:
     console_keyboard_order: list[str] = field(default_factory=list)
     general_reed_off: bool = False
     general_mixture_off: bool = False
+    general_anches_on: bool = field(default=True, compare=False)
+    general_fonds_on: bool = field(default=True, compare=False)
 
     def refresh_cancellations(self) -> None:
         reed_kb = {k.object_id for k in self.keyboards if k.reed_off}
@@ -171,7 +177,14 @@ class OrganState:
                 voice = self.voices.get(voice_id)
                 if voice is None:
                     continue
-                if voice.voice_type is VoiceType.REED and (
+                group_on = (
+                    (self.general_anches_on and keyboard.anches_on)
+                    if voice.anches
+                    else (self.general_fonds_on and keyboard.fonds_on)
+                )
+                if not group_on:
+                    cancelled.add(voice_id)
+                elif voice.voice_type is VoiceType.REED and (
                     self.general_reed_off or keyboard.object_id in reed_kb
                 ):
                     cancelled.add(voice_id)
@@ -212,6 +225,7 @@ class OrganState:
                     "name": voice.name,
                     "type": voice.voice_type.value,
                     "footage": voice.footage,
+                    "anches": voice.anches,
                     "enabled": voice.enabled,
                     "crescendo_enabled": voice.crescendo_enabled,
                     "legacy_midi_message": voice.legacy_midi_message,
@@ -330,6 +344,7 @@ class OrganState:
                     name=_required_string(item, "name"),
                     voice_type=_voice_type(item.get("type")),
                     footage=_footage(item.get("footage")),
+                    anches=_boolean(item, "anches", False),
                     enabled=_boolean(item, "enabled", False),
                     crescendo_enabled=_boolean(
                         item, "crescendo_enabled", False

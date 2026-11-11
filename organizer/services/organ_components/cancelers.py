@@ -14,6 +14,7 @@ from organizer.services.organ_components.context import OrganContext
 
 CANCELER_KINDS = ("reed", "mixture")
 GENERAL_SCOPE = "general"
+GROUP_KINDS = ("anches", "fonds")
 
 
 class CancelerManager:
@@ -57,6 +58,33 @@ class CancelerManager:
                 setattr(self._ctx.state, f"general_{kind}_off", engaged)
             else:
                 setattr(keyboard, f"{kind}_off", engaged)
+
+        self.transition(mutate)
+        return True
+
+    def _group_owner(self, kind: str, scope: str):
+        if kind not in GROUP_KINDS:
+            raise ValueError(f"Unknown group kind: {kind}")
+        if scope == GENERAL_SCOPE:
+            return self._ctx.state, f"general_{kind}_on"
+        try:
+            return self._ctx.host._keyboard(scope), f"{kind}_on"
+        except StopIteration:
+            raise ValueError(f"Keyboard {scope} was not found") from None
+
+    def group_state(self, kind: str, scope: str) -> bool:
+        owner, attr = self._group_owner(kind, scope)
+        return getattr(owner, attr)
+
+    def set_group(self, kind: str, scope: str, on: bool) -> bool:
+        """Runtime-only Anches/Fonds switch; no routing, host gets differences."""
+        on = bool(on)
+        if self.group_state(kind, scope) == on:
+            return False
+
+        def mutate() -> None:
+            owner, attr = self._group_owner(kind, scope)
+            setattr(owner, attr, on)
 
         self.transition(mutate)
         return True

@@ -400,8 +400,9 @@ class OrganService:
         name: str,
         voice_type: VoiceType = VoiceType.PRINCIPAL,
         footage: str | None = None,
+        anches: bool = False,
     ) -> Voice:
-        return self._voices.add_voice(keyboard_id, name, voice_type, footage)
+        return self._voices.add_voice(keyboard_id, name, voice_type, footage, anches)
 
     def is_voice_cancelled(self, voice_id: int) -> bool:
         voice = self.state.voices.get(voice_id)
@@ -421,6 +422,12 @@ class OrganService:
         self, kind: str, scope: str, engaged: bool, confirmed: bool = False
     ) -> bool:
         return self._cancelers.set_canceler(kind, scope, engaged, confirmed)
+
+    def group_state(self, kind: str, scope: str) -> bool:
+        return self._cancelers.group_state(kind, scope)
+
+    def set_group(self, kind: str, scope: str, on: bool) -> bool:
+        return self._cancelers.set_group(kind, scope, on)
 
     def enable_voices(self, keyboard_id: str) -> None:
         return self._voices.enable_voices(keyboard_id)
@@ -444,9 +451,14 @@ class OrganService:
         name: str | None = None,
         voice_type: VoiceType | None = None,
         footage: "str | None | object" = UNSET,
+        anches: bool | None = None,
     ) -> None:
         return self._voices.update_voice(
-            voice_id, name=name, voice_type=voice_type, footage=footage
+            voice_id,
+            name=name,
+            voice_type=voice_type,
+            footage=footage,
+            anches=anches,
         )
 
     def set_voice_enabled(self, voice_id: int, enabled: bool) -> bool:

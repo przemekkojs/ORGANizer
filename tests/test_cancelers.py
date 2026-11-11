@@ -238,3 +238,137 @@ def test_saved_combination_keeps_cancelled_voice_on(tmp_path):
     organ.set_canceler("reed", kb.object_id, True)
     organ.save_combination(1)
     assert organ.state.combination_presets[1].voice_states[voice.voice_id] is True
+
+
+# -- Anches / Fonds group switches ---------------------------------------------
+
+import pytest
+
+from organizer.models.organ_objects import OrganState
+
+_SPEC = [  # (name, type, anches)
+    ("A", VoiceType.PRINCIPAL, False),
+    ("B", VoiceType.PRINCIPAL, False),
+    ("C", VoiceType.PRINCIPAL, False),
+    ("D", VoiceType.REED, False),
+    ("E", VoiceType.MIXTURE, False),
+    ("F", VoiceType.PRINCIPAL, True),
+    ("G", VoiceType.REED, True),
+    ("H", VoiceType.MIXTURE, True),
+]
+
+
+def _spec_organ(tmp_path):
+    _qt_app()
+    organ = OrganService(tmp_path / "organizer.json")
+    kb = organ.add_keyboard("Great", "Manual", "great-device")
+    for name, vtype, anches in _SPEC:
+        voice = organ.add_voice(kb.object_id, name, vtype, "8", anches=anches)
+        voice.enabled = True
+    organ.state.refresh_cancellations()
+    return organ, kb
+
+
+def _sounding(organ):
+    return "".join(v.name for v in organ.state.voices.values() if v.is_enabled)
+
+
+@pytest.mark.parametrize(
+    "ops,expected",
+    [
+        ([], "ABCDEFGH"),
+        ([("group", "anches", False)], "ABCDE"),
+        ([("cancel", "mixture", True)], "ABCDFG"),
+        ([("cancel", "reed", True)], "ABCEFH"),
+        ([("cancel", "reed", True), ("cancel", "mixture", True)], "ABCF"),
+        (
+            [
+                ("cancel", "reed", True),
+                ("cancel", "mixture", True),
+                ("group", "anches", False),
+            ],
+            "ABC",
+        ),
+        ([("group", "fonds", False)], "FGH"),
+        ([("group", "fonds", False), ("cancel", "reed", True)], "FH"),
+    ],
+)
+@pytest.mark.parametrize("scope_kind", ["general", "keyboard"])
+def test_group_truth_table(tmp_path, ops, expected, scope_kind):
+    organ, kb = _spec_organ(tmp_path)
+    scope = "general" if scope_kind == "general" else kb.object_id
+    for kind, name, value in ops:
+        if kind == "group":
+            organ.set_group(name, scope, value)
+        else:
+            organ.set_canceler(name, scope, value)
+    assert _sounding(organ) == expected
+
+
+def test_voice_on_two_keyboards_cancelled_if_either_group_off(tmp_path):
+    organ, kb, voice, _ = _setup(tmp_path, VoiceType.PRINCIPAL)
+    kb2 = organ.add_keyboard("Swell", "Manual", "swell-device")
+    organ.assign_voice(kb2.object_id, voice.voice_id)
+    assert voice.is_enabled
+    organ.set_group("fonds", kb2.object_id, False)
+    assert voice.cancelled
+    organ.set_group("fonds", kb2.object_id, True)
+    assert not voice.cancelled
+
+
+def test_group_switch_sends_host_only_unconfirmed(tmp_path):
+    organ, kb, voice, engine = _setup(tmp_path, VoiceType.PRINCIPAL)
+    assert organ.set_group("fonds", kb.object_id, False) is True
+    assert engine.unconfirmed == [(voice_key(voice.voice_id), 0, {"host"})]
+    assert engine.requests == []
+    assert organ.group_state("fonds", kb.object_id) is False
+    assert organ.set_group("fonds", kb.object_id, False) is False
+
+
+def test_group_validation(tmp_path):
+    organ, kb, _, _ = _setup(tmp_path)
+    with pytest.raises(ValueError):
+        organ.set_group("reed", kb.object_id, True)
+    with pytest.raises(ValueError):
+        organ.set_group("fonds", "nope", True)
+
+
+def test_update_voice_anches_moves_group(tmp_path):
+    organ, kb, voice, _ = _setup(tmp_path, VoiceType.PRINCIPAL)
+    organ.set_group("anches", "general", False)
+    assert voice.is_enabled
+    organ.update_voice(voice.voice_id, anches=True)
+    assert voice.cancelled
+
+
+def test_anches_round_trip_and_switches_not_persisted(tmp_path):
+    organ, kb = _spec_organ(tmp_path)
+    organ.set_group("anches", kb.object_id, False)
+    organ.set_group("fonds", "general", False)
+    data = organ.state.to_dict()
+    text = str(data)
+    assert "anches_on" not in text and "fonds_on" not in text
+    loaded = OrganState.from_dict(data)
+    assert [v.anches for v in loaded.voices.values()] == [a for *_, a in _SPEC]
+    assert loaded.general_anches_on and loaded.general_fonds_on
+    assert all(k.anches_on and k.fonds_on for k in loaded.keyboards)
+
+
+def test_old_dict_loads_with_anches_false(tmp_path):
+    organ, kb = _spec_organ(tmp_path)
+    data = organ.state.to_dict()
+    for voice in data["voices"]:
+        voice.pop("anches", None)
+    loaded = OrganState.from_dict(data)
+    assert not any(v.anches for v in loaded.voices.values())
+
+
+def test_load_profile_resets_switches(tmp_path):
+    organ, kb = _spec_organ(tmp_path)
+    pid = organ.create_profile("P")
+    organ.set_group("anches", "general", False)
+    organ.set_group("fonds", kb.object_id, False)
+    organ.load_profile(pid)
+    assert organ.group_state("anches", "general")
+    assert organ.state.general_anches_on and organ.state.general_fonds_on
+    assert all(k.anches_on and k.fonds_on for k in organ.state.keyboards)
