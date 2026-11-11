@@ -38,9 +38,9 @@ from organizer.ui.labels import coupler_label
 from organizer.ui.widgets.console_toggle import (
     ConsoleToggle,
     GroupSwitchTile,
+    SWITCHES,
     coupler_variant,
 )
-from organizer.ui.panels.voices_panel import SWITCHES
 
 GAP = 4
 HEADER_HEIGHT = 30
@@ -89,7 +89,7 @@ class ConsolePanel:
         """Create the permanent scroll container inside ``console_page``."""
         self._console_voice_toggles: dict[int, list[ConsoleToggle]] = {}
         self._console_coupler_toggles: dict[tuple, list[ConsoleToggle]] = {}
-        self._console_canceler_toggles: dict[tuple[str, str], ConsoleToggle] = {}
+        self._console_canceler_toggles: dict[tuple[str, str], GroupSwitchTile] = {}
         self._console_fingerprint_value: tuple | None = None
         self._console_group_counts: list[int] = []
         self._console_coupler_count = 0
@@ -620,8 +620,18 @@ class ConsolePanel:
             includes = [g.voice_states.get(voice_id, False) for g in generals]
             lit = [f and g.general_id == active_id for f, g in zip(includes, generals)]
             hints = [f and not on for f, on in zip(includes, lit)]
-            reed = voice.cancelled and voice.voice_type is VoiceType.REED
-            mixture = voice.cancelled and voice.voice_type is VoiceType.MIXTURE
+            # Lamps show only the R/M cancelers (general or a carrying
+            # keyboard), not the A/F group switches.
+            carriers = [
+                k.object_id for k in state.keyboards
+                if voice_id in (k.voice_ids or [])
+            ]
+            reed = voice.voice_type is VoiceType.REED and any(
+                organ.canceler_state("reed", s) for s in ("general", *carriers)
+            )
+            mixture = voice.voice_type is VoiceType.MIXTURE and any(
+                organ.canceler_state("mixture", s) for s in ("general", *carriers)
+            )
             for toggle in toggles:
                 toggle.set_checked(voice.enabled)
                 toggle.indicators.set_states(

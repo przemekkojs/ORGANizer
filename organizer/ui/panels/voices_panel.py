@@ -24,16 +24,7 @@ from organizer.models import (
 )
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
 from organizer.ui.dialogs.voice_dialog import VoiceDialog
-from organizer.ui.widgets.console_toggle import GroupSwitchTile
-
-# (kind, letter, tooltip): the four switch tiles in display order.
-SWITCHES = (
-    ("reed", "R", "Reeds off"),
-    ("mixture", "M", "Mixtures off"),
-    ("anches", "A", "Anches"),
-    ("fonds", "F", "Fonds"),
-)
-
+from organizer.ui.widgets.console_toggle import SWITCHES, GroupSwitchTile
 
 class VoicesPanel:
     def _render_voices(self) -> None:

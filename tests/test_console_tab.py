@@ -717,6 +717,29 @@ def test_console_anches_tile_calls_set_group_and_updates_voice(tmp_path):
         close(window, midi)
 
 
+def test_reed_lamp_ignores_group_switches_and_follows_the_r_canceler(tmp_path):
+    from organizer.models import VoiceType
+
+    def populate(organ):
+        great = organ.add_keyboard("Great", "Manual", "great")
+        organ.add_voice(great.object_id, "Oboe", VoiceType.REED, "8", anches=True)
+
+    window, organ, midi = make_window(tmp_path, populate)
+    try:
+        show_console(window)
+        great = organ.state.keyboards[0]
+        oboe = next(iter(organ.state.voices.values()))
+        lamp = window._console_voice_toggles[oboe.voice_id][0].indicators.reed
+        organ.set_group("anches", great.object_id, False)
+        window._console_refresh()
+        assert oboe.cancelled and not lamp.isChecked()
+        organ.set_canceler("reed", great.object_id, True)
+        window._console_refresh()
+        assert lamp.isChecked()
+    finally:
+        close(window, midi)
+
+
 def test_one_voice_groups_fit_their_canceler_rows_side_by_side(tmp_path):
     # Every keyboard group is headed by a row of four 30px switches (two
     # minimum tile widths), so a group with one register must still be
