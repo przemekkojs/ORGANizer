@@ -120,6 +120,9 @@ are supported. Their persistent coupler slots keep note assignments stable
 when keyboards are added, removed, or renamed. Coupler notes use a block of 21
 per destination slot; each source slot has unison, super, and sub notes in that
 order. Incoming Note On/Off events on channel 12 update the user coupler state.
+Couplers are grouped by destination keyboard, in the Console keyboard order.
+Same-keyboard unison couplers start ON, and coupler state (plus assigned
+tremolos) is sent once at startup.
 
 Voices share a global registry of up to 256 stable IDs. Each voice's enable
 toggle sends Note On/Off on logical channel 14 or 15, with its note derived
@@ -145,6 +148,20 @@ but nothing reaches the host. Releasing a canceler sounds the voices that are
 still on. Each canceler is MIDI-assignable (right-click); its route never
 includes the host. A voice that Hauptwerk turns on while cancelled is silenced
 again. In the Console, cancelled reeds/mixtures light their grey indicator.
+
+A voice can be marked **Anches** in the voice dialog; all other voices are
+Fonds. The **R**, **M**, **A** and **F** square switches (General and per
+keyboard, in the Console and Registers) are not saved and start ON: ON means
+the group sounds, OFF silences it toward Hauptwerk like a canceler (without
+changing hand registers). R/M take priority over A/F, and A/F have no MIDI
+assignment. Registers lists voices in "Fonds" and "Anches" sections.
+
+Each keyboard has a **Tremolo** switch in its Registers "Accessoires" section.
+It has no protocol note: assign it (right-click) to a channel and note. Clicking
+it only changes the model and sends unconfirmed feedback to the host and
+assigned devices; a Note On/Off from the host or an assigned device toggles it.
+Tremolo is also a row in Crescendo stages, Generals and combinations, and is
+never shown as "(Unavailable)".
 
 ## MIDI traffic log
 
@@ -253,7 +270,7 @@ shaded gray by octave: Super lightest, unison in between, Sub darkest. Each
 button shows read-only indicators (Reed and Mixture, lit grey while that reed
 or mixture is cancelled; Crescendo; one per General). The Console never saves
 combinations (no Set mode). The `<` / `>` buttons reorder the keyboard groups
-for display only; the order is stored per profile. Only the visible tab
+for display only; the order is saved in the active profile. Only the visible tab
 refreshes: other tabs catch up when you leave the Console.
 
 Crescendo stages are numbered from 0 to 127 and apply their configured voice
@@ -267,6 +284,8 @@ either source can keep a coupler active. Stage routes are saved with named
 Crescendo configurations in the active profile and stay associated with stable
 voice and coupler identifiers. Use the Crescendo configuration controls to
 create, save, load, rename, or delete independent configurations.
+Checking a stage cell also applies it to all later stages; unchecking only
+changes that stage. A new stage starts as a copy of the previous one.
 
 ## Engine tab (built-in sound engine)
 
