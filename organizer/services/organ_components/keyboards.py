@@ -76,6 +76,8 @@ class KeyboardManager:
         order.insert(target, order.pop(index))
         self._ctx.state.console_keyboard_order = order
         self._ctx.host.save()
+        if self._ctx.host.active_profile_id is not None:
+            self._ctx.host._persist_active_profile()
 
     def remove_keyboard(self, object_id: str) -> None:
         keyboard = self._keyboard(object_id)

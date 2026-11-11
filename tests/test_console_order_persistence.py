@@ -40,3 +40,17 @@ def test_profile_without_field_loads_and_not_emitted(tmp_path):
     assert OrganService(tmp_path / "organizer.json").console_keyboard_order() == [
         k.object_id for k in service.state.keyboards
     ]
+
+
+def test_order_survives_restart_with_active_profile(tmp_path):
+    path = tmp_path / "organizer.json"
+    service = OrganService(path)
+    service.create_profile("P")
+    a = service.add_keyboard("A", "Manual", "a").object_id
+    b = service.add_keyboard("B", "Manual", "b").object_id
+    c = service.add_keyboard("C", "Manual", "c").object_id
+    service.move_console_keyboard(c, -2)
+    assert service.console_keyboard_order() == [c, a, b]
+
+    restored = OrganService(path)
+    assert restored.console_keyboard_order() == [c, a, b]
