@@ -6,6 +6,9 @@ from organizer.ui.console_layout import (
     MAX_TOGGLE_W,
     MIN_TOGGLE_H,
     MIN_TOGGLE_W,
+    SWITCH_COUNT,
+    SWITCH_RESERVE_COLUMNS,
+    SWITCH_SIZE,
     console_voice_order,
     distribute_columns,
     fit,
@@ -135,7 +138,8 @@ def test_console_order_keeps_order_but_moves_reeds_to_the_end():
 
 
 def test_extra_rows_count_in_the_height():
-    # The two canceler rows are tiles of the plan size, so they take height.
+    # Extra rows are further plan-sized tile rows (the Console's switch rows
+    # are fixed 30px and count in the fixed height instead).
     plain = fit(1000, 350, [10], 0, 0, 4)
     extra = fit(1000, 350, [10], 0, 0, 4, extra_rows=2)
     assert plain.toggle_w == 150
@@ -149,8 +153,18 @@ def _group_width(columns, minimum, w, gap):
     return slots * w + (slots - 1) * gap
 
 
-def test_canceler_row_reserves_two_columns_per_group():
-    # Each keyboard group has a 2-tile canceler row (Reeds/Mixtures off), so
+def test_four_switch_tiles_fit_the_reserved_columns():
+    # R, M, A, F are 30x30 tiles: their row must fit the reserved tile
+    # columns at the smallest tile width (90 px) and the Console's 4 px gap.
+    gap = 4
+    row = SWITCH_COUNT * SWITCH_SIZE + (SWITCH_COUNT - 1) * gap
+    reserved = SWITCH_RESERVE_COLUMNS * MIN_TOGGLE_W + (SWITCH_RESERVE_COLUMNS - 1) * gap
+    assert (SWITCH_SIZE, SWITCH_COUNT, SWITCH_RESERVE_COLUMNS) == (30, 4, 2)
+    assert row <= reserved
+
+
+def test_switch_row_reserves_two_columns_per_group():
+    # Each keyboard group has a row of four 30px switches (R/M/A/F), so
     # a one-voice (or empty) group still needs two tile widths: the groups'
     # total width must stay within the window instead of overflowing.
     gap, group_gap, width = 4, 12, 700

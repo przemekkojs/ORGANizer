@@ -24,7 +24,7 @@ def test_dialog_returns_name_type_footage():
     dialog.name_input.setText("Trompete")
     dialog.type_input.setCurrentIndex(dialog.type_input.findData(VoiceType.REED))
     dialog.footage_input.setText("8")
-    assert dialog.get_values() == ("Trompete", VoiceType.REED, "8")
+    assert dialog.get_values() == ("Trompete", VoiceType.REED, "8", False)
     assert dialog.name_input.objectName() == "voice-name"
     assert dialog.type_input.objectName() == "voice-type"
     assert dialog.footage_input.objectName() == "voice-footage"
@@ -50,7 +50,7 @@ def test_edit_dialog_is_prefilled():
     assert dialog.name_input.text() == "Mixtur"
     assert dialog.type_input.currentData() == VoiceType.MIXTURE
     assert dialog.footage_input.text() == "1 1/3"
-    assert dialog.get_values() == ("Mixtur", VoiceType.MIXTURE, "1 1/3")
+    assert dialog.get_values() == ("Mixtur", VoiceType.MIXTURE, "1 1/3", False)
 
 
 def test_type_items_follow_enum_order():
@@ -80,3 +80,17 @@ def test_registers_tab_shows_footage_labels_in_sort_order(tmp_path):
         assert texts == ["Trompete 8'", "Octave 4'"]
     finally:
         dispose_window(window, midi)
+
+
+def test_dialog_anches_checkbox_returns_value_and_shows_stored_value():
+    _app()
+    dialog = VoiceDialog()
+    assert dialog.anches_input.objectName() == "voice-anches"
+    assert dialog.anches_input.isChecked() is False
+    dialog.name_input.setText("Oboe")
+    dialog.anches_input.setChecked(True)
+    assert dialog.get_values()[3] is True
+    voice = Voice(1, "Oboe", VoiceType.REED, "8", anches=True)
+    editing = VoiceDialog(voice)
+    assert editing.anches_input.isChecked() is True
+    assert editing.get_values()[3] is True

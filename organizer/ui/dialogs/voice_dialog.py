@@ -1,4 +1,5 @@
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -26,10 +27,14 @@ class VoiceDialog(QDialog):
         self.footage_input = QLineEdit(voice.footage or "" if voice else "")
         self.footage_input.setObjectName("voice-footage")
         self.footage_input.setPlaceholderText("e.g. 8 or 2 2/3")
+        self.anches_input = QCheckBox("Anches")
+        self.anches_input.setObjectName("voice-anches")
+        self.anches_input.setChecked(bool(voice.anches) if voice else False)
         form = QFormLayout()
         form.addRow("Name", self.name_input)
         form.addRow("Type", self.type_input)
         form.addRow("Footage", self.footage_input)
+        form.addRow("", self.anches_input)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok
             | QDialogButtonBox.StandardButton.Cancel
@@ -40,9 +45,14 @@ class VoiceDialog(QDialog):
         layout.addLayout(form)
         layout.addWidget(buttons)
 
-    def get_values(self) -> tuple[str, VoiceType, str | None]:
+    def get_values(self) -> tuple[str, VoiceType, str | None, bool]:
         name = self.name_input.text().strip()
         if not name:
             raise ValueError("A voice name is required.")
         footage = normalize_footage(self.footage_input.text())
-        return name, VoiceType(self.type_input.currentData()), footage
+        return (
+            name,
+            VoiceType(self.type_input.currentData()),
+            footage,
+            self.anches_input.isChecked(),
+        )

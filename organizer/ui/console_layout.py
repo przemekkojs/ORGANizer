@@ -15,6 +15,12 @@ MAX_TOGGLE_W = 150
 MIN_INDICATOR = 12
 INDICATOR_SPACING = 3
 TOGGLE_MARGIN = 3
+# R, M, A, F switch tiles: fixed 30x30 squares with one letter, no lamps. Their
+# row (4 * 30 + 3 gaps = 132 px at the 4 px gap) fits two minimum-width tiles
+# (2 * 90 + gap = 184 px), so every keyboard group reserves that many columns.
+SWITCH_SIZE = 30
+SWITCH_COUNT = 4
+SWITCH_RESERVE_COLUMNS = 2
 
 
 def indicator_min_width(general_count: int) -> int:
@@ -98,10 +104,10 @@ def fit(width: int, height: int, group_voice_counts: list[int], coupler_count: i
 
     Keyboards sit side by side; each fills the columns it is given before it
     wraps. Couplers fill as many columns as fit at the tile width.
-    ``extra_rows`` are further single rows of plan-sized tiles (the canceler
-    rows), each counted with its gap. ``min_group_columns`` tile widths are
-    reserved for every group, empty ones included (the Console's 2-tile
-    canceler row heads each keyboard group). Never narrower than
+    ``extra_rows`` are further single rows of plan-sized tiles (none in the
+    Console now: its 30px switch rows count in the fixed height), each counted with its gap. ``min_group_columns`` tile widths are
+    reserved for every group, empty ones included (the Console's row of four 30px
+    switches heads each keyboard group). Never narrower than
     ``min_toggle_width`` (then ``scroll`` is True).
     """
     group_gap = gap * 3 if group_gap is None else group_gap

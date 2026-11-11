@@ -4,11 +4,18 @@ from __future__ import annotations
 
 from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QRadialGradient
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QAbstractButton,
+    QHBoxLayout,
+    QLabel,
+    QVBoxLayout,
+    QWidget,
+)
 
 from organizer.ui.console_layout import (
     INDICATOR_SPACING,
     MIN_INDICATOR,
+    SWITCH_SIZE,
     TOGGLE_MARGIN,
     min_toggle_width,
     toggle_height,
@@ -325,3 +332,60 @@ class ConsoleToggle(QWidget):
         painter.drawRoundedRect(
             QRectF(0.5, 0.5, self.width() - 1, self.height() - 1), radius, radius
         )
+
+
+class GroupSwitchTile(QAbstractButton):
+    """R/M/A/F switch: a fixed 30x30 square with one letter and no lamps.
+
+    Checked fills with the ``toggle_on`` role (R/M: engaged, A/F: the group
+    sounds), unchecked with ``surface_elevated``; the letter takes whichever
+    text role contrasts more. ``clicked_toggle`` fires on a user click so the
+    Console can route it through the model before the tile is re-synced.
+    """
+
+    clicked_toggle = Signal()
+
+    def __init__(self, letter: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setText(letter)
+        self.setCheckable(True)
+        self.setFixedSize(SWITCH_SIZE, SWITCH_SIZE)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.clicked.connect(lambda _checked=False: self.clicked_toggle.emit())
+        current_theme_manager().theme_changed.connect(self.update)
+
+    def set_checked(self, value: bool) -> None:
+        """Show ``value`` without emitting ``toggled``."""
+        value = bool(value)
+        if value == self.isChecked():
+            return
+        self.blockSignals(True)
+        self.setChecked(value)
+        self.blockSignals(False)
+        self.update()
+
+    def fill_color(self) -> QColor:
+        manager = current_theme_manager()
+        return QColor(
+            manager.color("toggle_on" if self.isChecked() else "surface_elevated")
+        )
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        manager = current_theme_manager()
+        fill = self.fill_color()
+        painter.setBrush(fill)
+        painter.setPen(QPen(manager.color("border"), 1))
+        radius = manager.metric("radius_button", 6)
+        painter.drawRoundedRect(
+            QRectF(0.5, 0.5, self.width() - 1, self.height() - 1), radius, radius
+        )
+        light = QColor(manager.color("text_primary"))
+        dark = QColor(manager.color("text_on_accent"))
+        painter.setPen(max((light, dark), key=lambda c: contrast_ratio(c, fill)))
+        font = painter.font()
+        font.setBold(True)
+        painter.setFont(font)
+        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.text())

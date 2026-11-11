@@ -2,12 +2,13 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication, QCheckBox  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from organizer.models import VoiceType, midi_control_id  # noqa: E402
 from organizer.services.midi_service import MidiService  # noqa: E402
 from organizer.services.organ_service import OrganService  # noqa: E402
 from organizer.ui.main_window import MainWindow  # noqa: E402
+from organizer.ui.widgets.console_toggle import GroupSwitchTile  # noqa: E402
 from tests.fakes import FakeRtMidi  # noqa: E402
 from tests.qt_support import dispose_window  # noqa: E402
 
@@ -37,16 +38,20 @@ def _boxes(window, name):
     from PySide6.QtCore import QCoreApplication, QEvent
 
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-    return window.findChildren(QCheckBox, name)
+    return window.findChildren(GroupSwitchTile, name)
 
 
-def test_canceler_checkboxes_exist(tmp_path):
+def test_canceler_tiles_exist(tmp_path):
     _app, _organ, midi, window, *_rest = _build(tmp_path)
     try:
         assert len(_boxes(window, "canceler-general-reed")) == 1
         assert len(_boxes(window, "canceler-general-mixture")) == 1
         assert len(_boxes(window, "canceler-reed")) == 2
         assert len(_boxes(window, "canceler-mixture")) == 2
+        assert len(_boxes(window, "canceler-general-anches")) == 1
+        assert len(_boxes(window, "canceler-general-fonds")) == 1
+        assert len(_boxes(window, "canceler-anches")) == 2
+        assert len(_boxes(window, "canceler-fonds")) == 2
     finally:
         _close(window, midi)
 
@@ -91,5 +96,22 @@ def test_device_canceler_press_does_not_flush_voice_changes_to_devices(tmp_path)
         window._assignment_message_received("dev", [0x90, 1, 127], True, [control_id])
         assert organ.canceler_state("reed", great.object_id) is True
         assert calls == []
+    finally:
+        _close(window, midi)
+
+
+def test_anches_tile_toggles_group_and_silences_anches_voices(tmp_path):
+    _app, organ, midi, window, great, *_rest = _build(tmp_path)
+    try:
+        oboe = organ.add_voice(great.object_id, "Oboe", VoiceType.REED, "8", anches=True)
+        window._render_all()
+        tile = _boxes(window, "canceler-anches")[0]  # Great is first
+        assert tile.isChecked() is True  # A/F checked = group sounds
+        tile.setChecked(False)
+        assert organ.group_state("anches", great.object_id) is False
+        assert oboe.cancelled is True
+        window._render_all()
+        assert _boxes(window, "canceler-anches")[0].isChecked() is False
+        assert _boxes(window, "canceler-fonds")[0].isChecked() is True
     finally:
         _close(window, midi)

@@ -28,9 +28,19 @@ from organizer.models import (
     midi_control_id,
     voice_label,
 )
-from organizer.ui.console_layout import console_voice_order, fit
+from organizer.ui.console_layout import (
+    SWITCH_RESERVE_COLUMNS,
+    SWITCH_SIZE,
+    console_voice_order,
+    fit,
+)
 from organizer.ui.labels import coupler_label
-from organizer.ui.widgets.console_toggle import ConsoleToggle, coupler_variant
+from organizer.ui.widgets.console_toggle import (
+    ConsoleToggle,
+    GroupSwitchTile,
+    coupler_variant,
+)
+from organizer.ui.panels.voices_panel import SWITCHES
 
 GAP = 4
 HEADER_HEIGHT = 30
@@ -41,9 +51,9 @@ VOICES_PADDING = 12
 ACTIVE_TOGGLE_SIZE = 50
 CONSOLE_MARGIN = 48  # scroll content margins + panel frames
 GROUP_GAP = GAP * 3
-# Tiles in a canceler row (Reeds off, Mixtures off): every keyboard group is
-# at least this many tiles wide, even with fewer registers.
-CANCELER_TILES = 2
+# Tile columns reserved for the R/M/A/F switch row (four 30 px tiles): every
+# keyboard group is at least this many tiles wide, even with fewer registers.
+CANCELER_TILES = SWITCH_RESERVE_COLUMNS
 GROUP_BUTTON_WIDTH = 28  # "<" / ">" in a group header
 MINUS = "\u2212"
 
@@ -158,9 +168,12 @@ class ConsolePanel:
         root.addWidget(self._console_build_couplers(generals), 0)
         root.addWidget(self._console_build_general_cancelers(generals), 0)
         root.addWidget(self._console_build_voices(generals), 0)
-        # Canceler rows sized like the grid: the General row, plus the
-        # per-keyboard row when there is any keyboard group.
-        self._console_extra_rows = 1 + (1 if self._console_group_counts else 0)
+        # The R/M/A/F rows are fixed 30 px (not grid-sized): they count in the
+        # fixed height, the General row plus one per-keyboard row when any.
+        self._console_extra_rows = 0
+        switch_rows_height = SWITCH_SIZE + (
+            SWITCH_SIZE + GAP if self._console_group_counts else 0
+        )
         bottom = self._console_build_bottom()
         root.addWidget(bottom)
         fixed.append(bottom)
@@ -174,6 +187,7 @@ class ConsolePanel:
             # titled panels (Couplers, Voice cancellers) and Voices padding
             + 2 * PANEL_EXTRA_HEIGHT
             + 2 * VOICES_PADDING
+            + switch_rows_height
         )
         old = self._console_scroll.takeWidget()
         if old is not None:
@@ -349,8 +363,10 @@ class ConsolePanel:
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(GAP)
         prefix = "canceler-general-" if scope == "general" else "canceler-"
-        for kind, text in (("reed", "Reeds off"), ("mixture", "Mixtures off")):
-            toggle = ConsoleToggle(text, prefix + kind, len(generals))
+        for kind, letter, text in SWITCHES:
+            toggle = GroupSwitchTile(letter)
+            toggle.setObjectName(f"console-{prefix}{kind}")
+            toggle.setToolTip(text)
             toggle.clicked_toggle.connect(
                 lambda kind_item=kind, scope_item=scope:
                     self._console_toggle_canceler(kind_item, scope_item)
@@ -556,7 +572,6 @@ class ConsolePanel:
         for toggles in (
             *self._console_voice_toggles.values(),
             *self._console_coupler_toggles.values(),
-            *([t] for t in self._console_canceler_toggles.values()),
         ):
             for toggle in toggles:
                 toggle.set_scale(plan.toggle_w, plan.toggle_h)
@@ -614,7 +629,7 @@ class ConsolePanel:
                 )
         for (kind, scope), toggle in self._console_canceler_toggles.items():
             try:
-                toggle.set_checked(organ.canceler_state(kind, scope))
+                toggle.set_checked(self._switch_state(kind, scope))
             except ValueError:
                 pass
         couplers = {c.key: c for c in state.couplers}
@@ -667,9 +682,11 @@ class ConsolePanel:
         self._console_refresh()
 
     def _console_toggle_canceler(self, kind: str, scope: str) -> None:
-        self._canceler_toggled(
-            kind, scope, not self.organ_service.canceler_state(kind, scope)
-        )
+        engaged = not self._switch_state(kind, scope)
+        if kind in ("anches", "fonds"):
+            self._group_toggled(kind, scope, engaged)
+        else:
+            self._canceler_toggled(kind, scope, engaged)
         self._console_refresh()
 
     def _console_toggle_coupler(self, coupler) -> None:
