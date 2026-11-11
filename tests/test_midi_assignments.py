@@ -7,7 +7,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication, QCheckBox
 
 from midi.device import MidiDeviceInfo
-from organizer.models import MidiControlAssignment, midi_control_id
+from organizer.models import (
+    MidiControlAssignment,
+    coupler_midi_note,
+    midi_control_id,
+)
 from organizer.services.midi_service import MidiService
 from organizer.services.organ_service import OrganService
 from organizer.ui.main_window import MainWindow
@@ -36,6 +40,10 @@ def test_note_assignments_control_voices_generals_and_feed_back_state(
     keyboard = organ_service.add_keyboard("Great", "Manual", "great")
     organ_service.add_keyboard("Pedal", "Pedal", "pedal")
     voice = organ_service.add_voice(keyboard.object_id, "Principal")
+    for item in list(organ_service.state.couplers):  # unisons default ON
+        organ_service.set_coupler(
+            item.source_id, item.destination_id, item.octave_shift, False
+        )
     coupler = next(
         item
         for item in organ_service.state.couplers
@@ -251,6 +259,10 @@ def _controller_setup(
     organ_service.add_keyboard("Pedal", "Pedal", "pedal")
     voice = organ_service.add_voice(keyboard.object_id, "Principal")
     flute = organ_service.add_voice(keyboard.object_id, "Flute")
+    for item in list(organ_service.state.couplers):  # unisons default ON
+        organ_service.set_coupler(
+            item.source_id, item.destination_id, item.octave_shift, False
+        )
     coupler = next(
         item
         for item in organ_service.state.couplers
@@ -1047,6 +1059,10 @@ def _paired_setup(tmp_path, device_ids=(IN_ID,), keyboard_device="great"):
     organ_service = OrganService(tmp_path / "organizer.json")
     keyboard = organ_service.add_keyboard("Great", "Manual", keyboard_device)
     organ_service.add_keyboard("Pedal", "Pedal", "pedal")
+    for item in list(organ_service.state.couplers):  # unisons default ON
+        organ_service.set_coupler(
+            item.source_id, item.destination_id, item.octave_shift, False
+        )
     voice = organ_service.add_voice(keyboard.object_id, "Principal")
     control_id = midi_control_id("voice", voice.voice_id)
     organ_service.set_device_infos(
@@ -1403,6 +1419,10 @@ def _engine_organ(tmp_path):
     _qt_app()
     organ = OrganService(tmp_path / "organizer.json")
     keyboard = organ.add_keyboard("Great", "Manual", "great-device")
+    for item in list(organ.state.couplers):  # unisons default ON
+        organ.set_coupler(
+            item.source_id, item.destination_id, item.octave_shift, False
+        )
     voice = organ.add_voice(keyboard.object_id, "Principal")
     engine = FakeEngine()
     adapter = EngineAdapter(engine, organ)
@@ -1706,5 +1726,50 @@ def test_crescendo_active_follows_a_latching_device_that_does_not_echo(tmp_path)
         _fire(setup, "a", [0x80, 70, 0])
         assert crescendo.active is False and checked() == [False]
         window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+
+def test_startup_sends_default_unison_couplers_to_host_and_out_devices(
+    tmp_path,
+):
+    setup = _controller_setup(tmp_path, harness=False)
+    setup.midi.start = lambda: None
+    try:
+        keyboard = setup.organ.state.keyboards[0]
+        note = coupler_midi_note(
+            keyboard.coupler_slot, keyboard.coupler_slot, 0
+        )
+        setup.organ.set_midi_assignment(
+            midi_control_id("coupler", *setup.coupler.key),
+            MidiControlAssignment(12, note, ["controller-a"]),
+        )
+        setup.connect()
+        setup.coupler.enabled = True  # default-on unison
+        setup.midi._job_completed("rescan", None, None)
+        _settle(setup.app, 0.1)
+        assert [0x9B, note, 100] in _sent(setup, "a")
+        host = setup.midi.driver._virtual_output.sent
+        assert [0x9B, note, 100] in host
+        # sent once per run
+        before = len(host)
+        setup.midi._job_completed("rescan", None, None)
+        _settle(setup.app, 0.05)
+        assert len(setup.midi.driver._virtual_output.sent) == before
+    finally:
+        setup.midi.shutdown()
+
+
+def test_startup_sends_default_couplers_without_output_device(tmp_path):
+    setup = _controller_setup(tmp_path, with_output=False, harness=False)
+    setup.midi.start = lambda: None
+    try:
+        errors = []
+        setup.midi.error_occurred.connect(errors.append)
+        setup.connect()
+        setup.midi._job_completed("rescan", None, None)
+        _settle(setup.app, 0.1)
+        assert errors == []
     finally:
         setup.midi.shutdown()

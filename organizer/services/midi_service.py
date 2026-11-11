@@ -19,7 +19,7 @@ from midi.constants import (
     VOICE_LOGICAL_CHANNELS,
 )
 from midi.exceptions import InvalidChannelAssignment
-from organizer.models import OrganState, combination_controls
+from organizer.models import OrganState, combination_controls, midi_control_id
 from organizer.services.midi_components.assignments import AssignmentFeedback
 from organizer.services.midi_components.channels import ChannelPlanner
 from organizer.services.midi_components.context import MidiContext
@@ -79,6 +79,7 @@ class MidiService(QObject):
         )
         self._pool = QThreadPool.globalInstance()
         self._shut_down = False
+        self._startup_couplers_sent = False
         self._busy_kind: str | None = None
         self._ctx = MidiContext(
             organ_service=organ_service,
@@ -472,6 +473,19 @@ class MidiService(QObject):
             previous.deleteLater()
         return adapter
 
+    def _send_startup_couplers(self) -> None:
+        """After the first scan, send the coupler states (default unisons on)
+        to the host and to devices with a MIDI OUT, unconfirmed. Once per
+        run; a no-op without an engine."""
+        if self._startup_couplers_sent or self._engine_adapter is None:
+            return
+        self._startup_couplers_sent = True
+        for coupler in self.organ_service.state.couplers:
+            self._engine_adapter.send_state(
+                midi_control_id("coupler", *coupler.key),
+                int(coupler.is_enabled),
+            )
+
     def _device_has_output(self, device_id: str) -> bool:
         """A device profile with a MIDI OUT configured confirms changes."""
         with self._lock:
@@ -573,6 +587,7 @@ class MidiService(QObject):
         if kind == "rescan":
             self.organ_service.set_device_infos(list(self._infos.values()))
             self.devices_changed.emit()
+            self._send_startup_couplers()
             online = sum(device.connected for device in self._devices.values())
             self._set_status(
                 f"MIDI scan complete — {online} connected, "

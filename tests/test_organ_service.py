@@ -762,6 +762,10 @@ def test_midi_control_states_reflects_voice_coupler_general_and_controller(
 
     service = OrganService(tmp_path / "organizer.json")
     keyboard = service.add_keyboard("Great", "Manual", "great")
+    for item in list(service.state.couplers):  # unisons default ON
+        service.set_coupler(
+            item.source_id, item.destination_id, item.octave_shift, False
+        )
     voice = service.add_voice(keyboard.object_id, "Principal")
     coupler = next(
         item for item in service.state.couplers
@@ -802,6 +806,10 @@ def _engine_organ(tmp_path, voice_count=2):
     qt_app()
     organ = OrganService(tmp_path / "organizer.json")
     keyboard = organ.add_keyboard("Great", "Manual", "great-device")
+    for item in list(organ.state.couplers):  # unisons default ON
+        organ.set_coupler(
+            item.source_id, item.destination_id, item.octave_shift, False
+        )
     voices = [
         organ.add_voice(keyboard.object_id, f"Voice {index}")
         for index in range(voice_count)
@@ -1145,3 +1153,32 @@ def test_controller_value_is_saved_on_flush_not_on_every_change(tmp_path):
     service.flush()
     assert saves == [1]
     assert OrganService(path).state.swells[0].value == 19
+
+
+def test_new_keyboards_get_default_unison_couplers(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    a = service.add_keyboard("Great", "Manual", "d1")
+    b = service.add_keyboard("Swell", "Manual", "d2")
+    assert len(service.state.couplers) == 12
+    for item in service.state.couplers:
+        unison = (
+            item.source_id == item.destination_id and item.octave_shift == 0
+        )
+        assert item.enabled is unison
+        if unison:
+            assert item.source_id in (a.object_id, b.object_id)
+
+
+def test_existing_coupler_state_is_kept_on_regenerate(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    a = service.add_keyboard("Great", "Manual", "d1")
+    service.set_coupler(a.object_id, a.object_id, 0, False)
+    service.add_keyboard("Swell", "Manual", "d2")
+    item = next(
+        c
+        for c in service.state.couplers
+        if c.source_id == a.object_id
+        and c.destination_id == a.object_id
+        and c.octave_shift == 0
+    )
+    assert item.enabled is False

@@ -143,6 +143,11 @@ def test_midi_sync_sends_only_effective_register_differences(tmp_path):
         name: organ_service.add_voice(keyboard.object_id, name)
         for name in "ABC"
     }
+    # Unison couplers default ON and a General switches them off; this test
+    # is about voices only, so start with the unison coupler off.
+    organ_service.set_coupler(
+        keyboard.object_id, keyboard.object_id, 0, False
+    )
     organ_service.set_voice_enabled(voices["A"].voice_id, True)
     first = organ_service.create_general("First")
     second = organ_service.create_general("Second")

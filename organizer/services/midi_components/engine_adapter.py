@@ -430,6 +430,17 @@ class EngineAdapter(QObject):
         send(route.key, int(value), {HOST})
         return True
 
+    def send_state(self, control_id: str, value: int) -> bool:
+        """Tell a control's confirmers (host and OUT devices) its current
+        value, unconfirmed (startup: nothing to await, no timeout)."""
+        self._ensure_routes()
+        route = self._by_id.get(control_id)
+        send = getattr(self._engine, "send_unconfirmed", None)
+        if route is None or send is None:
+            return False
+        send(route.key, int(value), set(route.confirmers))
+        return True
+
     def notify_off(self, control_id: str) -> bool:
         """Send Off to a control's confirmers without a confirmation round.
 

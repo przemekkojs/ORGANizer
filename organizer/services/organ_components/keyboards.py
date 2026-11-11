@@ -248,9 +248,13 @@ class KeyboardManager:
         for destination in self._ctx.state.keyboards:
             for source in self._ctx.state.keyboards:
                 for shift in (0, 12, -12):
+                    default_on = (
+                        source.object_id == destination.object_id
+                        and shift == 0
+                    )
                     enabled, crescendo_enabled, general_enabled = existing.get(
                         (source.object_id, destination.object_id, shift),
-                        (False, False, None),
+                        (default_on, False, None),
                     )
                     couplers.append(
                         Coupler(
