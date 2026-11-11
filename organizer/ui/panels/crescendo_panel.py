@@ -270,6 +270,9 @@ class CrescendoPanel:
                 stage_id, route_kind, route_id, action_state
             )
         ):
+            matrix = self._incremental_crescendo_matrix()
+            if matrix is not None and action_state:
+                matrix.set_route_from(stage_id, route_kind, route_id, True)
             return
         # Reset the matrix checkbox to the unchanged route.
         self._refresh(Panel.CRESCENDO)

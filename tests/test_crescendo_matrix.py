@@ -190,3 +190,12 @@ def test_incremental_unavailable_before_render():
     matrix.render(*_rows(), [])
     assert matrix.can_update_incrementally()
     assert isinstance(matrix.empty_label(), QLabel)
+
+
+def test_sync_row_checks_later_cells_without_emitting(built):
+    matrix = _matrix([CrescendoStage(str(i)) for i in range(3)])
+    emitted = []
+    matrix.routing_changed.connect(lambda *args: emitted.append(args))
+    matrix.set_route_from("0", "voice", 1, True)
+    assert [matrix.cell(str(i), "voice", 1).isChecked() for i in range(3)] == [True] * 3
+    assert emitted == []

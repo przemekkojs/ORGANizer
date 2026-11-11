@@ -375,7 +375,7 @@ def test_crescendo_stages_persist_routing_and_initialize_without_changes(tmp_pat
         False,
     )
     next_stage = service.add_crescendo_stage()
-    assert next_stage.voice_actions == {voice.voice_id: False}
+    assert next_stage.voice_actions == {voice.voice_id: True}
     assert all(value is False for value in next_stage.coupler_actions.values())
     assert stage.voice_actions[voice.voice_id] is True
     assert next(iter(stage.coupler_actions.values())) is False
@@ -1182,3 +1182,65 @@ def test_existing_coupler_state_is_kept_on_regenerate(tmp_path):
         and c.octave_shift == 0
     )
     assert item.enabled is False
+
+
+def _row(service, kind, route_id):
+    key = "voice_actions" if kind == "voice" else "coupler_actions"
+    return [
+        [i + 1 for i, s in enumerate(service.state.crescendo_stages)
+         if getattr(s, key)[route_id]]
+    ][0]
+
+
+def _cascade_service(tmp_path, stages=5):
+    service = OrganService(tmp_path / "organizer.json")
+    manual = service.add_keyboard("Great", "Manual", "great")
+    voice = service.add_voice(manual.object_id, "Principal")
+    service.add_keyboard("Swell", "Manual", "swell")
+    ids = [service.add_crescendo_stage().stage_id for _ in range(stages)]
+    return service, voice.voice_id, ids
+
+
+def test_crescendo_cascade_and_duplication_for_voice(tmp_path):
+    service, vid, ids = _cascade_service(tmp_path)
+    set_route = service.set_crescendo_route
+
+    def row():
+        return _row(service, "voice", vid)
+
+    set_route(ids[0], "voice", vid, True)
+    assert row() == [1, 2, 3, 4, 5]
+    set_route(ids[2], "voice", vid, False)
+    assert row() == [1, 2, 4, 5]
+    set_route(ids[1], "voice", vid, False)
+    assert row() == [1, 4, 5]
+    set_route(ids[1], "voice", vid, True)
+    assert row() == [1, 2, 3, 4, 5]
+    ids.append(service.add_crescendo_stage().stage_id)
+    assert row() == [1, 2, 3, 4, 5, 6]
+    set_route(ids[5], "voice", vid, False)
+    ids.append(service.add_crescendo_stage().stage_id)
+    assert row() == [1, 2, 3, 4, 5]
+    set_route(ids[5], "voice", vid, True)
+    assert row() == [1, 2, 3, 4, 5, 6, 7]
+
+
+def test_crescendo_cascade_for_coupler_and_last_stage(tmp_path):
+    service, vid, ids = _cascade_service(tmp_path, stages=3)
+    key = next(iter(service.state.crescendo_stages[0].coupler_actions))
+    service.set_crescendo_route(ids[1], "coupler", key, True)
+    assert _row(service, "coupler", key) == [2, 3]
+    service.set_crescendo_route(ids[2], "coupler", key, True)
+    assert _row(service, "coupler", key) == [2, 3]
+    assert _row(service, "voice", vid) == []
+    service.set_crescendo_route(ids[0], "coupler", key, True)
+    assert _row(service, "coupler", key) == [1, 2, 3]
+
+
+def test_new_stage_copies_dicts_not_references(tmp_path):
+    service, vid, ids = _cascade_service(tmp_path, stages=1)
+    service.set_crescendo_route(ids[0], "voice", vid, True)
+    second = service.add_crescendo_stage()
+    assert second.voice_actions == {vid: True}
+    second.voice_actions[vid] = False
+    assert service.state.crescendo_stages[0].voice_actions[vid] is True

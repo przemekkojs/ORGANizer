@@ -221,11 +221,19 @@ class CrescendoManager:
             raise ValueError(
                 f"Crescendo supports a maximum of {MAX_CRESCENDO_STAGES} stages"
             )
+        stages = self._ctx.state.crescendo_stages
+        previous = stages[-1] if stages else None
         stage = CrescendoStage(
             stage_id=new_id(),
-            voice_actions={voice_id: False for voice_id in self._ctx.state.voices},
+            voice_actions={
+                voice_id: bool(previous and previous.voice_actions.get(voice_id))
+                for voice_id in self._ctx.state.voices
+            },
             coupler_actions={
-                coupler.key: False for coupler in self._ctx.state.couplers
+                coupler.key: bool(
+                    previous and previous.coupler_actions.get(coupler.key)
+                )
+                for coupler in self._ctx.state.couplers
             },
         )
         self._ctx.state.crescendo_stages.append(stage)
@@ -273,7 +281,7 @@ class CrescendoManager:
                 raise ValueError("Invalid Crescendo voice identifier")
             if route_id not in self._ctx.state.voices:
                 raise ValueError(f"Voice ID {route_id} was not found")
-            stage.voice_actions[route_id] = route_state
+            self._set_route_cascading(stage, "voice_actions", route_id, route_state)
         elif route_kind == "coupler":
             if (
                 not isinstance(route_id, tuple)
@@ -290,10 +298,24 @@ class CrescendoManager:
             )
             if coupler is None:
                 raise ValueError("Coupler was not found")
-            stage.coupler_actions[coupler.key] = route_state
+            self._set_route_cascading(
+                stage, "coupler_actions", coupler.key, route_state
+            )
         else:
             raise ValueError(f"Unknown Crescendo route type: {route_kind}")
         self._ctx.host.save()
+
+    def _set_route_cascading(
+        self, stage: CrescendoStage, attr: str, route_id: object, state: bool
+    ) -> None:
+        """Set one route cell; checking it also checks every later stage's
+        cell of the same row (unchecking touches only this stage)."""
+        getattr(stage, attr)[route_id] = state
+        if not state:
+            return
+        stages = self._ctx.state.crescendo_stages
+        for later in stages[stages.index(stage) + 1 :]:
+            getattr(later, attr)[route_id] = True
 
     def _sync_crescendo_routes(self) -> None:
         voice_ids = set(self._ctx.state.voices)

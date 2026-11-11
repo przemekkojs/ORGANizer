@@ -190,6 +190,22 @@ class CrescendoMatrix(QWidget):
                 grid.addWidget(checkbox, row, column_index)
         self._columns_changed()
 
+    def set_route_from(
+        self, stage_id: str, kind: str, identifier: object, state: bool
+    ) -> None:
+        """Show ``state`` on a row's cell of ``stage_id`` and every later
+        column, without emitting routing_changed."""
+        started = False
+        for column in self._columns:
+            started = started or column.stage_id == stage_id
+            if not started:
+                continue
+            for _row, checkbox, route_kind, route_id in column.cells:
+                if route_kind == kind and route_id == identifier:
+                    blocked = checkbox.blockSignals(True)
+                    checkbox.setChecked(state)
+                    checkbox.blockSignals(blocked)
+
     # Accessors (tests and in-place sync).
     def cell(self, stage_id: str, kind: str, identifier: object) -> QCheckBox | None:
         for column in self._columns:
