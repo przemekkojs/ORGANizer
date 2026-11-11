@@ -77,6 +77,8 @@ class VoicesPanel:
                     layout.addWidget(
                         self._voice_section(keyboard, key, title, members)
                     )
+            # Always last, even without voices (future home of more controls).
+            layout.addWidget(self._accessoires_section(keyboard))
             self.voices_body.addWidget(group)
 
     @staticmethod
@@ -98,6 +100,48 @@ class VoicesPanel:
         for voice in voices:
             layout.addWidget(self._voice_row(keyboard, voice))
         return section
+
+    def _accessoires_section(self, keyboard: OrganKeyboard) -> QWidget:
+        section = QWidget()
+        section.setObjectName("voices-section-accessoires")
+        layout = QVBoxLayout(section)
+        layout.setContentsMargins(0, 0, 0, 0)
+        heading = QLabel("Accessoires")
+        heading.setObjectName("voices-section-title")
+        layout.addWidget(heading)
+        toggle = QCheckBox("Tremolo")
+        toggle.setObjectName(f"tremolo-{keyboard.object_id}")
+        toggle.setChecked(self.organ_service.tremolo_enabled(keyboard.object_id))
+        self._make_midi_assignable(
+            toggle,
+            midi_control_id("tremolo", keyboard.object_id),
+            f"{keyboard.name}: Tremolo",
+        )
+        toggle.toggled.connect(
+            lambda enabled, keyboard_id=keyboard.object_id:
+                self._tremolo_toggled(keyboard_id, enabled)
+        )
+        self._tremolo_toggles.setdefault(keyboard.object_id, []).append(toggle)
+        layout.addWidget(toggle)
+        return section
+
+    def _tremolo_toggled(self, keyboard_id: str, enabled: bool) -> None:
+        """Model-only: applies at once (assignment feedback is the service's)."""
+        if self.organ_service.tremolo_enabled(keyboard_id) != enabled:
+            self._perform(
+                lambda: self.organ_service.set_tremolo_enabled(keyboard_id, enabled)
+            )
+        self._sync_tremolo_toggles(keyboard_id)
+
+    def _sync_tremolo_toggles(self, keyboard_id: str) -> None:
+        try:
+            enabled = self.organ_service.tremolo_enabled(keyboard_id)
+        except ValueError:
+            return
+        for toggle in self._tremolo_toggles.get(keyboard_id, []):
+            toggle.blockSignals(True)
+            toggle.setChecked(enabled)
+            toggle.blockSignals(False)
 
     def _voice_row(self, keyboard: OrganKeyboard, voice: Voice) -> QWidget:
         row = QWidget()

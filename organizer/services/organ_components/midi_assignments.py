@@ -114,6 +114,12 @@ class MidiAssignmentManager:
                 self._ctx.host.update_controller(kind, controller.object_id, active=enabled)
                 return True
 
+        for keyboard in self._ctx.state.keyboards:
+            if control_id == midi_control_id("tremolo", keyboard.object_id):
+                return self._ctx.host.set_tremolo_enabled(
+                    keyboard.object_id, enabled
+                )
+
         if control_id.startswith("canceler:"):
             _, _, rest = control_id.partition(":")
             kind, scope = json.loads(rest)
@@ -153,8 +159,15 @@ class MidiAssignmentManager:
             if controller is not None
         )
         control_ids.update(self._canceler_ids())
+        control_ids.update(self._tremolo_ids())
         control_ids.update(combination_controls())
         return control_ids
+
+    def _tremolo_ids(self) -> list[str]:
+        return [
+            midi_control_id("tremolo", keyboard.object_id)
+            for keyboard in self._ctx.state.keyboards
+        ]
 
     def _canceler_ids(self) -> list[str]:
         scopes = ["general", *(k.object_id for k in self._ctx.state.keyboards)]
@@ -196,4 +209,8 @@ class MidiAssignmentManager:
             _, _, rest = control_id.partition(":")
             kind, scope = json.loads(rest)
             states[control_id] = self._ctx.host.canceler_state(kind, scope)
+        for keyboard in self._ctx.state.keyboards:
+            states[midi_control_id("tremolo", keyboard.object_id)] = (
+                self._ctx.host.tremolo_enabled(keyboard.object_id)
+            )
         return states

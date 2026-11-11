@@ -30,6 +30,7 @@ from organizer.services.organ_components.crescendo import CrescendoManager
 from organizer.services.organ_components.combinations import CombinationManager
 from organizer.services.organ_components.midi_assignments import MidiAssignmentManager
 from organizer.services.organ_components.requests import ChangeRequestManager
+from organizer.services.organ_components.tremolos import TremoloManager
 from organizer.services.profile_store import ProfileStorageError, ProfileStore
 
 logger = logging.getLogger(__name__)
@@ -48,6 +49,7 @@ class OrganService:
         self._combinations = CombinationManager(self._organ_ctx)
         self._midi_assignments = MidiAssignmentManager(self._organ_ctx)
         self._requests = ChangeRequestManager(self._organ_ctx)
+        self._tremolos = TremoloManager(self._organ_ctx)
         if config_path is None:
             config_path = Path.home() / ".organizer" / "organizer.json"
         self._store = ConfigStore(config_path)
@@ -428,6 +430,17 @@ class OrganService:
 
     def set_group(self, kind: str, scope: str, on: bool) -> bool:
         return self._cancelers.set_group(kind, scope, on)
+
+    def tremolo_enabled(self, keyboard_id: str) -> bool:
+        return self._tremolos.tremolo_enabled(keyboard_id)
+
+    def set_tremolo_enabled(self, keyboard_id: str, enabled: bool) -> bool:
+        """Model-only: applies at once; listeners send assignment feedback."""
+        return self._tremolos.set_tremolo_enabled(keyboard_id, enabled)
+
+    def add_tremolo_listener(self, listener) -> Any:
+        """``listener(control_id)`` after a tremolo change; returns a remover."""
+        return self._tremolos.add_listener(listener)
 
     def enable_voices(self, keyboard_id: str) -> None:
         return self._voices.enable_voices(keyboard_id)

@@ -21,6 +21,7 @@ from organizer.models.organ_objects import (
     MidiControlAssignment,
     default_host_confirms,
     RegisterGeneral,
+    Tremolo,
     Voice,
 )
 
@@ -250,6 +251,23 @@ def _read_midi_assignments(
             channel, note, device_ids, host_confirms
         )
     return assignments
+
+
+def _read_tremolos(value: Any, keyboard_ids: set[str]) -> dict[str, Tremolo]:
+    """Stored tremolos of known keyboards (missing list = none stored)."""
+    tremolos: dict[str, Tremolo] = {}
+    for item in _list_of_dicts(value, "tremolos"):
+        keyboard_id = _required_string(item, "keyboard_id")
+        if keyboard_id in tremolos:
+            raise ValueError(f"Duplicate tremolo for keyboard {keyboard_id}")
+        if keyboard_id not in keyboard_ids:
+            raise ValueError("Tremolo references an unknown keyboard")
+        tremolos[keyboard_id] = Tremolo(
+            keyboard_id=keyboard_id,
+            enabled=_boolean(item, "enabled", False),
+            crescendo_enabled=_boolean(item, "crescendo_enabled", False),
+        )
+    return tremolos
 
 
 def _list_of_dicts(value: Any, label: str) -> list[dict[str, Any]]:

@@ -166,6 +166,10 @@ class MidiService(QObject):
                 logger.warning("Could not restore channel for %s", info.device_id)
         # The app's own engine confirms every organ change (request/apply).
         self.attach_engine(self.driver)
+        # Tremolos are model-only: after a change, feed their assignment back.
+        self._remove_tremolo_listener = organ_service.add_tremolo_listener(
+            self._feedback.send_state_feedback
+        )
 
     # Shared state lives in the MidiContext; these keep the legacy names.
     @property
@@ -431,6 +435,7 @@ class MidiService(QObject):
         self.note_inputs_reset.emit()
         self.cancel_automatic_scan()
         self._remove_external_listener()
+        self._remove_tremolo_listener()
         if self._engine_adapter is not None:
             self.organ_service.set_change_requester(None)
         self._send_queue.put(None)
@@ -645,6 +650,8 @@ class MidiService(QObject):
     def _host_message_received(self, message: list[int]) -> None:
         if len(message) < 3 or not 0x80 <= message[0] < 0xF0:
             return
+        if self._feedback.host_message(message):
+            return  # the echo of our own tremolo feedback
         logical_channel = (message[0] & 0x0F) + 1
         command = message[0] & 0xF0
         if (
@@ -680,7 +687,7 @@ class MidiService(QObject):
             None,
         )
         if device_id is not None:
-            self._emit_assignment_message(device_id, message)
+            self._emit_assignment_message(device_id, message, from_host=True)
             self.message_received.emit(device_id, message.copy())
 
     def _with_lock(self, operation: Callable[[], Any]) -> Any:
@@ -750,9 +757,11 @@ class MidiService(QObject):
         return self._engine_adapter.pulse(control_id)
 
     def _emit_assignment_message(
-        self, device_id: str, message: list[int]
+        self, device_id: str, message: list[int], *, from_host: bool = False
     ) -> None:
-        self._feedback._emit_assignment_message(device_id, message)
+        self._feedback._emit_assignment_message(
+            device_id, message, from_host=from_host
+        )
 
     def _rescan(self) -> list[MidiDeviceInfo]:
         return self._scanner._rescan()

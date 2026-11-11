@@ -124,6 +124,27 @@ class Coupler:
         )
 
 
+@dataclass
+class Tremolo:
+    """Per-keyboard Tremolo (one per keyboard, not a Voice; no sound yet)."""
+
+    keyboard_id: str
+    enabled: bool = False
+    crescendo_enabled: bool = False
+    general_enabled: bool | None = field(default=None, repr=False, compare=False)
+
+    @property
+    def drawn(self) -> bool:
+        # Same rule as Voice.drawn: Crescendo outranks a General, which
+        # stands in for the hand register.
+        base = self.enabled if self.general_enabled is None else self.general_enabled
+        return base or self.crescendo_enabled
+
+    @property
+    def is_enabled(self) -> bool:
+        return self.drawn
+
+
 MAX_CRESCENDO_STAGES = 128
 
 
@@ -167,6 +188,17 @@ class OrganState:
     general_mixture_off: bool = False
     general_anches_on: bool = field(default=True, compare=False)
     general_fonds_on: bool = field(default=True, compare=False)
+    # One per keyboard, keyed by keyboard id (see ensure_tremolos).
+    tremolos: dict[str, Tremolo] = field(default_factory=dict)
+
+    def ensure_tremolos(self) -> None:
+        """Give every keyboard a tremolo and drop those of removed keyboards."""
+        keyboard_ids = [item.object_id for item in self.keyboards]
+        for keyboard_id in keyboard_ids:
+            if keyboard_id not in self.tremolos:
+                self.tremolos[keyboard_id] = Tremolo(keyboard_id)
+        for keyboard_id in [k for k in self.tremolos if k not in keyboard_ids]:
+            del self.tremolos[keyboard_id]
 
     def refresh_cancellations(self) -> None:
         reed_kb = {k.object_id for k in self.keyboards if k.reed_off}
@@ -312,6 +344,15 @@ class OrganState:
                     ],
                 }
                 for general in self.generals
+            ],
+            "tremolos": [
+                {
+                    "keyboard_id": keyboard.object_id,
+                    "enabled": tremolo.enabled,
+                    "crescendo_enabled": tremolo.crescendo_enabled,
+                }
+                for keyboard in self.keyboards
+                if (tremolo := self.tremolos.get(keyboard.object_id)) is not None
             ],
         }
         if self.general_reed_off:
@@ -534,7 +575,11 @@ class OrganState:
             ),
             general_reed_off=_boolean(data, "general_reed_off", False),
             general_mixture_off=_boolean(data, "general_mixture_off", False),
+            tremolos=_read_tremolos(
+                data.get("tremolos", []), {item.object_id for item in keyboards}
+            ),
         )
+        state.ensure_tremolos()
         state.refresh_cancellations()
         return state
 
@@ -624,6 +669,7 @@ from organizer.models.serialization import (  # noqa: E402
     _read_crescendo_stages,
     _read_generals,
     _read_midi_assignments,
+    _read_tremolos,
     _required_string,
     _string_list,
     _voice_id_list,

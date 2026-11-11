@@ -304,3 +304,29 @@ def test_profile_version_is_bumped_and_version_1_profiles_still_load(tmp_path):
     service.save_profile()
     saved = json.loads((directory / "Old.json").read_text(encoding="utf-8"))
     assert saved["version"] == 2
+
+
+def test_tremolo_state_persists_in_profile_and_old_profiles_load(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    great = service.add_keyboard("Great", "Manual", "great")
+    pedal = service.add_keyboard("Pedal", "Pedal", "pedal")
+    profile_id = service.create_profile("Trem")
+    service.set_tremolo_enabled(great.object_id, True)
+    service.save_profile()
+
+    service.set_tremolo_enabled(great.object_id, False)
+    service.load_profile(profile_id)
+    assert service.tremolo_enabled(great.object_id) is True
+    assert service.tremolo_enabled(pedal.object_id) is False
+
+    stripped = 0
+    for path in service.profile_store.directory.rglob("*.json"):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and "tremolos" in data.get("state", {}):
+            data["state"].pop("tremolos")
+            path.write_text(json.dumps(data), encoding="utf-8")
+            stripped += 1
+    assert stripped == 1
+    service.load_profile(profile_id)
+    assert set(service.state.tremolos) == {great.object_id, pedal.object_id}
+    assert not service.tremolo_enabled(great.object_id)

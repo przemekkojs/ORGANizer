@@ -1244,3 +1244,104 @@ def test_new_stage_copies_dicts_not_references(tmp_path):
     assert second.voice_actions == {vid: True}
     second.voice_actions[vid] = False
     assert service.state.crescendo_stages[0].voice_actions[vid] is True
+
+
+# -- Task 7: per-keyboard Tremolo ------------------------------------------
+
+
+def test_keyboard_add_creates_tremolo_and_remove_deletes_it(tmp_path):
+    from organizer.models import Tremolo
+
+    service = OrganService(tmp_path / "organizer.json")
+    great = service.add_keyboard("Great", "Manual", "great")
+    swell = service.add_keyboard("Swell", "Manual", "swell")
+    assert set(service.state.tremolos) == {great.object_id, swell.object_id}
+    tremolo = service.state.tremolos[great.object_id]
+    assert isinstance(tremolo, Tremolo)
+    assert tremolo.keyboard_id == great.object_id
+    assert not tremolo.enabled and not tremolo.crescendo_enabled
+    assert tremolo.general_enabled is None
+    assert not tremolo.drawn and not tremolo.is_enabled
+
+    service.remove_keyboard(great.object_id)
+    assert set(service.state.tremolos) == {swell.object_id}
+
+
+def test_tremolo_drawn_mirrors_voice_rules():
+    from organizer.models import Tremolo
+
+    tremolo = Tremolo("kb")
+    tremolo.enabled = True
+    assert tremolo.is_enabled
+    tremolo.general_enabled = False
+    assert not tremolo.is_enabled  # a General stands in for the hand register
+    tremolo.crescendo_enabled = True
+    assert tremolo.drawn and tremolo.is_enabled  # Crescendo outranks it
+
+
+def test_set_tremolo_enabled_toggles_and_round_trips(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    great = service.add_keyboard("Great", "Manual", "great")
+    assert service.tremolo_enabled(great.object_id) is False
+    assert service.set_tremolo_enabled(great.object_id, True) is True
+    assert service.set_tremolo_enabled(great.object_id, True) is False
+    assert service.tremolo_enabled(great.object_id) is True
+
+    data = service.state.to_dict()
+    assert data["tremolos"] == [
+        {"keyboard_id": great.object_id, "enabled": True, "crescendo_enabled": False}
+    ]
+    restored = OrganState.from_dict(data)
+    assert restored.tremolos[great.object_id].enabled is True
+    assert OrganState.from_dict(restored.to_dict()).to_dict() == restored.to_dict()
+
+    reloaded = OrganService(tmp_path / "organizer.json")
+    assert reloaded.tremolo_enabled(great.object_id) is True
+    with pytest.raises(ValueError):
+        service.set_tremolo_enabled("missing", True)
+
+
+def test_old_state_without_tremolos_gets_one_per_keyboard():
+    state = OrganState.from_dict(
+        {
+            "keyboards": [
+                {"id": "a", "name": "A", "type": "Manual", "device_id": "d", "channel": 1},
+                {"id": "b", "name": "B", "type": "Pedal", "device_id": "e", "channel": 2},
+            ]
+        }
+    )
+    assert set(state.tremolos) == {"a", "b"}
+    assert not any(item.enabled for item in state.tremolos.values())
+
+
+def test_tremolo_is_an_assignable_midi_control(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    great = service.add_keyboard("Great", "Manual", "great")
+    control_id = midi_control_id("tremolo", great.object_id)
+    assert control_id in service.midi_control_ids()
+    assert service.midi_control_states()[control_id] is False
+    assert service.set_midi_control_state(control_id, True) is True
+    assert service.tremolo_enabled(great.object_id)
+    assert service.set_midi_control_state(control_id, True) is False
+    assert service.midi_control_states()[control_id] is True
+
+
+def test_tremolo_click_is_model_only(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    great = service.add_keyboard("Great", "Manual", "great")
+    requests = []
+    requester = SimpleNamespace(
+        request=lambda *args: requests.append(args) or True,
+        flush=lambda items: [],
+    )
+    service.set_change_requester(requester)
+    notified = []
+    remove = service.add_tremolo_listener(notified.append)
+    assert service.set_tremolo_enabled(great.object_id, True)
+    assert service.tremolo_enabled(great.object_id)
+    assert requests == []
+    assert notified == [midi_control_id("tremolo", great.object_id)]
+    remove()
+    remove()  # idempotent
+    service.set_tremolo_enabled(great.object_id, False)
+    assert len(notified) == 1

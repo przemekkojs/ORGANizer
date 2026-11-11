@@ -87,6 +87,7 @@ class MainWindow(
         self._canceler_toggles: dict[
             tuple[str, str], list[GroupSwitchTile]
         ] = {}
+        self._tremolo_toggles: dict[str, list[QCheckBox]] = {}
         self._coupler_toggles: dict[
             tuple[str, str, int], list[QCheckBox]
         ] = {}
@@ -465,6 +466,7 @@ class MainWindow(
             return (
                 self._voice_toggles,
                 self._canceler_toggles,
+                self._tremolo_toggles,
                 self._coupler_toggles,
                 self._crescendo_coupler_toggles,
                 self._general_coupler_toggles,
@@ -629,7 +631,7 @@ class MainWindow(
     def _control_panels(control_id: str) -> tuple[Panel, ...]:
         """Panels showing the state an assignable control changes."""
         kind, _, parts = control_id.partition(":")
-        if kind in {"voice", "coupler", "canceler"}:
+        if kind in {"voice", "coupler", "canceler", "tremolo"}:
             # Registers voice rows / coupler grid (coupler 'Crescendo'/
             # 'General' boxes).
             return (Panel.VOICES,)

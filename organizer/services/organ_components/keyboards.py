@@ -54,6 +54,7 @@ class KeyboardManager:
             ),
         )
         self._ctx.state.keyboards.append(keyboard)
+        self._ctx.state.ensure_tremolos()
         self._regenerate_couplers()
         self._ctx.host.save()
         return keyboard
@@ -84,6 +85,7 @@ class KeyboardManager:
 
         def detach() -> None:
             self._ctx.state.keyboards.remove(keyboard)
+            self._ctx.state.ensure_tremolos()
             self._ctx.host._remove_unreferenced_voices(keyboard.voice_ids or [])
 
         self._ctx.host._cancelers.transition(detach)
