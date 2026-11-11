@@ -28,6 +28,7 @@ from organizer.models import (
     midi_control_id,
     voice_label,
 )
+from organizer.ui.render_scope import Panel
 from organizer.ui.console_layout import (
     SWITCH_RESERVE_COLUMNS,
     SWITCH_SIZE,
@@ -684,6 +685,8 @@ class ConsolePanel:
             lambda: self.organ_service.move_console_keyboard(keyboard_id, delta)
         ):
             self._console_build()
+            # Registers couplers are ordered by the Console keyboard order.
+            self._refresh(Panel.VOICES)
 
     def _console_toggle_voice(self, voice) -> None:
         # Hand register only, like the Voices tab; Crescendo/General show in

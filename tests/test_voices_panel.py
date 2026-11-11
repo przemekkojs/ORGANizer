@@ -84,3 +84,23 @@ def test_switch_tiles_are_30x30_letters_and_four_fit_two_voice_columns(tmp_path)
         assert row.sizeHint().width() <= two_columns
     finally:
         _close(window, midi)
+
+
+def test_coupler_blocks_follow_console_keyboard_order(tmp_path):
+    _app, organ, midi, window, great, *_ = _build(tmp_path)
+    try:
+        ids = [k.object_id for k in organ.state.keyboards]
+        organ.move_console_keyboard(ids[-1], -len(ids))
+        window._render_all()
+        from PySide6.QtCore import QCoreApplication, QEvent
+        from PySide6.QtWidgets import QGroupBox
+
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        names = [
+            g.objectName() for g in window.coupler_body.parentWidget()
+            .findChildren(QGroupBox) if g.objectName().startswith("coupler-group-")
+        ]
+        assert names == [f"coupler-group-{i}" for i in organ.console_keyboard_order()]
+        assert names[0] == f"coupler-group-{ids[-1]}"
+    finally:
+        _close(window, midi)

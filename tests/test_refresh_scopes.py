@@ -133,6 +133,10 @@ def rename_keyboard(w, o, mp, _t):
     w._rename_keyboard(_keyboard(o))
 
 
+def move_console_keyboard(w, o, mp, _t):
+    w._console_move_group(o.state.keyboards[1].object_id, -1)
+
+
 def remove_keyboard(w, o, mp, _t):
     mp.setattr(PANELS + "keyboards_panel.confirm_delete", _accept)
     w._remove_keyboard(_keyboard(o))
@@ -422,6 +426,8 @@ CASES = [
      "Crescendo and Generals matrices"),
     (rename_keyboard, {K} | REGISTER_VIEWS,
      "keyboard name is on its card, coupler labels, voice groups, matrices"),
+    (move_console_keyboard, {V},
+     "Registers coupler blocks follow the Console keyboard order"),
     (remove_keyboard, {K} | REGISTER_VIEWS,
      "card, its couplers and voice section disappear everywhere"),
     (change_keyboard_device, {K},
