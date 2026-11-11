@@ -109,6 +109,9 @@ def _read_crescendo_stages(value: Any) -> list[CrescendoStage]:
                 stage_id=stage_id,
                 voice_actions=voice_actions,
                 coupler_actions=coupler_actions,
+                tremolo_actions=_read_tremolo_states(
+                    item.get("tremolo_actions", []), "Crescendo tremolo"
+                ),
             )
         )
     return stages
@@ -153,7 +156,13 @@ def _read_combination_presets(
                 raise ValueError("Duplicate combination coupler route")
             coupler_states[key] = _boolean(action, "state", False)
 
-        presets[number] = CombinationPreset(voice_states, coupler_states)
+        presets[number] = CombinationPreset(
+            voice_states,
+            coupler_states,
+            _read_tremolo_states(
+                item.get("tremolo_states", []), "combination tremolo"
+            ),
+        )
     return presets
 
 
@@ -161,6 +170,7 @@ def _read_generals(
     value: Any,
     voice_ids: set[int],
     coupler_keys: set[tuple[str, str, int]],
+    keyboard_ids: set[str] | None = None,
 ) -> list[RegisterGeneral]:
     records = _list_of_dicts(value, "generals")
     generals = []
@@ -200,6 +210,9 @@ def _read_generals(
                 raise ValueError("General references an unknown coupler")
             coupler_states[key] = _boolean(action, "state", False)
 
+        tremolo_states = _read_tremolo_states(
+            item.get("tremolo_states", []), "General tremolo"
+        )
         generals.append(
             RegisterGeneral(
                 general_id,
@@ -212,9 +225,37 @@ def _read_generals(
                     key: coupler_states.get(key, False)
                     for key in coupler_keys
                 },
+                {
+                    keyboard_id: tremolo_states.get(keyboard_id, False)
+                    for keyboard_id in sorted(keyboard_ids or ())
+                },
             )
         )
     return generals
+
+
+def _read_tremolo_states(value: Any, label: str) -> dict[str, bool]:
+    """``[{"keyboard_id", "state"}]`` -> {keyboard_id: state}. Missing = none
+    stored (all off); entries of unknown keyboards are dropped by the route
+    sync, not rejected (a keyboard removal leaves them in other sets)."""
+    states: dict[str, bool] = {}
+    for action in _list_of_dicts(value, f"{label} states"):
+        keyboard_id = _required_string(action, "keyboard_id")
+        if keyboard_id in states:
+            raise ValueError(f"Duplicate {label} keyboard: {keyboard_id}")
+        states[keyboard_id] = _boolean(action, "state", False)
+    return states
+
+
+def _tremolo_records(key: str, states: dict[str, bool]) -> dict[str, Any]:
+    """``{key: [...]}`` with the tremolos that are on; empty when none is
+    (additive format: a missing key reads as all off)."""
+    records = [
+        {"keyboard_id": keyboard_id, "state": True}
+        for keyboard_id, state in states.items()
+        if state
+    ]
+    return {key: records} if records else {}
 
 
 def _action_state(value: Any) -> bool:

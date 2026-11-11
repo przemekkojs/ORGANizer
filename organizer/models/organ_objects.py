@@ -132,6 +132,9 @@ class Tremolo:
     enabled: bool = False
     crescendo_enabled: bool = False
     general_enabled: bool | None = field(default=None, repr=False, compare=False)
+    # Runtime only: the effective state last announced to the tremolo
+    # listeners (assignment feedback), so a difference is sent once.
+    announced: bool | None = field(default=None, repr=False, compare=False)
 
     @property
     def drawn(self) -> bool:
@@ -153,12 +156,15 @@ class CrescendoStage:
     stage_id: str
     voice_actions: dict[int, bool] = field(default_factory=dict)
     coupler_actions: dict[tuple[str, str, int], bool] = field(default_factory=dict)
+    # Keyed by keyboard id (one Tremolo per keyboard).
+    tremolo_actions: dict[str, bool] = field(default_factory=dict)
 
 
 @dataclass
 class CombinationPreset:
     voice_states: dict[int, bool] = field(default_factory=dict)
     coupler_states: dict[tuple[str, str, int], bool] = field(default_factory=dict)
+    tremolo_states: dict[str, bool] = field(default_factory=dict)
 
 
 @dataclass
@@ -167,6 +173,7 @@ class RegisterGeneral:
     name: str
     voice_states: dict[int, bool] = field(default_factory=dict)
     coupler_states: dict[tuple[str, str, int], bool] = field(default_factory=dict)
+    tremolo_states: dict[str, bool] = field(default_factory=dict)
 
 
 @dataclass
@@ -302,6 +309,7 @@ class OrganState:
                         }
                         for key, state in stage.coupler_actions.items()
                     ],
+                    **_tremolo_records("tremolo_actions", stage.tremolo_actions),
                 }
                 for stage in self.crescendo_stages
             ],
@@ -321,6 +329,7 @@ class OrganState:
                         }
                         for key, state in preset.coupler_states.items()
                     ],
+                    **_tremolo_records("tremolo_states", preset.tremolo_states),
                 }
                 for number, preset in sorted(self.combination_presets.items())
             ],
@@ -342,6 +351,7 @@ class OrganState:
                         }
                         for key, state in general.coupler_states.items()
                     ],
+                    **_tremolo_records("tremolo_states", general.tremolo_states),
                 }
                 for general in self.generals
             ],
@@ -553,6 +563,7 @@ class OrganState:
             data.get("generals", []),
             set(voice_registry),
             coupler_keys,
+            {keyboard.object_id for keyboard in keyboards},
         )
         midi_assignments = _read_midi_assignments(
             data.get("midi_assignments", {})
@@ -671,6 +682,7 @@ from organizer.models.serialization import (  # noqa: E402
     _read_midi_assignments,
     _read_tremolos,
     _required_string,
+    _tremolo_records,
     _string_list,
     _voice_id_list,
 )

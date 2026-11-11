@@ -62,6 +62,7 @@ class ControllersPanel:
             self._crescendo_unassigned_voices(),
             self._crescendo_couplers(),
             state.crescendo_stages,
+            tremolos=self._crescendo_tremolo_rows(),
         )
         self.crescendo_matrix = matrix
         self.crescendo_body.addWidget(matrix)

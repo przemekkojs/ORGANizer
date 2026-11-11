@@ -15,7 +15,16 @@ class CombinationManager:
         self,
         voice_states: dict[int, bool],
         coupler_states: dict[tuple[str, str, int], bool],
+        tremolo_states: dict[str, bool] | None = None,
     ) -> None:
+        """Recall: apply the stored states exactly (Crescendo's contribution
+        is cleared). Tremolos are model-only: set, then their effective
+        differences become assignment feedback."""
+        tremolo_states = tremolo_states or {}
+        tremolos = {
+            keyboard_id: self._ctx.host._tremolos.tremolo(keyboard_id)
+            for keyboard_id in tremolo_states
+        }
         voices = {
             voice_id: self._ctx.host._voice(voice_id) for voice_id in voice_states
         }
@@ -36,6 +45,11 @@ class CombinationManager:
             key: (coupler.enabled, coupler.crescendo_enabled)
             for key, coupler in couplers.items()
         }
+        previous_tremolos = {
+            keyboard_id: (tremolo.enabled, tremolo.crescendo_enabled)
+            for keyboard_id, tremolo in tremolos.items()
+        }
+        effective_tremolos = self._ctx.host._tremolos.effective_snapshot()
         request = self._ctx.host._request_change
         for voice_id, enabled in voice_states.items():
             voice = voices[voice_id]
@@ -59,9 +73,15 @@ class CombinationManager:
                 continue
             coupler.enabled = enabled
             coupler.crescendo_enabled = False
+        for keyboard_id, enabled in tremolo_states.items():
+            tremolos[keyboard_id].enabled = bool(enabled)
+            tremolos[keyboard_id].crescendo_enabled = False
         try:
             self._ctx.host.save()
         except Exception:
+            for keyboard_id, (enabled, crescendo_enabled) in previous_tremolos.items():
+                tremolos[keyboard_id].enabled = enabled
+                tremolos[keyboard_id].crescendo_enabled = crescendo_enabled
             for voice_id, (enabled, crescendo_enabled) in previous_voices.items():
                 voice = voices[voice_id]
                 voice.enabled = enabled
@@ -71,6 +91,7 @@ class CombinationManager:
                 coupler.enabled = enabled
                 coupler.crescendo_enabled = crescendo_enabled
             raise
+        self._ctx.host._tremolos.announce_effective(effective_tremolos)
 
     def save_combination(self, number: int) -> None:
         validate_combination_number(number)
@@ -84,6 +105,10 @@ class CombinationManager:
             coupler_states={
                 coupler.key: coupler.is_enabled
                 for coupler in self._ctx.state.couplers
+            },
+            tremolo_states={
+                keyboard_id: tremolo.is_enabled
+                for keyboard_id, tremolo in self._ctx.state.tremolos.items()
             },
         )
         try:
@@ -261,9 +286,14 @@ class CombinationManager:
                 ): item["state"]
                 for item in slot["coupler_states"]
             }
-            if voice_states or coupler_states:
+            # Optional (additive): missing = every tremolo off.
+            tremolo_states = {
+                item["keyboard_id"]: item["state"]
+                for item in slot.get("tremolo_states", [])
+            }
+            if voice_states or coupler_states or tremolo_states:
                 presets[slot["number"]] = CombinationPreset(
-                    voice_states, coupler_states
+                    voice_states, coupler_states, tremolo_states
                 )
         return presets
 
@@ -287,6 +317,13 @@ class CombinationManager:
         slots = []
         for number in range(MAX_COMBINATIONS):
             preset = presets.get(number)
+            tremolo_records = [
+                {"keyboard_id": keyboard_id, "state": True}
+                for keyboard_id, state in (
+                    preset.tremolo_states.items() if preset is not None else ()
+                )
+                if state
+            ]
             slots.append(
                 {
                     "number": number,
@@ -313,6 +350,13 @@ class CombinationManager:
                         if preset is not None
                         else []
                     ),
+                    # Only when a tremolo is on, so other slots keep the
+                    # original shape (missing = all off).
+                    **(
+                        {"tremolo_states": tremolo_records}
+                        if tremolo_records
+                        else {}
+                    ),
                 }
             )
         return slots
@@ -338,6 +382,14 @@ class CombinationManager:
                     else False
                 )
                 for coupler in self._ctx.state.couplers
+            },
+            tremolo_states={
+                keyboard.object_id: (
+                    preset.tremolo_states.get(keyboard.object_id, False)
+                    if preset is not None
+                    else False
+                )
+                for keyboard in self._ctx.state.keyboards
             },
         )
 

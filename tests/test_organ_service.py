@@ -1345,3 +1345,106 @@ def test_tremolo_click_is_model_only(tmp_path):
     remove()  # idempotent
     service.set_tremolo_enabled(great.object_id, False)
     assert len(notified) == 1
+
+
+# -- Task 8: Tremolo in Crescendo, Generals and combinations --------------
+
+
+def _tremolo_row(service, keyboard_id):
+    return [
+        i + 1
+        for i, stage in enumerate(service.state.crescendo_stages)
+        if stage.tremolo_actions.get(keyboard_id)
+    ]
+
+
+def test_crescendo_cascade_and_copy_for_tremolo(tmp_path):
+    service, _vid, ids = _cascade_service(tmp_path)
+    great = service.state.keyboards[0].object_id
+    swell = service.state.keyboards[1].object_id
+    assert all(
+        stage.tremolo_actions == {great: False, swell: False}
+        for stage in service.state.crescendo_stages
+    )
+    set_route = service.set_crescendo_route
+    set_route(ids[1], "tremolo", great, True)
+    assert _tremolo_row(service, great) == [2, 3, 4, 5]
+    assert _tremolo_row(service, swell) == []
+    set_route(ids[3], "tremolo", great, False)
+    assert _tremolo_row(service, great) == [2, 3, 5]
+    ids.append(service.add_crescendo_stage().stage_id)
+    assert _tremolo_row(service, great) == [2, 3, 5, 6]
+    stages = service.state.crescendo_stages
+    assert stages[-1].tremolo_actions is not stages[-2].tremolo_actions
+    with pytest.raises(ValueError):
+        set_route(ids[0], "tremolo", "missing", True)
+    with pytest.raises(ValueError):
+        set_route(ids[0], "tremolo", 3, True)
+
+
+def test_crescendo_stage_actions_drive_tremolo(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    great = service.add_keyboard("Great", "Manual", "great")
+    crescendo = service.add_controller("Crescendo", "Crescendo", "great", 11)
+    first = service.add_crescendo_stage()
+    second = service.add_crescendo_stage()
+    service.set_crescendo_route(second.stage_id, "tremolo", great.object_id, True)
+    del first
+    notified = []
+    service.add_tremolo_listener(notified.append)
+    control_id = midi_control_id("tremolo", great.object_id)
+    tremolo = service.state.tremolos[great.object_id]
+
+    def move(stage):
+        before = service.effective_state_snapshot()
+        service.set_value(
+            "Crescendo", crescendo.object_id, service.crescendo_cc_for_stage(stage)
+        )
+        # The window sends the differences (as for voices), twice in
+        # practice: feedback goes out once per effective change.
+        service.flush_effective_changes(before)
+        service.flush_effective_changes(before)
+
+    move(1)
+    assert tremolo.crescendo_enabled and tremolo.is_enabled
+    assert not tremolo.enabled  # the hand register is unchanged
+    assert notified == [control_id]
+
+    move(0)
+    assert not tremolo.crescendo_enabled and not tremolo.is_enabled
+    assert notified == [control_id, control_id]
+
+
+def test_effective_snapshot_includes_tremolos(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    great = service.add_keyboard("Great", "Manual", "great")
+    service.set_tremolo_enabled(great.object_id, True)
+    voices, couplers, tremolos = service.effective_state_snapshot()
+    assert tremolos == {great.object_id: True}
+    assert MainWindow._crescendo_state_snapshot(
+        SimpleNamespace(organ_service=service)
+    )[2] == {great.object_id: True}
+
+
+def test_removing_a_keyboard_drops_its_tremolo_entries(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    great = service.add_keyboard("Great", "Manual", "great")
+    swell = service.add_keyboard("Swell", "Manual", "swell")
+    stage = service.add_crescendo_stage()
+    service.set_crescendo_route(stage.stage_id, "tremolo", great.object_id, True)
+    general = service.create_general("Tutti")
+    service.set_general_tremolo_state(general.general_id, great.object_id, True)
+    service.set_tremolo_enabled(great.object_id, True)
+    service.save_combination(3)
+    assert service.state.combination_presets[3].tremolo_states == {
+        great.object_id: True,
+        swell.object_id: False,
+    }
+
+    service.remove_keyboard(great.object_id)
+    assert stage.tremolo_actions == {swell.object_id: False}
+    assert general.tremolo_states == {swell.object_id: False}
+    assert service.state.combination_presets[3].tremolo_states == {
+        swell.object_id: False
+    }
+    assert service.combination_states(3).tremolo_states == {swell.object_id: False}

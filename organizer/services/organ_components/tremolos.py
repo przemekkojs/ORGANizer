@@ -4,6 +4,12 @@ A Tremolo has no fixed protocol key and no engine route: a change applies at
 once (no ``request_change``, no confirmation). Listeners (``MidiService``)
 are told the control ID afterwards so that, when the control has a MIDI
 assignment, the host and the assigned devices get unconfirmed state feedback.
+
+Like a voice it has a hand register (``enabled``), a Crescendo contribution
+and a General override; listeners hear only *effective* changes
+(``Tremolo.is_enabled``), once each: a hand toggle under a General is
+model-only, and Crescendo/General/recall differences are announced from
+``announce_effective`` (called by ``flush_effective_changes``).
 """
 from __future__ import annotations
 
@@ -42,10 +48,32 @@ class TremoloManager:
         enabled = bool(enabled)
         if tremolo.enabled == enabled:
             return False
+        before = tremolo.is_enabled
         tremolo.enabled = enabled
         self._ctx.host.save()
-        self._notify(tremolo_control_id(keyboard_id))
+        self._announce(tremolo, before)
         return True
+
+    def effective_snapshot(self) -> dict[str, bool]:
+        return {
+            keyboard_id: tremolo.is_enabled
+            for keyboard_id, tremolo in self._ctx.state.tremolos.items()
+        }
+
+    def announce_effective(self, previous: dict[str, bool]) -> None:
+        """Tell listeners about tremolos whose effective state differs from
+        what was last announced (or, never announced, from ``previous``)."""
+        for keyboard_id, tremolo in list(self._ctx.state.tremolos.items()):
+            if keyboard_id in previous or tremolo.announced is not None:
+                self._announce(tremolo, bool(previous.get(keyboard_id, False)))
+
+    def _announce(self, tremolo: Tremolo, before: bool) -> None:
+        baseline = tremolo.announced if tremolo.announced is not None else before
+        now = tremolo.is_enabled
+        if now == baseline:
+            return
+        tremolo.announced = now
+        self._notify(tremolo_control_id(tremolo.keyboard_id))
 
     def add_listener(self, listener: Callable[[str], None]) -> Callable[[], None]:
         """``listener(control_id)`` after a tremolo changed; returns an

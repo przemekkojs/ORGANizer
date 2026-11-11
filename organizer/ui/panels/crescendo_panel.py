@@ -277,11 +277,20 @@ class CrescendoPanel:
         # Reset the matrix checkbox to the unchanged route.
         self._refresh(Panel.CRESCENDO)
 
+    def _crescendo_tremolo_rows(self) -> list[tuple[str, str]]:
+        """(keyboard id, keyboard name) of the matrices' Tremolo rows."""
+        return [
+            (keyboard.object_id, keyboard.name)
+            for keyboard in self.organ_service.state.keyboards
+        ]
+
     def _crescendo_state_snapshot(
         self,
-    ) -> tuple[dict[int, bool], dict[tuple[str, str, int], bool]]:
-        """Effective voice and coupler states before a Crescendo/General
-        change, for ``_sync_crescendo_outputs``."""
+    ) -> tuple[
+        dict[int, bool], dict[tuple[str, str, int], bool], dict[str, bool]
+    ]:
+        """Effective voice, coupler and tremolo states before a
+        Crescendo/General change, for ``_sync_crescendo_outputs``."""
         state = self.organ_service.state
         return (
             {
@@ -289,32 +298,49 @@ class CrescendoPanel:
                 for voice_id, voice in state.voices.items()
             },
             {coupler.key: coupler.is_enabled for coupler in state.couplers},
+            {
+                keyboard_id: tremolo.is_enabled
+                for keyboard_id, tremolo in state.tremolos.items()
+            },
         )
 
-    def _sync_crescendo_outputs(
-        self,
-        before: tuple[dict[int, bool], dict[tuple[str, str, int], bool]],
-    ) -> None:
+    def _sync_crescendo_outputs(self, before: tuple[dict, ...]) -> None:
         """Send Crescendo/General-driven differences and sync the widgets
-        that show them. Voice rows show only the user's own state, so only
-        the coupler 'Crescendo'/'General' boxes need syncing."""
-        previous_voices, previous_couplers = before
+        that show them. Voice rows and the Tremolo toggles show only the
+        user's own state, so only the coupler 'Crescendo'/'General' boxes
+        need syncing (tremolo toggles are re-read in case a recall moved
+        the hand register)."""
+        previous_voices, previous_couplers, *rest = before
+        previous_tremolos = rest[0] if rest else {}
         state = self.organ_service.state
         # Crescendo-driven differences are already in the model: request them
-        # as derived changes (pending duplicates are skipped by the service).
+        # as derived changes (pending duplicates are skipped by the service;
+        # tremolo feedback goes out once per effective change).
         self._perform(
             lambda: self.organ_service.flush_effective_changes(
                 (
                     {key: bool(value) for key, value in previous_voices.items()},
                     {key: bool(value) for key, value in previous_couplers.items()},
+                    {key: bool(value) for key, value in previous_tremolos.items()},
                 )
             )
         )
-        if getattr(self, "_active_combination", None) is not None and any(
-            previous_voices.get(voice_id) != voice.is_enabled
-            for voice_id, voice in state.voices.items()
+        if getattr(self, "_active_combination", None) is not None and (
+            any(
+                previous_voices.get(voice_id) != voice.is_enabled
+                for voice_id, voice in state.voices.items()
+            )
+            or any(
+                keyboard_id in previous_tremolos
+                and previous_tremolos[keyboard_id] != tremolo.is_enabled
+                for keyboard_id, tremolo in state.tremolos.items()
+            )
         ):
             self._mark_combination_modified()
+        sync_tremolo = getattr(self, "_sync_tremolo_toggles", None)
+        if sync_tremolo is not None:
+            for keyboard_id in state.tremolos:
+                sync_tremolo(keyboard_id)
         changed_couplers = [
             coupler
             for coupler in state.couplers

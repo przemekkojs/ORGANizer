@@ -122,3 +122,50 @@ def test_failed_combination_output_does_not_change_voice_state(tmp_path):
         assert voice.is_enabled
     finally:
         midi_service.shutdown()
+
+
+# -- Task 8: Tremolo in combinations ---------------------------------------
+
+
+def test_combination_saves_and_recalls_tremolo_overriding_crescendo(tmp_path):
+    from organizer.services.combination_controller import CombinationController
+
+    path = tmp_path / "organizer.json"
+    service = OrganService(path)
+    great = service.add_keyboard("Great", "Manual", "great")
+    swell = service.add_keyboard("Swell", "Manual", "swell")
+    service.set_tremolo_enabled(great.object_id, True)
+    service.save_combination(7)
+    assert service.combination_states(7).tremolo_states == {
+        great.object_id: True,
+        swell.object_id: False,
+    }
+    assert service.combination_states(8).tremolo_states == {
+        great.object_id: False,
+        swell.object_id: False,
+    }
+
+    # Crescendo turned the Swell tremolo on; the hand Great tremolo is off.
+    service.set_tremolo_enabled(great.object_id, False)
+    service.state.tremolos[swell.object_id].crescendo_enabled = True
+    notified = []
+    service.add_tremolo_listener(notified.append)
+    hooks = []
+    controller = CombinationController(service, lambda v, c: hooks.append((v, c)))
+    controller.adjust(7, trigger=True)
+    great_tremolo = service.state.tremolos[great.object_id]
+    swell_tremolo = service.state.tremolos[swell.object_id]
+    assert great_tremolo.enabled and great_tremolo.is_enabled
+    # Recall applies the stored state exactly: Crescendo's part is cleared.
+    assert not swell_tremolo.crescendo_enabled and not swell_tremolo.is_enabled
+    assert sorted(notified) == sorted(
+        [midi_control_id("tremolo", great.object_id),
+         midi_control_id("tremolo", swell.object_id)]
+    )
+    assert len(hooks) == 1
+
+    controller.reset()
+    assert not great_tremolo.is_enabled
+
+    restored = OrganService(path)
+    assert restored.combination_states(7).tremolo_states[great.object_id] is True

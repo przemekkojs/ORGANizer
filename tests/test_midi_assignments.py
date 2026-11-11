@@ -1868,3 +1868,43 @@ def test_host_note_on_toggles_tremolo(tmp_path):
         assert not setup.organ.tremolo_enabled(setup.keyboard.object_id)
     finally:
         setup.midi.shutdown()
+
+
+# -- Task 8: Crescendo/General/recall-driven tremolo feedback ---------------
+
+
+def test_general_driven_tremolo_change_sends_feedback_once(tmp_path):
+    setup = _tremolo_on_device_a(tmp_path)
+    try:
+        kid = setup.keyboard.object_id
+        general = setup.organ.create_general("Tutti")
+        setup.organ.set_general_tremolo_state(general.general_id, kid, True)
+        _settle(setup.app)
+        before = len(_host_sent(setup))
+        setup.organ.trigger_general(general.general_id)
+        # The window flushes the same differences again: no second message.
+        setup.organ.flush_effective_changes(({}, {}, {kid: False}))
+        _settle(setup.app)
+        assert setup.organ.state.tremolos[kid].is_enabled
+        assert not setup.organ.tremolo_enabled(kid)  # hand register unchanged
+        assert [m for m in _host_sent(setup)[before:] if m[1] == 40] == [
+            [0x94, 40, 127]
+        ]
+        assert _sent(setup, "a") == [[0x94, 40, 127]]
+    finally:
+        setup.midi.shutdown()
+
+
+def test_startup_sends_assigned_tremolo_state(tmp_path):
+    setup = _tremolo_on_device_a(tmp_path)
+    try:
+        kid = setup.keyboard.object_id
+        setup.organ.state.tremolos[kid].enabled = True  # loaded state
+        setup.midi._startup_couplers_sent = False
+        before = len(_host_sent(setup))
+        setup.midi._send_startup_couplers()
+        _settle(setup.app)
+        assert [0x94, 40, 127] in _host_sent(setup)[before:]
+        assert _sent(setup, "a") == [[0x94, 40, 127]]
+    finally:
+        setup.midi.shutdown()

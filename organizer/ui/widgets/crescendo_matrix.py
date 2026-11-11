@@ -83,7 +83,10 @@ class CrescendoMatrix(QWidget):
         unassigned_voices: list[Voice],
         couplers: list[tuple[Coupler, str]],
         stages: list[CrescendoStage],
+        *,
+        tremolos: list[tuple[str, str]] = (),
     ) -> None:
+        """``tremolos``: (keyboard id, keyboard name) of each Tremolo row."""
         self._clear_layout(self._matrix_row)
         self._columns = []
         self._empty = None
@@ -104,7 +107,9 @@ class CrescendoMatrix(QWidget):
         matrix_layout.setVerticalSpacing(0)
         self._matrix_content = matrix_content
         self._grid = matrix_layout
-        row_specs = self._row_specs(sections, unassigned_voices, couplers)
+        row_specs = self._row_specs(
+            sections, unassigned_voices, couplers, tremolos
+        )
         self._row_specs_cache = row_specs
         for row, (kind, label, route_kind, route_id) in enumerate(row_specs, 1):
             if kind == "section":
@@ -252,11 +257,11 @@ class CrescendoMatrix(QWidget):
         ):
             if kind != "route" or route_kind is None or route_id is None:
                 continue
-            action = (
-                stage.voice_actions.get(route_id)
-                if route_kind == "voice"
-                else stage.coupler_actions.get(route_id)
-            )
+            action = {
+                "voice": stage.voice_actions,
+                "coupler": stage.coupler_actions,
+                "tremolo": stage.tremolo_actions,
+            }[route_kind].get(route_id)
             checkbox = QCheckBox(parent)
             # Theme QSS centres the indicator in the fixed-size cell.
             checkbox.setObjectName("crescendo-cell")
@@ -311,6 +316,7 @@ class CrescendoMatrix(QWidget):
         sections: list[tuple[str, list[Voice]]],
         unassigned_voices: list[Voice],
         couplers: list[tuple[Coupler, str]],
+        tremolos: list[tuple[str, str]] = (),
     ) -> list[RowSpec]:
         specs = []
         for section_name, voices in sections:
@@ -330,6 +336,12 @@ class CrescendoMatrix(QWidget):
             specs.extend(
                 ("route", label, "coupler", coupler.key)
                 for coupler, label in couplers
+            )
+        if tremolos:
+            specs.append(("section", "Tremolo", None, None))
+            specs.extend(
+                ("route", label, "tremolo", keyboard_id)
+                for keyboard_id, label in tremolos
             )
         return specs
 

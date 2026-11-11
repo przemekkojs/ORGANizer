@@ -199,6 +199,8 @@ class CrescendoManager:
             voice.crescendo_enabled = False
         for coupler in self._ctx.state.couplers:
             coupler.crescendo_enabled = False
+        for tremolo in self._ctx.state.tremolos.values():
+            tremolo.crescendo_enabled = False
         controller = self._ctx.state.crescendo
         if controller is not None and controller.active:
             self._apply_crescendo_transition(
@@ -235,6 +237,12 @@ class CrescendoManager:
                 )
                 for coupler in self._ctx.state.couplers
             },
+            tremolo_actions={
+                keyboard.object_id: bool(
+                    previous and previous.tremolo_actions.get(keyboard.object_id)
+                )
+                for keyboard in self._ctx.state.keyboards
+            },
         )
         self._ctx.state.crescendo_stages.append(stage)
         self._ctx.host.save()
@@ -260,9 +268,10 @@ class CrescendoManager:
         self,
         stage_id: str,
         route_kind: str,
-        route_id: int | tuple[str, str, int],
+        route_id: int | str | tuple[str, str, int],
         route_state: bool,
     ) -> None:
+        """``route_id``: voice ID, coupler key, or keyboard id for "tremolo"."""
         if not isinstance(route_state, bool):
             raise ValueError("Crescendo routing state must be true or false")
         stage = next(
@@ -301,6 +310,15 @@ class CrescendoManager:
             self._set_route_cascading(
                 stage, "coupler_actions", coupler.key, route_state
             )
+        elif route_kind == "tremolo":
+            if not isinstance(route_id, str) or not any(
+                keyboard.object_id == route_id
+                for keyboard in self._ctx.state.keyboards
+            ):
+                raise ValueError("Keyboard was not found")
+            self._set_route_cascading(
+                stage, "tremolo_actions", route_id, route_state
+            )
         else:
             raise ValueError(f"Unknown Crescendo route type: {route_kind}")
         self._ctx.host.save()
@@ -320,6 +338,7 @@ class CrescendoManager:
     def _sync_crescendo_routes(self) -> None:
         voice_ids = set(self._ctx.state.voices)
         coupler_keys = {item.key for item in self._ctx.state.couplers}
+        keyboard_ids = [item.object_id for item in self._ctx.state.keyboards]
         for stage in self._ctx.state.crescendo_stages:
             stage.voice_actions = {
                 voice_id: stage.voice_actions.get(voice_id, False)
@@ -328,6 +347,10 @@ class CrescendoManager:
             stage.coupler_actions = {
                 key: stage.coupler_actions.get(key, False)
                 for key in coupler_keys
+            }
+            stage.tremolo_actions = {
+                keyboard_id: stage.tremolo_actions.get(keyboard_id, False)
+                for keyboard_id in keyboard_ids
             }
 
     def _apply_crescendo_transition(
@@ -354,3 +377,7 @@ class CrescendoManager:
             for coupler in self._ctx.state.couplers:
                 action = stage.coupler_actions.get(coupler.key)
                 coupler.crescendo_enabled = action
+            for keyboard_id, tremolo in self._ctx.state.tremolos.items():
+                tremolo.crescendo_enabled = bool(
+                    stage.tremolo_actions.get(keyboard_id, False)
+                )

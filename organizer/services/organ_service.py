@@ -94,13 +94,17 @@ class OrganService:
 
     def effective_state_snapshot(
         self,
-    ) -> tuple[dict[int, bool], dict[tuple[str, str, int], bool]]:
+    ) -> tuple[
+        dict[int, bool], dict[tuple[str, str, int], bool], dict[str, bool]
+    ]:
+        """Effective (voices, couplers, tremolos) for ``flush_effective_changes``."""
         return (
             {
                 voice_id: voice.is_enabled
                 for voice_id, voice in self.state.voices.items()
             },
             {coupler.key: coupler.is_enabled for coupler in self.state.couplers},
+            self._tremolos.effective_snapshot(),
         )
 
     def set_midi_assignment(
@@ -140,6 +144,13 @@ class OrganService:
         enabled: bool,
     ) -> None:
         return self._generals.set_general_coupler_state(general_id, key, enabled)
+
+    def set_general_tremolo_state(
+        self, general_id: str, keyboard_id: str, enabled: bool
+    ) -> None:
+        return self._generals.set_general_tremolo_state(
+            general_id, keyboard_id, enabled
+        )
 
     def trigger_general(self, general_id: str) -> str | None:
         return self._generals.trigger_general(general_id)
@@ -193,8 +204,11 @@ class OrganService:
         self,
         voice_states: dict[int, bool],
         coupler_states: dict[tuple[str, str, int], bool],
+        tremolo_states: dict[str, bool] | None = None,
     ) -> None:
-        return self._combinations.set_combination_states(voice_states, coupler_states)
+        return self._combinations.set_combination_states(
+            voice_states, coupler_states, tremolo_states
+        )
 
     def save_combination(self, number: int) -> None:
         return self._combinations.save_combination(number)
@@ -351,7 +365,7 @@ class OrganService:
         self,
         stage_id: str,
         route_kind: str,
-        route_id: int | tuple[str, str, int],
+        route_id: int | str | tuple[str, str, int],
         route_state: bool,
     ) -> None:
         return self._crescendo.set_crescendo_route(stage_id, route_kind, route_id, route_state)
@@ -540,19 +554,15 @@ class OrganService:
             )
         # combination buttons are one-shot feedback: nothing to apply
 
-    def flush_effective_changes(
-        self,
-        previous: tuple[dict[int, bool], dict[tuple[str, str, int], bool]],
-    ) -> list[str]:
+    def flush_effective_changes(self, previous: tuple[dict, ...]) -> list[str]:
         """Request effective voice/coupler differences the model already holds
         (Crescendo transitions, General deletion, profile load) as ``derived``
-        changes: confirmed but never rolled back."""
+        changes: confirmed but never rolled back. ``previous`` is
+        ``(voices, couplers[, tremolos])``; tremolo differences become
+        assignment feedback (model-only)."""
         return self._requests.flush_effective_changes(previous)
 
-    def _flush_effective_changes(
-        self,
-        previous: tuple[dict[int, bool], dict[tuple[str, str, int], bool]],
-    ) -> list[str]:
+    def _flush_effective_changes(self, previous: tuple[dict, ...]) -> list[str]:
         return self._requests.flush_effective_changes(previous)
 
     def set_value(self, kind: str, object_id: str, value: int) -> list[ControllerObject]:

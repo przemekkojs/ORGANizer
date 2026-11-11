@@ -75,6 +75,7 @@ class GeneralsPanel:
             unavailable_voice_ids,
             unavailable_coupler_keys,
             self.organ_service.active_general_id,
+            tremolos=self._crescendo_tremolo_rows(),
         )
         self.generals_matrix = matrix
         self.generals_body.addWidget(matrix)
@@ -120,6 +121,10 @@ class GeneralsPanel:
             key = (route_id[0], route_id[1], route_id[2])
             operation = lambda: self.organ_service.set_general_coupler_state(
                 general_id, key, enabled
+            )
+        elif route_kind == "tremolo" and isinstance(route_id, str):
+            operation = lambda: self.organ_service.set_general_tremolo_state(
+                general_id, route_id, enabled
             )
         else:
             self._show_error("Invalid General register or coupler.")

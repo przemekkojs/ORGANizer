@@ -72,13 +72,23 @@ class CombinationController:
         self._notify()
         preset = self._organ.combination_states(number)
         if self._perform(
-            lambda: self._apply(preset.voice_states, preset.coupler_states)
+            lambda: self._apply(
+                preset.voice_states, preset.coupler_states, preset.tremolo_states
+            )
         ):
             self.active = number
             self._notify()
 
-    def _apply(self, voice_states: dict, coupler_states: dict) -> None:
-        self._organ.set_combination_states(voice_states, coupler_states)
+    def _apply(
+        self,
+        voice_states: dict,
+        coupler_states: dict,
+        tremolo_states: dict | None = None,
+    ) -> None:
+        # The hook (window toggle sync) also syncs every tremolo toggle.
+        self._organ.set_combination_states(
+            voice_states, coupler_states, tremolo_states or {}
+        )
         if self._hook is not None:
             self._hook(voice_states, coupler_states)
 
@@ -90,6 +100,7 @@ class CombinationController:
             lambda: self._apply(
                 {voice_id: False for voice_id in state.voices},
                 {coupler.key: False for coupler in state.couplers},
+                {keyboard_id: False for keyboard_id in state.tremolos},
             )
         )
         if ok:

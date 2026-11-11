@@ -336,6 +336,9 @@ class CombinationsPanel:
                 if item.key == key
             )
             self._sync_coupler_toggles(coupler)
+        # Recall/reset also set every tremolo's hand register.
+        for keyboard_id in self.organ_service.state.tremolos:
+            self._sync_tremolo_toggles(keyboard_id)
 
     def _mark_combination_modified(self) -> None:
         self._combination_controller.mark_modified()

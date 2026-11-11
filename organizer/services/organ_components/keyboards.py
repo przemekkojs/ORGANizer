@@ -86,6 +86,9 @@ class KeyboardManager:
         def detach() -> None:
             self._ctx.state.keyboards.remove(keyboard)
             self._ctx.state.ensure_tremolos()
+            # Stages and Generals lose its tremolo in their route syncs.
+            for preset in self._ctx.state.combination_presets.values():
+                preset.tremolo_states.pop(object_id, None)
             self._ctx.host._remove_unreferenced_voices(keyboard.voice_ids or [])
 
         self._ctx.host._cancelers.transition(detach)

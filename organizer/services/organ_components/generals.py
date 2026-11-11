@@ -14,6 +14,9 @@ class GeneralManager:
             name=required_name(name),
             voice_states={voice_id: False for voice_id in self._ctx.state.voices},
             coupler_states={coupler.key: False for coupler in self._ctx.state.couplers},
+            tremolo_states={
+                keyboard.object_id: False for keyboard in self._ctx.state.keyboards
+            },
         )
         self._ctx.state.generals.append(general)
         try:
@@ -69,6 +72,26 @@ class GeneralManager:
                 general.coupler_states[key] = previous
             else:
                 general.coupler_states.pop(key, None)
+            raise
+
+    def set_general_tremolo_state(
+        self, general_id: str, keyboard_id: str, enabled: bool
+    ) -> None:
+        general = self._general(general_id)
+        if not any(
+            keyboard.object_id == keyboard_id for keyboard in self._ctx.state.keyboards
+        ):
+            raise ValueError("Keyboard was not found")
+        had_state = keyboard_id in general.tremolo_states
+        previous = general.tremolo_states.get(keyboard_id, False)
+        general.tremolo_states[keyboard_id] = bool(enabled)
+        try:
+            self._ctx.host._save_generals()
+        except Exception:
+            if had_state:
+                general.tremolo_states[keyboard_id] = previous
+            else:
+                general.tremolo_states.pop(keyboard_id, None)
             raise
 
     def trigger_general(self, general_id: str) -> str | None:
@@ -162,10 +185,17 @@ class GeneralManager:
                 if active is not None
                 else None
             )
+        for keyboard_id, tremolo in self._ctx.state.tremolos.items():
+            tremolo.general_enabled = (
+                active.tremolo_states.get(keyboard_id, False)
+                if active is not None
+                else None
+            )
 
     def _sync_general_routes(self) -> None:
         voice_ids = set(self._ctx.state.voices)
         coupler_keys = {coupler.key for coupler in self._ctx.state.couplers}
+        keyboard_ids = [keyboard.object_id for keyboard in self._ctx.state.keyboards]
         for general in self._ctx.state.generals:
             general.voice_states = {
                 voice_id: general.voice_states.get(voice_id, False)
@@ -174,5 +204,9 @@ class GeneralManager:
             general.coupler_states = {
                 key: general.coupler_states.get(key, False)
                 for key in coupler_keys
+            }
+            general.tremolo_states = {
+                keyboard_id: general.tremolo_states.get(keyboard_id, False)
+                for keyboard_id in keyboard_ids
             }
         self._apply_active_general()

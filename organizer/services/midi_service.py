@@ -490,6 +490,13 @@ class MidiService(QObject):
                 midi_control_id("coupler", *coupler.key),
                 int(coupler.is_enabled),
             )
+        # Tremolos have no protocol key: only assigned ones are sent, as
+        # unconfirmed assignment feedback (host and assigned devices).
+        for keyboard_id, tremolo in self.organ_service.state.tremolos.items():
+            control_id = midi_control_id("tremolo", keyboard_id)
+            if control_id in self.organ_service.state.midi_assignments:
+                tremolo.announced = tremolo.is_enabled
+                self._feedback.send_state_feedback(control_id)
 
     def _device_has_output(self, device_id: str) -> bool:
         """A device profile with a MIDI OUT configured confirms changes."""
