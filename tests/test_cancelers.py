@@ -363,6 +363,65 @@ def test_old_dict_loads_with_anches_false(tmp_path):
     assert not any(v.anches for v in loaded.voices.values())
 
 
+def _reed_organ_with_two_crescendo_configs(tmp_path, scope):
+    organ, kb, voice, _ = _setup(tmp_path)  # anches reed, hand-drawn
+    organ.update_voice(voice.voice_id, anches=True)
+    organ.create_profile("P")
+    first = organ.active_crescendo_id
+    second = organ.create_crescendo_config("Second")
+    organ.set_group("anches", kb.object_id if scope == "keyboard" else "general", False)
+    assert not voice.is_enabled
+    return organ, kb, voice, first, second
+
+
+def _assert_anches_still_off(organ, kb, voice_id, scope):
+    keyboard = next(k for k in organ.state.keyboards if k.object_id == kb.object_id)
+    if scope == "keyboard":
+        assert keyboard.anches_on is False
+    else:
+        assert organ.state.general_anches_on is False
+    assert organ.group_state("anches", kb.object_id if scope == "keyboard" else "general") is False
+    voice = organ.state.voices[voice_id]
+    assert voice.drawn and voice.cancelled and not voice.is_enabled
+
+
+@pytest.mark.parametrize("scope", ["keyboard", "general"])
+def test_load_crescendo_config_keeps_group_switches(tmp_path, scope):
+    organ, kb, voice, first, _second = _reed_organ_with_two_crescendo_configs(
+        tmp_path, scope
+    )
+    organ.load_crescendo_config(first)
+    _assert_anches_still_off(organ, kb, voice.voice_id, scope)
+
+
+@pytest.mark.parametrize("scope", ["keyboard", "general"])
+def test_delete_active_crescendo_config_keeps_group_switches(tmp_path, scope):
+    organ, kb, voice, _first, second = _reed_organ_with_two_crescendo_configs(
+        tmp_path, scope
+    )
+    assert organ.active_crescendo_id == second
+    organ.delete_crescendo_config(second)
+    _assert_anches_still_off(organ, kb, voice.voice_id, scope)
+
+
+def test_crescendo_config_switch_keeps_active_general_applied(tmp_path):
+    organ, kb, voice, _ = _setup(tmp_path, VoiceType.PRINCIPAL, enabled=False)
+    organ.create_profile("P")
+    first = organ.active_crescendo_id
+    second = organ.create_crescendo_config("Second")
+    general = organ.create_general("Tutti")
+    organ.set_general_voice_state(general.general_id, voice.voice_id, True)
+    organ.set_general_tremolo_state(general.general_id, kb.object_id, True)
+    organ.set_general_active(general.general_id, True)
+    for action in (lambda: organ.load_crescendo_config(first),
+                   lambda: organ.delete_crescendo_config(second)):
+        action()
+        assert organ.state.voices[voice.voice_id].is_enabled
+        assert organ.state.tremolos[kb.object_id].general_enabled is True
+        unison = next(c for c in organ.state.couplers if c.source_id == c.destination_id)
+        assert unison.general_enabled is True
+
+
 def test_load_profile_resets_switches(tmp_path):
     organ, kb = _spec_organ(tmp_path)
     pid = organ.create_profile("P")

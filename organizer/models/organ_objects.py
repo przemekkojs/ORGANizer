@@ -96,6 +96,15 @@ class Voice:
         return self.voice_id % 128
 
 
+def is_default_on_coupler(key: tuple[str, str, int]) -> bool:
+    """Same-keyboard unison couplers (I/I, II/II, P/P) are ON by default:
+    without one no channel-coupler route targets that keyboard, so it is
+    silent. Used wherever a coupler state is seeded (new coupler, General,
+    empty combination slot, Cancel)."""
+    source_id, destination_id, octave_shift = key
+    return source_id == destination_id and octave_shift == 0
+
+
 @dataclass
 class Coupler:
     source_id: str

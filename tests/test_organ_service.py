@@ -806,10 +806,6 @@ def _engine_organ(tmp_path, voice_count=2):
     qt_app()
     organ = OrganService(tmp_path / "organizer.json")
     keyboard = organ.add_keyboard("Great", "Manual", "great-device")
-    for item in list(organ.state.couplers):  # unisons default ON
-        organ.set_coupler(
-            item.source_id, item.destination_id, item.octave_shift, False
-        )
     voices = [
         organ.add_voice(keyboard.object_id, f"Voice {index}")
         for index in range(voice_count)

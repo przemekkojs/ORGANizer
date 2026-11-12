@@ -6,6 +6,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from organizer.models import is_default_on_coupler
+
 MAX_COMBINATION = 9999
 
 
@@ -99,7 +101,10 @@ class CombinationController:
         ok = self._perform(
             lambda: self._apply(
                 {voice_id: False for voice_id in state.voices},
-                {coupler.key: False for coupler in state.couplers},
+                {
+                    coupler.key: is_default_on_coupler(coupler.key)
+                    for coupler in state.couplers
+                },
                 {keyboard_id: False for keyboard_id in state.tremolos},
             )
         )

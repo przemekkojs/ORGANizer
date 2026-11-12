@@ -1,5 +1,5 @@
 """Register generals: create/rename/edit/trigger/delete and route sync."""
-from organizer.models import RegisterGeneral, midi_control_id
+from organizer.models import RegisterGeneral, is_default_on_coupler, midi_control_id
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import new_id, required_name
 
@@ -13,7 +13,10 @@ class GeneralManager:
             general_id=new_id(),
             name=required_name(name),
             voice_states={voice_id: False for voice_id in self._ctx.state.voices},
-            coupler_states={coupler.key: False for coupler in self._ctx.state.couplers},
+            coupler_states={
+                coupler.key: is_default_on_coupler(coupler.key)
+                for coupler in self._ctx.state.couplers
+            },
             tremolo_states={
                 keyboard.object_id: False for keyboard in self._ctx.state.keyboards
             },
@@ -181,7 +184,9 @@ class GeneralManager:
             )
         for coupler in self._ctx.state.couplers:
             coupler.general_enabled = (
-                active.coupler_states.get(coupler.key, False)
+                active.coupler_states.get(
+                    coupler.key, is_default_on_coupler(coupler.key)
+                )
                 if active is not None
                 else None
             )
@@ -202,7 +207,7 @@ class GeneralManager:
                 for voice_id in voice_ids
             }
             general.coupler_states = {
-                key: general.coupler_states.get(key, False)
+                key: general.coupler_states.get(key, is_default_on_coupler(key))
                 for key in coupler_keys
             }
             general.tremolo_states = {

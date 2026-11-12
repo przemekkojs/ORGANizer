@@ -1,6 +1,12 @@
 """Keyboards and couplers."""
 from midi.constants import DEVICE_LOGICAL_CHANNELS, RESERVED_LOGICAL_CHANNELS
-from organizer.models import Coupler, MAX_ORGAN_KEYBOARDS, OrganKeyboard, midi_control_id
+from organizer.models import (
+    Coupler,
+    MAX_ORGAN_KEYBOARDS,
+    OrganKeyboard,
+    is_default_on_coupler,
+    midi_control_id,
+)
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import new_id, required_name
 
@@ -253,13 +259,9 @@ class KeyboardManager:
         for destination in self._ctx.state.keyboards:
             for source in self._ctx.state.keyboards:
                 for shift in (0, 12, -12):
-                    default_on = (
-                        source.object_id == destination.object_id
-                        and shift == 0
-                    )
+                    key = (source.object_id, destination.object_id, shift)
                     enabled, crescendo_enabled, general_enabled = existing.get(
-                        (source.object_id, destination.object_id, shift),
-                        (default_on, False, None),
+                        key, (is_default_on_coupler(key), False, None)
                     )
                     couplers.append(
                         Coupler(

@@ -40,15 +40,14 @@ def test_note_assignments_control_voices_generals_and_feed_back_state(
     keyboard = organ_service.add_keyboard("Great", "Manual", "great")
     organ_service.add_keyboard("Pedal", "Pedal", "pedal")
     voice = organ_service.add_voice(keyboard.object_id, "Principal")
-    for item in list(organ_service.state.couplers):  # unisons default ON
-        organ_service.set_coupler(
-            item.source_id, item.destination_id, item.octave_shift, False
-        )
+    # A cross-keyboard coupler (default OFF, and OFF in a new General); the
+    # same-keyboard unisons stay ON in both, so the General changes only it.
+    pedal_id = organ_service.state.keyboards[1].object_id
     coupler = next(
         item
         for item in organ_service.state.couplers
         if item.source_id == keyboard.object_id
-        and item.destination_id == keyboard.object_id
+        and item.destination_id == pedal_id
         and item.octave_shift == 0
     )
     general = organ_service.create_general("Full")
@@ -259,10 +258,6 @@ def _controller_setup(
     organ_service.add_keyboard("Pedal", "Pedal", "pedal")
     voice = organ_service.add_voice(keyboard.object_id, "Principal")
     flute = organ_service.add_voice(keyboard.object_id, "Flute")
-    for item in list(organ_service.state.couplers):  # unisons default ON
-        organ_service.set_coupler(
-            item.source_id, item.destination_id, item.octave_shift, False
-        )
     coupler = next(
         item
         for item in organ_service.state.couplers
@@ -1419,10 +1414,6 @@ def _engine_organ(tmp_path):
     _qt_app()
     organ = OrganService(tmp_path / "organizer.json")
     keyboard = organ.add_keyboard("Great", "Manual", "great-device")
-    for item in list(organ.state.couplers):  # unisons default ON
-        organ.set_coupler(
-            item.source_id, item.destination_id, item.octave_shift, False
-        )
     voice = organ.add_voice(keyboard.object_id, "Principal")
     engine = FakeEngine()
     adapter = EngineAdapter(engine, organ)

@@ -92,15 +92,14 @@ class CrescendoManager:
         )
         if config is None:
             raise ValueError("Crescendo configuration was not found")
-        updated_state = self._ctx.state.to_dict()
-        updated_state["crescendo_stages"] = config["stages"]
-        loaded_state = OrganState.from_dict(updated_state)
+        loaded_state = self._state_with_stages(config["stages"])
         self._ctx.profile_store.save_crescendo_configs(
             self._ctx.active_profile_id,
             self._ctx.host._crescendo_configs,
             config_id,
         )
         self._ctx.state = loaded_state
+        self._ctx.host._apply_active_general()
         self._ctx.active_crescendo_id = config_id
         self._apply_current_crescendo_value()
         self._ctx.host.save()
@@ -165,11 +164,31 @@ class CrescendoManager:
         self._ctx.active_crescendo_id = active_id
         if was_active:
             selected = next(item for item in configs if item["config_id"] == active_id)
-            updated_state = self._ctx.state.to_dict()
-            updated_state["crescendo_stages"] = selected["stages"]
-            self._ctx.state = OrganState.from_dict(updated_state)
+            self._ctx.state = self._state_with_stages(selected["stages"])
+            self._ctx.host._apply_active_general()
             self._apply_current_crescendo_value()
             self._ctx.host.save()
+
+    def _state_with_stages(self, stages: Any) -> OrganState:
+        """A rebuilt state with other Crescendo stages that keeps the
+        runtime-only Anches/Fonds switches (reset only on app start and
+        profile load). The caller re-applies the active General."""
+        current = self._ctx.state
+        data = current.to_dict()
+        data["crescendo_stages"] = stages
+        state = OrganState.from_dict(data)
+        switches = {
+            keyboard.object_id: (keyboard.anches_on, keyboard.fonds_on)
+            for keyboard in current.keyboards
+        }
+        for keyboard in state.keyboards:
+            keyboard.anches_on, keyboard.fonds_on = switches.get(
+                keyboard.object_id, (True, True)
+            )
+        state.general_anches_on = current.general_anches_on
+        state.general_fonds_on = current.general_fonds_on
+        state.refresh_cancellations()
+        return state
 
     def _active_crescendo_config(self) -> dict[str, Any]:
         if self._ctx.active_profile_id is None or self._ctx.active_crescendo_id is None:

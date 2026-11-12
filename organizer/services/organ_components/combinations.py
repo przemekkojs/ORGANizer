@@ -2,7 +2,12 @@
 import uuid
 from typing import Any
 
-from organizer.models import CombinationPreset, MAX_COMBINATIONS, midi_control_id
+from organizer.models import (
+    CombinationPreset,
+    MAX_COMBINATIONS,
+    is_default_on_coupler,
+    midi_control_id,
+)
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import validate_combination_number, required_name
 
@@ -377,9 +382,11 @@ class CombinationManager:
             },
             coupler_states={
                 coupler.key: (
-                    preset.coupler_states.get(coupler.key, False)
+                    preset.coupler_states.get(
+                        coupler.key, is_default_on_coupler(coupler.key)
+                    )
                     if preset is not None
-                    else False
+                    else is_default_on_coupler(coupler.key)
                 )
                 for coupler in self._ctx.state.couplers
             },

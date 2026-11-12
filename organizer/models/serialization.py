@@ -23,6 +23,7 @@ from organizer.models.organ_objects import (
     RegisterGeneral,
     Tremolo,
     Voice,
+    is_default_on_coupler,
 )
 
 # Keep the original logger name so log records are unchanged.
@@ -222,7 +223,7 @@ def _read_generals(
                     for voice_id in voice_ids
                 },
                 {
-                    key: coupler_states.get(key, False)
+                    key: coupler_states.get(key, is_default_on_coupler(key))
                     for key in coupler_keys
                 },
                 {

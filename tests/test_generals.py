@@ -67,7 +67,12 @@ def test_general_routes_follow_register_and_coupler_lifecycle(tmp_path):
     assert set(general.coupler_states) == {
         item.key for item in service.state.couplers
     }
-    assert all(not enabled for enabled in general.coupler_states.values())
+    # Same-keyboard unisons are seeded ON (else the keyboard falls silent),
+    # every other coupler OFF.
+    assert all(
+        enabled is (key[0] == key[1] and key[2] == 0)
+        for key, enabled in general.coupler_states.items()
+    )
     coupler = next(
         item
         for item in service.state.couplers
@@ -145,11 +150,8 @@ def test_midi_sync_sends_only_effective_register_differences(tmp_path):
         name: organ_service.add_voice(keyboard.object_id, name)
         for name in "ABC"
     }
-    # Unison couplers default ON and a General switches them off; this test
-    # is about voices only, so start with the unison coupler off.
-    organ_service.set_coupler(
-        keyboard.object_id, keyboard.object_id, 0, False
-    )
+    # The unison coupler defaults ON and a General seeds it ON too, so
+    # activating a General sends no coupler difference; voices only.
     organ_service.set_voice_enabled(voices["A"].voice_id, True)
     first = organ_service.create_general("First")
     second = organ_service.create_general("Second")

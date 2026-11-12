@@ -121,7 +121,8 @@ when keyboards are added, removed, or renamed. Coupler notes use a block of 21
 per destination slot; each source slot has unison, super, and sub notes in that
 order. Incoming Note On/Off events on channel 12 update the user coupler state.
 Couplers are grouped by destination keyboard, in the Console keyboard order.
-Same-keyboard unison couplers start ON, and coupler state (plus assigned
+Same-keyboard unison couplers start ON, also in new Generals, empty
+combination slots and after Cancel, and coupler state (plus assigned
 tremolos) is sent once at startup.
 
 Voices share a global registry of up to 256 stable IDs. Each voice's enable
