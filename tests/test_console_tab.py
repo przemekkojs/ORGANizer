@@ -229,14 +229,6 @@ def test_switch_tiles_keep_30x30_whatever_the_grid_size(tmp_path):
         close(window, midi)
 
 
-def _coupler_positions(couplers):
-    positions = []
-    for toggle in couplers:
-        layout = toggle.parentWidget().layout()
-        positions.append(layout.getItemPosition(layout.indexOf(toggle))[:2])
-    return positions
-
-
 def test_coupler_grid_uses_plan_columns(tmp_path):
     def populate(organ):
         for name in ("A", "B", "C"):
@@ -250,9 +242,12 @@ def test_coupler_grid_uses_plan_columns(tmp_path):
         plan = window._console_plan
         assert plan.scroll is False
         columns = plan.coupler_columns
-        assert columns > 10  # no per-row cap in a wide window
-        positions = sorted(_coupler_positions(couplers))
-        assert positions == [(i // columns, i % columns) for i in range(len(couplers))]
+        blocks = window._console_coupler_blocks
+        # No per-row cap in a wide window: the largest block fits one row.
+        assert columns == max(len(items) for _, items in blocks)
+        for grid, items in blocks:
+            positions = [grid.getItemPosition(grid.indexOf(t))[:2] for t in items]
+            assert positions == [(i // columns, i % columns) for i in range(len(items))]
         for toggle in couplers:
             assert toggle.height() == round(toggle.width() * 2 / 3)
     finally:
@@ -754,7 +749,7 @@ def test_one_voice_groups_fit_their_canceler_rows_side_by_side(tmp_path):
 
     window, organ, midi = make_window(tmp_path, populate)
     try:
-        window.resize(1100, 1400)
+        window.resize(1100, 1800)
         window.show()
         show_console(window)
         QApplication.processEvents()
@@ -792,3 +787,232 @@ def test_one_voice_groups_fit_their_canceler_rows_side_by_side(tmp_path):
         assert right <= viewport.width()
     finally:
         close(window, midi)
+
+
+# --- Fonds / Anches / Accessoires groups and coupler blocks ----------------
+
+from PySide6.QtWidgets import QGridLayout, QLabel  # noqa: E402
+
+
+def _grid(window, name):
+    return window.console_page.findChild(QGridLayout, name)
+
+
+def _grid_toggles(grid):
+    return [grid.itemAt(i).widget() for i in range(grid.count())]
+
+
+def _fixed_spacers(column):
+    return [
+        column.itemAt(i) for i in range(column.count())
+        if column.itemAt(i).spacerItem() is not None
+        and column.itemAt(i).spacerItem().sizeHint().height() > 0
+    ]
+
+
+@pytest.fixture
+def groups_env(tmp_path):
+    from organizer.models import VoiceType
+
+    def populate(organ):
+        great = organ.add_keyboard("Great", "Manual", "great")
+        organ.add_keyboard("Swell", "Manual", "swell")
+        organ.add_voice(great.object_id, "Prinzipal", VoiceType.PRINCIPAL, "8")
+        organ.add_voice(great.object_id, "Trompete", VoiceType.REED, "8", anches=True)
+        organ.add_voice(great.object_id, "Mixtur", VoiceType.MIXTURE)
+        organ.create_general("Tutti")
+        organ.create_general("Plenum")
+
+    window, organ, midi = make_window(tmp_path, populate)
+    yield window, organ, midi
+    close(window, midi)
+
+
+def _voice_named(organ, name):
+    return next(v for v in organ.state.voices.values() if v.name == name)
+
+
+def test_console_groups_split_fonds_anches_accessoires(groups_env):
+    window, organ, _ = groups_env
+    show_console(window)
+    kid = organ.state.keyboards[0].object_id
+    fonds = _grid(window, f"console-fonds-{kid}")
+    anches = _grid(window, f"console-anches-{kid}")
+    accessoires = _grid(window, f"console-accessoires-{kid}")
+    assert fonds is not None and anches is not None and accessoires is not None
+    toggles_by_name = {
+        name: window._console_voice_toggles[_voice_named(organ, name).voice_id][0]
+        for name in ("Prinzipal", "Trompete", "Mixtur")
+    }
+    assert _grid_toggles(fonds) == [toggles_by_name["Prinzipal"], toggles_by_name["Mixtur"]]
+    assert _grid_toggles(anches) == [toggles_by_name["Trompete"]]
+    tremolo = _grid_toggles(accessoires)
+    assert tremolo == window._console_tremolo_toggles[kid]
+    assert tremolo[0].name_label.text() == "Tremolo"
+    # Stacked under the header and the R/M/A/F row, in this order.
+    column = window.console_page.findChild(QWidget, f"console-group-{kid}").layout()
+    order = [column.indexOf(g) for g in (fonds, anches, accessoires)]
+    assert 1 < order[0] < order[1] < order[2]
+    assert len(_fixed_spacers(column)) == 2  # Fonds | Anches | Accessoires
+
+
+def test_console_shows_no_group_labels(groups_env):
+    window, _, _ = groups_env
+    show_console(window)
+    texts = {
+        label.text().strip().lower()
+        for label in window.console_page.findChildren(QLabel)
+    }
+    assert not texts & {"fonds", "anches", "accessoires"}
+
+
+def test_empty_anches_group_is_omitted_without_a_gap(groups_env):
+    window, organ, _ = groups_env
+    show_console(window)
+    swell = organ.state.keyboards[1].object_id
+    assert _grid(window, f"console-anches-{swell}") is None
+    assert _grid(window, f"console-fonds-{swell}") is None  # no voices at all
+    assert _grid(window, f"console-accessoires-{swell}") is not None
+    column = window.console_page.findChild(QWidget, f"console-group-{swell}").layout()
+    assert _fixed_spacers(column) == []
+
+
+def test_anches_change_moves_the_voice_between_groups(groups_env):
+    window, organ, _ = groups_env
+    show_console(window)
+    kid = organ.state.keyboards[0].object_id
+    prinzipal = _voice_named(organ, "Prinzipal")
+    organ.update_voice(prinzipal.voice_id, anches=True)
+    window._console_refresh()
+    toggle = window._console_voice_toggles[prinzipal.voice_id][0]
+    assert toggle in _grid_toggles(_grid(window, f"console-anches-{kid}"))
+    assert toggle not in _grid_toggles(_grid(window, f"console-fonds-{kid}"))
+
+
+def test_console_tremolo_tile_toggles_the_model_and_shows_lamps(groups_env):
+    window, organ, _ = groups_env
+    show_console(window)
+    kid = organ.state.keyboards[0].object_id
+    tile = window._console_tremolo_toggles[kid][0]
+    assert not tile.isChecked()
+    tile.clicked_toggle.emit()
+    assert organ.tremolo_enabled(kid) is True
+    assert tile.isChecked()
+    assert all(t.isChecked() for t in window._tremolo_toggles.get(kid, []))
+    tile.clicked_toggle.emit()
+    assert organ.tremolo_enabled(kid) is False and not tile.isChecked()
+
+    organ.state.tremolos[kid].crescendo_enabled = True
+    tutti, plenum = organ.state.generals
+    organ.set_general_tremolo_state(tutti.general_id, kid, True)
+    organ.set_general_tremolo_state(plenum.general_id, kid, True)
+    organ.active_general_id = tutti.general_id
+    window._console_refresh()
+    tile = window._console_tremolo_toggles[kid][0]
+    lamps = tile.indicators
+    assert lamps.crescendo.isChecked()
+    assert lamps.generals[0].isChecked() and not lamps.generals[0].isHint()
+    assert not lamps.generals[1].isChecked() and lamps.generals[1].isHint()
+    assert not lamps.reed.isChecked() and not lamps.mixture.isChecked()
+    swell = organ.state.keyboards[1].object_id
+    other = window._console_tremolo_toggles[swell][0].indicators
+    assert not other.crescendo.isChecked()
+    assert not any(g.isChecked() or g.isHint() for g in other.generals)
+
+
+def test_tremolo_tile_scales_with_the_plan(groups_env):
+    window, organ, _ = groups_env
+    _show_large(window)
+    plan = window._console_plan
+    assert window._console_tremolo_toggles
+    for tiles in window._console_tremolo_toggles.values():
+        for tile in tiles:
+            assert tile.width() == plan.toggle_w
+    # Short groups start at the left edge like the first one (not spread).
+    kid = organ.state.keyboards[0].object_id
+    page = window.console_page
+    lefts = [
+        _grid_toggles(_grid(window, f"console-{key}-{kid}"))[0].mapTo(page, QPoint(0, 0)).x()
+        for key in ("fonds", "anches", "accessoires")
+    ]
+    assert len(set(lefts)) == 1
+
+
+_SHIFTS = (0, 12, -12)
+
+
+def _expected_blocks(organ):
+    order = organ.console_keyboard_order()
+    rank = {kid: i for i, kid in enumerate(order)}
+    blocks = []
+    for destination in order:
+        block = [c for c in organ.state.couplers if c.destination_id == destination]
+        block.sort(key=lambda c: (_SHIFTS.index(c.octave_shift), rank[c.source_id]))
+        if block:
+            blocks.append((destination, [c.key for c in block]))
+    return blocks
+
+
+def _shown_blocks(window, organ):
+    shown = []
+    for kid in organ.console_keyboard_order():
+        grid = _grid(window, f"console-coupler-block-{kid}")
+        if grid is None:
+            continue
+        keys = [
+            next(
+                key for key, items in window._console_coupler_toggles.items()
+                if toggle in items
+            )
+            for toggle in _grid_toggles(grid)
+        ]
+        shown.append((kid, keys))
+    return shown
+
+
+@pytest.fixture
+def coupler_env(tmp_path):
+    def populate(organ):
+        for name in ("I", "II", "P"):
+            organ.add_keyboard(name, "Manual", name.lower())
+
+    window, organ, midi = make_window(tmp_path, populate)
+    yield window, organ, midi
+    close(window, midi)
+
+
+def test_coupler_blocks_follow_the_console_keyboard_order(coupler_env):
+    window, organ, _ = coupler_env
+    show_console(window)
+    ids = [k.object_id for k in organ.state.keyboards]
+    shown = _shown_blocks(window, organ)
+    assert [kid for kid, _ in shown] == ids
+    assert shown == _expected_blocks(organ)
+    assert sum(len(keys) for _, keys in shown) == len(organ.state.couplers)
+    window.console_page.findChild(
+        QWidget, f"console-group-{ids[2]}"
+    ).findChild(QPushButton, "console-group-prev").click()
+    assert organ.console_keyboard_order() == [ids[0], ids[2], ids[1]]
+    shown = _shown_blocks(window, organ)
+    assert [kid for kid, _ in shown] == [ids[0], ids[2], ids[1]]
+    assert shown == _expected_blocks(organ)
+
+
+def test_each_coupler_block_starts_a_new_row(coupler_env):
+    window, organ, _ = coupler_env
+    _show_large(window)
+    plan = window._console_plan
+    assert plan.scroll is False
+    page = window.console_page
+    columns = plan.coupler_columns
+    assert columns >= 1
+    previous_bottom = None
+    for kid in organ.console_keyboard_order():
+        grid = _grid(window, f"console-coupler-block-{kid}")
+        tiles = _grid_toggles(grid)
+        positions = [grid.getItemPosition(grid.indexOf(t))[:2] for t in tiles]
+        assert positions == [(i // columns, i % columns) for i in range(len(tiles))]
+        tops = [t.mapTo(page, QPoint(0, 0)).y() for t in tiles]
+        if previous_bottom is not None:
+            assert min(tops) > previous_bottom
+        previous_bottom = max(top + t.height() for top, t in zip(tops, tiles))
