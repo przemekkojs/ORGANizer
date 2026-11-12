@@ -97,7 +97,7 @@ def _voice_dialog(*args, **kwargs):
     from organizer.models import VoiceType
 
     dialog = _Dialog(*args, **kwargs)
-    dialog.get_values = lambda: ("Flute 4", VoiceType.FLUTE, "4'")
+    dialog.get_values = lambda: ("Flute 4", VoiceType.FLUTE, "4'", False)
     return dialog
 
 
@@ -131,6 +131,10 @@ def add_keyboard(w, o, mp, _t):
 def rename_keyboard(w, o, mp, _t):
     mp.setattr(PANELS + "keyboards_panel.ask_text", _text("Hauptwerk"))
     w._rename_keyboard(_keyboard(o))
+
+
+def move_console_keyboard(w, o, mp, _t):
+    w._console_move_group(o.state.keyboards[1].object_id, -1)
 
 
 def remove_keyboard(w, o, mp, _t):
@@ -193,6 +197,10 @@ def add_voice(w, o, mp, _t):
 def edit_voice(w, o, mp, _t):
     mp.setattr(PANELS + "voices_panel.VoiceDialog", _voice_dialog)
     w._edit_voice(_voice(o))
+
+
+def toggle_group_switch(w, o, mp, _t):
+    w._group_toggled("anches", "general", False)
 
 
 def remove_voice(w, o, mp, _t):
@@ -418,6 +426,8 @@ CASES = [
      "Crescendo and Generals matrices"),
     (rename_keyboard, {K} | REGISTER_VIEWS,
      "keyboard name is on its card, coupler labels, voice groups, matrices"),
+    (move_console_keyboard, {V},
+     "Registers coupler blocks follow the Console keyboard order"),
     (remove_keyboard, {K} | REGISTER_VIEWS,
      "card, its couplers and voice section disappear everywhere"),
     (change_keyboard_device, {K},
@@ -436,6 +446,9 @@ CASES = [
     (add_voice, REGISTER_VIEWS, "voice row, Crescendo/Generals matrix row"),
     (edit_voice, REGISTER_VIEWS, "voice label/type in rows and matrices"),
     (remove_voice, REGISTER_VIEWS, "voice row and matrix rows removed"),
+    (toggle_group_switch, {V},
+     "A/F tiles of the Registers canceler rows; Console tiles sync in "
+     "_console_refresh; voice rows only show the user's toggle"),
     (assign_existing_voice, REGISTER_VIEWS,
      "voice appears in another keyboard section everywhere"),
     (add_general, {G}, "Generals matrix column"),

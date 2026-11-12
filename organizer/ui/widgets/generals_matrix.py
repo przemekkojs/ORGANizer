@@ -39,6 +39,7 @@ class GeneralsMatrix(QWidget):
         self._matrix_row.setSpacing(0)
         self._layout.addLayout(self._matrix_row)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._cells: dict[tuple[str, str, object], QCheckBox] = {}
 
     def render(
         self,
@@ -49,8 +50,12 @@ class GeneralsMatrix(QWidget):
         unavailable_voice_ids: set[int],
         unavailable_coupler_keys: set[tuple[str, str, int]],
         active_general_id: str | None,
+        *,
+        tremolos: list[tuple[str, str]] = (),
     ) -> None:
+        """``tremolos``: (keyboard id, keyboard name) of each Tremolo row."""
         self._clear_layout(self._matrix_row)
+        self._cells = {}
         label_panel = QWidget()
         label_panel.setFixedWidth(250)
         label_layout = QVBoxLayout(label_panel)
@@ -71,6 +76,7 @@ class GeneralsMatrix(QWidget):
             couplers,
             unavailable_voice_ids,
             unavailable_coupler_keys,
+            tremolos,
         )
         column_count = max(1, len(generals))
         for row, (kind, label, route_kind, route_id, unavailable) in enumerate(
@@ -162,12 +168,13 @@ class GeneralsMatrix(QWidget):
                 ) in enumerate(row_specs, 1):
                     if kind != "route" or route_kind is None or route_id is None:
                         continue
-                    enabled = (
-                        general.voice_states.get(route_id, False)
-                        if route_kind == "voice"
-                        else general.coupler_states.get(route_id, False)
-                    )
+                    enabled = {
+                        "voice": general.voice_states,
+                        "coupler": general.coupler_states,
+                        "tremolo": general.tremolo_states,
+                    }[route_kind].get(route_id, False)
                     checkbox = QCheckBox()
+                    self._cells[(general.general_id, route_kind, route_id)] = checkbox
                     checkbox.setChecked(enabled)
                     checkbox.setToolTip(
                         f"Include in {general.name}"
@@ -214,6 +221,12 @@ class GeneralsMatrix(QWidget):
         self._matrix_row.addWidget(label_panel)
         self._matrix_row.addWidget(scroll, 1)
 
+    def cell(
+        self, general_id: str, kind: str, identifier: object
+    ) -> QCheckBox | None:
+        """The route checkbox of one General (tests and in-place sync)."""
+        return self._cells.get((general_id, kind, identifier))
+
     def _name_callback(
         self, general_id: str, editor: QLineEdit
     ) -> Callable[[], None]:
@@ -243,6 +256,7 @@ class GeneralsMatrix(QWidget):
         couplers: list[tuple[Coupler, str]],
         unavailable_voice_ids: set[int],
         unavailable_coupler_keys: set[tuple[str, str, int]],
+        tremolos: list[tuple[str, str]] = (),
     ) -> list[tuple[str, str, str | None, object | None, bool]]:
         specs: list[tuple[str, str, str | None, object | None, bool]] = []
         for section_name, voices in sections:
@@ -280,6 +294,12 @@ class GeneralsMatrix(QWidget):
                     coupler.key in unavailable_coupler_keys,
                 )
                 for coupler, label in couplers
+            )
+        if tremolos:
+            specs.append(("section", "Tremolo", None, None, False))
+            specs.extend(
+                ("route", label, "tremolo", keyboard_id, False)
+                for keyboard_id, label in tremolos
             )
         return specs
 

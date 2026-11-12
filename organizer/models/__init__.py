@@ -13,9 +13,11 @@ from organizer.models.organ_objects import (
     OrganKeyboard,
     OrganState,
     RegisterGeneral,
+    Tremolo,
     Voice,
     combination_controls,
     coupler_midi_note,
+    is_default_on_coupler,
     midi_control_id,
 )
 from organizer.models.voice_types import (
@@ -45,7 +47,9 @@ __all__ = [
     "OrganKeyboard",
     "OrganState",
     "RegisterGeneral",
+    "Tremolo",
     "Voice",
     "coupler_midi_note",
+    "is_default_on_coupler",
     "midi_control_id",
 ]

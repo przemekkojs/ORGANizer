@@ -1,6 +1,12 @@
 """Keyboards and couplers."""
 from midi.constants import DEVICE_LOGICAL_CHANNELS, RESERVED_LOGICAL_CHANNELS
-from organizer.models import Coupler, MAX_ORGAN_KEYBOARDS, OrganKeyboard, midi_control_id
+from organizer.models import (
+    Coupler,
+    MAX_ORGAN_KEYBOARDS,
+    OrganKeyboard,
+    is_default_on_coupler,
+    midi_control_id,
+)
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import new_id, required_name
 
@@ -54,6 +60,7 @@ class KeyboardManager:
             ),
         )
         self._ctx.state.keyboards.append(keyboard)
+        self._ctx.state.ensure_tremolos()
         self._regenerate_couplers()
         self._ctx.host.save()
         return keyboard
@@ -76,12 +83,18 @@ class KeyboardManager:
         order.insert(target, order.pop(index))
         self._ctx.state.console_keyboard_order = order
         self._ctx.host.save()
+        if self._ctx.host.active_profile_id is not None:
+            self._ctx.host._persist_active_profile()
 
     def remove_keyboard(self, object_id: str) -> None:
         keyboard = self._keyboard(object_id)
 
         def detach() -> None:
             self._ctx.state.keyboards.remove(keyboard)
+            self._ctx.state.ensure_tremolos()
+            # Stages and Generals lose its tremolo in their route syncs.
+            for preset in self._ctx.state.combination_presets.values():
+                preset.tremolo_states.pop(object_id, None)
             self._ctx.host._remove_unreferenced_voices(keyboard.voice_ids or [])
 
         self._ctx.host._cancelers.transition(detach)
@@ -246,9 +259,9 @@ class KeyboardManager:
         for destination in self._ctx.state.keyboards:
             for source in self._ctx.state.keyboards:
                 for shift in (0, 12, -12):
+                    key = (source.object_id, destination.object_id, shift)
                     enabled, crescendo_enabled, general_enabled = existing.get(
-                        (source.object_id, destination.object_id, shift),
-                        (False, False, None),
+                        key, (is_default_on_coupler(key), False, None)
                     )
                     couplers.append(
                         Coupler(

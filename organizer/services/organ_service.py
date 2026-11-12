@@ -30,6 +30,7 @@ from organizer.services.organ_components.crescendo import CrescendoManager
 from organizer.services.organ_components.combinations import CombinationManager
 from organizer.services.organ_components.midi_assignments import MidiAssignmentManager
 from organizer.services.organ_components.requests import ChangeRequestManager
+from organizer.services.organ_components.tremolos import TremoloManager
 from organizer.services.profile_store import ProfileStorageError, ProfileStore
 
 logger = logging.getLogger(__name__)
@@ -48,6 +49,7 @@ class OrganService:
         self._combinations = CombinationManager(self._organ_ctx)
         self._midi_assignments = MidiAssignmentManager(self._organ_ctx)
         self._requests = ChangeRequestManager(self._organ_ctx)
+        self._tremolos = TremoloManager(self._organ_ctx)
         if config_path is None:
             config_path = Path.home() / ".organizer" / "organizer.json"
         self._store = ConfigStore(config_path)
@@ -92,13 +94,17 @@ class OrganService:
 
     def effective_state_snapshot(
         self,
-    ) -> tuple[dict[int, bool], dict[tuple[str, str, int], bool]]:
+    ) -> tuple[
+        dict[int, bool], dict[tuple[str, str, int], bool], dict[str, bool]
+    ]:
+        """Effective (voices, couplers, tremolos) for ``flush_effective_changes``."""
         return (
             {
                 voice_id: voice.is_enabled
                 for voice_id, voice in self.state.voices.items()
             },
             {coupler.key: coupler.is_enabled for coupler in self.state.couplers},
+            self._tremolos.effective_snapshot(),
         )
 
     def set_midi_assignment(
@@ -138,6 +144,13 @@ class OrganService:
         enabled: bool,
     ) -> None:
         return self._generals.set_general_coupler_state(general_id, key, enabled)
+
+    def set_general_tremolo_state(
+        self, general_id: str, keyboard_id: str, enabled: bool
+    ) -> None:
+        return self._generals.set_general_tremolo_state(
+            general_id, keyboard_id, enabled
+        )
 
     def trigger_general(self, general_id: str) -> str | None:
         return self._generals.trigger_general(general_id)
@@ -191,8 +204,11 @@ class OrganService:
         self,
         voice_states: dict[int, bool],
         coupler_states: dict[tuple[str, str, int], bool],
+        tremolo_states: dict[str, bool] | None = None,
     ) -> None:
-        return self._combinations.set_combination_states(voice_states, coupler_states)
+        return self._combinations.set_combination_states(
+            voice_states, coupler_states, tremolo_states
+        )
 
     def save_combination(self, number: int) -> None:
         return self._combinations.save_combination(number)
@@ -349,7 +365,7 @@ class OrganService:
         self,
         stage_id: str,
         route_kind: str,
-        route_id: int | tuple[str, str, int],
+        route_id: int | str | tuple[str, str, int],
         route_state: bool,
     ) -> None:
         return self._crescendo.set_crescendo_route(stage_id, route_kind, route_id, route_state)
@@ -400,8 +416,9 @@ class OrganService:
         name: str,
         voice_type: VoiceType = VoiceType.PRINCIPAL,
         footage: str | None = None,
+        anches: bool = False,
     ) -> Voice:
-        return self._voices.add_voice(keyboard_id, name, voice_type, footage)
+        return self._voices.add_voice(keyboard_id, name, voice_type, footage, anches)
 
     def is_voice_cancelled(self, voice_id: int) -> bool:
         voice = self.state.voices.get(voice_id)
@@ -421,6 +438,23 @@ class OrganService:
         self, kind: str, scope: str, engaged: bool, confirmed: bool = False
     ) -> bool:
         return self._cancelers.set_canceler(kind, scope, engaged, confirmed)
+
+    def group_state(self, kind: str, scope: str) -> bool:
+        return self._cancelers.group_state(kind, scope)
+
+    def set_group(self, kind: str, scope: str, on: bool) -> bool:
+        return self._cancelers.set_group(kind, scope, on)
+
+    def tremolo_enabled(self, keyboard_id: str) -> bool:
+        return self._tremolos.tremolo_enabled(keyboard_id)
+
+    def set_tremolo_enabled(self, keyboard_id: str, enabled: bool) -> bool:
+        """Model-only: applies at once; listeners send assignment feedback."""
+        return self._tremolos.set_tremolo_enabled(keyboard_id, enabled)
+
+    def add_tremolo_listener(self, listener) -> Any:
+        """``listener(control_id)`` after a tremolo change; returns a remover."""
+        return self._tremolos.add_listener(listener)
 
     def enable_voices(self, keyboard_id: str) -> None:
         return self._voices.enable_voices(keyboard_id)
@@ -444,9 +478,14 @@ class OrganService:
         name: str | None = None,
         voice_type: VoiceType | None = None,
         footage: "str | None | object" = UNSET,
+        anches: bool | None = None,
     ) -> None:
         return self._voices.update_voice(
-            voice_id, name=name, voice_type=voice_type, footage=footage
+            voice_id,
+            name=name,
+            voice_type=voice_type,
+            footage=footage,
+            anches=anches,
         )
 
     def set_voice_enabled(self, voice_id: int, enabled: bool) -> bool:
@@ -515,19 +554,15 @@ class OrganService:
             )
         # combination buttons are one-shot feedback: nothing to apply
 
-    def flush_effective_changes(
-        self,
-        previous: tuple[dict[int, bool], dict[tuple[str, str, int], bool]],
-    ) -> list[str]:
+    def flush_effective_changes(self, previous: tuple[dict, ...]) -> list[str]:
         """Request effective voice/coupler differences the model already holds
         (Crescendo transitions, General deletion, profile load) as ``derived``
-        changes: confirmed but never rolled back."""
+        changes: confirmed but never rolled back. ``previous`` is
+        ``(voices, couplers[, tremolos])``; tremolo differences become
+        assignment feedback (model-only)."""
         return self._requests.flush_effective_changes(previous)
 
-    def _flush_effective_changes(
-        self,
-        previous: tuple[dict[int, bool], dict[tuple[str, str, int], bool]],
-    ) -> list[str]:
+    def _flush_effective_changes(self, previous: tuple[dict, ...]) -> list[str]:
         return self._requests.flush_effective_changes(previous)
 
     def set_value(self, kind: str, object_id: str, value: int) -> list[ControllerObject]:

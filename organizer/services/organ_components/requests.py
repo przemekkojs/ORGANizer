@@ -135,14 +135,16 @@ class ChangeRequestManager:
             )
         return sent
 
-    def flush_effective_changes(
-        self,
-        previous: tuple[dict[int, bool], dict[tuple[str, str, int], bool]],
-    ) -> list[str]:
-        """Send effective voice/coupler differences (model already updated)."""
+    def flush_effective_changes(self, previous: tuple[dict, ...]) -> list[str]:
+        """Send effective voice/coupler differences (model already updated).
+
+        ``previous`` is ``(voices, couplers[, tremolos])``. Tremolos are
+        model-only: their differences go to the tremolo listeners
+        (assignment feedback), with or without a requester."""
+        previous_voices, previous_couplers, *rest = previous
+        self._ctx.host._tremolos.announce_effective(rest[0] if rest else {})
         if self.requester is None:
             return []
-        previous_voices, previous_couplers = previous
         items: list[tuple[str, int, int | None]] = []
         for voice_id, voice in self._ctx.state.voices.items():
             old = previous_voices.get(voice_id, False)

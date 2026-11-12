@@ -176,6 +176,10 @@ def test_crescendo_voice_output_echo_does_not_enable_user_voice(tmp_path):
 
     organ = OrganService(tmp_path / "organizer.json")
     keyboard = organ.add_keyboard("Great", "Manual", "great")
+    for item in list(organ.state.couplers):  # unisons default ON
+        organ.set_coupler(
+            item.source_id, item.destination_id, item.octave_shift, False
+        )
     voice = organ.add_voice(keyboard.object_id, "Principal")
     organ, rtmidi, service, changes = _engine_service(tmp_path, organ)
     try:

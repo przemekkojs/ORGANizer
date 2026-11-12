@@ -24,6 +24,7 @@ from organizer.models import (
 )
 from organizer.ui.dialogs.add_keyboard_dialog import AddKeyboardDialog
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
+from organizer.ui.coupler_order import ordered_coupler_groups
 from organizer.ui.labels import coupler_label as _coupler_label
 from organizer.ui.widgets.device_combo import DeviceComboBox
 
@@ -82,58 +83,48 @@ class KeyboardsPanel:
         if not state.keyboards:
             self.coupler_body.addWidget(QLabel("Add a keyboard to create couplers."))
             return
-        for destination in state.keyboards:
+        by_id = {item.object_id: item for item in state.keyboards}
+        groups = ordered_coupler_groups(
+            state.couplers, self.organ_service.console_keyboard_order()
+        )
+        for couplers in groups:
+            destination = by_id[couplers[0].destination_id]
             group = QGroupBox(f"Destination: {destination.name}")
+            group.setObjectName(f"coupler-group-{destination.object_id}")
             layout = QVBoxLayout(group)
-            couplers = [
-                item
-                for item in state.couplers
-                if item.destination_id == destination.object_id
-            ]
-            for source in state.keyboards:
+            for coupler in couplers:
+                source = by_id[coupler.source_id]
+                shift = coupler.octave_shift
                 row = QHBoxLayout()
-                row.addWidget(QLabel(source.name))
-                for shift in (0, 12, -12):
-                    coupler = next(
-                        item
-                        for item in couplers
-                        if item.source_id == source.object_id
-                        and item.octave_shift == shift
-                    )
-                    user_toggle = QCheckBox(
-                        _coupler_label(source, destination, shift)
-                    )
-                    user_toggle.setChecked(coupler.enabled)
-                    self._make_midi_assignable(
-                        user_toggle,
-                        midi_control_id("coupler", *coupler.key),
-                        _coupler_label(source, destination, shift),
-                    )
-                    self._coupler_toggles.setdefault(
-                        coupler.key, []
-                    ).append(user_toggle)
-                    user_toggle.toggled.connect(
-                        lambda enabled, item=coupler:
-                            self._toggle_coupler(item, enabled)
-                    )
-                    crescendo_toggle = QCheckBox("Crescendo")
-                    crescendo_toggle.setChecked(coupler.crescendo_enabled)
-                    crescendo_toggle.setEnabled(False)
-                    self._crescendo_coupler_toggles.setdefault(
-                        coupler.key, []
-                    ).append(crescendo_toggle)
-                    general_toggle = QCheckBox("General")
-                    general_toggle.setChecked(coupler.general_enabled is True)
-                    general_toggle.setEnabled(False)
-                    general_toggle.setToolTip(
-                        "Active because of the currently triggered General"
-                    )
-                    self._general_coupler_toggles.setdefault(
-                        coupler.key, []
-                    ).append(general_toggle)
-                    row.addWidget(user_toggle)
-                    row.addWidget(crescendo_toggle)
-                    row.addWidget(general_toggle)
+                user_toggle = QCheckBox(_coupler_label(source, destination, shift))
+                user_toggle.setChecked(coupler.enabled)
+                self._make_midi_assignable(
+                    user_toggle,
+                    midi_control_id("coupler", *coupler.key),
+                    _coupler_label(source, destination, shift),
+                )
+                self._coupler_toggles.setdefault(coupler.key, []).append(user_toggle)
+                user_toggle.toggled.connect(
+                    lambda enabled, item=coupler: self._toggle_coupler(item, enabled)
+                )
+                crescendo_toggle = QCheckBox("Crescendo")
+                crescendo_toggle.setChecked(coupler.crescendo_enabled)
+                crescendo_toggle.setEnabled(False)
+                self._crescendo_coupler_toggles.setdefault(
+                    coupler.key, []
+                ).append(crescendo_toggle)
+                general_toggle = QCheckBox("General")
+                general_toggle.setChecked(coupler.general_enabled is True)
+                general_toggle.setEnabled(False)
+                general_toggle.setToolTip(
+                    "Active because of the currently triggered General"
+                )
+                self._general_coupler_toggles.setdefault(
+                    coupler.key, []
+                ).append(general_toggle)
+                row.addWidget(user_toggle)
+                row.addWidget(crescendo_toggle)
+                row.addWidget(general_toggle)
                 row.addStretch(1)
                 layout.addLayout(row)
             self.coupler_body.addWidget(group)

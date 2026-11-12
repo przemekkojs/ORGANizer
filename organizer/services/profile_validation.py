@@ -60,6 +60,18 @@ def validate_slots(store: Any, slots: Any) -> None:
                 raise ProfileStorageError(
                     f"Invalid coupler state in combination slot {number}"
                 )
+        # Optional (additive, no version bump): missing = every tremolo off.
+        tremolo_states = slot.get("tremolo_states", [])
+        if not isinstance(tremolo_states, list) or any(
+            not isinstance(tremolo, dict)
+            or not isinstance(tremolo.get("keyboard_id"), str)
+            or not tremolo["keyboard_id"]
+            or not isinstance(tremolo.get("state"), bool)
+            for tremolo in tremolo_states
+        ):
+            raise ProfileStorageError(
+                f"Invalid tremolo state in combination slot {number}"
+            )
 
 
 def required_id(data: dict[str, Any], key: str) -> str:

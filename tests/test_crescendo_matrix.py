@@ -190,3 +190,39 @@ def test_incremental_unavailable_before_render():
     matrix.render(*_rows(), [])
     assert matrix.can_update_incrementally()
     assert isinstance(matrix.empty_label(), QLabel)
+
+
+def test_sync_row_checks_later_cells_without_emitting(built):
+    matrix = _matrix([CrescendoStage(str(i)) for i in range(3)])
+    emitted = []
+    matrix.routing_changed.connect(lambda *args: emitted.append(args))
+    matrix.set_route_from("0", "voice", 1, True)
+    assert [matrix.cell(str(i), "voice", 1).isChecked() for i in range(3)] == [True] * 3
+    assert emitted == []
+
+
+def test_tremolo_row_per_keyboard_cascades_and_appends(built):
+    stages = [
+        CrescendoStage("a", tremolo_actions={"swell": True}),
+        CrescendoStage("b"),
+        CrescendoStage("c"),
+    ]
+    matrix = _new_matrix()
+    matrix.render(
+        *_rows(), stages, tremolos=[("great", "Great"), ("swell", "Swell")]
+    )
+    assert built["count"] == (ROUTE_ROWS + 2) * 3
+    texts = [label.text() for label in matrix.findChildren(QLabel)]
+    assert "Tremolo" in texts
+    assert matrix.cell("a", "tremolo", "swell").isChecked()
+    assert not matrix.cell("a", "tremolo", "great").isChecked()
+    emitted = []
+    matrix.routing_changed.connect(lambda *args: emitted.append(args))
+    matrix.cell("b", "tremolo", "great").setChecked(True)
+    assert emitted == [("b", "tremolo", "great", CHECKED)]
+    matrix.set_route_from("b", "tremolo", "great", True)
+    assert [
+        matrix.cell(s, "tremolo", "great").isChecked() for s in "abc"
+    ] == [False, True, True]
+    matrix.append_stage(CrescendoStage("d", tremolo_actions={"great": True}))
+    assert matrix.cell("d", "tremolo", "great").isChecked()

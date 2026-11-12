@@ -8,6 +8,10 @@ def test_organ_coupler_a_to_b_routes_b_input_to_both_channels(tmp_path):
     organ_service = OrganService(tmp_path / "organizer.json")
     keyboard_a = organ_service.add_keyboard("A", "Manual", "a")
     keyboard_b = organ_service.add_keyboard("B", "Manual", "b")
+    for item in list(organ_service.state.couplers):  # unisons default ON
+        organ_service.set_coupler(
+            item.source_id, item.destination_id, item.octave_shift, False
+        )
     organ_service.set_coupler(keyboard_a.object_id, keyboard_b.object_id, 0, True)
 
     rtmidi = FakeRtMidi(

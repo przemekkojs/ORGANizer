@@ -24,6 +24,9 @@ class OrganKeyboard:
     coupler_slot: int = 0
     reed_off: bool = False
     mixture_off: bool = False
+    # Runtime only (never persisted): group switches, ON = group sounds.
+    anches_on: bool = field(default=True, compare=False)
+    fonds_on: bool = field(default=True, compare=False)
 
 
 @dataclass
@@ -69,6 +72,7 @@ class Voice:
     general_enabled: bool | None = field(default=None, repr=False, compare=False)
     voice_type: VoiceType = VoiceType.PRINCIPAL
     footage: str | None = None
+    anches: bool = False
     # Runtime only: silenced by a Reed/Mixture canceler. Never persisted.
     cancelled: bool = field(default=False, repr=False, compare=False)
 
@@ -90,6 +94,15 @@ class Voice:
     @property
     def midi_note(self) -> int:
         return self.voice_id % 128
+
+
+def is_default_on_coupler(key: tuple[str, str, int]) -> bool:
+    """Same-keyboard unison couplers (I/I, II/II, P/P) are ON by default:
+    without one no channel-coupler route targets that keyboard, so it is
+    silent. Used wherever a coupler state is seeded (new coupler, General,
+    empty combination slot, Cancel)."""
+    source_id, destination_id, octave_shift = key
+    return source_id == destination_id and octave_shift == 0
 
 
 @dataclass
@@ -120,6 +133,30 @@ class Coupler:
         )
 
 
+@dataclass
+class Tremolo:
+    """Per-keyboard Tremolo (one per keyboard, not a Voice; no sound yet)."""
+
+    keyboard_id: str
+    enabled: bool = False
+    crescendo_enabled: bool = False
+    general_enabled: bool | None = field(default=None, repr=False, compare=False)
+    # Runtime only: the effective state last announced to the tremolo
+    # listeners (assignment feedback), so a difference is sent once.
+    announced: bool | None = field(default=None, repr=False, compare=False)
+
+    @property
+    def drawn(self) -> bool:
+        # Same rule as Voice.drawn: Crescendo outranks a General, which
+        # stands in for the hand register.
+        base = self.enabled if self.general_enabled is None else self.general_enabled
+        return base or self.crescendo_enabled
+
+    @property
+    def is_enabled(self) -> bool:
+        return self.drawn
+
+
 MAX_CRESCENDO_STAGES = 128
 
 
@@ -128,12 +165,15 @@ class CrescendoStage:
     stage_id: str
     voice_actions: dict[int, bool] = field(default_factory=dict)
     coupler_actions: dict[tuple[str, str, int], bool] = field(default_factory=dict)
+    # Keyed by keyboard id (one Tremolo per keyboard).
+    tremolo_actions: dict[str, bool] = field(default_factory=dict)
 
 
 @dataclass
 class CombinationPreset:
     voice_states: dict[int, bool] = field(default_factory=dict)
     coupler_states: dict[tuple[str, str, int], bool] = field(default_factory=dict)
+    tremolo_states: dict[str, bool] = field(default_factory=dict)
 
 
 @dataclass
@@ -142,6 +182,7 @@ class RegisterGeneral:
     name: str
     voice_states: dict[int, bool] = field(default_factory=dict)
     coupler_states: dict[tuple[str, str, int], bool] = field(default_factory=dict)
+    tremolo_states: dict[str, bool] = field(default_factory=dict)
 
 
 @dataclass
@@ -161,6 +202,19 @@ class OrganState:
     console_keyboard_order: list[str] = field(default_factory=list)
     general_reed_off: bool = False
     general_mixture_off: bool = False
+    general_anches_on: bool = field(default=True, compare=False)
+    general_fonds_on: bool = field(default=True, compare=False)
+    # One per keyboard, keyed by keyboard id (see ensure_tremolos).
+    tremolos: dict[str, Tremolo] = field(default_factory=dict)
+
+    def ensure_tremolos(self) -> None:
+        """Give every keyboard a tremolo and drop those of removed keyboards."""
+        keyboard_ids = [item.object_id for item in self.keyboards]
+        for keyboard_id in keyboard_ids:
+            if keyboard_id not in self.tremolos:
+                self.tremolos[keyboard_id] = Tremolo(keyboard_id)
+        for keyboard_id in [k for k in self.tremolos if k not in keyboard_ids]:
+            del self.tremolos[keyboard_id]
 
     def refresh_cancellations(self) -> None:
         reed_kb = {k.object_id for k in self.keyboards if k.reed_off}
@@ -171,7 +225,14 @@ class OrganState:
                 voice = self.voices.get(voice_id)
                 if voice is None:
                     continue
-                if voice.voice_type is VoiceType.REED and (
+                group_on = (
+                    (self.general_anches_on and keyboard.anches_on)
+                    if voice.anches
+                    else (self.general_fonds_on and keyboard.fonds_on)
+                )
+                if not group_on:
+                    cancelled.add(voice_id)
+                elif voice.voice_type is VoiceType.REED and (
                     self.general_reed_off or keyboard.object_id in reed_kb
                 ):
                     cancelled.add(voice_id)
@@ -212,6 +273,7 @@ class OrganState:
                     "name": voice.name,
                     "type": voice.voice_type.value,
                     "footage": voice.footage,
+                    "anches": voice.anches,
                     "enabled": voice.enabled,
                     "crescendo_enabled": voice.crescendo_enabled,
                     "legacy_midi_message": voice.legacy_midi_message,
@@ -256,6 +318,7 @@ class OrganState:
                         }
                         for key, state in stage.coupler_actions.items()
                     ],
+                    **_tremolo_records("tremolo_actions", stage.tremolo_actions),
                 }
                 for stage in self.crescendo_stages
             ],
@@ -275,6 +338,7 @@ class OrganState:
                         }
                         for key, state in preset.coupler_states.items()
                     ],
+                    **_tremolo_records("tremolo_states", preset.tremolo_states),
                 }
                 for number, preset in sorted(self.combination_presets.items())
             ],
@@ -296,8 +360,18 @@ class OrganState:
                         }
                         for key, state in general.coupler_states.items()
                     ],
+                    **_tremolo_records("tremolo_states", general.tremolo_states),
                 }
                 for general in self.generals
+            ],
+            "tremolos": [
+                {
+                    "keyboard_id": keyboard.object_id,
+                    "enabled": tremolo.enabled,
+                    "crescendo_enabled": tremolo.crescendo_enabled,
+                }
+                for keyboard in self.keyboards
+                if (tremolo := self.tremolos.get(keyboard.object_id)) is not None
             ],
         }
         if self.general_reed_off:
@@ -330,6 +404,7 @@ class OrganState:
                     name=_required_string(item, "name"),
                     voice_type=_voice_type(item.get("type")),
                     footage=_footage(item.get("footage")),
+                    anches=_boolean(item, "anches", False),
                     enabled=_boolean(item, "enabled", False),
                     crescendo_enabled=_boolean(
                         item, "crescendo_enabled", False
@@ -497,6 +572,7 @@ class OrganState:
             data.get("generals", []),
             set(voice_registry),
             coupler_keys,
+            {keyboard.object_id for keyboard in keyboards},
         )
         midi_assignments = _read_midi_assignments(
             data.get("midi_assignments", {})
@@ -519,7 +595,11 @@ class OrganState:
             ),
             general_reed_off=_boolean(data, "general_reed_off", False),
             general_mixture_off=_boolean(data, "general_mixture_off", False),
+            tremolos=_read_tremolos(
+                data.get("tremolos", []), {item.object_id for item in keyboards}
+            ),
         )
+        state.ensure_tremolos()
         state.refresh_cancellations()
         return state
 
@@ -609,7 +689,9 @@ from organizer.models.serialization import (  # noqa: E402
     _read_crescendo_stages,
     _read_generals,
     _read_midi_assignments,
+    _read_tremolos,
     _required_string,
+    _tremolo_records,
     _string_list,
     _voice_id_list,
 )

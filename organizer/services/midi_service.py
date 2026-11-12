@@ -19,7 +19,7 @@ from midi.constants import (
     VOICE_LOGICAL_CHANNELS,
 )
 from midi.exceptions import InvalidChannelAssignment
-from organizer.models import OrganState, combination_controls
+from organizer.models import OrganState, combination_controls, midi_control_id
 from organizer.services.midi_components.assignments import AssignmentFeedback
 from organizer.services.midi_components.channels import ChannelPlanner
 from organizer.services.midi_components.context import MidiContext
@@ -79,6 +79,7 @@ class MidiService(QObject):
         )
         self._pool = QThreadPool.globalInstance()
         self._shut_down = False
+        self._startup_couplers_sent = False
         self._busy_kind: str | None = None
         self._ctx = MidiContext(
             organ_service=organ_service,
@@ -165,6 +166,10 @@ class MidiService(QObject):
                 logger.warning("Could not restore channel for %s", info.device_id)
         # The app's own engine confirms every organ change (request/apply).
         self.attach_engine(self.driver)
+        # Tremolos are model-only: after a change, feed their assignment back.
+        self._remove_tremolo_listener = organ_service.add_tremolo_listener(
+            self._feedback.send_state_feedback
+        )
 
     # Shared state lives in the MidiContext; these keep the legacy names.
     @property
@@ -430,6 +435,7 @@ class MidiService(QObject):
         self.note_inputs_reset.emit()
         self.cancel_automatic_scan()
         self._remove_external_listener()
+        self._remove_tremolo_listener()
         if self._engine_adapter is not None:
             self.organ_service.set_change_requester(None)
         self._send_queue.put(None)
@@ -471,6 +477,26 @@ class MidiService(QObject):
         if previous is not None:
             previous.deleteLater()
         return adapter
+
+    def _send_startup_couplers(self) -> None:
+        """After the first scan, send the coupler states (default unisons on)
+        to the host and to devices with a MIDI OUT, unconfirmed. Once per
+        run; a no-op without an engine."""
+        if self._startup_couplers_sent or self._engine_adapter is None:
+            return
+        self._startup_couplers_sent = True
+        for coupler in self.organ_service.state.couplers:
+            self._engine_adapter.send_state(
+                midi_control_id("coupler", *coupler.key),
+                int(coupler.is_enabled),
+            )
+        # Tremolos have no protocol key: only assigned ones are sent, as
+        # unconfirmed assignment feedback (host and assigned devices).
+        for keyboard_id, tremolo in self.organ_service.state.tremolos.items():
+            control_id = midi_control_id("tremolo", keyboard_id)
+            if control_id in self.organ_service.state.midi_assignments:
+                tremolo.announced = tremolo.is_enabled
+                self._feedback.send_state_feedback(control_id)
 
     def _device_has_output(self, device_id: str) -> bool:
         """A device profile with a MIDI OUT configured confirms changes."""
@@ -573,6 +599,7 @@ class MidiService(QObject):
         if kind == "rescan":
             self.organ_service.set_device_infos(list(self._infos.values()))
             self.devices_changed.emit()
+            self._send_startup_couplers()
             online = sum(device.connected for device in self._devices.values())
             self._set_status(
                 f"MIDI scan complete — {online} connected, "
@@ -630,6 +657,8 @@ class MidiService(QObject):
     def _host_message_received(self, message: list[int]) -> None:
         if len(message) < 3 or not 0x80 <= message[0] < 0xF0:
             return
+        if self._feedback.host_message(message):
+            return  # the echo of our own tremolo feedback
         logical_channel = (message[0] & 0x0F) + 1
         command = message[0] & 0xF0
         if (
@@ -665,7 +694,7 @@ class MidiService(QObject):
             None,
         )
         if device_id is not None:
-            self._emit_assignment_message(device_id, message)
+            self._emit_assignment_message(device_id, message, from_host=True)
             self.message_received.emit(device_id, message.copy())
 
     def _with_lock(self, operation: Callable[[], Any]) -> Any:
@@ -735,9 +764,11 @@ class MidiService(QObject):
         return self._engine_adapter.pulse(control_id)
 
     def _emit_assignment_message(
-        self, device_id: str, message: list[int]
+        self, device_id: str, message: list[int], *, from_host: bool = False
     ) -> None:
-        self._feedback._emit_assignment_message(device_id, message)
+        self._feedback._emit_assignment_message(
+            device_id, message, from_host=from_host
+        )
 
     def _rescan(self) -> list[MidiDeviceInfo]:
         return self._scanner._rescan()

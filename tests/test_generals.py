@@ -1,3 +1,5 @@
+import pytest
+
 from midi.device import MidiDeviceInfo
 from organizer.services.midi_service import MidiService
 from organizer.services.organ_service import OrganService
@@ -65,7 +67,12 @@ def test_general_routes_follow_register_and_coupler_lifecycle(tmp_path):
     assert set(general.coupler_states) == {
         item.key for item in service.state.couplers
     }
-    assert all(not enabled for enabled in general.coupler_states.values())
+    # Same-keyboard unisons are seeded ON (else the keyboard falls silent),
+    # every other coupler OFF.
+    assert all(
+        enabled is (key[0] == key[1] and key[2] == 0)
+        for key, enabled in general.coupler_states.items()
+    )
     coupler = next(
         item
         for item in service.state.couplers
@@ -143,6 +150,8 @@ def test_midi_sync_sends_only_effective_register_differences(tmp_path):
         name: organ_service.add_voice(keyboard.object_id, name)
         for name in "ABC"
     }
+    # The unison coupler defaults ON and a General seeds it ON too, so
+    # activating a General sends no coupler difference; voices only.
     organ_service.set_voice_enabled(voices["A"].voice_id, True)
     first = organ_service.create_general("First")
     second = organ_service.create_general("Second")
@@ -267,3 +276,86 @@ def test_general_midi_feedback_does_not_change_manual_controls(tmp_path):
         assert not couplers[12].is_enabled
     finally:
         service.shutdown()
+
+
+# -- Task 8: Tremolo in Generals ---------------------------------------------
+
+
+def test_general_stores_and_applies_tremolo_states_exclusively(tmp_path):
+    from organizer.models import midi_control_id
+
+    path = tmp_path / "organizer.json"
+    service = OrganService(path)
+    great = service.add_keyboard("Great", "Manual", "great")
+    swell = service.add_keyboard("Swell", "Manual", "swell")
+    first = service.create_general("First")
+    second = service.create_general("Second")
+    assert first.tremolo_states == {great.object_id: False, swell.object_id: False}
+    service.set_general_tremolo_state(first.general_id, great.object_id, True)
+    service.set_general_tremolo_state(second.general_id, swell.object_id, True)
+    with pytest.raises(ValueError):
+        service.set_general_tremolo_state(first.general_id, "missing", True)
+    service.set_tremolo_enabled(swell.object_id, True)  # hand register
+    notified = []
+    service.add_tremolo_listener(notified.append)
+    tremolos = service.state.tremolos
+
+    def effective():
+        return {k for k, t in tremolos.items() if t.is_enabled}
+
+    service.trigger_general(first.general_id)
+    assert effective() == {great.object_id}
+    assert sorted(notified) == sorted(
+        [midi_control_id("tremolo", great.object_id),
+         midi_control_id("tremolo", swell.object_id)]
+    )
+    # A hand toggle under a General is model-only: nothing is sent.
+    notified.clear()
+    service.set_tremolo_enabled(great.object_id, True)
+    assert notified == []
+    assert service.tremolo_enabled(great.object_id)
+
+    service.trigger_general(second.general_id)  # replaces the first
+    assert effective() == {swell.object_id}
+    service.trigger_general(second.general_id)  # off: hand registers again
+    assert effective() == {great.object_id, swell.object_id}
+    assert all(t.general_enabled is None for t in tremolos.values())
+
+    restored = OrganService(path)
+    restored_first = next(
+        g for g in restored.state.generals if g.general_id == first.general_id
+    )
+    assert restored_first.tremolo_states == {
+        great.object_id: True,
+        swell.object_id: False,
+    }
+
+
+def test_generals_matrix_has_a_tremolo_row_per_keyboard(tmp_path):
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QLabel
+
+    from organizer.ui.widgets.generals_matrix import GeneralsMatrix
+
+    QApplication.instance() or QApplication([])
+    service = OrganService(tmp_path / "organizer.json")
+    great = service.add_keyboard("Great", "Manual", "great")
+    swell = service.add_keyboard("Swell", "Manual", "swell")
+    general = service.create_general("Tutti")
+    service.set_general_tremolo_state(general.general_id, swell.object_id, True)
+    matrix = GeneralsMatrix()
+    matrix.render(
+        [], [], [], [general], set(), set(), None,
+        tremolos=[(great.object_id, "Great"), (swell.object_id, "Swell")],
+    )
+    texts = [label.text() for label in matrix.findChildren(QLabel)]
+    assert "Tremolo" in texts
+    assert not matrix.cell(general.general_id, "tremolo", great.object_id).isChecked()
+    cell = matrix.cell(general.general_id, "tremolo", swell.object_id)
+    assert cell.isChecked()
+    emitted = []
+    matrix.route_state_changed.connect(lambda *args: emitted.append(args))
+    cell.setChecked(False)
+    assert emitted == [(general.general_id, "tremolo", swell.object_id, False)]

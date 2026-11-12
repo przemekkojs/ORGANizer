@@ -24,7 +24,7 @@ from organizer.models import (
 )
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
 from organizer.ui.dialogs.voice_dialog import VoiceDialog
-
+from organizer.ui.widgets.console_toggle import SWITCHES, GroupSwitchTile
 
 class VoicesPanel:
     def _render_voices(self) -> None:
@@ -35,6 +35,7 @@ class VoicesPanel:
         self.voices_body.addWidget(self._canceler_row("general", "General"))
         for keyboard in self.organ_service.state.keyboards:
             group = QGroupBox(keyboard.name)
+            group.setObjectName(f"voices-group-{keyboard.object_id}")
             layout = QVBoxLayout(group)
             voices = self.organ_service.voices_for_keyboard(keyboard.object_id)
             header = QHBoxLayout()
@@ -68,8 +69,16 @@ class VoicesPanel:
             layout.addWidget(self._canceler_row(keyboard.object_id, keyboard.name))
             if not voices:
                 layout.addWidget(QLabel("No voices assigned to this section."))
-            for voice in voices:
-                layout.addWidget(self._voice_row(keyboard, voice))
+            for key, title, members in (
+                ("fonds", "Fonds", [v for v in voices if not v.anches]),
+                ("anches", "Anches", [v for v in voices if v.anches]),
+            ):
+                if members:
+                    layout.addWidget(
+                        self._voice_section(keyboard, key, title, members)
+                    )
+            # Always last, even without voices (future home of more controls).
+            layout.addWidget(self._accessoires_section(keyboard))
             self.voices_body.addWidget(group)
 
     @staticmethod
@@ -77,6 +86,62 @@ class VoicesPanel:
         """Panels listing voices per keyboard: Registers rows and the
         Crescendo and Generals matrices (labels, sections, rows)."""
         return (Panel.VOICES, Panel.CRESCENDO, Panel.GENERALS)
+
+    def _voice_section(
+        self, keyboard: OrganKeyboard, key: str, title: str, voices: list[Voice]
+    ) -> QWidget:
+        section = QWidget()
+        section.setObjectName(f"voices-section-{key}")
+        layout = QVBoxLayout(section)
+        layout.setContentsMargins(0, 0, 0, 0)
+        heading = QLabel(title)
+        heading.setObjectName("voices-section-title")
+        layout.addWidget(heading)
+        for voice in voices:
+            layout.addWidget(self._voice_row(keyboard, voice))
+        return section
+
+    def _accessoires_section(self, keyboard: OrganKeyboard) -> QWidget:
+        section = QWidget()
+        section.setObjectName("voices-section-accessoires")
+        layout = QVBoxLayout(section)
+        layout.setContentsMargins(0, 0, 0, 0)
+        heading = QLabel("Accessoires")
+        heading.setObjectName("voices-section-title")
+        layout.addWidget(heading)
+        toggle = QCheckBox("Tremolo")
+        toggle.setObjectName(f"tremolo-{keyboard.object_id}")
+        toggle.setChecked(self.organ_service.tremolo_enabled(keyboard.object_id))
+        self._make_midi_assignable(
+            toggle,
+            midi_control_id("tremolo", keyboard.object_id),
+            f"{keyboard.name}: Tremolo",
+        )
+        toggle.toggled.connect(
+            lambda enabled, keyboard_id=keyboard.object_id:
+                self._tremolo_toggled(keyboard_id, enabled)
+        )
+        self._tremolo_toggles.setdefault(keyboard.object_id, []).append(toggle)
+        layout.addWidget(toggle)
+        return section
+
+    def _tremolo_toggled(self, keyboard_id: str, enabled: bool) -> None:
+        """Model-only: applies at once (assignment feedback is the service's)."""
+        if self.organ_service.tremolo_enabled(keyboard_id) != enabled:
+            self._perform(
+                lambda: self.organ_service.set_tremolo_enabled(keyboard_id, enabled)
+            )
+        self._sync_tremolo_toggles(keyboard_id)
+
+    def _sync_tremolo_toggles(self, keyboard_id: str) -> None:
+        try:
+            enabled = self.organ_service.tremolo_enabled(keyboard_id)
+        except ValueError:
+            return
+        for toggle in self._tremolo_toggles.get(keyboard_id, []):
+            toggle.blockSignals(True)
+            toggle.setChecked(enabled)
+            toggle.blockSignals(False)
 
     def _voice_row(self, keyboard: OrganKeyboard, voice: Voice) -> QWidget:
         row = QWidget()
@@ -110,27 +175,41 @@ class VoicesPanel:
         return row
 
     def _canceler_row(self, scope: str, scope_label: str) -> QWidget:
+        """R, M, A, F tiles: R/M checked = engaged (silencing), A/F checked =
+        the group sounds."""
         row = QWidget()
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
         prefix = "canceler-general-" if scope == "general" else "canceler-"
-        for kind, text in (("reed", "Reeds off"), ("mixture", "Mixtures off")):
-            box = QCheckBox(text)
-            box.setObjectName(prefix + kind)
-            box.setChecked(self.organ_service.canceler_state(kind, scope))
-            self._make_midi_assignable(
-                box,
-                midi_control_id("canceler", kind, scope),
-                f"{scope_label}: {text}",
-            )
-            box.toggled.connect(
-                lambda engaged, kind_item=kind, scope_item=scope:
-                    self._canceler_toggled(kind_item, scope_item, engaged)
-            )
-            self._canceler_toggles.setdefault((kind, scope), []).append(box)
-            layout.addWidget(box)
+        for kind, letter, text in SWITCHES:
+            tile = GroupSwitchTile(letter)
+            tile.setObjectName(prefix + kind)
+            tile.setToolTip(text)
+            tile.setChecked(self._switch_state(kind, scope))
+            if kind in ("reed", "mixture"):
+                self._make_midi_assignable(
+                    tile,
+                    midi_control_id("canceler", kind, scope),
+                    f"{scope_label}: {text}",
+                )
+                tile.toggled.connect(
+                    lambda engaged, kind_item=kind, scope_item=scope:
+                        self._canceler_toggled(kind_item, scope_item, engaged)
+                )
+            else:
+                tile.toggled.connect(
+                    lambda on, kind_item=kind, scope_item=scope:
+                        self._group_toggled(kind_item, scope_item, on)
+                )
+            self._canceler_toggles.setdefault((kind, scope), []).append(tile)
+            layout.addWidget(tile)
         layout.addStretch(1)
         return row
+
+    def _switch_state(self, kind: str, scope: str) -> bool:
+        if kind in ("anches", "fonds"):
+            return self.organ_service.group_state(kind, scope)
+        return self.organ_service.canceler_state(kind, scope)
 
     def _canceler_toggled(self, kind: str, scope: str, engaged: bool) -> None:
         if self.organ_service.canceler_state(kind, scope) != engaged:
@@ -139,11 +218,16 @@ class VoicesPanel:
             )
         self._sync_cancelers()
 
+    def _group_toggled(self, kind: str, scope: str, on: bool) -> None:
+        """Anches/Fonds switch: runtime only; Registers and Console follow."""
+        self._perform(lambda: self.organ_service.set_group(kind, scope, on))
+        self._refresh(Panel.VOICES)
+
     def _sync_cancelers(self) -> None:
         """Show the model's canceler flags and every voice's cancelled state."""
         for (kind, scope), boxes in self._canceler_toggles.items():
             try:
-                engaged = self.organ_service.canceler_state(kind, scope)
+                engaged = self._switch_state(kind, scope)
             except ValueError:
                 continue
             for box in boxes:
@@ -202,13 +286,13 @@ class VoicesPanel:
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         try:
-            name, voice_type, footage = dialog.get_values()
+            name, voice_type, footage, anches = dialog.get_values()
         except ValueError as exc:
             show_warning(self, "Invalid voice", str(exc))
             return
         if self._perform(
             lambda: self.organ_service.add_voice(
-                keyboard.object_id, name, voice_type, footage
+                keyboard.object_id, name, voice_type, footage, anches
             )
         ):
             self._refresh(*self._register_panels())
@@ -218,7 +302,7 @@ class VoicesPanel:
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         try:
-            name, voice_type, footage = dialog.get_values()
+            name, voice_type, footage, anches = dialog.get_values()
         except ValueError as exc:
             show_warning(self, "Invalid voice", str(exc))
             return
@@ -228,6 +312,7 @@ class VoicesPanel:
                 name=name,
                 voice_type=voice_type,
                 footage=footage,
+                anches=anches,
             )
         ):
             self._refresh(*self._register_panels())

@@ -92,15 +92,14 @@ class CrescendoManager:
         )
         if config is None:
             raise ValueError("Crescendo configuration was not found")
-        updated_state = self._ctx.state.to_dict()
-        updated_state["crescendo_stages"] = config["stages"]
-        loaded_state = OrganState.from_dict(updated_state)
+        loaded_state = self._state_with_stages(config["stages"])
         self._ctx.profile_store.save_crescendo_configs(
             self._ctx.active_profile_id,
             self._ctx.host._crescendo_configs,
             config_id,
         )
         self._ctx.state = loaded_state
+        self._ctx.host._apply_active_general()
         self._ctx.active_crescendo_id = config_id
         self._apply_current_crescendo_value()
         self._ctx.host.save()
@@ -165,11 +164,31 @@ class CrescendoManager:
         self._ctx.active_crescendo_id = active_id
         if was_active:
             selected = next(item for item in configs if item["config_id"] == active_id)
-            updated_state = self._ctx.state.to_dict()
-            updated_state["crescendo_stages"] = selected["stages"]
-            self._ctx.state = OrganState.from_dict(updated_state)
+            self._ctx.state = self._state_with_stages(selected["stages"])
+            self._ctx.host._apply_active_general()
             self._apply_current_crescendo_value()
             self._ctx.host.save()
+
+    def _state_with_stages(self, stages: Any) -> OrganState:
+        """A rebuilt state with other Crescendo stages that keeps the
+        runtime-only Anches/Fonds switches (reset only on app start and
+        profile load). The caller re-applies the active General."""
+        current = self._ctx.state
+        data = current.to_dict()
+        data["crescendo_stages"] = stages
+        state = OrganState.from_dict(data)
+        switches = {
+            keyboard.object_id: (keyboard.anches_on, keyboard.fonds_on)
+            for keyboard in current.keyboards
+        }
+        for keyboard in state.keyboards:
+            keyboard.anches_on, keyboard.fonds_on = switches.get(
+                keyboard.object_id, (True, True)
+            )
+        state.general_anches_on = current.general_anches_on
+        state.general_fonds_on = current.general_fonds_on
+        state.refresh_cancellations()
+        return state
 
     def _active_crescendo_config(self) -> dict[str, Any]:
         if self._ctx.active_profile_id is None or self._ctx.active_crescendo_id is None:
@@ -199,6 +218,8 @@ class CrescendoManager:
             voice.crescendo_enabled = False
         for coupler in self._ctx.state.couplers:
             coupler.crescendo_enabled = False
+        for tremolo in self._ctx.state.tremolos.values():
+            tremolo.crescendo_enabled = False
         controller = self._ctx.state.crescendo
         if controller is not None and controller.active:
             self._apply_crescendo_transition(
@@ -221,11 +242,25 @@ class CrescendoManager:
             raise ValueError(
                 f"Crescendo supports a maximum of {MAX_CRESCENDO_STAGES} stages"
             )
+        stages = self._ctx.state.crescendo_stages
+        previous = stages[-1] if stages else None
         stage = CrescendoStage(
             stage_id=new_id(),
-            voice_actions={voice_id: False for voice_id in self._ctx.state.voices},
+            voice_actions={
+                voice_id: bool(previous and previous.voice_actions.get(voice_id))
+                for voice_id in self._ctx.state.voices
+            },
             coupler_actions={
-                coupler.key: False for coupler in self._ctx.state.couplers
+                coupler.key: bool(
+                    previous and previous.coupler_actions.get(coupler.key)
+                )
+                for coupler in self._ctx.state.couplers
+            },
+            tremolo_actions={
+                keyboard.object_id: bool(
+                    previous and previous.tremolo_actions.get(keyboard.object_id)
+                )
+                for keyboard in self._ctx.state.keyboards
             },
         )
         self._ctx.state.crescendo_stages.append(stage)
@@ -252,9 +287,10 @@ class CrescendoManager:
         self,
         stage_id: str,
         route_kind: str,
-        route_id: int | tuple[str, str, int],
+        route_id: int | str | tuple[str, str, int],
         route_state: bool,
     ) -> None:
+        """``route_id``: voice ID, coupler key, or keyboard id for "tremolo"."""
         if not isinstance(route_state, bool):
             raise ValueError("Crescendo routing state must be true or false")
         stage = next(
@@ -273,7 +309,7 @@ class CrescendoManager:
                 raise ValueError("Invalid Crescendo voice identifier")
             if route_id not in self._ctx.state.voices:
                 raise ValueError(f"Voice ID {route_id} was not found")
-            stage.voice_actions[route_id] = route_state
+            self._set_route_cascading(stage, "voice_actions", route_id, route_state)
         elif route_kind == "coupler":
             if (
                 not isinstance(route_id, tuple)
@@ -290,14 +326,38 @@ class CrescendoManager:
             )
             if coupler is None:
                 raise ValueError("Coupler was not found")
-            stage.coupler_actions[coupler.key] = route_state
+            self._set_route_cascading(
+                stage, "coupler_actions", coupler.key, route_state
+            )
+        elif route_kind == "tremolo":
+            if not isinstance(route_id, str) or not any(
+                keyboard.object_id == route_id
+                for keyboard in self._ctx.state.keyboards
+            ):
+                raise ValueError("Keyboard was not found")
+            self._set_route_cascading(
+                stage, "tremolo_actions", route_id, route_state
+            )
         else:
             raise ValueError(f"Unknown Crescendo route type: {route_kind}")
         self._ctx.host.save()
 
+    def _set_route_cascading(
+        self, stage: CrescendoStage, attr: str, route_id: object, state: bool
+    ) -> None:
+        """Set one route cell; checking it also checks every later stage's
+        cell of the same row (unchecking touches only this stage)."""
+        getattr(stage, attr)[route_id] = state
+        if not state:
+            return
+        stages = self._ctx.state.crescendo_stages
+        for later in stages[stages.index(stage) + 1 :]:
+            getattr(later, attr)[route_id] = True
+
     def _sync_crescendo_routes(self) -> None:
         voice_ids = set(self._ctx.state.voices)
         coupler_keys = {item.key for item in self._ctx.state.couplers}
+        keyboard_ids = [item.object_id for item in self._ctx.state.keyboards]
         for stage in self._ctx.state.crescendo_stages:
             stage.voice_actions = {
                 voice_id: stage.voice_actions.get(voice_id, False)
@@ -306,6 +366,10 @@ class CrescendoManager:
             stage.coupler_actions = {
                 key: stage.coupler_actions.get(key, False)
                 for key in coupler_keys
+            }
+            stage.tremolo_actions = {
+                keyboard_id: stage.tremolo_actions.get(keyboard_id, False)
+                for keyboard_id in keyboard_ids
             }
 
     def _apply_crescendo_transition(
@@ -332,3 +396,7 @@ class CrescendoManager:
             for coupler in self._ctx.state.couplers:
                 action = stage.coupler_actions.get(coupler.key)
                 coupler.crescendo_enabled = action
+            for keyboard_id, tremolo in self._ctx.state.tremolos.items():
+                tremolo.crescendo_enabled = bool(
+                    stage.tremolo_actions.get(keyboard_id, False)
+                )

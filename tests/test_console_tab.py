@@ -85,7 +85,11 @@ def test_leaving_console_renders_stale_widgets(env):
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 
-from organizer.ui.widgets.console_toggle import ConsoleToggle, IndicatorRow  # noqa: E402
+from organizer.ui.widgets.console_toggle import (  # noqa: E402
+    ConsoleToggle,
+    GroupSwitchTile,
+    IndicatorRow,
+)
 
 
 def test_indicator_count_and_order():
@@ -204,7 +208,7 @@ def _show_large(window):
     QApplication.processEvents()
 
 
-def test_cancelers_follow_the_grid_size(tmp_path):
+def test_switch_tiles_keep_30x30_whatever_the_grid_size(tmp_path):
     def populate(organ):
         kb = organ.add_keyboard("Great", "Manual", "great")
         for i in range(4):
@@ -217,8 +221,10 @@ def test_cancelers_follow_the_grid_size(tmp_path):
         assert plan.scroll is False and plan.toggle_w > 90
         voice = next(iter(window._console_voice_toggles.values()))[0]
         assert voice.size().width() == plan.toggle_w
+        # R/M/A/F are fixed 30x30 letter tiles, independent of the grid size.
+        assert window._console_canceler_toggles
         for toggle in window._console_canceler_toggles.values():
-            assert toggle.size() == voice.size()
+            assert toggle.width() == 30 and toggle.height() == 30
     finally:
         close(window, midi)
 
@@ -623,6 +629,8 @@ def test_console_general_canceler_row_sits_between_couplers_and_voices(canceler_
     assert names.index("console-cancelers-general") + 1 == names.index("console-voices")
     assert toggles(window, "canceler-general-reed")
     assert toggles(window, "canceler-general-mixture")
+    assert toggles(window, "canceler-general-anches")
+    assert toggles(window, "canceler-general-fonds")
 
 
 def test_console_group_canceler_row_is_above_voice_grid(canceler_env):
@@ -664,9 +672,78 @@ def test_console_canceler_toggle_engages_and_lights_reed_indicator(canceler_env)
     assert reed_toggle.isChecked() == reed.enabled
 
 
+def test_console_group_row_has_four_letter_tiles_without_dots(canceler_env):
+    window, organ, _ = canceler_env
+    page = show_console(window)
+    great = organ.state.keyboards[0]
+    row = page.findChild(QWidget, f"console-cancelers-{great.object_id}")
+    tiles = row.findChildren(GroupSwitchTile)
+    assert [t.text() for t in tiles] == ["R", "M", "A", "F"]
+    assert not row.findChildren(ConsoleToggle)
+    general = page.findChild(QWidget, "console-cancelers-general-row")
+    assert [t.text() for t in general.findChildren(GroupSwitchTile)] == [
+        "R", "M", "A", "F"
+    ]
+
+
+def test_console_anches_tile_calls_set_group_and_updates_voice(tmp_path):
+    from organizer.models import VoiceType
+
+    def populate(organ):
+        great = organ.add_keyboard("Great", "Manual", "great")
+        organ.add_voice(great.object_id, "Prinzipal", VoiceType.PRINCIPAL, "8")
+        organ.add_voice(great.object_id, "Oboe", VoiceType.REED, "8", anches=True)
+
+    window, organ, midi = make_window(tmp_path, populate)
+    try:
+        show_console(window)
+        great = organ.state.keyboards[0]
+        oboe = next(v for v in organ.state.voices.values() if v.anches)
+        tile = window._console_canceler_toggles[("anches", great.object_id)]
+        fonds = window._console_canceler_toggles[("fonds", great.object_id)]
+        assert tile.isChecked() and fonds.isChecked()  # checked = group sounds
+        calls = []
+        real = organ.set_group
+        organ.set_group = lambda *a: calls.append(a) or real(*a)
+        tile.clicked_toggle.emit()
+        assert calls == [("anches", great.object_id, False)]
+        assert organ.group_state("anches", great.object_id) is False
+        assert not tile.isChecked() and fonds.isChecked()
+        assert oboe.cancelled is True
+        assert window._console_voice_toggles[oboe.voice_id][0].isChecked() == oboe.enabled
+        window._console_canceler_toggles[("anches", "general")].clicked_toggle.emit()
+        assert organ.group_state("anches", "general") is False
+    finally:
+        close(window, midi)
+
+
+def test_reed_lamp_ignores_group_switches_and_follows_the_r_canceler(tmp_path):
+    from organizer.models import VoiceType
+
+    def populate(organ):
+        great = organ.add_keyboard("Great", "Manual", "great")
+        organ.add_voice(great.object_id, "Oboe", VoiceType.REED, "8", anches=True)
+
+    window, organ, midi = make_window(tmp_path, populate)
+    try:
+        show_console(window)
+        great = organ.state.keyboards[0]
+        oboe = next(iter(organ.state.voices.values()))
+        lamp = window._console_voice_toggles[oboe.voice_id][0].indicators.reed
+        organ.set_group("anches", great.object_id, False)
+        window._console_refresh()
+        assert oboe.cancelled and not lamp.isChecked()
+        organ.set_canceler("reed", great.object_id, True)
+        window._console_refresh()
+        assert lamp.isChecked()
+    finally:
+        close(window, midi)
+
+
 def test_one_voice_groups_fit_their_canceler_rows_side_by_side(tmp_path):
-    # Every keyboard group is headed by a 2-tile canceler row, so a group
-    # with one register must still be planned two tiles wide: groups must not
+    # Every keyboard group is headed by a row of four 30px switches (two
+    # minimum tile widths), so a group with one register must still be
+    # planned two tiles wide: groups must not
     # overlap or run past the viewport in a narrow window.
     names = ["Great", "Swell", "Choir", "Solo", "Echo"]
 
@@ -696,8 +773,9 @@ def test_one_voice_groups_fit_their_canceler_rows_side_by_side(tmp_path):
             for kb in organ.state.keyboards
         ]
         for row in rows:
-            tiles = [c for c in row.findChildren(ConsoleToggle)]
-            assert all(t.width() == plan.toggle_w for t in tiles)
+            tiles = row.findChildren(GroupSwitchTile)
+            assert len(tiles) == 4
+            assert all(t.width() == 30 and t.height() == 30 for t in tiles)
         spans = sorted(
             (g.mapTo(window.console_page, QPoint(0, 0)).x(), g.width())
             for g in groups

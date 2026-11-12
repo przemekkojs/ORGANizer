@@ -33,6 +33,7 @@ from organizer.services.midi_service import MidiService
 from organizer.services.organ_service import OrganService
 from organizer.services.sound_service import SoundService
 from organizer.services.combination_controller import CombinationController
+from organizer.ui.widgets.console_toggle import GroupSwitchTile
 from organizer.ui.render_scope import PANEL_TAB_KEYS, DirtyTracker, Panel
 from organizer.ui.dialogs.midi_assignment_dialog import MidiAssignmentDialog
 from organizer.ui.panels.voices_panel import VoicesPanel
@@ -83,7 +84,10 @@ class MainWindow(
         self.setMinimumSize(780, 560)
         self._controller_views: dict[str, tuple[QSlider, QLabel]] = {}
         self._voice_toggles: dict[int, list[QCheckBox]] = {}
-        self._canceler_toggles: dict[tuple[str, str], list[QCheckBox]] = {}
+        self._canceler_toggles: dict[
+            tuple[str, str], list[GroupSwitchTile]
+        ] = {}
+        self._tremolo_toggles: dict[str, list[QCheckBox]] = {}
         self._coupler_toggles: dict[
             tuple[str, str, int], list[QCheckBox]
         ] = {}
@@ -462,6 +466,7 @@ class MainWindow(
             return (
                 self._voice_toggles,
                 self._canceler_toggles,
+                self._tremolo_toggles,
                 self._coupler_toggles,
                 self._crescendo_coupler_toggles,
                 self._general_coupler_toggles,
@@ -626,7 +631,7 @@ class MainWindow(
     def _control_panels(control_id: str) -> tuple[Panel, ...]:
         """Panels showing the state an assignable control changes."""
         kind, _, parts = control_id.partition(":")
-        if kind in {"voice", "coupler", "canceler"}:
+        if kind in {"voice", "coupler", "canceler", "tremolo"}:
             # Registers voice rows / coupler grid (coupler 'Crescendo'/
             # 'General' boxes).
             return (Panel.VOICES,)

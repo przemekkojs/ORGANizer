@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -304,3 +305,126 @@ def test_profile_version_is_bumped_and_version_1_profiles_still_load(tmp_path):
     service.save_profile()
     saved = json.loads((directory / "Old.json").read_text(encoding="utf-8"))
     assert saved["version"] == 2
+
+
+def test_tremolo_state_persists_in_profile_and_old_profiles_load(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    great = service.add_keyboard("Great", "Manual", "great")
+    pedal = service.add_keyboard("Pedal", "Pedal", "pedal")
+    profile_id = service.create_profile("Trem")
+    service.set_tremolo_enabled(great.object_id, True)
+    service.save_profile()
+
+    service.set_tremolo_enabled(great.object_id, False)
+    service.load_profile(profile_id)
+    assert service.tremolo_enabled(great.object_id) is True
+    assert service.tremolo_enabled(pedal.object_id) is False
+
+    stripped = 0
+    for path in service.profile_store.directory.rglob("*.json"):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and "tremolos" in data.get("state", {}):
+            data["state"].pop("tremolos")
+            path.write_text(json.dumps(data), encoding="utf-8")
+            stripped += 1
+    assert stripped == 1
+    service.load_profile(profile_id)
+    assert set(service.state.tremolos) == {great.object_id, pedal.object_id}
+    assert not service.tremolo_enabled(great.object_id)
+
+
+def _slot_files(service):
+    for path in service.profile_store.directory.rglob("*.json"):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("slots"), list):
+            yield path, data
+
+
+def test_tremolo_in_stages_generals_and_slots_round_trips_in_profile(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    great = service.add_keyboard("Great", "Manual", "great")
+    service.add_keyboard("Swell", "Manual", "swell")
+    profile_id = service.create_profile("Trem")
+    stage = service.add_crescendo_stage()
+    service.set_crescendo_route(stage.stage_id, "tremolo", great.object_id, True)
+    general = service.create_general("Tutti")
+    service.set_general_tremolo_state(general.general_id, great.object_id, True)
+    service.set_tremolo_enabled(great.object_id, True)
+    service.save_combination(12)
+    service.save_crescendo_config()
+    service.save_profile()
+
+    records = [
+        slot
+        for _path, data in _slot_files(service)
+        for slot in data["slots"]
+        if slot["number"] == 12
+    ]
+    assert records and all(
+        slot["tremolo_states"] == [{"keyboard_id": great.object_id, "state": True}]
+        for slot in records
+    )
+    # Slots without tremolo stay in the old shape (missing = all off).
+    assert all(
+        "tremolo_states" not in slot
+        for _path, data in _slot_files(service)
+        for slot in data["slots"]
+        if slot["number"] == 13
+    )
+
+    service.set_tremolo_enabled(great.object_id, False)
+    service.load_profile(profile_id)
+    state = service.state
+    assert state.crescendo_stages[0].tremolo_actions[great.object_id] is True
+    assert state.generals[0].tremolo_states[great.object_id] is True
+    assert service.combination_states(12).tremolo_states[great.object_id] is True
+
+
+def test_slot_file_without_tremolo_states_loads(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    great = service.add_keyboard("Great", "Manual", "great")
+    profile_id = service.create_profile("Old slots")
+    service.set_tremolo_enabled(great.object_id, True)
+    service.save_combination(4)
+    service.save_profile()
+    stripped = 0
+    for path, data in _slot_files(service):
+        for slot in data["slots"]:
+            if slot.pop("tremolo_states", None) is not None:
+                stripped += 1
+        path.write_text(json.dumps(data), encoding="utf-8")
+    assert stripped >= 1
+
+    service.load_profile(profile_id)
+    assert service.combination_states(4).tremolo_states == {great.object_id: False}
+
+
+def test_invalid_slot_tremolo_states_are_rejected(tmp_path):
+    from organizer.services.profile_validation import validate_slots
+
+    store = SimpleNamespace(COMBINATION_COUNT=1)
+    validate_slots(store, [{"number": 0, "voice_states": [], "coupler_states": []}])
+    validate_slots(
+        store,
+        [
+            {
+                "number": 0,
+                "voice_states": [],
+                "coupler_states": [],
+                "tremolo_states": [{"keyboard_id": "kb", "state": True}],
+            }
+        ],
+    )
+    for bad in ({}, [{"keyboard_id": 3, "state": True}], [{"keyboard_id": "kb"}]):
+        with pytest.raises(ProfileStorageError):
+            validate_slots(
+                store,
+                [
+                    {
+                        "number": 0,
+                        "voice_states": [],
+                        "coupler_states": [],
+                        "tremolo_states": bad,
+                    }
+                ],
+            )

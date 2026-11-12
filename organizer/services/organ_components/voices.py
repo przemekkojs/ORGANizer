@@ -15,6 +15,7 @@ class VoiceManager:
         name: str,
         voice_type: VoiceType = VoiceType.PRINCIPAL,
         footage: str | None = None,
+        anches: bool = False,
     ) -> Voice:
         with self._ctx.host._voice_lock:
             keyboard = self._ctx.host._keyboard(keyboard_id)
@@ -29,6 +30,7 @@ class VoiceManager:
                 required_name(name),
                 voice_type=VoiceType(voice_type),
                 footage=normalize_footage(footage),
+                anches=bool(anches),
             )
 
             def attach() -> None:
@@ -96,6 +98,7 @@ class VoiceManager:
         name: str | None = None,
         voice_type: VoiceType | None = None,
         footage: "str | None | object" = UNSET,
+        anches: bool | None = None,
     ) -> None:
         voice = self._voice(voice_id)
         # Validate everything before mutating anything.
@@ -111,6 +114,8 @@ class VoiceManager:
                 voice.voice_type = new_type
             if new_footage is not UNSET:
                 voice.footage = new_footage
+            if anches is not None:
+                voice.anches = bool(anches)
 
         self._ctx.host._cancelers.transition(apply)
 

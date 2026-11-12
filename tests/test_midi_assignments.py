@@ -7,7 +7,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication, QCheckBox
 
 from midi.device import MidiDeviceInfo
-from organizer.models import MidiControlAssignment, midi_control_id
+from organizer.models import (
+    MidiControlAssignment,
+    coupler_midi_note,
+    midi_control_id,
+)
 from organizer.services.midi_service import MidiService
 from organizer.services.organ_service import OrganService
 from organizer.ui.main_window import MainWindow
@@ -36,11 +40,14 @@ def test_note_assignments_control_voices_generals_and_feed_back_state(
     keyboard = organ_service.add_keyboard("Great", "Manual", "great")
     organ_service.add_keyboard("Pedal", "Pedal", "pedal")
     voice = organ_service.add_voice(keyboard.object_id, "Principal")
+    # A cross-keyboard coupler (default OFF, and OFF in a new General); the
+    # same-keyboard unisons stay ON in both, so the General changes only it.
+    pedal_id = organ_service.state.keyboards[1].object_id
     coupler = next(
         item
         for item in organ_service.state.couplers
         if item.source_id == keyboard.object_id
-        and item.destination_id == keyboard.object_id
+        and item.destination_id == pedal_id
         and item.octave_shift == 0
     )
     general = organ_service.create_general("Full")
@@ -1047,6 +1054,10 @@ def _paired_setup(tmp_path, device_ids=(IN_ID,), keyboard_device="great"):
     organ_service = OrganService(tmp_path / "organizer.json")
     keyboard = organ_service.add_keyboard("Great", "Manual", keyboard_device)
     organ_service.add_keyboard("Pedal", "Pedal", "pedal")
+    for item in list(organ_service.state.couplers):  # unisons default ON
+        organ_service.set_coupler(
+            item.source_id, item.destination_id, item.octave_shift, False
+        )
     voice = organ_service.add_voice(keyboard.object_id, "Principal")
     control_id = midi_control_id("voice", voice.voice_id)
     organ_service.set_device_infos(
@@ -1706,5 +1717,185 @@ def test_crescendo_active_follows_a_latching_device_that_does_not_echo(tmp_path)
         _fire(setup, "a", [0x80, 70, 0])
         assert crescendo.active is False and checked() == [False]
         window.close()
+    finally:
+        setup.midi.shutdown()
+
+
+
+def test_startup_sends_default_unison_couplers_to_host_and_out_devices(
+    tmp_path,
+):
+    setup = _controller_setup(tmp_path, harness=False)
+    setup.midi.start = lambda: None
+    try:
+        keyboard = setup.organ.state.keyboards[0]
+        note = coupler_midi_note(
+            keyboard.coupler_slot, keyboard.coupler_slot, 0
+        )
+        setup.organ.set_midi_assignment(
+            midi_control_id("coupler", *setup.coupler.key),
+            MidiControlAssignment(12, note, ["controller-a"]),
+        )
+        setup.connect()
+        setup.coupler.enabled = True  # default-on unison
+        setup.midi._job_completed("rescan", None, None)
+        _settle(setup.app, 0.1)
+        assert [0x9B, note, 100] in _sent(setup, "a")
+        host = setup.midi.driver._virtual_output.sent
+        assert [0x9B, note, 100] in host
+        # sent once per run
+        before = len(host)
+        setup.midi._job_completed("rescan", None, None)
+        _settle(setup.app, 0.05)
+        assert len(setup.midi.driver._virtual_output.sent) == before
+    finally:
+        setup.midi.shutdown()
+
+
+def test_startup_sends_default_couplers_without_output_device(tmp_path):
+    setup = _controller_setup(tmp_path, with_output=False, harness=False)
+    setup.midi.start = lambda: None
+    try:
+        errors = []
+        setup.midi.error_occurred.connect(errors.append)
+        setup.connect()
+        setup.midi._job_completed("rescan", None, None)
+        _settle(setup.app, 0.1)
+        assert errors == []
+    finally:
+        setup.midi.shutdown()
+
+
+# -- Task 7: Tremolo assignment (no protocol key, model-only) ---------------
+
+
+def _tremolo_on_device_a(tmp_path, device_ids=("controller-a",)):
+    setup = _controller_setup(tmp_path)
+    # A changed model-only control makes the window refresh its panels.
+    setup.window._control_panels = MainWindow._control_panels
+    setup.window._refresh = lambda *panels: None
+    setup.keyboard = setup.organ.state.keyboards[0]
+    setup.control_id = midi_control_id("tremolo", setup.keyboard.object_id)
+    setup.organ.set_midi_assignment(
+        setup.control_id,
+        MidiControlAssignment(
+            5, 40, None if device_ids is None else list(device_ids)
+        ),
+    )
+    setup.connect()
+    return setup
+
+
+def _host_sent(setup):
+    _settle(setup.app, 0.01)
+    return setup.midi.driver._virtual_output.sent
+
+
+def test_tremolo_toggle_sends_unconfirmed_feedback_to_host_and_device(tmp_path):
+    setup = _tremolo_on_device_a(tmp_path)
+    try:
+        before = len(_host_sent(setup))
+        assert setup.organ.set_tremolo_enabled(setup.keyboard.object_id, True)
+        _settle(setup.app)
+        assert setup.organ.tremolo_enabled(setup.keyboard.object_id)
+        assert _host_sent(setup)[before:] == [[0x94, 40, 127]]
+        assert _sent(setup, "a") == [[0x94, 40, 127]]
+        assert _sent(setup, "b") == []
+        # The mirroring host echoes it back: absorbed, nothing flips.
+        assert setup.organ.tremolo_enabled(setup.keyboard.object_id)
+
+        setup.organ.set_tremolo_enabled(setup.keyboard.object_id, False)
+        _settle(setup.app)
+        assert _host_sent(setup)[before:] == [[0x94, 40, 127], [0x84, 40, 0]]
+        assert _sent(setup, "a") == [[0x94, 40, 127], [0x84, 40, 0]]
+        assert not setup.organ.tremolo_enabled(setup.keyboard.object_id)
+    finally:
+        setup.midi.shutdown()
+
+
+def test_unassigned_tremolo_sends_nothing(tmp_path):
+    setup = _controller_setup(tmp_path)
+    try:
+        setup.connect()
+        keyboard = setup.organ.state.keyboards[0]
+        _settle(setup.app)
+        before = list(_host_sent(setup))
+        assert setup.organ.set_tremolo_enabled(keyboard.object_id, True)
+        _settle(setup.app)
+        assert _host_sent(setup) == before
+        assert all(_sent(setup, name) == [] for name in "abc")
+    finally:
+        setup.midi.shutdown()
+
+
+def test_device_note_on_toggles_tremolo(tmp_path):
+    setup = _tremolo_on_device_a(tmp_path)
+    try:
+        # Register "b" too (assigned to something else) so it can send.
+        setup.organ.set_midi_assignment(
+            midi_control_id("voice", setup.flute.voice_id),
+            MidiControlAssignment(2, 61, ["controller-b"]),
+        )
+        setup.connect()
+        _fire(setup, "a", [0x94, 40, 100])
+        assert setup.organ.tremolo_enabled(setup.keyboard.object_id)
+        assert _sent(setup, "a") == [[0x94, 40, 127]]
+        _fire(setup, "a", [0x84, 40, 0])
+        assert not setup.organ.tremolo_enabled(setup.keyboard.object_id)
+        _fire(setup, "b", [0x94, 40, 100])  # not an assigned device
+        assert not setup.organ.tremolo_enabled(setup.keyboard.object_id)
+    finally:
+        setup.midi.shutdown()
+
+
+def test_host_note_on_toggles_tremolo(tmp_path):
+    setup = _tremolo_on_device_a(tmp_path)
+    try:
+        setup.rtmidi.fire_port("ORGANizer-Input", [0x94, 40, 100])
+        _settle(setup.app, 0.08)
+        assert setup.organ.tremolo_enabled(setup.keyboard.object_id)
+        setup.rtmidi.fire_port("ORGANizer-Input", [0x84, 40, 0])
+        _settle(setup.app, 0.08)
+        assert not setup.organ.tremolo_enabled(setup.keyboard.object_id)
+    finally:
+        setup.midi.shutdown()
+
+
+# -- Task 8: Crescendo/General/recall-driven tremolo feedback ---------------
+
+
+def test_general_driven_tremolo_change_sends_feedback_once(tmp_path):
+    setup = _tremolo_on_device_a(tmp_path)
+    try:
+        kid = setup.keyboard.object_id
+        general = setup.organ.create_general("Tutti")
+        setup.organ.set_general_tremolo_state(general.general_id, kid, True)
+        _settle(setup.app)
+        before = len(_host_sent(setup))
+        setup.organ.trigger_general(general.general_id)
+        # The window flushes the same differences again: no second message.
+        setup.organ.flush_effective_changes(({}, {}, {kid: False}))
+        _settle(setup.app)
+        assert setup.organ.state.tremolos[kid].is_enabled
+        assert not setup.organ.tremolo_enabled(kid)  # hand register unchanged
+        assert [m for m in _host_sent(setup)[before:] if m[1] == 40] == [
+            [0x94, 40, 127]
+        ]
+        assert _sent(setup, "a") == [[0x94, 40, 127]]
+    finally:
+        setup.midi.shutdown()
+
+
+def test_startup_sends_assigned_tremolo_state(tmp_path):
+    setup = _tremolo_on_device_a(tmp_path)
+    try:
+        kid = setup.keyboard.object_id
+        setup.organ.state.tremolos[kid].enabled = True  # loaded state
+        setup.midi._startup_couplers_sent = False
+        before = len(_host_sent(setup))
+        setup.midi._send_startup_couplers()
+        _settle(setup.app)
+        assert [0x94, 40, 127] in _host_sent(setup)[before:]
+        assert _sent(setup, "a") == [[0x94, 40, 127]]
     finally:
         setup.midi.shutdown()
