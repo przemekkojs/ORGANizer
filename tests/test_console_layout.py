@@ -191,3 +191,68 @@ def test_distribute_columns_fills_reserved_columns_for_free():
     # column is spent on it.
     assert distribute_columns([5, 1, 0], 6, minimum=2) == [2, 1, 0]
     assert distribute_columns([5, 1, 0], 9, minimum=2) == [5, 1, 0]
+
+
+# --- sub-groups (Fonds / Anches / Accessoires) and coupler blocks ----------
+
+def _stack_height(sizes, columns, h, gap, section_gap):
+    rows = [-(-n // columns) for n in sizes if n]
+    total = sum(rows)
+    return total * h + (total - len(rows)) * gap + (len(rows) - 1) * section_gap
+
+
+def test_int_counts_equal_single_sub_group_and_single_block():
+    for width, height in ((2000, 4000), (1200, 900), (800, 700), (500, 3000)):
+        plain = fit(width, height, [15, 12, 9], 12, 200, 4)
+        nested = fit(width, height, [[15], [12], [9]], [12], 200, 4)
+        assert plain == nested
+
+
+def test_sub_groups_share_the_keyboard_columns_capped_at_the_largest():
+    plan = fit(3000, 4000, [[6, 4, 1], [2, 1]], 0, 0, 4)
+    assert list(plan.columns) == [6, 2]
+
+
+def test_sub_groups_stack_rows_and_section_gaps_in_the_height():
+    gap, section_gap, height = 4, 20, 300
+    sizes = [6, 4, 1]
+    plan = fit(1000, height, [sizes], 0, 0, gap, section_gap=section_gap)
+    assert not plan.scroll
+    assert _stack_height(sizes, plan.columns[0], plan.toggle_h, gap,
+                         section_gap) <= height
+    # The same registers as one flat group would get bigger tiles.
+    flat = fit(1000, height, [sum(sizes)], 0, 0, gap, section_gap=section_gap)
+    assert flat.toggle_w > plan.toggle_w
+
+
+def test_section_gap_costs_height():
+    tight = fit(1000, 400, [[6, 6, 1]], 0, 0, 4, section_gap=4)
+    loose = fit(1000, 400, [[6, 6, 1]], 0, 0, 4, section_gap=60)
+    assert loose.toggle_w < tight.toggle_w
+
+
+def test_empty_sub_groups_are_ignored():
+    assert fit(1000, 600, [[5, 0, 1]], 0, 0, 4) == fit(1000, 600, [[5, 1]], 0, 0, 4)
+
+
+def test_coupler_blocks_wrap_at_the_largest_block():
+    plan = fit(10000, 10000, [], [8, 5, 8], 0, 4)
+    assert plan.coupler_columns == 8
+
+
+def test_coupler_blocks_stack_in_the_height():
+    gap, section_gap, height = 4, 16, 400
+    blocks = [7, 7, 7]
+    plan = fit(1000, height, [], blocks, 0, gap, section_gap=section_gap)
+    assert not plan.scroll
+    assert _stack_height(blocks, plan.coupler_columns, plan.toggle_h, gap,
+                         section_gap) <= height
+    one_block = fit(1000, height, [], sum(blocks), 0, gap, section_gap=section_gap)
+    assert one_block.toggle_w >= plan.toggle_w
+
+
+def test_distribute_columns_with_sub_groups():
+    assert distribute_columns([[6, 4, 1], [2]], 100) == [6, 2]
+    assert distribute_columns([[4, 4], [6]], 6) == [4, 2]
+    assert distribute_columns([[0], [3, 1]], 1) == [0, 1]
+    assert distribute_columns([[1], [5]], 7, minimum=2) == [1, 5]

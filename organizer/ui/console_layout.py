@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Sequence, Union
 
 from organizer.models.voice_types import VoiceType
 
@@ -54,29 +55,66 @@ class LayoutPlan:
     toggle_w: int
     toggle_h: int
     scroll: bool
-    # Registers per row for each keyboard group (0 for an empty group).
+    # Registers per row for each keyboard group (0 for an empty group); all
+    # sub-groups of a keyboard share it.
     columns: tuple[int, ...] = field(default_factory=tuple)
-    # Couplers per row: as many as fit at ``toggle_w`` (0 without couplers).
+    # Couplers per row in every block: as many as fit at ``toggle_w``, at
+    # most the largest block (0 without couplers).
     coupler_columns: int = 0
 
 
-def distribute_columns(counts: list[int], total: int, minimum: int = 0) -> list[int]:
+Sizes = Union[int, Sequence[int]]
+
+
+def sub_group_sizes(sizes: Sizes) -> tuple[int, ...]:
+    """Non-empty sub-group sizes; a plain ``int`` is one sub-group."""
+    if isinstance(sizes, int):
+        items = (sizes,)
+    else:
+        items = tuple(sizes)
+    return tuple(n for n in items if n > 0)
+
+
+def stack_rows(sizes: Sizes, columns: int) -> int:
+    """Tile rows of sub-groups stacked vertically, each wrapping at ``columns``."""
+    if columns <= 0:
+        return 0
+    return sum(-(-n // columns) for n in sub_group_sizes(sizes))
+
+
+def stack_height(sizes: Sizes, columns: int, h: int, gap: int,
+                 section_gap: int) -> int:
+    """Pixel height of stacked sub-groups: rows with ``gap`` between them and
+    ``section_gap`` (instead of ``gap``) between two sub-groups."""
+    parts = len(sub_group_sizes(sizes))
+    rows = stack_rows(sizes, columns)
+    if not rows:
+        return 0
+    return rows * h + (rows - parts) * gap + (parts - 1) * section_gap
+
+
+def distribute_columns(counts: list[Sizes], total: int,
+                       minimum: int = 0) -> list[int]:
     """Split ``total`` columns across groups so the tallest group is shortest.
 
-    Every non-empty group gets at least one column. ``minimum`` columns of
-    width are reserved for every group (even an empty one), and a group uses
-    its reserved columns before any spare one. Spare columns go to the group
-    with the most rows until every group fits on one row.
+    A group is an ``int`` register count or a list of sub-group counts that
+    share its columns (at most the largest sub-group's). Every non-empty
+    group gets at least one column. ``minimum`` columns of width are
+    reserved for every group (even an empty one), and a group uses its
+    reserved columns before any spare one. Spare columns go to the group
+    with the most rows until every group fits its sub-groups on one row each.
     """
-    columns = [min(n, max(1, minimum)) if n > 0 else 0 for n in counts]
+    groups = [sub_group_sizes(n) for n in counts]
+    widest = [max(g, default=0) for g in groups]
+    columns = [min(n, max(1, minimum)) if n > 0 else 0 for n in widest]
     remaining = total - group_slots(columns, minimum)
     while remaining > 0:
         best = None
-        for index, (n, c) in enumerate(zip(counts, columns)):
+        for index, (sizes, n, c) in enumerate(zip(groups, widest, columns)):
             if c == 0 or c >= n:
                 continue
-            key = (-(-n // c), n)
-            if key[0] > 1 and (best is None or key > best[0]):
+            key = (stack_rows(sizes, c), sum(sizes))
+            if best is None or key > best[0]:
                 best = (key, index)
         if best is None:
             break
@@ -92,41 +130,44 @@ def group_slots(columns: list[int], minimum: int = 0) -> int:
     return sum(max(c, minimum) for c in columns)
 
 
-def _rows(counts: list[int], columns: list[int]) -> int:
-    return max((-(-n // c) for n, c in zip(counts, columns) if c), default=0)
-
-
-def fit(width: int, height: int, group_voice_counts: list[int], coupler_count: int,
-        fixed_height: int, gap: int, general_count: int = 0,
-        group_gap: int | None = None, extra_rows: int = 0,
-        min_group_columns: int = 0) -> LayoutPlan:
+def fit(width: int, height: int, group_voice_counts: list[Sizes],
+        coupler_count: Sizes, fixed_height: int, gap: int,
+        general_count: int = 0, group_gap: int | None = None,
+        extra_rows: int = 0, min_group_columns: int = 0,
+        section_gap: int | None = None) -> LayoutPlan:
     """Largest 3:2 toggle whose wrapped layout fits.
 
     Keyboards sit side by side; each fills the columns it is given before it
-    wraps. Couplers fill as many columns as fit at the tile width.
-    ``extra_rows`` are further single rows of plan-sized tiles (none in
-    the Console now: its 30px switch rows count in the fixed height), each
-    counted with its gap. ``min_group_columns`` tile widths are reserved
-    for every group, empty ones included (the Console's row of four 30px
-    switches heads each keyboard group). Never narrower than
-    ``min_toggle_width`` (then ``scroll`` is True).
+    wraps. A keyboard is an ``int`` register count or a list of sub-group
+    counts (Fonds, Anches, Accessoires) stacked vertically, all wrapping at
+    the keyboard's columns. Couplers (an ``int`` or a list of block sizes,
+    one block per destination keyboard, each on its own rows) fill as many
+    columns as fit at the tile width, at most the largest block.
+    ``section_gap`` (default ``gap``) separates two stacked sub-groups or
+    blocks instead of the row gap. ``extra_rows`` are further single rows
+    of plan-sized tiles (none in the Console now: its 30px switch rows count
+    in the fixed height), each counted with its gap. ``min_group_columns``
+    tile widths are reserved for every group, empty ones included (the
+    Console's row of four 30px switches heads each keyboard group). Never
+    narrower than ``min_toggle_width`` (then ``scroll`` is True).
     """
     group_gap = gap * 3 if group_gap is None else group_gap
-    counts = list(group_voice_counts)
+    section_gap = gap if section_gap is None else section_gap
+    counts = [sub_group_sizes(n) for n in group_voice_counts]
+    blocks = sub_group_sizes(coupler_count)
     if min_group_columns > 0:
         groups = len(counts)
     else:
-        groups = sum(1 for n in counts if n > 0)
+        groups = sum(1 for n in counts if n)
     min_w = min_toggle_width(general_count)
 
     def per_row(w: int) -> int:
         return max((width + gap) // (w + gap), 0)
 
-    def couplers(w: int) -> tuple[int, int]:
-        if not coupler_count:
-            return 0, 0
-        cols = max(1, min(coupler_count, per_row(w)))
-        return cols, -(-coupler_count // cols)
+    def coupler_columns(w: int) -> int:
+        if not blocks:
+            return 0
+        return max(1, min(max(blocks), per_row(w)))
 
     def arrange(w: int) -> tuple[list[int], bool]:
         if not groups:
@@ -135,20 +176,24 @@ def fit(width: int, height: int, group_voice_counts: list[int], coupler_count: i
         columns = distribute_columns(counts, budget, min_group_columns)
         return columns, budget >= group_slots(columns, min_group_columns)
 
-    def height_fits(h: int, coup_rows: int, rows: int) -> bool:
-        total_rows = coup_rows + rows
-        sections = (1 if coup_rows else 0) + (1 if rows else 0)
-        gaps_h = max(total_rows - sections, 0) * gap + max(sections - 1, 0) * gap
-        gaps_h += extra_rows * gap
-        return height - fixed_height - gaps_h >= (total_rows + extra_rows) * h
+    def height_fits(h: int, coup_cols: int, columns: list[int]) -> bool:
+        coup_h = stack_height(blocks, coup_cols, h, gap, section_gap)
+        voices_h = max(
+            (stack_height(n, c, h, gap, section_gap)
+             for n, c in zip(counts, columns)),
+            default=0,
+        )
+        needed = coup_h + voices_h + (gap if coup_h and voices_h else 0)
+        needed += extra_rows * (h + gap)
+        return height - fixed_height >= needed
 
     def fits(w: int) -> tuple[bool, list[int], int]:
-        coup_cols, coup_rows = couplers(w)
+        coup_cols = coupler_columns(w)
         columns, width_ok = arrange(w)
         ok = (
             width_ok
-            and (not coupler_count or per_row(w) >= 1)
-            and height_fits(toggle_height(w), coup_rows, _rows(counts, columns))
+            and (not blocks or per_row(w) >= 1)
+            and height_fits(toggle_height(w), coup_cols, columns)
         )
         return ok, columns, coup_cols
 

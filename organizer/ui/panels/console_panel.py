@@ -35,6 +35,7 @@ from organizer.ui.console_layout import (
     console_voice_order,
     fit,
 )
+from organizer.ui.coupler_order import ordered_coupler_groups
 from organizer.ui.labels import coupler_label
 from organizer.ui.widgets.console_toggle import (
     ConsoleToggle,
@@ -52,6 +53,11 @@ VOICES_PADDING = 12
 ACTIVE_TOGGLE_SIZE = 50
 CONSOLE_MARGIN = 48  # scroll content margins + panel frames
 GROUP_GAP = GAP * 3
+# Extra space between stacked register groups (Fonds / Anches / Accessoires)
+# and between coupler blocks; no captions, only the gap separates them.
+SECTION_SPACING = GAP * 2
+# Pixels between two stacked grids: layout spacing on both sides + the gap.
+SECTION_GAP = SECTION_SPACING + 2 * GAP
 # Tile columns reserved for the R/M/A/F switch row (four 30 px tiles): every
 # keyboard group is at least this many tiles wide, even with fewer registers.
 CANCELER_TILES = SWITCH_RESERVE_COLUMNS
@@ -91,9 +97,12 @@ class ConsolePanel:
         self._console_voice_toggles: dict[int, list[ConsoleToggle]] = {}
         self._console_coupler_toggles: dict[tuple, list[ConsoleToggle]] = {}
         self._console_canceler_toggles: dict[tuple[str, str], GroupSwitchTile] = {}
+        self._console_tremolo_toggles: dict[str, list[ConsoleToggle]] = {}
         self._console_fingerprint_value: tuple | None = None
-        self._console_group_counts: list[int] = []
-        self._console_coupler_count = 0
+        # Per keyboard: sizes of its non-empty sub-groups (Fonds, Anches,
+        # Accessoires); per coupler block (destination keyboard): its size.
+        self._console_group_counts: list[list[int]] = []
+        self._console_coupler_counts: list[int] = []
         self._console_fixed_height = 0
         self._console_built = False
         layout = QVBoxLayout(self.console_page)
@@ -124,7 +133,7 @@ class ConsolePanel:
                 for k in state.keyboards
             ),
             tuple(
-                (v.voice_id, v.name, v.voice_type, v.footage)
+                (v.voice_id, v.name, v.voice_type, v.footage, v.anches)
                 for v in state.voices.values()
             ),
             tuple(c.key for c in state.couplers),
@@ -142,7 +151,11 @@ class ConsolePanel:
         self._console_voice_toggles = {}
         self._console_coupler_toggles = {}
         self._console_canceler_toggles = {}
-        self._console_voice_grids: list[tuple[QGridLayout, list[ConsoleToggle]]] = []
+        self._console_tremolo_toggles = {}
+        # Per keyboard: its stacked (grid, toggles) sub-groups.
+        self._console_voice_grids: list[
+            list[tuple[QGridLayout, list[ConsoleToggle]]]
+        ] = []
         self._console_general_count = len(generals)
 
         content = QWidget()
@@ -323,36 +336,51 @@ class ConsolePanel:
         return box
 
     def _console_build_couplers(self, generals) -> QWidget:
-        state = self.organ_service.state
+        """One block per destination keyboard (Console order), each on its
+        own rows: unison, super, sub; separated by a gap only."""
+        organ = self.organ_service
+        state = organ.state
         panel = _panel("Couplers", "console-couplers")
-        grid = QGridLayout(panel)
-        grid.setSpacing(GAP)
-        grid.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        stack = QVBoxLayout(panel)
+        stack.setSpacing(GAP)
+        stack.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         keyboards = {k.object_id: k for k in state.keyboards}
         couplers = [
             c for c in state.couplers
             if c.source_id in keyboards and c.destination_id in keyboards
         ]
-        self._console_coupler_count = len(couplers)
-        self._console_coupler_grid = grid
-        self._console_coupler_list: list[ConsoleToggle] = []
-        for index, coupler in enumerate(couplers):
-            toggle = ConsoleToggle(
-                coupler_label(
-                    keyboards[coupler.source_id],
-                    keyboards[coupler.destination_id],
-                    coupler.octave_shift,
-                ),
-                "coupler",
-                len(generals),
-                variant=coupler_variant(coupler.octave_shift),
-            )
-            toggle.clicked_toggle.connect(
-                lambda item=coupler: self._console_toggle_coupler(item)
-            )
-            self._console_coupler_toggles.setdefault(coupler.key, []).append(toggle)
-            self._console_coupler_list.append(toggle)
-            grid.addWidget(toggle, 0, index)  # re-flowed by _console_apply_scale
+        blocks = ordered_coupler_groups(couplers, organ.console_keyboard_order())
+        self._console_coupler_counts = [len(block) for block in blocks]
+        self._console_coupler_blocks: list[
+            tuple[QGridLayout, list[ConsoleToggle]]
+        ] = []
+        for position, block in enumerate(blocks):
+            if position:
+                stack.addSpacing(SECTION_SPACING)
+            grid = QGridLayout()
+            grid.setObjectName(f"console-coupler-block-{block[0].destination_id}")
+            grid.setSpacing(GAP)
+            grid.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+            block_toggles: list[ConsoleToggle] = []
+            for index, coupler in enumerate(block):
+                toggle = ConsoleToggle(
+                    coupler_label(
+                        keyboards[coupler.source_id],
+                        keyboards[coupler.destination_id],
+                        coupler.octave_shift,
+                    ),
+                    "coupler",
+                    len(generals),
+                    variant=coupler_variant(coupler.octave_shift),
+                )
+                toggle.clicked_toggle.connect(
+                    lambda item=coupler: self._console_toggle_coupler(item)
+                )
+                self._console_coupler_toggles.setdefault(coupler.key, []).append(toggle)
+                block_toggles.append(toggle)
+                grid.addWidget(toggle, 0, index)  # re-flowed by _console_apply_scale
+            self._console_coupler_blocks.append((grid, block_toggles))
+            stack.addLayout(grid)
         return panel
 
     def _console_canceler_row(
@@ -400,11 +428,11 @@ class ConsolePanel:
         for position, keyboard_id in enumerate(order):
             keyboard = by_id[keyboard_id]
             voices = console_voice_order(organ.voices_for_keyboard(keyboard_id))
-            self._console_group_counts.append(len(voices))
             group = QWidget()
             group.setObjectName(f"console-group-{keyboard_id}")
             column = QVBoxLayout(group)
             column.setContentsMargins(0, 0, 0, 0)
+            column.setSpacing(GAP)
             header = QHBoxLayout()
             prev_button = QPushButton("<")
             prev_button.setObjectName("console-group-prev")
@@ -436,26 +464,66 @@ class ConsolePanel:
                     keyboard_id, generals, f"console-cancelers-{keyboard_id}"
                 )
             )
-            grid = QGridLayout()
-            grid.setSpacing(GAP)
-            group_toggles: list[ConsoleToggle] = []
-            for index, voice in enumerate(voices):
-                toggle = ConsoleToggle(
-                    voice_label(voice), "voice", len(generals),
-                    variant=voice.voice_type.value,
-                )
-                toggle.clicked_toggle.connect(
-                    lambda item=voice: self._console_toggle_voice(item)
-                )
-                self._console_voice_toggles.setdefault(voice.voice_id, []).append(toggle)
-                group_toggles.append(toggle)
-                grid.addWidget(toggle, 0, index)  # re-flowed by _console_apply_scale
-            self._console_voice_grids.append((grid, group_toggles))
-            column.addLayout(grid)
+            keyboard_grids: list[tuple[QGridLayout, list[ConsoleToggle]]] = []
+            sizes: list[int] = []
+            for key, members in (
+                ("fonds", [v for v in voices if not v.anches]),
+                ("anches", [v for v in voices if v.anches]),
+            ):
+                if not members:
+                    continue
+                section_toggles: list[ConsoleToggle] = []
+                for voice in members:
+                    toggle = ConsoleToggle(
+                        voice_label(voice), "voice", len(generals),
+                        variant=voice.voice_type.value,
+                    )
+                    toggle.clicked_toggle.connect(
+                        lambda item=voice: self._console_toggle_voice(item)
+                    )
+                    self._console_voice_toggles.setdefault(
+                        voice.voice_id, []
+                    ).append(toggle)
+                    section_toggles.append(toggle)
+                keyboard_grids.append(self._console_section_grid(
+                    column, f"console-{key}-{keyboard_id}", section_toggles,
+                    bool(keyboard_grids),
+                ))
+                sizes.append(len(section_toggles))
+            # Accessoires: always present (every keyboard has a Tremolo).
+            tremolo = ConsoleToggle("Tremolo", "tremolo", len(generals))
+            tremolo.clicked_toggle.connect(
+                lambda kid=keyboard_id: self._console_toggle_tremolo(kid)
+            )
+            self._console_tremolo_toggles.setdefault(keyboard_id, []).append(tremolo)
+            keyboard_grids.append(self._console_section_grid(
+                column, f"console-accessoires-{keyboard_id}", [tremolo],
+                bool(keyboard_grids),
+            ))
+            sizes.append(1)
+            self._console_voice_grids.append(keyboard_grids)
+            self._console_group_counts.append(sizes)
             column.addStretch(1)
             row.addWidget(group, 0, Qt.AlignmentFlag.AlignTop)
         row.addStretch(1)
         return panel
+
+    @staticmethod
+    def _console_section_grid(
+        column: QVBoxLayout, name: str, toggles: list, gap_before: bool
+    ) -> tuple[QGridLayout, list]:
+        """One stacked register group (no caption; a gap separates it)."""
+        if gap_before:
+            column.addSpacing(SECTION_SPACING)
+        grid = QGridLayout()
+        grid.setObjectName(name)
+        grid.setSpacing(GAP)
+        # Short groups stay left-aligned instead of spreading over the width.
+        grid.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        for index, toggle in enumerate(toggles):
+            grid.addWidget(toggle, 0, index)  # re-flowed by _console_apply_scale
+        column.addLayout(grid)
+        return grid, toggles
 
     def _console_build_bottom(self) -> QWidget:
         state = self.organ_service.state
@@ -554,25 +622,26 @@ class ConsolePanel:
             viewport.width() - CONSOLE_MARGIN,
             viewport.height(),
             self._console_group_counts,
-            self._console_coupler_count,
+            self._console_coupler_counts,
             self._console_fixed_height,
             GAP,
             self._console_general_count,
             GROUP_GAP,
             self._console_extra_rows,
             min_group_columns=CANCELER_TILES,
+            section_gap=SECTION_GAP,
         )
-        for (grid, group_toggles), columns in zip(
+        for keyboard_grids, columns in zip(
             self._console_voice_grids, plan.columns
         ):
-            self._console_reflow(grid, group_toggles, columns)
-        self._console_reflow(
-            self._console_coupler_grid, self._console_coupler_list,
-            plan.coupler_columns,
-        )
+            for grid, section_toggles in keyboard_grids:
+                self._console_reflow(grid, section_toggles, columns)
+        for grid, block_toggles in self._console_coupler_blocks:
+            self._console_reflow(grid, block_toggles, plan.coupler_columns)
         for toggles in (
             *self._console_voice_toggles.values(),
             *self._console_coupler_toggles.values(),
+            *self._console_tremolo_toggles.values(),
         ):
             for toggle in toggles:
                 toggle.set_scale(plan.toggle_w, plan.toggle_h)
@@ -638,6 +707,20 @@ class ConsolePanel:
                 toggle.indicators.set_states(
                     reed, mixture, voice.crescendo_enabled, lit, hints
                 )
+        for keyboard_id, toggles in self._console_tremolo_toggles.items():
+            tremolo = state.tremolos.get(keyboard_id)
+            if tremolo is None:
+                continue
+            includes = [g.tremolo_states.get(keyboard_id, False) for g in generals]
+            lit = [f and g.general_id == active_id for f, g in zip(includes, generals)]
+            hints = [f and not on for f, on in zip(includes, lit)]
+            # Hand state only, like the Registers box; Reed/Mixture never lit.
+            enabled = organ.tremolo_enabled(keyboard_id)
+            for toggle in toggles:
+                toggle.set_checked(enabled)
+                toggle.indicators.set_states(
+                    False, False, tremolo.crescendo_enabled, lit, hints
+                )
         for (kind, scope), toggle in self._console_canceler_toggles.items():
             try:
                 toggle.set_checked(self._switch_state(kind, scope))
@@ -692,6 +775,13 @@ class ConsolePanel:
         # Hand register only, like the Voices tab; Crescendo/General show in
         # the indicators.
         self._update_voice(voice, enabled=not voice.enabled)
+        self._console_refresh()
+
+    def _console_toggle_tremolo(self, keyboard_id: str) -> None:
+        # Same path as the Registers Tremolo box (model-only, hand state).
+        self._tremolo_toggled(
+            keyboard_id, not self.organ_service.tremolo_enabled(keyboard_id)
+        )
         self._console_refresh()
 
     def _console_toggle_canceler(self, kind: str, scope: str) -> None:
