@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRect, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen, QRadialGradient
 from PySide6.QtWidgets import (
     QAbstractButton,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -470,3 +471,30 @@ class GroupSwitchTile(QAbstractButton):
         font.setBold(True)
         painter.setFont(font)
         painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.text())
+
+
+class ArrowButton(QPushButton):
+    """Icon-only ``<`` / ``>`` button of a Console group header.
+
+    The icon follows the theme (``theme_changed`` reaches a bound method, so
+    the connection dies with the button when the Console is rebuilt).
+    """
+
+    def __init__(self, icon_name: str, tooltip: str, parent=None) -> None:
+        super().__init__(parent)
+        self._icon_name = icon_name
+        self.setToolTip(tooltip)
+        self.setAccessibleName(tooltip)
+        self.setIconSize(QSize(14, 14))
+        self._apply_icon()
+        current_theme_manager().theme_changed.connect(self._apply_icon)
+
+    def _apply_icon(self, *_args) -> None:
+        manager = current_theme_manager()
+        color = "text_primary" if self.isEnabled() else "text_secondary"
+        self.setIcon(manager.icon(self._icon_name, color, 14))
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.EnabledChange:
+            self._apply_icon()

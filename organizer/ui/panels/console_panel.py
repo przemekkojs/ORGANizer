@@ -39,6 +39,7 @@ from organizer.ui.console_layout import (
 from organizer.ui.coupler_order import ordered_coupler_groups
 from organizer.ui.labels import coupler_label
 from organizer.ui.widgets.console_toggle import (
+    ArrowButton,
     ConsoleToggle,
     GroupSwitchTile,
     SWITCHES,
@@ -161,6 +162,7 @@ class ConsolePanel:
         state = organ.state
         generals = list(state.generals)
         self._console_voice_toggles = {}
+        self._console_header_sliders: dict[str, tuple] = {}
         self._console_coupler_toggles = {}
         self._console_canceler_toggles = {}
         self._console_tremolo_toggles = {}
@@ -447,10 +449,10 @@ class ConsolePanel:
             column.setContentsMargins(0, 0, 0, 0)
             column.setSpacing(GAP)
             header = QHBoxLayout()
-            prev_button = QPushButton("<")
+            prev_button = ArrowButton("arrow-left", "Move keyboard left")
             prev_button.setObjectName("console-group-prev")
             prev_button.setEnabled(position > 0)
-            next_button = QPushButton(">")
+            next_button = ArrowButton("arrow-right", "Move keyboard right")
             next_button.setObjectName("console-group-next")
             next_button.setEnabled(position < len(order) - 1)
             for button in (prev_button, next_button):
@@ -470,6 +472,12 @@ class ConsolePanel:
             )
             header.addWidget(prev_button)
             header.addWidget(name, 1)
+            swell = next(
+                (c for c in self.organ_service.state.swells if c.object_id == keyboard.swell_id),
+                None,
+            )
+            if swell is not None:
+                header.addWidget(self._console_header_slider(keyboard, swell), 2)
             header.addWidget(next_button)
             column.addLayout(header)
             column.addWidget(
@@ -524,6 +532,23 @@ class ConsolePanel:
         row.addStretch(1)
         return panel
 
+    def _console_header_slider(self, keyboard, swell) -> QSlider:
+        """The keyboard's swell next to its name (same handler as the bottom
+        Swell sliders); it never widens the group."""
+        slider = QSlider(Qt.Orientation.Horizontal)
+        slider.setObjectName(f"console-group-swell-{keyboard.object_id}")
+        slider.setRange(0, 127)
+        slider.setValue(swell.value)
+        slider.setToolTip(swell.name)
+        slider.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        slider.setMinimumWidth(40)
+        slider.valueChanged.connect(
+            lambda value, item=swell:
+                self._set_controller_value("Swell", item, value)
+        )
+        self._console_header_sliders[keyboard.object_id] = (swell, slider)
+        return slider
+
     @staticmethod
     def _console_section_grid(
         column: QVBoxLayout, name: str, toggles: list, gap_before: bool
@@ -551,7 +576,13 @@ class ConsolePanel:
         entries = []
         if state.crescendo is not None:
             entries.append(("console-crescendo", state.crescendo, True))
-        entries += [(f"console-swell-{i}", c, False) for i, c in enumerate(state.swells)]
+        # A swell assigned to a keyboard lives in that keyboard's header.
+        in_header = {k.swell_id for k in state.keyboards if k.swell_id}
+        entries += [
+            (f"console-swell-{i}", c, False)
+            for i, c in enumerate(state.swells)
+            if c.object_id not in in_header
+        ]
         entries += [
             (f"console-general-swell-{i}", c, False)
             for i, c in enumerate(state.general_swells)
@@ -761,6 +792,10 @@ class ConsolePanel:
             button.setChecked(general.general_id == active)
         self._console_hr_button.setChecked(active is None)
         self._console_update_combination_display()
+        for swell, header_slider in self._console_header_sliders.values():
+            header_slider.blockSignals(True)
+            header_slider.setValue(swell.value)
+            header_slider.blockSignals(False)
         for controller, slider, active_box, inverted_box, is_crescendo, toggle in (
             self._console_controller_views.values()
         ):
