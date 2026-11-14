@@ -146,6 +146,10 @@ def change_keyboard_device(w, o, mp, _t):
     w._change_keyboard_device(_keyboard(o), "other")
 
 
+def change_keyboard_swell(w, o, mp, _t):
+    w._change_keyboard_swell(_keyboard(o), _swell(o).object_id)
+
+
 def add_swell(w, o, mp, _t):
     mp.setattr(PANELS + "controllers_panel.AddControllerDialog", _Dialog)
     w._add_controller("Swell")
@@ -433,10 +437,15 @@ CASES = [
     (change_keyboard_device, {K},
      "device combo/status on the card only: Generals availability is "
      "keyboard/host based, not device based"),
-    (add_swell, {C}, "Swell card; General Swell cards list the Swells"),
+    (change_keyboard_swell, {K},
+     "swell picker on the card only; the Console rebuilds via its fingerprint"),
+    (add_swell, {C, K},
+     "Swell card; General Swell cards and keyboard swell pickers list the Swells"),
     (add_general_swell, {C}, "General Swell card on the Swells tab"),
-    (rename_swell, {C}, "Swell card and General Swell checkbox labels"),
-    (remove_swell, {C}, "Swell card and General Swell checkboxes"),
+    (rename_swell, {C, K},
+     "Swell card, General Swell checkbox labels, keyboard swell pickers"),
+    (remove_swell, {C, K},
+     "Swell card, General Swell checkboxes, keyboard swell pickers"),
     (scan_swell_cc, {C}, "Swell card device/CC"),
     (rename_crescendo_device, {CR}, "Crescendo card only"),
     (remove_crescendo_device, {CR, V},

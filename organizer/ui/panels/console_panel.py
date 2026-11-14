@@ -129,7 +129,8 @@ class ConsolePanel:
             organ.active_profile_name,
             tuple(organ.console_keyboard_order()),
             tuple(
-                (k.object_id, k.name, tuple(v.voice_id for v in organ.voices_for_keyboard(k.object_id)))
+                (k.object_id, k.name, k.swell_id,
+                 tuple(v.voice_id for v in organ.voices_for_keyboard(k.object_id)))
                 for k in state.keyboards
             ),
             tuple(
