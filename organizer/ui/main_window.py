@@ -1,8 +1,9 @@
 import json
+from pathlib import Path
 from collections.abc import Callable
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -82,6 +83,7 @@ class MainWindow(
         self.setWindowTitle("ORGANizer")
         self.resize(1180, 820)
         self.setMinimumSize(780, 560)
+        self.setWindowIcon(QIcon(str(Path(__file__).resolve().parent / "favicon.ico")))
         self._controller_views: dict[str, tuple[QSlider, QLabel]] = {}
         self._voice_toggles: dict[int, list[QCheckBox]] = {}
         self._canceler_toggles: dict[
@@ -303,7 +305,10 @@ class MainWindow(
     def _open_preferences(self) -> None:
         if self._ui_settings is None:
             self._ui_settings = UiSettings()
+        before = self._ui_settings.register_button_size
         PreferencesDialog(current_theme_manager(), self._ui_settings, self).exec()
+        if self._ui_settings.register_button_size is not before:
+            self._apply_register_button_size()
 
     def _connect_services(self) -> None:
         self.rescan_button.clicked.connect(self.midi_service.rescan)

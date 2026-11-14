@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen, QRadialGradient
+from PySide6.QtCore import QEvent, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen, QRadialGradient
 from PySide6.QtWidgets import (
     QAbstractButton,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -20,7 +21,17 @@ from organizer.ui.console_layout import (
     min_toggle_width,
     toggle_height,
 )
+from organizer.ui.console_sizes import ButtonSize, largest_font_px, size_spec
 from organizer.ui.theming.manager import current_theme_manager
+
+# Names every size must fit (the longest voices the Console has to show).
+REFERENCE_LABELS = ("Lieblich gedackt 16'", "Trompette harmonique 8'")
+# Compact lamps: dots of this diameter wrapped over the tile's top edge.
+DOT_SIZE = 4
+DOT_SPACING = 1
+MIN_FONT_PX = 6
+LAYOUT_SPACING = 2  # gap between the lamp rows and the name label
+_font_cache: dict[tuple, int] = {}
 
 # Colors are semantic theme roles (see organizer/themes/*/colors.json), read at
 # paint time so a runtime theme switch only needs a repaint. Main toggle: hand
@@ -159,14 +170,17 @@ class _Indicator(QWidget):
 class IndicatorRow(QWidget):
     """ReedActive, MixtureActive, Crescendo, then one indicator per General."""
 
-    def __init__(self, general_count: int, parent=None) -> None:
+    def __init__(self, general_count: int, parent=None, dots: bool = False) -> None:
         super().__init__(parent)
         self.setObjectName("console-indicators")
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(INDICATOR_SPACING)
-        layout.addStretch(1)
+        self._dots = dots
+        layout = None
+        if not dots:
+            layout = QHBoxLayout(self)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(INDICATOR_SPACING)
+            layout.addStretch(1)
         self.reed = _Indicator("indicator-reed", "reed")
         self.mixture = _Indicator("indicator-mixture", "mixture")
         self.crescendo = _Indicator("indicator-crescendo", "crescendo")
@@ -176,8 +190,12 @@ class IndicatorRow(QWidget):
         ]
         self.indicators = [self.reed, self.mixture, self.crescendo, *self.generals]
         for item in self.indicators:
-            layout.addWidget(item)
-        layout.addStretch(1)
+            if layout is not None:
+                layout.addWidget(item)
+            else:
+                item.setParent(self)
+        if layout is not None:
+            layout.addStretch(1)
 
     def set_states(
         self,
@@ -204,6 +222,19 @@ class IndicatorRow(QWidget):
         for item in self.indicators:
             item.setFixedSize(size, size)
 
+    def arrange_dots(self, width: int) -> int:
+        """Compact mode: wrap ``DOT_SIZE`` dots into rows of ``width``; returns
+        the height used (the row widget is resized to it)."""
+        step = DOT_SIZE + DOT_SPACING
+        per_row = max(1, (width + DOT_SPACING) // step)
+        for index, item in enumerate(self.indicators):
+            item.setFixedSize(DOT_SIZE, DOT_SIZE)
+            item.move((index % per_row) * step, (index // per_row) * step)
+        rows = -(-len(self.indicators) // per_row)
+        height = rows * step - DOT_SPACING
+        self.setFixedSize(width, height)
+        return height
+
 
 class ConsoleToggle(QWidget):
     clicked_toggle = Signal()
@@ -211,20 +242,25 @@ class ConsoleToggle(QWidget):
     def __init__(
         self, title: str, role: str, general_count: int, parent=None,
         variant: str | None = None,
+        size: ButtonSize = ButtonSize.MEDIUM,
     ) -> None:
         super().__init__(parent)
+        self._size = size
+        self._title = title
         self.setObjectName(f"console-{role}")
         self.setProperty("role", role)
         self.setProperty("variant", variant)
         self._variant = variant
-        self._min_width = min_toggle_width(general_count)
+        self._min_width = min_toggle_width(general_count, size)
         self.setProperty("checked", False)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._checked = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(TOGGLE_MARGIN, TOGGLE_MARGIN, TOGGLE_MARGIN, TOGGLE_MARGIN)
-        layout.setSpacing(2)
-        self.indicators = IndicatorRow(general_count)
+        layout.setSpacing(LAYOUT_SPACING)
+        self.indicators = IndicatorRow(
+            general_count, dots=size_spec(size).dot_lamps
+        )
         layout.addWidget(self.indicators)
         self.name_label = QLabel(title)
         self.name_label.setObjectName("console-name")
@@ -234,7 +270,9 @@ class ConsoleToggle(QWidget):
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
         )
         layout.addWidget(self.name_label, 1)
-        self.setMinimumSize(self._min_width, toggle_height(self._min_width))
+        self.setMinimumSize(self._min_width, toggle_height(self._min_width, size))
+        if size_spec(size).dot_lamps:
+            self.setToolTip(title)  # the 45 px label may be tiny: full name here
         self._apply_label_color()
         current_theme_manager().theme_changed.connect(self._on_theme_changed)
 
@@ -289,25 +327,73 @@ class ConsoleToggle(QWidget):
         self.update()
 
     def set_scale(self, width: int, height: int) -> None:
-        """Size as a 3:2 tile: the height follows the (clamped) width.
+        """Size the tile for its preset: Medium is 3:2, Compact and Large are
+        square; the height always follows the (clamped) width.
 
         ``height`` is accepted so callers can pass a ``LayoutPlan``'s
-        ``(toggle_w, toggle_h)`` pair, but it is ignored: the height is always
-        ``toggle_height(width)``, so the ratio never drifts.
+        ``(toggle_w, toggle_h)`` pair, but it is ignored.
         """
         del height
         width = max(width, self._min_width)
-        height = toggle_height(width)
+        height = toggle_height(width, self._size)
         self.setFixedSize(width, height)
-        font = self.name_label.font()
-        font.setPixelSize(max(8, min(width // 9, height // 5)))
-        self.name_label.setFont(font)
         count = len(self.indicators.indicators)
-        room = (
-            width - 2 * TOGGLE_MARGIN - (count - 1) * INDICATOR_SPACING
-        ) // count
-        wanted = max(MIN_INDICATOR, min(width, height) // 9 + 4)
-        self.indicators.set_indicator_size(max(MIN_INDICATOR, min(wanted, room)))
+        inner = width - 2 * TOGGLE_MARGIN
+        if size_spec(self._size).dot_lamps:
+            self._indicator_height = self.indicators.arrange_dots(inner)
+        else:
+            room = (inner - (count - 1) * INDICATOR_SPACING) // count
+            wanted = max(MIN_INDICATOR, min(width, height) // 9 + 4)
+            lamp = max(MIN_INDICATOR, min(wanted, room))
+            self.indicators.set_indicator_size(lamp)
+            self._indicator_height = lamp
+        label_height = (
+            height - 2 * TOGGLE_MARGIN - self._indicator_height - LAYOUT_SPACING
+        )
+        font = self.name_label.font()
+        px = self._label_font_px(font, inner, label_height)
+        # A word wider than the tile (a long keyboard name in a coupler label)
+        # would be clipped: this tile alone shrinks until its words fit.
+        words = self._title.split()
+        while px > MIN_FONT_PX:
+            font.setPixelSize(px)
+            metrics = QFontMetrics(font)
+            if all(metrics.horizontalAdvance(word) <= inner for word in words):
+                break
+            px -= 1
+        font.setPixelSize(px)
+        self.name_label.setFont(font)
+
+    def indicators_height(self) -> int:
+        """Pixel height of the lamp rows at the current scale."""
+        return getattr(self, "_indicator_height", 0)
+
+    @staticmethod
+    def _label_font_px(font, width: int, height: int) -> int:
+        """Largest pixel size at which both reference names wrap inside
+        ``width`` x ``height``; one value per (family, size) so every tile of
+        a preset shares one font."""
+        key = (font.family(), width, height)
+        cached = _font_cache.get(key)
+        if cached is not None:
+            return cached
+        probe = font
+
+        def fits(px: int) -> bool:
+            probe.setPixelSize(px)
+            metrics = QFontMetrics(probe)
+            for text in REFERENCE_LABELS:
+                rect = metrics.boundingRect(
+                    QRect(0, 0, width, 10000),
+                    Qt.TextFlag.TextWordWrap.value | Qt.AlignmentFlag.AlignCenter.value,
+                    text,
+                )
+                if rect.width() > width or rect.height() > height:
+                    return False
+            return True
+
+        _font_cache[key] = largest_font_px(fits)
+        return _font_cache[key]
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
@@ -397,3 +483,30 @@ class GroupSwitchTile(QAbstractButton):
         font.setBold(True)
         painter.setFont(font)
         painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.text())
+
+
+class ArrowButton(QPushButton):
+    """Icon-only ``<`` / ``>`` button of a Console group header.
+
+    The icon follows the theme (``theme_changed`` reaches a bound method, so
+    the connection dies with the button when the Console is rebuilt).
+    """
+
+    def __init__(self, icon_name: str, tooltip: str, parent=None) -> None:
+        super().__init__(parent)
+        self._icon_name = icon_name
+        self.setToolTip(tooltip)
+        self.setAccessibleName(tooltip)
+        self.setIconSize(QSize(14, 14))
+        self._apply_icon()
+        current_theme_manager().theme_changed.connect(self._apply_icon)
+
+    def _apply_icon(self, *_args) -> None:
+        manager = current_theme_manager()
+        color = "text_primary" if self.isEnabled() else "text_secondary"
+        self.setIcon(manager.icon(self._icon_name, color, 14))
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.EnabledChange:
+            self._apply_icon()

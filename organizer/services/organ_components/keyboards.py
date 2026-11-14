@@ -110,6 +110,25 @@ class KeyboardManager:
         self._keyboard(object_id).name = required_name(name)
         self._ctx.host.save()
 
+    def set_keyboard_swell(self, object_id: str, swell_id: str | None) -> None:
+        """Link one swell to a keyboard; a swell belongs to one keyboard only."""
+        keyboard = next(
+            (k for k in self._ctx.state.keyboards if k.object_id == object_id),
+            None,
+        )
+        if keyboard is None:
+            raise ValueError(f"Unknown keyboard: {object_id}")
+        if swell_id is not None and not any(
+            item.object_id == swell_id for item in self._ctx.state.swells
+        ):
+            raise ValueError(f"Unknown swell: {swell_id}")
+        if swell_id is not None:
+            for other in self._ctx.state.keyboards:
+                if other.swell_id == swell_id:
+                    other.swell_id = None
+        keyboard.swell_id = swell_id
+        self._ctx.host.save()
+
     def assign_keyboard(
         self, object_id: str, device_id: str, channel: int
     ) -> None:

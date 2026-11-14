@@ -5,6 +5,7 @@ widgets so they stay callable as ``MainWindow.<method>``."""
 
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDialog,
     QFormLayout,
     QGroupBox,
@@ -71,6 +72,18 @@ class KeyboardsPanel:
                 keyboard.device_id,
             )
             form.addRow("Assigned MIDI device", device_combo)
+            swell_combo = QComboBox()
+            swell_combo.setObjectName("keyboard-swell")
+            swell_combo.addItem("None", None)
+            for swell in self.organ_service.state.swells:
+                swell_combo.addItem(swell.name, swell.object_id)
+            index = swell_combo.findData(keyboard.swell_id)
+            swell_combo.setCurrentIndex(max(index, 0))
+            form.addRow("Swell (Console header)", swell_combo)
+            swell_combo.currentIndexChanged.connect(
+                lambda _index, item=keyboard, combo=swell_combo:
+                    self._change_keyboard_swell(item, combo.currentData())
+            )
             layout.addLayout(form)
             device_combo.currentIndexChanged.connect(
                 lambda _index, item=keyboard, combo=device_combo:
@@ -236,6 +249,20 @@ class KeyboardsPanel:
         Keyboards cards, Registers (coupler grid, voice groups) and the
         Crescendo and Generals matrices (keyboard sections, coupler rows)."""
         return (Panel.KEYBOARDS, Panel.VOICES, Panel.CRESCENDO, Panel.GENERALS)
+
+    def _change_keyboard_swell(
+        self, keyboard: OrganKeyboard, swell_id: str | None
+    ) -> None:
+        if keyboard.swell_id == swell_id:
+            return
+        if self._perform(
+            lambda: self.organ_service.set_keyboard_swell(
+                keyboard.object_id, swell_id
+            )
+        ):
+            # A swell belongs to one keyboard: other cards may have lost it.
+            # The Console rebuilds through its structure fingerprint.
+            self._refresh(Panel.KEYBOARDS)
 
     def _change_keyboard_device(
         self, keyboard: OrganKeyboard, device_id: str

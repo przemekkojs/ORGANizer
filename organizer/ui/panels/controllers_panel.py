@@ -266,6 +266,9 @@ class ControllersPanel:
         panels = cls._controller_panels(kind)
         if kind == "Crescendo":
             panels += (Panel.VOICES,)
+        if kind == "Swell":
+            # Keyboard cards list the Swells in their swell picker.
+            panels += (Panel.KEYBOARDS,)
         return panels
 
     def _controller_kind(self, controller: ControllerObject) -> str:
@@ -338,7 +341,10 @@ class ControllersPanel:
                 kind, controller.object_id, name=name
             )
         ):
-            self._refresh(*self._controller_panels(kind))
+            panels = self._controller_panels(kind)
+            if kind == "Swell":
+                panels += (Panel.KEYBOARDS,)  # swell picker on keyboard cards
+            self._refresh(*panels)
 
     def _remove_controller(self, kind: str, controller: ControllerObject) -> None:
         if not confirm_delete(self, controller.name, kind):

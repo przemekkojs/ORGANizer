@@ -29,7 +29,11 @@ from organizer.models import (
     voice_label,
 )
 from organizer.ui.render_scope import Panel
+from organizer.ui.console_sizes import ButtonSize
 from organizer.ui.console_layout import (
+    HEADER_MIN_WIDTH,
+    digit_square_side,
+    group_reserve_columns,
     SWITCH_RESERVE_COLUMNS,
     SWITCH_SIZE,
     console_voice_order,
@@ -38,6 +42,7 @@ from organizer.ui.console_layout import (
 from organizer.ui.coupler_order import ordered_coupler_groups
 from organizer.ui.labels import coupler_label
 from organizer.ui.widgets.console_toggle import (
+    ArrowButton,
     ConsoleToggle,
     GroupSwitchTile,
     SWITCHES,
@@ -47,6 +52,8 @@ from organizer.ui.widgets.console_toggle import (
 GAP = 4
 HEADER_HEIGHT = 30
 BUTTON_WIDTH = 96  # fits "Trigger" with margin
+COMB_BUTTON_WIDTH = 72  # Combinations panel buttons ("+1000", "Trigger")
+COMB_ROW_HEIGHT = 34
 SPREAD_MAX_WIDTH = 1200
 PANEL_EXTRA_HEIGHT = 44  # frame + caption of one titled panel
 VOICES_PADDING = 12
@@ -122,14 +129,25 @@ class ConsolePanel:
     def _console_show(self) -> None:
         self._console_build()
 
+    def _console_size(self) -> ButtonSize:
+        """Register button size from Preferences (Medium before any is saved)."""
+        settings = getattr(self, "_ui_settings", None)
+        return settings.register_button_size if settings else ButtonSize.MEDIUM
+
+    def _apply_register_button_size(self) -> None:
+        """Rebuild the Console after the size changed (the fingerprint carries it)."""
+        self._console_refresh()
+
     def _console_fingerprint(self) -> tuple:
         organ = self.organ_service
         state = organ.state
         return (
+            self._console_size(),
             organ.active_profile_name,
             tuple(organ.console_keyboard_order()),
             tuple(
-                (k.object_id, k.name, tuple(v.voice_id for v in organ.voices_for_keyboard(k.object_id)))
+                (k.object_id, k.name, k.swell_id,
+                 tuple(v.voice_id for v in organ.voices_for_keyboard(k.object_id)))
                 for k in state.keyboards
             ),
             tuple(
@@ -149,6 +167,7 @@ class ConsolePanel:
         state = organ.state
         generals = list(state.generals)
         self._console_voice_toggles = {}
+        self._console_header_sliders: dict[str, tuple] = {}
         self._console_coupler_toggles = {}
         self._console_canceler_toggles = {}
         self._console_tremolo_toggles = {}
@@ -213,18 +232,22 @@ class ConsolePanel:
         self._console_apply_scale()
 
     def _console_build_combinations(self) -> QWidget:
+        """Digit squares | number, active and actions | step and truncate grid."""
         controller = self._combination_controller
         box = _panel("Combinations", "console-combinations")
         layout = QVBoxLayout(box)
         layout.setSpacing(GAP * 2)
         names = combination_controls()
 
-        def button(label, name, action, *parts, primary=False) -> QPushButton:
+        def button(label, name, action, *parts, primary=False,
+                   width=COMB_BUTTON_WIDTH, height=COMB_ROW_HEIGHT) -> QPushButton:
             control_id = midi_control_id("combination", *parts)
             assert control_id in names
             widget = QPushButton(label)
             widget.setObjectName(name)
-            widget.setFixedWidth(BUTTON_WIDTH)
+            widget.setFixedSize(width, height)
+            if width == height:
+                widget.setProperty("compact", True)  # no side padding (console.qss)
             if primary:
                 widget.setProperty("role", "confirm")
             widget.clicked.connect(
@@ -243,55 +266,83 @@ class ConsolePanel:
                 "step", amount,
             )
 
+        # Four rows of COMB_ROW_HEIGHT: the right-hand block; the digits take
+        # half of it.
+        block_height = 4 * COMB_ROW_HEIGHT + 3 * GAP
+        bar_width = 3 * COMB_BUTTON_WIDTH + 2 * GAP  # Cancel + Reset + Trigger
+
         self.console_comb_number = QLabel()
         self.console_comb_number.setObjectName("console-comb-number")
         self.console_comb_number.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.console_comb_number.setFixedWidth(BUTTON_WIDTH * 2)
+        self.console_comb_number.setFixedSize(
+            bar_width, 2 * COMB_ROW_HEIGHT + GAP
+        )
         self.console_comb_active = QLabel()
         self.console_comb_active.setObjectName("console-comb-active")
         self.console_comb_active.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.console_comb_active.setFixedWidth(BUTTON_WIDTH * 2)
+        self.console_comb_active.setFixedSize(bar_width, COMB_ROW_HEIGHT)
 
-        _centered(layout, _spread([
-            step(-1000), step(-100), step(-10),
-            button(MINUS, "console-comb-previous",
-                   lambda: controller.adjust(-1, trigger=True), "previous",
-                   primary=True),
-            self.console_comb_number,
-            button("+", "console-comb-next",
-                   lambda: controller.adjust(1, trigger=True), "next",
-                   primary=True),
-            step(10), step(100), step(1000),
-        ]))
-        _centered(layout, self.console_comb_active)
+        side = digit_square_side(block_height, SPREAD_MAX_WIDTH // 2, GAP)
+        digits = QGridLayout()
+        digits.setSpacing(GAP)
+        for digit in range(10):
+            digits.addWidget(button(
+                str(digit), f"console-comb-digit-{digit}",
+                lambda value=digit: controller.digit(value, allow_save=False),
+                "digit", digit, width=side, height=side,
+            ), 0, digit)
+            digits.addWidget(button(
+                f"T{digit}", f"console-comb-tdigit-{digit}",
+                lambda value=digit: controller.trigger_digit(value),
+                "trigger-digit", digit, width=side, height=side,
+            ), 1, digit)
 
-        _centered(layout, _spread([
-            button("Cancel", "console-comb-cancel", controller.cancel, "cancel"),
-            button("Reset", "console-comb-reset", controller.reset, "reset"),
-            button("Trigger", "console-comb-trigger", controller.trigger, "trigger"),
-        ], BUTTON_WIDTH * 5))
+        middle = QGridLayout()
+        middle.setSpacing(GAP)
+        middle.addWidget(self.console_comb_number, 0, 0, 2, 3)
+        middle.addWidget(self.console_comb_active, 2, 0, 1, 3)
+        for column, (label, name, action, part) in enumerate((
+            ("Cancel", "console-comb-cancel", controller.cancel, "cancel"),
+            ("Reset", "console-comb-reset", controller.reset, "reset"),
+            ("Trigger", "console-comb-trigger", controller.trigger, "trigger"),
+        )):
+            middle.addWidget(button(label, name, action, part), 3, column)
 
-        _centered(layout, _spread([
-            button(label, f"console-comb-truncate-{divisor}",
-                   lambda value=divisor: controller.truncate(value),
-                   "truncate", divisor)
-            for label, divisor in (
-                ("___0", 10), ("__0x", 100), ("_0xx", 1000), ("0xxx", 0)
-            )
-        ], BUTTON_WIDTH * 5))
+        steps = QGridLayout()
+        steps.setSpacing(GAP)
+        steps.addWidget(button(
+            "+", "console-comb-next",
+            lambda: controller.adjust(1, trigger=True), "next", primary=True,
+        ), 0, 0)
+        steps.addWidget(button(
+            MINUS, "console-comb-previous",
+            lambda: controller.adjust(-1, trigger=True), "previous",
+            primary=True,
+        ), 1, 0)
+        for column, amount in enumerate((10, 100, 1000), start=1):
+            steps.addWidget(step(amount), 0, column)
+            steps.addWidget(step(-amount), 1, column)
+        for column, (label, divisor) in enumerate((
+            ("___0", 10), ("__0x", 100), ("_0xx", 1000), ("0xxx", 0)
+        )):
+            steps.addWidget(button(
+                label, f"console-comb-truncate-{divisor}",
+                lambda value=divisor: controller.truncate(value),
+                "truncate", divisor,
+            ), 2, column)
 
-        _centered(layout, _spread([
-            button(str(digit), f"console-comb-digit-{digit}",
-                   lambda value=digit: controller.digit(value, allow_save=False),
-                   "digit", digit)
-            for digit in range(10)
-        ]))
-        _centered(layout, _spread([
-            button(f"T{digit}", f"console-comb-tdigit-{digit}",
-                   lambda value=digit: controller.trigger_digit(value),
-                   "trigger-digit", digit)
-            for digit in range(10)
-        ]))
+        row = QWidget()
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(GAP * 3)
+        for part in (digits, middle, steps):
+            # Each part keeps its own height, top-aligned (the digits stay
+            # half as tall as the right-hand block).
+            holder = QWidget()
+            part.setContentsMargins(0, 0, 0, 0)
+            holder.setLayout(part)
+            row_layout.addWidget(holder, 0, Qt.AlignmentFlag.AlignTop)
+        _centered(layout, row)
         self._console_update_combination_display()
         return box
 
@@ -372,6 +423,7 @@ class ConsolePanel:
                     "coupler",
                     len(generals),
                     variant=coupler_variant(coupler.octave_shift),
+                    size=self._console_size(),
                 )
                 toggle.clicked_toggle.connect(
                     lambda item=coupler: self._console_toggle_coupler(item)
@@ -430,14 +482,16 @@ class ConsolePanel:
             voices = console_voice_order(organ.voices_for_keyboard(keyboard_id))
             group = QWidget()
             group.setObjectName(f"console-group-{keyboard_id}")
+            # Room for [<] name SLIDER [>] (fit() reserves the same columns).
+            group.setMinimumWidth(HEADER_MIN_WIDTH)
             column = QVBoxLayout(group)
             column.setContentsMargins(0, 0, 0, 0)
             column.setSpacing(GAP)
             header = QHBoxLayout()
-            prev_button = QPushButton("<")
+            prev_button = ArrowButton("arrow-left", "Move keyboard left")
             prev_button.setObjectName("console-group-prev")
             prev_button.setEnabled(position > 0)
-            next_button = QPushButton(">")
+            next_button = ArrowButton("arrow-right", "Move keyboard right")
             next_button.setObjectName("console-group-next")
             next_button.setEnabled(position < len(order) - 1)
             for button in (prev_button, next_button):
@@ -457,6 +511,12 @@ class ConsolePanel:
             )
             header.addWidget(prev_button)
             header.addWidget(name, 1)
+            swell = next(
+                (c for c in self.organ_service.state.swells if c.object_id == keyboard.swell_id),
+                None,
+            )
+            if swell is not None:
+                header.addWidget(self._console_header_slider(keyboard, swell), 2)
             header.addWidget(next_button)
             column.addLayout(header)
             column.addWidget(
@@ -477,6 +537,7 @@ class ConsolePanel:
                     toggle = ConsoleToggle(
                         voice_label(voice), "voice", len(generals),
                         variant=voice.voice_type.value,
+                        size=self._console_size(),
                     )
                     toggle.clicked_toggle.connect(
                         lambda item=voice: self._console_toggle_voice(item)
@@ -491,7 +552,9 @@ class ConsolePanel:
                 ))
                 sizes.append(len(section_toggles))
             # Accessoires: always present (every keyboard has a Tremolo).
-            tremolo = ConsoleToggle("Tremolo", "tremolo", len(generals))
+            tremolo = ConsoleToggle(
+                "Tremolo", "tremolo", len(generals), size=self._console_size()
+            )
             tremolo.clicked_toggle.connect(
                 lambda kid=keyboard_id: self._console_toggle_tremolo(kid)
             )
@@ -507,6 +570,23 @@ class ConsolePanel:
             row.addWidget(group, 0, Qt.AlignmentFlag.AlignTop)
         row.addStretch(1)
         return panel
+
+    def _console_header_slider(self, keyboard, swell) -> QSlider:
+        """The keyboard's swell next to its name (same handler as the bottom
+        Swell sliders); it never widens the group."""
+        slider = QSlider(Qt.Orientation.Horizontal)
+        slider.setObjectName(f"console-group-swell-{keyboard.object_id}")
+        slider.setRange(0, 127)
+        slider.setValue(swell.value)
+        slider.setToolTip(swell.name)
+        slider.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        slider.setMinimumWidth(40)
+        slider.valueChanged.connect(
+            lambda value, item=swell:
+                self._set_controller_value("Swell", item, value)
+        )
+        self._console_header_sliders[keyboard.object_id] = (swell, slider)
+        return slider
 
     @staticmethod
     def _console_section_grid(
@@ -535,7 +615,13 @@ class ConsolePanel:
         entries = []
         if state.crescendo is not None:
             entries.append(("console-crescendo", state.crescendo, True))
-        entries += [(f"console-swell-{i}", c, False) for i, c in enumerate(state.swells)]
+        # A swell assigned to a keyboard lives in that keyboard's header.
+        in_header = {k.swell_id for k in state.keyboards if k.swell_id}
+        entries += [
+            (f"console-swell-{i}", c, False)
+            for i, c in enumerate(state.swells)
+            if c.object_id not in in_header
+        ]
         entries += [
             (f"console-general-swell-{i}", c, False)
             for i, c in enumerate(state.general_swells)
@@ -628,8 +714,9 @@ class ConsolePanel:
             self._console_general_count,
             GROUP_GAP,
             self._console_extra_rows,
-            min_group_columns=CANCELER_TILES,
+            min_group_columns=group_reserve_columns(self._console_size(), GAP),
             section_gap=SECTION_GAP,
+            size=self._console_size(),
         )
         for keyboard_grids, columns in zip(
             self._console_voice_grids, plan.columns
@@ -744,6 +831,16 @@ class ConsolePanel:
             button.setChecked(general.general_id == active)
         self._console_hr_button.setChecked(active is None)
         self._console_update_combination_display()
+        for swell, header_slider in self._console_header_sliders.values():
+            header_slider.blockSignals(True)
+            header_slider.setValue(swell.value)
+            header_slider.blockSignals(False)
+            # An inactive swell sends nothing: say so instead of a dead slider.
+            header_slider.setEnabled(swell.active)
+            header_slider.setToolTip(
+                swell.name if swell.active
+                else f"{swell.name} (inactive: activate it on the Swells tab)"
+            )
         for controller, slider, active_box, inverted_box, is_crescendo, toggle in (
             self._console_controller_views.values()
         ):

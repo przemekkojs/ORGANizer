@@ -24,6 +24,8 @@ class OrganKeyboard:
     coupler_slot: int = 0
     reed_off: bool = False
     mixture_off: bool = False
+    # Optional swell shown in this keyboard's Console header (persisted).
+    swell_id: str | None = None
     # Runtime only (never persisted): group switches, ON = group sounds.
     anches_on: bool = field(default=True, compare=False)
     fonds_on: bool = field(default=True, compare=False)
@@ -264,6 +266,7 @@ class OrganState:
                         if item.voice_ids is None
                         else item.voice_ids
                     ),
+                    **({"swell_id": item.swell_id} if item.swell_id else {}),
                 }
                 for item in self.keyboards
             ],
@@ -481,6 +484,12 @@ class OrganState:
                     coupler_slot=coupler_slot,
                     reed_off=_boolean(item, "reed_off", False),
                     mixture_off=_boolean(item, "mixture_off", False),
+                    swell_id=(
+                        item["swell_id"]
+                        if isinstance(item.get("swell_id"), str)
+                        and item["swell_id"]
+                        else None
+                    ),
                 )
             )
 
@@ -505,6 +514,14 @@ class OrganState:
             _read_controller(item)
             for item in _list_of_dicts(data.get("swells", []), "swells")
         ]
+        swell_ids = {item.object_id for item in swells if item is not None}
+        claimed: set[str] = set()
+        for keyboard in keyboards:
+            # A swell belongs to one keyboard: the first claim wins.
+            if keyboard.swell_id not in swell_ids or keyboard.swell_id in claimed:
+                keyboard.swell_id = None
+            else:
+                claimed.add(keyboard.swell_id)
         general_swells = []
         for item in _list_of_dicts(data.get("general_swells", []), "general_swells"):
             general = _read_controller(item)

@@ -260,13 +260,20 @@ on/off state is applied exactly.
 ## Console tab
 
 The **Console** tab is the performance screen: profile name, combination
-controls (digits, `T` digits, steps, truncation, Cancel/Reset/Trigger, +/-),
-a steering strip (hand or the active General), a coupler grid (no per-row cap:
-as many couplers per row as fit), one voice group per keyboard side by side and
-read-only Crescendo/Swell/General Swell displays. Voice, coupler and canceler
-buttons are 3:2 rectangles (width:height), at least 90 x 60 px (wider when many
-Generals need indicator room) and at most 150 px wide; they shrink to fit the
-window, and only if that is impossible does the screen scroll. Couplers are
+controls (digit and `T` digit squares on the left, the number with Cancel/Reset/
+Trigger in the middle, +/- steps and truncation on the right), a steering strip
+(hand or the active General), a coupler grid (no per-row cap: as many couplers
+per row as fit), one voice group per keyboard side by side and read-only
+Crescendo/Swell/General Swell displays. **Settings > Preferences > Register
+button size** picks the tiles: *Compact* 45 x 45 px (lamps become small dots,
+the full name is in the tooltip), *Medium* 3:2, at least 90 x 60 px and at most
+150 px wide (wider when many Generals need indicator room; it shrinks to fit the
+window), or *Large* 90 x 90 px. The label font is chosen per size so
+"Lieblich gedackt 16'" and "Trompette harmonique 8'" fit; if the chosen size
+cannot fit the window, the screen scrolls. A keyboard's group header is
+`[<] name SLIDER [>]`: the slider is the swell assigned to that keyboard (pick
+it on the Keyboards tab; a swell belongs to one keyboard and then leaves the
+bottom row). Couplers are
 shaded gray by octave: Super lightest, unison in between, Sub darkest. Each
 button shows read-only indicators (Reed and Mixture, lit grey while that reed
 or mixture is cancelled; Crescendo; one per General). The Console never saves
