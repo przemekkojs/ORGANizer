@@ -384,6 +384,7 @@ class ConsolePanel:
                     "coupler",
                     len(generals),
                     variant=coupler_variant(coupler.octave_shift),
+                    size=self._console_size(),
                 )
                 toggle.clicked_toggle.connect(
                     lambda item=coupler: self._console_toggle_coupler(item)
@@ -489,6 +490,7 @@ class ConsolePanel:
                     toggle = ConsoleToggle(
                         voice_label(voice), "voice", len(generals),
                         variant=voice.voice_type.value,
+                        size=self._console_size(),
                     )
                     toggle.clicked_toggle.connect(
                         lambda item=voice: self._console_toggle_voice(item)
@@ -503,7 +505,9 @@ class ConsolePanel:
                 ))
                 sizes.append(len(section_toggles))
             # Accessoires: always present (every keyboard has a Tremolo).
-            tremolo = ConsoleToggle("Tremolo", "tremolo", len(generals))
+            tremolo = ConsoleToggle(
+                "Tremolo", "tremolo", len(generals), size=self._console_size()
+            )
             tremolo.clicked_toggle.connect(
                 lambda kid=keyboard_id: self._console_toggle_tremolo(kid)
             )
@@ -642,6 +646,7 @@ class ConsolePanel:
             self._console_extra_rows,
             min_group_columns=CANCELER_TILES,
             section_gap=SECTION_GAP,
+            size=self._console_size(),
         )
         for keyboard_grids, columns in zip(
             self._console_voice_grids, plan.columns

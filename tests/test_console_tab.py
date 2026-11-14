@@ -1016,3 +1016,35 @@ def test_each_coupler_block_starts_a_new_row(coupler_env):
         if previous_bottom is not None:
             assert min(tops) > previous_bottom
         previous_bottom = max(top + t.height() for top, t in zip(tops, tiles))
+
+
+def test_console_tiles_follow_the_saved_button_size(tmp_path):
+    from organizer.ui.console_sizes import ButtonSize
+    from organizer.ui.theming.settings import UiSettings
+
+    _app()
+    organ = OrganService(tmp_path / "organizer.json")
+    midi = MidiService(
+        organ,
+        rtmidi_module=FakeRtMidi(["Device", "ORGANizer-Input", "ORGANizer-Output"]),
+    )
+    organ.create_empty_profile("Sizes")
+    great = organ.add_keyboard("Great", "Manual", "great")
+    organ.add_voice(great.object_id, "Principal 8")
+    settings = UiSettings(tmp_path / "ui.json")
+    settings.save_register_button_size(ButtonSize.COMPACT)
+    window = MainWindow(organ, midi, ui_settings=settings)
+    try:
+        window.tab_widget.setCurrentWidget(window.console_page)
+        window.resize(1400, 900)
+        window._console_build()
+        toggle = next(iter(window._console_voice_toggles.values()))[0]
+        assert (toggle.width(), toggle.height()) == (45, 45)
+        before = window._console_fingerprint()
+        settings.save_register_button_size(ButtonSize.LARGE)
+        assert window._console_fingerprint() != before
+        window._apply_register_button_size()
+        toggle = next(iter(window._console_voice_toggles.values()))[0]
+        assert (toggle.width(), toggle.height()) == (90, 90)
+    finally:
+        close(window, midi)
