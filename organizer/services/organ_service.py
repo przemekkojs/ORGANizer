@@ -179,6 +179,9 @@ class OrganService:
     def remove_keyboard(self, object_id: str) -> None:
         return self._keyboards.remove_keyboard(object_id)
 
+    def set_keyboard_swell(self, object_id: str, swell_id: str | None) -> None:
+        return self._keyboards.set_keyboard_swell(object_id, swell_id)
+
     def rename_keyboard(self, object_id: str, name: str) -> None:
         return self._keyboards.rename_keyboard(object_id, name)
 

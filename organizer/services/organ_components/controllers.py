@@ -63,6 +63,9 @@ class ControllerManager:
                 general.swell_ids = [
                     swell_id for swell_id in general.swell_ids if swell_id != object_id
                 ]
+            for keyboard in self._ctx.state.keyboards:
+                if keyboard.swell_id == object_id:
+                    keyboard.swell_id = None
         elif kind == "General Swell":
             self._ctx.state.general_swells = [
                 item
