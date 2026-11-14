@@ -515,9 +515,13 @@ class OrganState:
             for item in _list_of_dicts(data.get("swells", []), "swells")
         ]
         swell_ids = {item.object_id for item in swells if item is not None}
+        claimed: set[str] = set()
         for keyboard in keyboards:
-            if keyboard.swell_id not in swell_ids:
+            # A swell belongs to one keyboard: the first claim wins.
+            if keyboard.swell_id not in swell_ids or keyboard.swell_id in claimed:
                 keyboard.swell_id = None
+            else:
+                claimed.add(keyboard.swell_id)
         general_swells = []
         for item in _list_of_dicts(data.get("general_swells", []), "general_swells"):
             general = _read_controller(item)

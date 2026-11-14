@@ -835,6 +835,12 @@ class ConsolePanel:
             header_slider.blockSignals(True)
             header_slider.setValue(swell.value)
             header_slider.blockSignals(False)
+            # An inactive swell sends nothing: say so instead of a dead slider.
+            header_slider.setEnabled(swell.active)
+            header_slider.setToolTip(
+                swell.name if swell.active
+                else f"{swell.name} (inactive: activate it on the Swells tab)"
+            )
         for controller, slider, active_box, inverted_box, is_crescendo, toggle in (
             self._console_controller_views.values()
         ):

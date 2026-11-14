@@ -71,3 +71,13 @@ def test_removing_swell_clears_assignment(tmp_path):
     organ.set_keyboard_swell(first.object_id, swell_a.object_id)
     organ.remove_controller("Swell", swell_a.object_id)
     assert first.swell_id is None
+
+
+def test_duplicate_swell_id_on_load_keeps_the_first_keyboard(tmp_path):
+    organ, first, second, swell_a, _swell_b = _organ(tmp_path)
+    data = organ.state.to_dict()
+    data["keyboards"][0]["swell_id"] = swell_a.object_id
+    data["keyboards"][1]["swell_id"] = swell_a.object_id
+    loaded = OrganState.from_dict(data)
+    assert loaded.keyboards[0].swell_id == swell_a.object_id
+    assert loaded.keyboards[1].swell_id is None

@@ -84,3 +84,18 @@ def test_arrow_buttons_have_icons_and_no_text(env):
         for button in window.findChildren(QPushButton, name):
             assert button.text() == ""
             assert not button.icon().isNull()
+
+
+def test_inactive_swell_disables_its_header_slider(env):
+    window, organ, _ = env
+    great = organ.state.keyboards[0]
+    swell = organ.state.swells[0]
+    slider = window.findChildren(QSlider, f"console-group-swell-{great.object_id}")[-1]
+    assert slider.isEnabled()
+    swell.active = False
+    window._console_update_states()
+    assert not slider.isEnabled()
+    assert "inactive" in slider.toolTip().lower()
+    swell.active = True
+    window._console_update_states()
+    assert slider.isEnabled()
