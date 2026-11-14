@@ -51,6 +51,22 @@ def toggle_height(width: int, size: ButtonSize = ButtonSize.MEDIUM) -> int:
     return width
 
 
+MIN_DIGIT_SIDE = 20
+
+
+def digit_square_side(block_height: int, available_width: int, gap: int,
+                      columns: int = 10) -> int:
+    """Side of a Combinations digit square.
+
+    Two rows of squares fill half of the right-hand block (``block_height``),
+    but ``columns`` squares and their gaps must fit ``available_width``;
+    never below ``MIN_DIGIT_SIDE``.
+    """
+    by_height = (block_height // 2 - gap) // 2
+    by_width = (available_width - (columns - 1) * gap) // columns
+    return max(MIN_DIGIT_SIDE, min(by_height, by_width))
+
+
 def console_voice_order(voices: list) -> list:
     """Display order: the given (footage, type, name) order, reeds kept together last."""
     others = [v for v in voices if v.voice_type is not VoiceType.REED]

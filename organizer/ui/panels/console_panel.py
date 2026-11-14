@@ -31,6 +31,7 @@ from organizer.models import (
 from organizer.ui.render_scope import Panel
 from organizer.ui.console_sizes import ButtonSize
 from organizer.ui.console_layout import (
+    digit_square_side,
     SWITCH_RESERVE_COLUMNS,
     SWITCH_SIZE,
     console_voice_order,
@@ -49,6 +50,8 @@ from organizer.ui.widgets.console_toggle import (
 GAP = 4
 HEADER_HEIGHT = 30
 BUTTON_WIDTH = 96  # fits "Trigger" with margin
+COMB_BUTTON_WIDTH = 72  # Combinations panel buttons ("+1000", "Trigger")
+COMB_ROW_HEIGHT = 34
 SPREAD_MAX_WIDTH = 1200
 PANEL_EXTRA_HEIGHT = 44  # frame + caption of one titled panel
 VOICES_PADDING = 12
@@ -227,18 +230,20 @@ class ConsolePanel:
         self._console_apply_scale()
 
     def _console_build_combinations(self) -> QWidget:
+        """Digit squares | number, active and actions | step and truncate grid."""
         controller = self._combination_controller
         box = _panel("Combinations", "console-combinations")
         layout = QVBoxLayout(box)
         layout.setSpacing(GAP * 2)
         names = combination_controls()
 
-        def button(label, name, action, *parts, primary=False) -> QPushButton:
+        def button(label, name, action, *parts, primary=False,
+                   width=COMB_BUTTON_WIDTH, height=COMB_ROW_HEIGHT) -> QPushButton:
             control_id = midi_control_id("combination", *parts)
             assert control_id in names
             widget = QPushButton(label)
             widget.setObjectName(name)
-            widget.setFixedWidth(BUTTON_WIDTH)
+            widget.setFixedSize(width, height)
             if primary:
                 widget.setProperty("role", "confirm")
             widget.clicked.connect(
@@ -257,55 +262,83 @@ class ConsolePanel:
                 "step", amount,
             )
 
+        # Four rows of COMB_ROW_HEIGHT: the right-hand block; the digits take
+        # half of it.
+        block_height = 4 * COMB_ROW_HEIGHT + 3 * GAP
+        bar_width = 3 * COMB_BUTTON_WIDTH + 2 * GAP  # Cancel + Reset + Trigger
+
         self.console_comb_number = QLabel()
         self.console_comb_number.setObjectName("console-comb-number")
         self.console_comb_number.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.console_comb_number.setFixedWidth(BUTTON_WIDTH * 2)
+        self.console_comb_number.setFixedSize(
+            bar_width, 2 * COMB_ROW_HEIGHT + GAP
+        )
         self.console_comb_active = QLabel()
         self.console_comb_active.setObjectName("console-comb-active")
         self.console_comb_active.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.console_comb_active.setFixedWidth(BUTTON_WIDTH * 2)
+        self.console_comb_active.setFixedSize(bar_width, COMB_ROW_HEIGHT)
 
-        _centered(layout, _spread([
-            step(-1000), step(-100), step(-10),
-            button(MINUS, "console-comb-previous",
-                   lambda: controller.adjust(-1, trigger=True), "previous",
-                   primary=True),
-            self.console_comb_number,
-            button("+", "console-comb-next",
-                   lambda: controller.adjust(1, trigger=True), "next",
-                   primary=True),
-            step(10), step(100), step(1000),
-        ]))
-        _centered(layout, self.console_comb_active)
+        side = digit_square_side(block_height, SPREAD_MAX_WIDTH // 2, GAP)
+        digits = QGridLayout()
+        digits.setSpacing(GAP)
+        for digit in range(10):
+            digits.addWidget(button(
+                str(digit), f"console-comb-digit-{digit}",
+                lambda value=digit: controller.digit(value, allow_save=False),
+                "digit", digit, width=side, height=side,
+            ), 0, digit)
+            digits.addWidget(button(
+                f"T{digit}", f"console-comb-tdigit-{digit}",
+                lambda value=digit: controller.trigger_digit(value),
+                "trigger-digit", digit, width=side, height=side,
+            ), 1, digit)
 
-        _centered(layout, _spread([
-            button("Cancel", "console-comb-cancel", controller.cancel, "cancel"),
-            button("Reset", "console-comb-reset", controller.reset, "reset"),
-            button("Trigger", "console-comb-trigger", controller.trigger, "trigger"),
-        ], BUTTON_WIDTH * 5))
+        middle = QGridLayout()
+        middle.setSpacing(GAP)
+        middle.addWidget(self.console_comb_number, 0, 0, 2, 3)
+        middle.addWidget(self.console_comb_active, 2, 0, 1, 3)
+        for column, (label, name, action, part) in enumerate((
+            ("Cancel", "console-comb-cancel", controller.cancel, "cancel"),
+            ("Reset", "console-comb-reset", controller.reset, "reset"),
+            ("Trigger", "console-comb-trigger", controller.trigger, "trigger"),
+        )):
+            middle.addWidget(button(label, name, action, part), 3, column)
 
-        _centered(layout, _spread([
-            button(label, f"console-comb-truncate-{divisor}",
-                   lambda value=divisor: controller.truncate(value),
-                   "truncate", divisor)
-            for label, divisor in (
-                ("___0", 10), ("__0x", 100), ("_0xx", 1000), ("0xxx", 0)
-            )
-        ], BUTTON_WIDTH * 5))
+        steps = QGridLayout()
+        steps.setSpacing(GAP)
+        steps.addWidget(button(
+            "+", "console-comb-next",
+            lambda: controller.adjust(1, trigger=True), "next", primary=True,
+        ), 0, 0)
+        steps.addWidget(button(
+            MINUS, "console-comb-previous",
+            lambda: controller.adjust(-1, trigger=True), "previous",
+            primary=True,
+        ), 1, 0)
+        for column, amount in enumerate((10, 100, 1000), start=1):
+            steps.addWidget(step(amount), 0, column)
+            steps.addWidget(step(-amount), 1, column)
+        for column, (label, divisor) in enumerate((
+            ("___0", 10), ("__0x", 100), ("_0xx", 1000), ("0xxx", 0)
+        )):
+            steps.addWidget(button(
+                label, f"console-comb-truncate-{divisor}",
+                lambda value=divisor: controller.truncate(value),
+                "truncate", divisor,
+            ), 2, column)
 
-        _centered(layout, _spread([
-            button(str(digit), f"console-comb-digit-{digit}",
-                   lambda value=digit: controller.digit(value, allow_save=False),
-                   "digit", digit)
-            for digit in range(10)
-        ]))
-        _centered(layout, _spread([
-            button(f"T{digit}", f"console-comb-tdigit-{digit}",
-                   lambda value=digit: controller.trigger_digit(value),
-                   "trigger-digit", digit)
-            for digit in range(10)
-        ]))
+        row = QWidget()
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(GAP * 3)
+        for part in (digits, middle, steps):
+            # Each part keeps its own height, top-aligned (the digits stay
+            # half as tall as the right-hand block).
+            holder = QWidget()
+            part.setContentsMargins(0, 0, 0, 0)
+            holder.setLayout(part)
+            row_layout.addWidget(holder, 0, Qt.AlignmentFlag.AlignTop)
+        _centered(layout, row)
         self._console_update_combination_display()
         return box
 

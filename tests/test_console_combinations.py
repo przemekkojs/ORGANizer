@@ -1,0 +1,123 @@
+"""Console Combinations panel: digit squares | number + actions | step grid."""
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest  # noqa: E402
+from PySide6.QtWidgets import QApplication, QGroupBox, QPushButton  # noqa: E402
+
+from organizer.models import midi_control_id  # noqa: E402
+from organizer.ui.console_layout import digit_square_side  # noqa: E402
+from tests.test_console_tab import close, make_window  # noqa: E402
+
+
+def test_digit_square_side():
+    # Two rows of squares fill half of the block height.
+    assert digit_square_side(120, 10_000, 4) == 28
+    # Width cap: ten squares plus nine gaps must fit.
+    assert digit_square_side(120, 300, 4) == (300 - 9 * 4) // 10  # 26
+    # Never below 20.
+    assert digit_square_side(20, 10_000, 4) == 20
+    assert digit_square_side(120, 50, 4) == 20
+
+
+@pytest.fixture
+def env(tmp_path):
+    def populate(organ):
+        organ.add_keyboard("Great", "Manual", "great")
+
+    window, organ, midi = make_window(tmp_path, populate)
+    window.resize(1500, 900)
+    window.tab_widget.setCurrentWidget(window.console_page)
+    window._console_build()
+    window.show()
+    QApplication.processEvents()
+    yield window, organ, midi
+    close(window, midi)
+
+
+def _button(window, name) -> QPushButton:
+    return window.findChildren(QPushButton, name)[-1]
+
+
+def _x(window, widget) -> int:
+    box = window.findChildren(QGroupBox, "console-combinations")[-1]
+    return widget.mapTo(box, widget.rect().topLeft()).x()
+
+
+def _y(window, widget) -> int:
+    box = window.findChildren(QGroupBox, "console-combinations")[-1]
+    return widget.mapTo(box, widget.rect().topLeft()).y()
+
+
+def test_digits_are_squares_on_two_rows(env):
+    window, _, _ = env
+    digits = [_button(window, f"console-comb-digit-{d}") for d in range(10)]
+    tdigits = [_button(window, f"console-comb-tdigit-{d}") for d in range(10)]
+    for button in digits + tdigits:
+        assert button.width() == button.height()
+    assert len({button.width() for button in digits + tdigits}) == 1
+    assert len({_y(window, b) for b in digits}) == 1
+    assert len({_y(window, b) for b in tdigits}) == 1
+    assert _y(window, tdigits[0]) > _y(window, digits[0])
+    xs = [_x(window, b) for b in digits]
+    assert xs == sorted(xs)
+
+
+def test_columns_are_digits_then_number_then_steps(env):
+    window, _, _ = env
+    number = window.console_comb_number
+    last_digit = _button(window, "console-comb-digit-9")
+    plus = _button(window, "console-comb-next")
+    assert _x(window, last_digit) + last_digit.width() <= _x(window, number)
+    assert _x(window, number) + number.width() <= _x(window, plus)
+    # + and - share a column; step and truncate rows are right of the number
+    minus = _button(window, "console-comb-previous")
+    assert _x(window, plus) == _x(window, minus)
+    assert _y(window, minus) > _y(window, plus)
+    for name in ("console-comb-step-1000", "console-comb-truncate-10"):
+        assert _x(window, _button(window, name)) > _x(window, number)
+
+
+def test_actions_span_the_number_bar_width(env):
+    window, _, _ = env
+    number = window.console_comb_number
+    cancel = _button(window, "console-comb-cancel")
+    reset = _button(window, "console-comb-reset")
+    trigger = _button(window, "console-comb-trigger")
+    assert _x(window, cancel) == _x(window, number)
+    assert (
+        _x(window, trigger) + trigger.width()
+        == _x(window, number) + number.width()
+    )
+    assert _y(window, cancel) > _y(window, window.console_comb_active)
+    assert _x(window, cancel) < _x(window, reset) < _x(window, trigger)
+
+
+def test_left_panel_is_half_the_height_of_the_right_block(env):
+    window, _, _ = env
+    digits_top = _y(window, _button(window, "console-comb-digit-0"))
+    tdigit = _button(window, "console-comb-tdigit-0")
+    digits_bottom = _y(window, tdigit) + tdigit.height()
+    steps_top = _y(window, _button(window, "console-comb-next"))
+    cancel = _button(window, "console-comb-cancel")
+    right_bottom = _y(window, cancel) + cancel.height()
+    left = digits_bottom - digits_top
+    right = right_bottom - steps_top
+    assert abs(left * 2 - right) <= 8
+
+
+def test_digit_click_still_calls_controller_and_pulses(env, monkeypatch):
+    window, _, midi = env
+    calls = []
+    monkeypatch.setattr(
+        window._combination_controller, "digit",
+        lambda value, allow_save=True: calls.append(("digit", value, allow_save)),
+    )
+    pulses = []
+    monkeypatch.setattr(
+        midi, "pulse_control_output", lambda control_id: pulses.append(control_id)
+    )
+    _button(window, "console-comb-digit-3").click()
+    assert calls == [("digit", 3, False)]
+    assert pulses == [midi_control_id("combination", "digit", 3)]
