@@ -31,7 +31,9 @@ from organizer.models import (
 from organizer.ui.render_scope import Panel
 from organizer.ui.console_sizes import ButtonSize
 from organizer.ui.console_layout import (
+    HEADER_MIN_WIDTH,
     digit_square_side,
+    group_reserve_columns,
     SWITCH_RESERVE_COLUMNS,
     SWITCH_SIZE,
     console_voice_order,
@@ -244,6 +246,8 @@ class ConsolePanel:
             widget = QPushButton(label)
             widget.setObjectName(name)
             widget.setFixedSize(width, height)
+            if width == height:
+                widget.setProperty("compact", True)  # no side padding (console.qss)
             if primary:
                 widget.setProperty("role", "confirm")
             widget.clicked.connect(
@@ -478,6 +482,8 @@ class ConsolePanel:
             voices = console_voice_order(organ.voices_for_keyboard(keyboard_id))
             group = QWidget()
             group.setObjectName(f"console-group-{keyboard_id}")
+            # Room for [<] name SLIDER [>] (fit() reserves the same columns).
+            group.setMinimumWidth(HEADER_MIN_WIDTH)
             column = QVBoxLayout(group)
             column.setContentsMargins(0, 0, 0, 0)
             column.setSpacing(GAP)
@@ -708,7 +714,7 @@ class ConsolePanel:
             self._console_general_count,
             GROUP_GAP,
             self._console_extra_rows,
-            min_group_columns=CANCELER_TILES,
+            min_group_columns=group_reserve_columns(self._console_size(), GAP),
             section_gap=SECTION_GAP,
             size=self._console_size(),
         )

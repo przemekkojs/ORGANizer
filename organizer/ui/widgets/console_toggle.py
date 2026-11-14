@@ -29,6 +29,7 @@ REFERENCE_LABELS = ("Lieblich gedackt 16'", "Trompette harmonique 8'")
 # Compact lamps: dots of this diameter wrapped over the tile's top edge.
 DOT_SIZE = 4
 DOT_SPACING = 1
+MIN_FONT_PX = 6
 LAYOUT_SPACING = 2  # gap between the lamp rows and the name label
 _font_cache: dict[tuple, int] = {}
 
@@ -245,6 +246,7 @@ class ConsoleToggle(QWidget):
     ) -> None:
         super().__init__(parent)
         self._size = size
+        self._title = title
         self.setObjectName(f"console-{role}")
         self.setProperty("role", role)
         self.setProperty("variant", variant)
@@ -349,7 +351,17 @@ class ConsoleToggle(QWidget):
             height - 2 * TOGGLE_MARGIN - self._indicator_height - LAYOUT_SPACING
         )
         font = self.name_label.font()
-        font.setPixelSize(self._label_font_px(font, inner, label_height))
+        px = self._label_font_px(font, inner, label_height)
+        # A word wider than the tile (a long keyboard name in a coupler label)
+        # would be clipped: this tile alone shrinks until its words fit.
+        words = self._title.split()
+        while px > MIN_FONT_PX:
+            font.setPixelSize(px)
+            metrics = QFontMetrics(font)
+            if all(metrics.horizontalAdvance(word) <= inner for word in words):
+                break
+            px -= 1
+        font.setPixelSize(px)
         self.name_label.setFont(font)
 
     def indicators_height(self) -> int:

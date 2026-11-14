@@ -297,3 +297,17 @@ def test_medium_is_unchanged_by_default():
 
     default = fit(1200, 900, [15, 12, 9], 12, 200, 4)
     assert default == fit(1200, 900, [15, 12, 9], 12, 200, 4, size=ButtonSize.MEDIUM)
+
+
+def test_group_reserve_columns_fit_the_header():
+    from organizer.ui.console_layout import HEADER_MIN_WIDTH, group_reserve_columns
+    from organizer.ui.console_sizes import ButtonSize, size_spec
+
+    gap = 4
+    for size in ButtonSize:
+        columns = group_reserve_columns(size, gap)
+        width = columns * size_spec(size).width + (columns - 1) * gap
+        assert width >= HEADER_MIN_WIDTH
+        assert columns >= SWITCH_RESERVE_COLUMNS
+    assert group_reserve_columns(ButtonSize.MEDIUM, gap) == SWITCH_RESERVE_COLUMNS
+    assert group_reserve_columns(ButtonSize.COMPACT, gap) == 4

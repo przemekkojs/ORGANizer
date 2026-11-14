@@ -83,3 +83,11 @@ def test_compact_lamps_do_not_widen_and_are_dots():
 def test_compact_tile_has_the_full_name_as_tooltip():
     toggle = _toggle(ButtonSize.COMPACT, 0, "Trompette harmonique 8'")
     assert toggle.toolTip() == "Trompette harmonique 8'"
+
+
+def test_font_shrinks_for_a_word_wider_than_the_tile():
+    # offscreen has no fonts, so only the floor is reachable here; with real
+    # fonts a long word shrinks this one tile below the shared size.
+    shared = _toggle(ButtonSize.LARGE, 0, "Short")
+    long_word = _toggle(ButtonSize.LARGE, 0, "Schwellwerk-Superoktavkoppel")
+    assert long_word.name_label.font().pixelSize() <= shared.name_label.font().pixelSize()

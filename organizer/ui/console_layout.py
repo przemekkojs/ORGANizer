@@ -23,6 +23,16 @@ TOGGLE_MARGIN = 3
 SWITCH_SIZE = 30
 SWITCH_COUNT = 4
 SWITCH_RESERVE_COLUMNS = 2
+# A keyboard group's header ([<] name SLIDER [>]) needs at least this width.
+HEADER_MIN_WIDTH = 182
+
+
+def group_reserve_columns(size: ButtonSize, gap: int) -> int:
+    """Tile columns every keyboard group reserves so its header and its R/M/A/F
+    row fit: at least ``SWITCH_RESERVE_COLUMNS``, more for narrow tiles."""
+    tile = size_spec(size).width
+    needed = -(-(HEADER_MIN_WIDTH + gap) // (tile + gap))
+    return max(SWITCH_RESERVE_COLUMNS, needed)
 
 
 def indicator_min_width(general_count: int) -> int:

@@ -63,3 +63,10 @@ QPushButton#console-controller-toggle:checked {
     background-color: {{toggle_on}};
     border-color: {{accent}};
 }
+
+/* Fixed small buttons: the default 14px side padding would clip the glyph. */
+QPushButton[compact="true"],
+QPushButton#console-group-prev,
+QPushButton#console-group-next {
+    padding: 0;
+}
