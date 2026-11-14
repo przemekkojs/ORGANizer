@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Sequence, Union
 
 from organizer.models.voice_types import VoiceType
+from organizer.ui.console_sizes import ButtonSize, size_spec
 
 # Tiles are 3:2 rectangles (width:height), never smaller than 90x60.
 MIN_TOGGLE_W = 90
@@ -34,13 +35,20 @@ def indicator_min_width(general_count: int) -> int:
     )
 
 
-def min_toggle_width(general_count: int = 0) -> int:
-    return max(MIN_TOGGLE_W, indicator_min_width(general_count))
+def min_toggle_width(
+    general_count: int = 0, size: ButtonSize = ButtonSize.MEDIUM
+) -> int:
+    spec = size_spec(size)
+    if spec.dot_lamps:  # Compact: lamps are dots, they never widen the tile
+        return spec.width
+    return max(spec.width, indicator_min_width(general_count))
 
 
-def toggle_height(width: int) -> int:
-    """Height of a 3:2 tile of the given width."""
-    return round(width * 2 / 3)
+def toggle_height(width: int, size: ButtonSize = ButtonSize.MEDIUM) -> int:
+    """Tile height: 3:2 for Medium, square for Compact and Large."""
+    if size is ButtonSize.MEDIUM:
+        return round(width * 2 / 3)
+    return width
 
 
 def console_voice_order(voices: list) -> list:
@@ -134,7 +142,8 @@ def fit(width: int, height: int, group_voice_counts: list[Sizes],
         coupler_count: Sizes, fixed_height: int, gap: int,
         general_count: int = 0, group_gap: int | None = None,
         extra_rows: int = 0, min_group_columns: int = 0,
-        section_gap: int | None = None) -> LayoutPlan:
+        section_gap: int | None = None,
+        size: ButtonSize = ButtonSize.MEDIUM) -> LayoutPlan:
     """Largest 3:2 toggle whose wrapped layout fits.
 
     Keyboards sit side by side; each fills the columns it is given before it
@@ -149,7 +158,8 @@ def fit(width: int, height: int, group_voice_counts: list[Sizes],
     in the fixed height), each counted with its gap. ``min_group_columns``
     tile widths are reserved for every group, empty ones included (the
     Console's row of four 30px switches heads each keyboard group). Never
-    narrower than ``min_toggle_width`` (then ``scroll`` is True).
+    narrower than ``min_toggle_width`` (then ``scroll`` is True). Only
+    Medium scales up (3:2); Compact and Large keep their preset size.
     """
     group_gap = gap * 3 if group_gap is None else group_gap
     section_gap = gap if section_gap is None else section_gap
@@ -159,7 +169,8 @@ def fit(width: int, height: int, group_voice_counts: list[Sizes],
         groups = len(counts)
     else:
         groups = sum(1 for n in counts if n)
-    min_w = min_toggle_width(general_count)
+    min_w = min_toggle_width(general_count, size)
+    max_w = MAX_TOGGLE_W if size_spec(size).scalable else min_w
 
     def per_row(w: int) -> int:
         return max((width + gap) // (w + gap), 0)
@@ -193,16 +204,20 @@ def fit(width: int, height: int, group_voice_counts: list[Sizes],
         ok = (
             width_ok
             and (not blocks or per_row(w) >= 1)
-            and height_fits(toggle_height(w), coup_cols, columns)
+            and height_fits(toggle_height(w, size), coup_cols, columns)
         )
         return ok, columns, coup_cols
 
-    for w in range(MAX_TOGGLE_W, min_w - 1, -1):
+    for w in range(max_w, min_w - 1, -1):
         ok, columns, coup_cols = fits(w)
         if ok:
-            return LayoutPlan(w, toggle_height(w), False, tuple(columns), coup_cols)
+            return LayoutPlan(
+                w, toggle_height(w, size), False, tuple(columns), coup_cols
+            )
     ok, columns, coup_cols = fits(min_w)
-    return LayoutPlan(min_w, toggle_height(min_w), not ok, tuple(columns), coup_cols)
+    return LayoutPlan(
+        min_w, toggle_height(min_w, size), not ok, tuple(columns), coup_cols
+    )
 
 
 def merge_order(saved: list[str], keyboard_ids: list[str]) -> list[str]:

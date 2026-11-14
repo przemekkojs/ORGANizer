@@ -256,3 +256,44 @@ def test_distribute_columns_with_sub_groups():
     assert distribute_columns([[4, 4], [6]], 6) == [4, 2]
     assert distribute_columns([[0], [3, 1]], 1) == [0, 1]
     assert distribute_columns([[1], [5]], 7, minimum=2) == [1, 5]
+
+
+def test_compact_tile_is_45_square_and_ignores_generals():
+    from organizer.ui.console_sizes import ButtonSize
+
+    assert min_toggle_width(0, ButtonSize.COMPACT) == 45
+    assert min_toggle_width(16, ButtonSize.COMPACT) == 45  # dot lamps
+    assert toggle_height(45, ButtonSize.COMPACT) == 45
+
+
+def test_large_is_90_square_and_lamps_still_widen_it():
+    from organizer.ui.console_sizes import ButtonSize
+
+    assert min_toggle_width(0, ButtonSize.LARGE) == 90
+    assert toggle_height(90, ButtonSize.LARGE) == 90
+    assert min_toggle_width(10, ButtonSize.LARGE) == min_toggle_width(10)
+    assert toggle_height(120, ButtonSize.LARGE) == 120
+
+
+def test_fit_fixed_sizes_do_not_scale_up():
+    from organizer.ui.console_sizes import ButtonSize
+
+    compact = fit(3000, 3000, [10, 10], 6, 100, 4, size=ButtonSize.COMPACT)
+    assert (compact.toggle_w, compact.toggle_h, compact.scroll) == (45, 45, False)
+    large = fit(3000, 3000, [10, 10], 6, 100, 4, size=ButtonSize.LARGE)
+    assert (large.toggle_w, large.toggle_h, large.scroll) == (90, 90, False)
+
+
+def test_fit_fixed_size_scrolls_when_it_does_not_fit():
+    from organizer.ui.console_sizes import ButtonSize
+
+    plan = fit(300, 200, [80] * 3, 10, 200, 4, size=ButtonSize.LARGE)
+    assert (plan.toggle_w, plan.toggle_h) == (90, 90)
+    assert plan.scroll is True
+
+
+def test_medium_is_unchanged_by_default():
+    from organizer.ui.console_sizes import ButtonSize
+
+    default = fit(1200, 900, [15, 12, 9], 12, 200, 4)
+    assert default == fit(1200, 900, [15, 12, 9], 12, 200, 4, size=ButtonSize.MEDIUM)
