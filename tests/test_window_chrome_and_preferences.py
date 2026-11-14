@@ -475,3 +475,61 @@ def test_meter_placement_final_after_resize(themed, app, tmp_path, width):
             assert meters.geometry().right() < window._chrome.container.geometry().left()
     finally:
         _close(window, midi)
+
+
+# ---- register button size -------------------------------------------------
+
+def test_preferences_has_register_button_size_combo(themed, app):
+    from organizer.ui.console_sizes import ButtonSize
+
+    manager, settings = themed
+    settings.save_register_button_size(ButtonSize.LARGE)
+    dialog = PreferencesDialog(manager, settings)
+    combo = dialog.size_combo
+    assert combo.objectName() == "preferences-button-size"
+    assert [combo.itemText(i) for i in range(combo.count())] == [
+        "Compact", "Medium", "Large",
+    ]
+    assert combo.currentData() == ButtonSize.LARGE
+
+
+def test_preferences_saves_size_on_ok_only(themed, app):
+    from organizer.ui.console_sizes import ButtonSize
+
+    manager, settings = themed
+    dialog = PreferencesDialog(manager, settings)
+    dialog.size_combo.setCurrentIndex(dialog.size_combo.findData(ButtonSize.COMPACT))
+    assert UiSettings(settings.path).register_button_size is ButtonSize.MEDIUM
+    dialog.cancel_button.click()
+    assert UiSettings(settings.path).register_button_size is ButtonSize.MEDIUM
+
+    dialog = PreferencesDialog(manager, settings)
+    dialog.size_combo.setCurrentIndex(dialog.size_combo.findData(ButtonSize.COMPACT))
+    dialog.ok_button.click()
+    assert UiSettings(settings.path).register_button_size is ButtonSize.COMPACT
+
+
+def test_changed_size_rebuilds_console_after_preferences(
+    themed, app, tmp_path, monkeypatch
+):
+    from organizer.ui.console_sizes import ButtonSize
+
+    _, settings = themed
+    window, midi = _make_window(app, tmp_path, settings)
+    try:
+        applied = []
+        window._apply_register_button_size = lambda: applied.append(True)
+
+        def fake_exec(self):
+            self.size_combo.setCurrentIndex(
+                self.size_combo.findData(ButtonSize.LARGE)
+            )
+            self.ok_button.click()
+            return 1
+
+        monkeypatch.setattr(PreferencesDialog, "exec", fake_exec)
+        window._open_preferences()
+        assert applied == [True]
+        assert settings.register_button_size is ButtonSize.LARGE
+    finally:
+        _close(window, midi)

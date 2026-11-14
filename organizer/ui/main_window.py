@@ -303,7 +303,10 @@ class MainWindow(
     def _open_preferences(self) -> None:
         if self._ui_settings is None:
             self._ui_settings = UiSettings()
+        before = self._ui_settings.register_button_size
         PreferencesDialog(current_theme_manager(), self._ui_settings, self).exec()
+        if self._ui_settings.register_button_size is not before:
+            self._apply_register_button_size()
 
     def _connect_services(self) -> None:
         self.rescan_button.clicked.connect(self.midi_service.rescan)

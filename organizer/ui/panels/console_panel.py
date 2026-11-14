@@ -29,6 +29,7 @@ from organizer.models import (
     voice_label,
 )
 from organizer.ui.render_scope import Panel
+from organizer.ui.console_sizes import ButtonSize
 from organizer.ui.console_layout import (
     SWITCH_RESERVE_COLUMNS,
     SWITCH_SIZE,
@@ -122,10 +123,20 @@ class ConsolePanel:
     def _console_show(self) -> None:
         self._console_build()
 
+    def _console_size(self) -> ButtonSize:
+        """Register button size from Preferences (Medium before any is saved)."""
+        settings = getattr(self, "_ui_settings", None)
+        return settings.register_button_size if settings else ButtonSize.MEDIUM
+
+    def _apply_register_button_size(self) -> None:
+        """Rebuild the Console after the size changed (the fingerprint carries it)."""
+        self._console_refresh()
+
     def _console_fingerprint(self) -> tuple:
         organ = self.organ_service
         state = organ.state
         return (
+            self._console_size(),
             organ.active_profile_name,
             tuple(organ.console_keyboard_order()),
             tuple(
