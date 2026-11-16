@@ -295,7 +295,7 @@ class EndpointManager:
                     device, channel=self._preferred_channel(device_id)
                 )
             except (DeviceConnectionError, InvalidChannelAssignment) as exc:
-                logger.warning("Could not register MIDI device %s: %s", device_id, exc)
+                # LOG: logger.warning("Could not register MIDI device %s: %s", device_id, exc)
                 self._report_error(
                     f"Could not register MIDI device {info.name}: {exc}"
                 )

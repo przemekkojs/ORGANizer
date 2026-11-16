@@ -51,7 +51,7 @@ def env(tmp_path):
 
 def test_tab_count_is_9(env):
     window, _, _ = env
-    assert window.tab_widget.count() == 9  # incl. Engine
+    assert window.tab_widget.count() == 10  # incl. Engine and About
 
 
 def test_render_all_skips_widgets_while_console_active(env):

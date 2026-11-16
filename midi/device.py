@@ -384,7 +384,7 @@ class MidiDevice:
         try:
             packet = [int(value) for value in message]
         except (TypeError, ValueError):
-            logger.warning("Ignoring malformed MIDI input from %s", self.name)
+            # LOG: logger.warning("Ignoring malformed MIDI input from %s", self.name)
             return
         if not packet:
             return
@@ -410,18 +410,19 @@ class MidiDevice:
 
     def _notify_received(self, packet: list[int]) -> None:
         """Log ``packet`` and call the message listeners."""
-        log_rx(
-            describe_endpoint(self.name, self.device_id, self.input_name),
-            "ORGANizer",
-            packet,
-        )
+        # LOG: log_rx(
+        # LOG:     describe_endpoint(self.name, self.device_id, self.input_name),
+        # LOG:     "ORGANizer",
+        # LOG:     packet,
+        # LOG: )
         with self._listener_lock:
             listeners = tuple(self._message_listeners)
         for listener in listeners:
             try:
                 listener(packet.copy())
             except Exception:
-                logger.exception("MIDI message listener failed for %s", self.name)
+                # LOG: logger.exception("MIDI message listener failed for %s", self.name)
+                pass  # LOG: placeholder
 
     def add_message_listener(
         self, listener: Callable[[list[int]], None]
@@ -462,23 +463,24 @@ class MidiDevice:
         try:
             self.output_endpoint.send(packet)
         except DeviceConnectionError as exc:
-            log_tx_failed("ORGANizer", target, packet, str(exc))
+            # LOG: log_tx_failed("ORGANizer", target, packet, str(exc))
             raise
         except Exception as exc:
-            log_tx_failed("ORGANizer", target, packet, str(exc))
+            # LOG: log_tx_failed("ORGANizer", target, packet, str(exc))
             self._notify_connection_change()  # endpoint dropped its port
-            logger.warning(
-                "MIDI output '%s' became unavailable while sending to '%s': %s",
-                self.output_name,
-                self.name,
-                exc,
-            )
+            # LOG: logger.warning(
+            # LOG:     "MIDI output '%s' became unavailable while sending to '%s': %s",
+            # LOG:     self.output_name,
+            # LOG:     self.name,
+            # LOG:     exc,
+            # LOG: )
             raise DeviceConnectionError(
                 f"Could not send MIDI message to output '{self.output_name}' "
                 f"for '{self.name}': {exc}"
             ) from exc
         else:
-            log_tx("ORGANizer", target, packet)
+            # LOG: log_tx("ORGANizer", target, packet)
+            pass  # LOG: placeholder
 
     def _set_driver_sink(
         self, sink: Callable[["MidiDevice", list[int]], None] | None
@@ -506,7 +508,8 @@ class MidiDevice:
             if getattr(port, "is_port_open", lambda: False)():
                 port.close_port()
         except Exception:
-            logger.exception("Error closing a MIDI port")
+            # LOG: logger.exception("Error closing a MIDI port")
+            pass  # LOG: placeholder
 
     def _set_connection_listener(
         self, listener: Callable[["MidiDevice"], None] | None
@@ -520,7 +523,8 @@ class MidiDevice:
         try:
             listener(self)
         except Exception:
-            logger.exception("MIDI connection listener failed")
+            # LOG: logger.exception("MIDI connection listener failed")
+            pass  # LOG: placeholder
 
     def disconnect_input(self) -> None:
         self.input_endpoint.disconnect()

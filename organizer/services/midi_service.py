@@ -163,7 +163,8 @@ class MidiService(QObject):
                     device, channel=self._preferred_channel(info.device_id)
                 )
             except InvalidChannelAssignment:
-                logger.warning("Could not restore channel for %s", info.device_id)
+                # LOG: logger.warning("Could not restore channel for %s", info.device_id)
+                pass  # LOG: placeholder
         # The app's own engine confirms every organ change (request/apply).
         self.attach_engine(self.driver)
         # Tremolos are model-only: after a change, feed their assignment back.

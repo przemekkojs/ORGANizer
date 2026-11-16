@@ -323,7 +323,7 @@ class EngineAdapter(QObject):
         self._built_for = self._signature()
         for message in collisions:
             if message not in self._reported_collisions:
-                logger.warning("%s", message)
+                # LOG: logger.warning("%s", message)
                 self.midi_error.emit(message)
         self._reported_collisions = set(collisions)
 
@@ -473,7 +473,7 @@ class EngineAdapter(QObject):
             self._ensure_routes()
             route = self._by_key.get(key)
         if route is None:
-            logger.debug("Ignoring %s for unmapped %s", event, key)
+            # LOG: logger.debug("Ignoring %s for unmapped %s", event, key)
             return
         control_id = route.control_id
         if event == _APPLY:
@@ -517,5 +517,5 @@ class EngineAdapter(QObject):
         try:
             operation(*args)
         except Exception as exc:  # keep the adapter alive
-            logger.exception("Applying a MIDI change failed")
+            # LOG: logger.exception("Applying a MIDI change failed")
             self.midi_error.emit(str(exc))

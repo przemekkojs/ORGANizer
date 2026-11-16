@@ -246,7 +246,7 @@ class SoundService(QObject):
         try:
             handle = factory(replace(self._settings))
         except Exception as exc:  # noqa: BLE001 - reported to the UI
-            logger.exception("Could not start the sound engine")
+            # LOG: logger.exception("Could not start the sound engine")
             reason = str(exc) or type(exc).__name__
             if self._fallback_to_shared(reason):
                 return

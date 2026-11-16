@@ -55,7 +55,8 @@ class ThemeManager(QObject):
             self._baseline = load_theme(self._themes_dir, default)
             self._activate(self._baseline)
         except ThemeError as exc:
-            logger.error("Default theme '%s' failed to load: %s", default, exc)
+            # LOG: logger.error("Default theme '%s' failed to load: %s", default, exc)
+            pass  # LOG: placeholder
 
     # ---- state ------------------------------------------------------------
     @property
@@ -76,7 +77,8 @@ class ThemeManager(QObject):
     def color(self, role: str) -> QColor:
         if self._theme is None or role not in self._theme.colors:
             if self._theme is not None:
-                logger.warning("Unknown color role '%s'", role)
+                # LOG: logger.warning("Unknown color role '%s'", role)
+                pass  # LOG: placeholder
             return QColor(_NO_THEME_COLOR)
         return QColor(self._theme.colors[role])
 
@@ -114,7 +116,7 @@ class ThemeManager(QObject):
             self._activate(theme)
             ok = True
         except ThemeError as exc:
-            logger.error("Theme '%s' failed to load: %s", name, exc)
+            # LOG: logger.error("Theme '%s' failed to load: %s", name, exc)
             ok = False
             try:
                 if self._baseline is None:

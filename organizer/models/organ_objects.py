@@ -435,11 +435,12 @@ class OrganState:
                     for legacy_voice in _list_of_dicts(legacy_voices, "voices"):
                         legacy_id = _required_string(legacy_voice, "id")
                         if legacy_id in used_legacy_ids:
-                            logger.warning(
-                                "Duplicate legacy voice identifier %r; migrating "
-                                "each section entry as a distinct voice",
-                                legacy_id,
-                            )
+                            # LOG: logger.warning(
+                            # LOG:     "Duplicate legacy voice identifier %r; migrating "
+                            # LOG:     "each section entry as a distinct voice",
+                            # LOG:     legacy_id,
+                            # LOG: )
+                            pass  # LOG: placeholder
                         used_legacy_ids.add(legacy_id)
                         voice_id = _lowest_available_voice_id(voice_registry)
                         if voice_id is None:
@@ -501,10 +502,11 @@ class OrganState:
                             f"Keyboard references unknown voice ID: {voice_id}"
                         )
         if legacy_migrated:
-            logger.info(
-                "Migrated legacy per-keyboard voices to the global voice registry; "
-                "legacy MIDI bytes are retained as metadata and are no longer used."
-            )
+            # LOG: logger.info(
+            # LOG:     "Migrated legacy per-keyboard voices to the global voice registry; "
+            # LOG:     "legacy MIDI bytes are retained as metadata and are no longer used."
+            # LOG: )
+            pass  # LOG: placeholder
 
         combinations = _read_controller(
             data.get("combinations"), combination=True

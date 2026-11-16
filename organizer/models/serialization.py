@@ -385,9 +385,10 @@ def _preserve_legacy_midi_message(value: Any) -> Any:
     try:
         _midi_message(value)
     except ValueError:
-        logger.warning(
-            "Preserving invalid legacy MIDI bytes as unused migration metadata"
-        )
+        # LOG: logger.warning(
+        # LOG:     "Preserving invalid legacy MIDI bytes as unused migration metadata"
+        # LOG: )
+        pass  # LOG: placeholder
     return value
 
 

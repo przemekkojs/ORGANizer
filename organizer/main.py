@@ -1,33 +1,43 @@
-import logging
+# LOG: import logging
 import sys
+import time
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from organizer.ui.main_window import MainWindow
 from organizer.ui.theming.bootstrap import install_theme
+from organizer.ui.splash import SplashWindow
 from organizer.ui.theming.settings import UiSettings
 
+SPLASH_MIN_SECONDS = 2.0
 
-def configure_logging() -> None:
-    """Send log records, including the MIDI traffic log, to the terminal."""
-    if logging.getLogger().handlers:
-        return
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s.%(msecs)03d %(levelname)s %(name)s %(message)s",
-        datefmt="%H:%M:%S",
-    )
+
+# LOG: def configure_logging() -> None:
+# LOG:     """Send log records, including the MIDI traffic log, to the terminal."""
+# LOG:     if logging.getLogger().handlers:
+# LOG:         return
+# LOG:     logging.basicConfig(
+# LOG:         level=logging.INFO,
+# LOG:         format="%(asctime)s.%(msecs)03d %(levelname)s %(name)s %(message)s",
+# LOG:         datefmt="%H:%M:%S",
+# LOG:     )
 
 
 def main() -> int:
-    configure_logging()
+    # LOG: configure_logging()
     application = QApplication(sys.argv)
     application.setApplicationName("ORGANizer")
     application.setOrganizationName("ORGANizer")
     settings = UiSettings()
     install_theme(application, settings)  # before any widget is created
+    splash = SplashWindow()
+    splash.show_centered()
+    started = time.monotonic()
     window = MainWindow(ui_settings=settings)
     window.show()
+    remaining_ms = max(0, int((SPLASH_MIN_SECONDS - (time.monotonic() - started)) * 1000))
+    QTimer.singleShot(remaining_ms, splash.dismiss)
     return application.exec()
 
 

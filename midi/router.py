@@ -211,7 +211,7 @@ class MidiRouter:
                 visited.add(state)
                 pending.append(state)
                 self._sender(destination_id, forwarded_packet)
-                log_route(current, destination_id, forwarded_packet)
+                # LOG: log_route(current, destination_id, forwarded_packet)
                 forwarded += 1
         return forwarded
 

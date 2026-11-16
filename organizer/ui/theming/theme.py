@@ -157,13 +157,14 @@ def _merge(
 ) -> dict[str, Any]:
     unknown = sorted(set(own) - set(keys))
     if unknown:
-        logger.warning("%s: ignoring unknown keys %s", source, unknown)
+        # LOG: logger.warning("%s: ignoring unknown keys %s", source, unknown)
+        pass  # LOG: placeholder
     merged = {key: own[key] for key in keys if key in own}
     missing = [key for key in keys if key not in merged]
     if missing and baseline is None:
         raise ThemeError(f"{source}: missing keys {missing}")
     for key in missing:
-        logger.warning("%s: '%s' missing, using baseline value", source, key)
+        # LOG: logger.warning("%s: '%s' missing, using baseline value", source, key)
         merged[key] = baseline[key]  # type: ignore[index]
     return merged
 
@@ -182,7 +183,7 @@ def load_theme(themes_dir: Path, name: str, baseline: Theme | None = None) -> Th
     def part(file_name: str, keys, validate, base):
         source = f"{name}/{file_name}"
         if baseline is not None and not (directory / file_name).exists():
-            logger.warning("%s missing, using baseline", source)
+            # LOG: logger.warning("%s missing, using baseline", source)
             return dict(base)
         raw = _read_object(directory / file_name)
         validated = validate(raw, source)

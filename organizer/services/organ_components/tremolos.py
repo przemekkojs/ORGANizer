@@ -91,4 +91,5 @@ class TremoloManager:
             try:
                 listener(control_id)
             except Exception:
-                logger.exception("Tremolo listener failed")
+                # LOG: logger.exception("Tremolo listener failed")
+                pass  # LOG: placeholder

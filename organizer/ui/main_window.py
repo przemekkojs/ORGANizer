@@ -35,6 +35,7 @@ from organizer.services.organ_service import OrganService
 from organizer.services.sound_service import SoundService
 from organizer.services.combination_controller import CombinationController
 from organizer.ui.widgets.console_toggle import GroupSwitchTile
+from organizer.ui.about_page import AboutPage
 from organizer.ui.render_scope import PANEL_TAB_KEYS, DirtyTracker, Panel
 from organizer.ui.dialogs.midi_assignment_dialog import MidiAssignmentDialog
 from organizer.ui.panels.voices_panel import VoicesPanel
@@ -252,6 +253,7 @@ class MainWindow(
         self._add_panel_tab("Engine", (self.engine_section,))
         self.console_page = QWidget()
         self.tab_widget.addTab(self.console_page, "Console")
+        self.tab_widget.addTab(AboutPage(), "About")
         self._console_prepare()
         self.tab_widget.currentChanged.connect(self._on_tab_changed)
 

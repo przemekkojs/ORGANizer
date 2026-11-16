@@ -45,7 +45,7 @@ def test_main_window_renders_populated_state(tmp_path):
         window._render_all()
         app.processEvents()
 
-        assert window.tab_widget.count() == 9  # incl. Engine
+        assert window.tab_widget.count() == 10  # incl. Engine and About
         for voice in voices:
             assert voice.voice_id in window._voice_toggles
         assert window.voices_body.count() == 3  # General canceler row + 2 keyboards
@@ -54,7 +54,7 @@ def test_main_window_renders_populated_state(tmp_path):
         # Second render must be idempotent.
         window._render_all()
         app.processEvents()
-        assert window.tab_widget.count() == 9  # incl. Engine
+        assert window.tab_widget.count() == 10  # incl. Engine and About
     finally:
         dispose_window(window, midi)
 

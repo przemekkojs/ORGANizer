@@ -53,7 +53,7 @@ class IconProvider:
     def _report(self, name: str, reason: str) -> None:
         if name not in self._reported:
             self._reported.add(name)
-            logger.warning("Icon '%s' unavailable: %s", name, reason)
+            # LOG: logger.warning("Icon '%s' unavailable: %s", name, reason)
 
     def _render(self, name: str, color: QColor, size: int) -> QPixmap:
         screen = QGuiApplication.primaryScreen()

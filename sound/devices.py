@@ -55,7 +55,7 @@ def list_output_devices() -> list[str]:
 
         outputs = _outputs(sd)
     except Exception:  # noqa: BLE001 - no audio stack: just no list
-        logger.warning("Could not list audio output devices", exc_info=True)
+        # LOG: logger.warning("Could not list audio output devices", exc_info=True)
         return []
     return list(dict.fromkeys(qualified for _i, _n, qualified in outputs))
 

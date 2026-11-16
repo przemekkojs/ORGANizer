@@ -112,7 +112,7 @@ class MidiDriver:
             )
             self._config_load_failed = True
             self._reset_loaded_configuration()
-            logger.warning("%s", self.configuration_error)
+            # LOG: logger.warning("%s", self.configuration_error)
 
         self.router = MidiRouter(
             sender=self._send_routed_message,
@@ -132,7 +132,7 @@ class MidiDriver:
                 self._reset_loaded_configuration()
                 self.router.set_midi_through(False)
                 self.router.load_routes([])
-                logger.warning("%s", self.configuration_error)
+                # LOG: logger.warning("%s", self.configuration_error)
 
     @property
     def running(self) -> bool:
@@ -457,7 +457,7 @@ class MidiDriver:
             except DeviceConnectionError as exc:
                 with self._lock:
                     self.connection_errors[device_id] = exc
-                logger.warning("%s", exc)
+                # LOG: logger.warning("%s", exc)
         worker = threading.Thread(
             target=self._process_messages,
             name="MidiDriver",
@@ -533,10 +533,10 @@ class MidiDriver:
                 None,
             )
             if device_id is None:
-                logger.warning(
-                    "Ignoring MIDI message for unassigned logical channel %s",
-                    logical_channel,
-                )
+                # LOG: logger.warning(
+                # LOG:     "Ignoring MIDI message for unassigned logical channel %s",
+                # LOG:     logical_channel,
+                # LOG: )
                 return
             device = self._devices[device_id]
             physical_message = self._map_to_physical(
@@ -576,9 +576,11 @@ class MidiDriver:
                     try:
                         self.process_device_message(device, message)
                     except (DeviceConnectionError, MissingDeviceError):
-                        logger.exception("Could not process MIDI input from %s", device)
+                        # LOG: logger.exception("Could not process MIDI input from %s", device)
+                        pass  # LOG: placeholder
                     except Exception:
-                        logger.exception("Unexpected error processing MIDI input")
+                        # LOG: logger.exception("Unexpected error processing MIDI input")
+                        pass  # LOG: placeholder
                     message = device._get_driver_message()
             while True:
                 try:
@@ -593,12 +595,15 @@ class MidiDriver:
                         try:
                             listener(message.copy())
                         except Exception:
-                            logger.exception("External MIDI message listener failed")
+                            # LOG: logger.exception("External MIDI message listener failed")
+                            pass  # LOG: placeholder
                     self.process_external_message(message)
                 except DeviceConnectionError:
-                    logger.exception("Could not send external MIDI message")
+                    # LOG: logger.exception("Could not send external MIDI message")
+                    pass  # LOG: placeholder
                 except Exception:
-                    logger.exception("Unexpected error processing external MIDI input")
+                    # LOG: logger.exception("Unexpected error processing external MIDI input")
+                    pass  # LOG: placeholder
             if not processed:
                 time.sleep(0.005)
 
@@ -628,7 +633,7 @@ class MidiDriver:
                 f"{exc}"
             )
             
-            logger.warning("%s", self._virtual_midi_error)
+            # LOG: logger.warning("%s", self._virtual_midi_error)
             return
 
         self._virtual_input = virtual_input
@@ -656,11 +661,11 @@ class MidiDriver:
         try:
             packet = [int(value) for value in message]
         except (TypeError, ValueError):
-            logger.warning("Ignoring malformed MIDI input on virtual input port")
+            # LOG: logger.warning("Ignoring malformed MIDI input on virtual input port")
             return
         if packet:
             self._external_messages.put(packet)
-            log_rx(self._virtual_endpoint_label(), "ORGANizer", packet)
+            # LOG: log_rx(self._virtual_endpoint_label(), "ORGANizer", packet)
 
     def _send_routed_message(self, device_id: str, message: list[int]) -> None:
         with self._lock:
@@ -756,7 +761,8 @@ class MidiDriver:
             try:
                 listener(channel, note, on)
             except Exception:
-                logger.exception("Virtual note listener failed")
+                # LOG: logger.exception("Virtual note listener failed")
+                pass  # LOG: placeholder
 
     def _send_keyboard_message(self, message: list[int]) -> None:
         """Send a keyboard-originated virtual message (device input after
@@ -770,7 +776,7 @@ class MidiDriver:
         with self._virtual_output_lock:
             if self._virtual_output is not None:
                 self._virtual_output.send_message(message)
-                log_tx("ORGANizer", self._virtual_endpoint_label(), message)
+                # LOG: log_tx("ORGANizer", self._virtual_endpoint_label(), message)
 
     def _virtual_endpoint_label(self) -> str:
         return f'host, virtual port "{self.virtual_port_name}"'

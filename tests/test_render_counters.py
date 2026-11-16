@@ -82,7 +82,7 @@ def test_panel_tab_keys_match_window_tab_titles(env):
     for panel in Panel:
         assert PANEL_TAB_KEYS[panel] in titles, panel
     # Every tab except Console is owned by a panel (Crescendo has its own tab).
-    assert set(PANEL_TAB_KEYS.values()) == titles - {"Console"}
+    assert set(PANEL_TAB_KEYS.values()) == titles - {"Console", "About"}
 
 
 def test_refresh_voices_does_not_rebuild_keyboards(env):

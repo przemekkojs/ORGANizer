@@ -193,9 +193,9 @@ class AssignmentFeedback:
                 device.send_message(message)
             except Exception:
                 self._consume_feedback_echo(device.device_id, message)
-                logger.warning(
-                    "Could not send MIDI feedback to %s", device_id, exc_info=True
-                )
+                # LOG: logger.warning(
+                # LOG:     "Could not send MIDI feedback to %s", device_id, exc_info=True
+                # LOG: )
 
     def _send_to_host(self, message: list[int]) -> None:
         """Unconfirmed: Hauptwerk mirrors it, ``host_message`` absorbs that."""
@@ -204,7 +204,7 @@ class AssignmentFeedback:
             self._ctx.driver.send_virtual_message(message)
         except Exception:
             self._consume_feedback_echo(HOST, message)
-            logger.warning("Could not send MIDI feedback to the host", exc_info=True)
+            # LOG: logger.warning("Could not send MIDI feedback to the host", exc_info=True)
 
     def host_message(self, message: list[int]) -> bool:
         """A message from the host (Input port). Returns True when it was the

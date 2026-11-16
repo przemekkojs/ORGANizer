@@ -220,7 +220,7 @@ class MidiCommunicationDriver(MidiDriver):
             except DeviceConnectionError as exc:
                 with self._lock:
                     self.connection_errors[device_id] = exc
-                logger.warning("%s", exc)
+                # LOG: logger.warning("%s", exc)
 
     def stop(self) -> None:
         with self._lock:
@@ -322,7 +322,8 @@ class MidiCommunicationDriver(MidiDriver):
                 self._virtual_backend_name = "loopMIDI"
             self._virtual_midi_error = "; ".join(errors) if errors else None
         for error in errors:
-            logger.warning("%s", error)
+            # LOG: logger.warning("%s", error)
+            pass  # LOG: placeholder
 
     @staticmethod
     def _find_port_index(ports: list[str], name: str, direction: str) -> int:
@@ -435,12 +436,13 @@ class MidiCommunicationDriver(MidiDriver):
             try:
                 port.send_message(message)
             except Exception as exc:
-                log_tx_failed("ORGANizer", self._virtual_endpoint_label(), message, str(exc))
-                logger.exception("Could not send to virtual output port")
+                # LOG: log_tx_failed("ORGANizer", self._virtual_endpoint_label(), message, str(exc))
+                # LOG: logger.exception("Could not send to virtual output port")
                 if on_failure is not None:
                     _run_callback(on_failure, str(exc))
             else:
-                log_tx("ORGANizer", self._virtual_endpoint_label(), message)
+                # LOG: log_tx("ORGANizer", self._virtual_endpoint_label(), message)
+                pass  # LOG: placeholder
 
     # -- input ----------------------------------------------------------
 
@@ -452,7 +454,8 @@ class MidiCommunicationDriver(MidiDriver):
             try:
                 self._handle_input_item(item)
             except Exception:
-                logger.exception("Unexpected error in MIDI input thread")
+                # LOG: logger.exception("Unexpected error in MIDI input thread")
+                pass  # LOG: placeholder
 
     def _handle_input_item(self, item: tuple[str, Any, Any]) -> None:
         source, device, raw = item
@@ -462,11 +465,12 @@ class MidiCommunicationDriver(MidiDriver):
         try:
             packet = [int(value) for value in raw]
         except (TypeError, ValueError):
-            logger.warning("Ignoring malformed MIDI input")
+            # LOG: logger.warning("Ignoring malformed MIDI input")
             return
         if not packet or any(value < 0 or value > 255 for value in packet):
             if packet:
-                logger.warning("Ignoring malformed MIDI input")
+                # LOG: logger.warning("Ignoring malformed MIDI input")
+                pass  # LOG: placeholder
             return
         if source == _SOURCE_DEVICE:
             # Keyboard fast path: map, Output port (+couplers), router mirror.
@@ -484,28 +488,33 @@ class MidiCommunicationDriver(MidiDriver):
             if self._confirm_from_device(device, packet):
                 return
         except Exception:
-            logger.exception("MIDI device confirmation failed")
+            # LOG: logger.exception("MIDI device confirmation failed")
+            pass  # LOG: placeholder
         try:
             self.process_device_message(device, packet)
         except (DeviceConnectionError, MissingDeviceError):
-            logger.exception("Could not process MIDI input from %s", device)
+            # LOG: logger.exception("Could not process MIDI input from %s", device)
+            pass  # LOG: placeholder
         except Exception:
-            logger.exception("Unexpected error processing MIDI input")
+            # LOG: logger.exception("Unexpected error processing MIDI input")
+            pass  # LOG: placeholder
 
     def _dispatch_input_port_message(self, packet: list[int]) -> None:
-        log_rx(self._virtual_endpoint_label(input_side=True), "ORGANizer", packet)
+        # LOG: log_rx(self._virtual_endpoint_label(input_side=True), "ORGANizer", packet)
         handled = False
         try:
             handled = bool(self.on_input_message(packet.copy()))
         except Exception:
-            logger.exception("MIDI input confirmation hook failed")
+            # LOG: logger.exception("MIDI input confirmation hook failed")
+            pass  # LOG: placeholder
         with self._external_listener_lock:
             listeners = tuple(self._external_message_listeners)
         for listener in listeners:
             try:
                 listener(packet.copy())
             except Exception:
-                logger.exception("External MIDI message listener failed")
+                # LOG: logger.exception("External MIDI message listener failed")
+                pass  # LOG: placeholder
         if handled:
             # Confirmed control: forwarding to devices is the confirmation
             # layer's job (External.forward_to), not keyboard routing.
@@ -513,9 +522,11 @@ class MidiCommunicationDriver(MidiDriver):
         try:
             self.process_external_message(packet)
         except DeviceConnectionError:
-            logger.exception("Could not send external MIDI message")
+            # LOG: logger.exception("Could not send external MIDI message")
+            pass  # LOG: placeholder
         except Exception:
-            logger.exception("Unexpected error processing external MIDI input")
+            # LOG: logger.exception("Unexpected error processing external MIDI input")
+            pass  # LOG: placeholder
 
     def _virtual_endpoint_names(self) -> set[str]:
         return {self.input_port_name, self.output_port_name}
@@ -645,7 +656,7 @@ class MidiCommunicationDriver(MidiDriver):
             error = self._send_to_confirmer(confirmer, message)
             if error is not None:
                 failed.append(confirmer)
-                logger.warning("%s", error)
+                # LOG: logger.warning("%s", error)
                 self._post_callback(self._on_error, error)
         for confirmer in failed:
             if confirmer != HOST_CONFIRMER:
@@ -691,7 +702,8 @@ class MidiCommunicationDriver(MidiDriver):
                 with self._lock:
                     packet = self._map_to_logical(device.device_id, packet)
             except Exception:
-                logger.debug("No channel mapping for %s", device.device_id)
+                # LOG: logger.debug("No channel mapping for %s", device.device_id)
+                pass  # LOG: placeholder
         return self._confirm(device.device_id, packet)
 
     def _confirm(self, confirmer: ConfirmerId, packet: list[int]) -> bool:
@@ -783,7 +795,7 @@ class MidiCommunicationDriver(MidiDriver):
 
         def report(error: str) -> None:
             text = f"MIDI {purpose} of {_describe(key)} failed: {error}"
-            logger.warning("%s", text)
+            # LOG: logger.warning("%s", text)
             self._post_callback(self._on_error, text)
 
         for confirmer in sorted(confirmers):
@@ -810,13 +822,14 @@ class MidiCommunicationDriver(MidiDriver):
                 try:
                     message = self._map_to_physical(confirmer, message, None)
                 except Exception:
-                    logger.debug("No channel mapping for %s", confirmer)
+                    # LOG: logger.debug("No channel mapping for %s", confirmer)
+                    pass  # LOG: placeholder
         if device is None or not device.output_connected:
             return f"MIDI device '{confirmer}' output is unavailable"
 
         def failed(error: str) -> None:
             # Reported from the output thread: the device drops out.
-            logger.warning("%s", error)
+            # LOG: logger.warning("%s", error)
             if on_host_failure is not None:
                 on_host_failure(error)
             else:
@@ -863,7 +876,8 @@ class MidiCommunicationDriver(MidiDriver):
             try:
                 self._handle_outcomes(outcomes)
             except Exception:
-                logger.exception("Unexpected error in MIDI confirmation timer")
+                # LOG: logger.exception("Unexpected error in MIDI confirmation timer")
+                pass  # LOG: placeholder
 
 
 def _policy_for(key: ControlKey) -> PendingPolicy:
@@ -884,7 +898,8 @@ def _run_callback(callback: Callable[..., Any], *args: Any) -> None:
     try:
         callback(*args)
     except Exception:
-        logger.exception("MIDI engine callback failed")
+        # LOG: logger.exception("MIDI engine callback failed")
+        pass  # LOG: placeholder
 
 
 def _ignore(*args: Any) -> None:

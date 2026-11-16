@@ -85,7 +85,7 @@ class OrganService:
         except (ProfileStorageError, ValueError, OSError) as exc:
             self._startup_profile_error = str(exc)
             self._profile_storage_errors.append(self._startup_profile_error)
-            logger.warning("Could not load the last-used instrument profile: %s", exc)
+            # LOG: logger.warning("Could not load the last-used instrument profile: %s", exc)
         self._profile_storage_errors.extend(self.profile_store.last_errors)
 
     @property

@@ -391,11 +391,12 @@ class ProfileManager:
                 and input_name is None
                 and output_name is None
             ):
-                logger.warning(
-                    "Legacy MIDI endpoint '%s' has no direction; leaving it "
-                    "unassigned until an input or output is selected.",
-                    legacy_port_name,
-                )
+                # LOG: logger.warning(
+                # LOG:     "Legacy MIDI endpoint '%s' has no direction; leaving it "
+                # LOG:     "unassigned until an input or output is selected.",
+                # LOG:     legacy_port_name,
+                # LOG: )
+                pass  # LOG: placeholder
             elif (
                 input_name is None
                 and output_name is None
@@ -405,11 +406,12 @@ class ProfileManager:
                     for key in ("input_port", "output_port", "port")
                 )
             ):
-                logger.warning(
-                    "Legacy MIDI device '%s' stores runtime port indices only; "
-                    "the endpoint assignments were left unconfigured.",
-                    item.get("name", item.get("device_id", "unknown")),
-                )
+                # LOG: logger.warning(
+                # LOG:     "Legacy MIDI device '%s' stores runtime port indices only; "
+                # LOG:     "the endpoint assignments were left unconfigured.",
+                # LOG:     item.get("name", item.get("device_id", "unknown")),
+                # LOG: )
+                pass  # LOG: placeholder
             info = MidiDeviceInfo(
                 device_id=string(item, "device_id"),
                 name=string(item, "name"),

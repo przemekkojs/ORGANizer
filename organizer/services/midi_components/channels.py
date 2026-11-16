@@ -127,11 +127,12 @@ class ChannelPlanner:
         ):
             return saved_channel
         if saved_channel in RESERVED_LOGICAL_CHANNELS:
-            logger.warning(
-                "Ignoring saved MIDI channel %s for %s because it is reserved",
-                saved_channel,
-                device_id,
-            )
+            # LOG: logger.warning(
+            # LOG:     "Ignoring saved MIDI channel %s for %s because it is reserved",
+            # LOG:     saved_channel,
+            # LOG:     device_id,
+            # LOG: )
+            pass  # LOG: placeholder
         occupied = {
             channel
             for other_id, channel in self.driver.reserved_channels.items()

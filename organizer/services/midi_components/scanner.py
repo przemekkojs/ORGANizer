@@ -141,11 +141,11 @@ class DeviceScanner:
                     input_port=None,
                     output_port=None,
                 )
-                logger.warning(
-                    "MIDI device '%s' has no saved endpoint assignment; "
-                    "configure its input and output manually.",
-                    name,
-                )
+                # LOG: logger.warning(
+                # LOG:     "MIDI device '%s' has no saved endpoint assignment; "
+                # LOG:     "configure its input and output manually.",
+                # LOG:     name,
+                # LOG: )
             self._available_ids = {
                 info.device_id
                 for info in self._infos.values()
@@ -211,15 +211,15 @@ class DeviceScanner:
                 self._reported_output_failures.discard(device_id)
             except DeviceConnectionError as exc:
                 self.driver.connection_errors[device_id] = exc
-                logger.warning("%s", exc)
+                # LOG: logger.warning("%s", exc)
 
         if not self.driver.running:
             self.driver.start()
             if self.driver.virtual_midi_error:
-                logger.error(
-                    "Virtual MIDI endpoints are unavailable: %s",
-                    self.driver.virtual_midi_error,
-                )
+                # LOG: logger.error(
+                # LOG:     "Virtual MIDI endpoints are unavailable: %s",
+                # LOG:     self.driver.virtual_midi_error,
+                # LOG: )
                 self._report_error(self.driver.virtual_midi_error)
                 self._report_virtual_midi_unavailable(self.driver.virtual_midi_error)
 
@@ -307,15 +307,15 @@ class DeviceScanner:
             try:
                 packet = [int(value) for value in message]
             except (TypeError, ValueError):
-                logger.warning("Ignoring malformed MIDI scan message")
+                # LOG: logger.warning("Ignoring malformed MIDI scan message")
                 return
-            log_rx(
-                describe_endpoint(
-                    endpoint.name, endpoint.device_id, endpoint.input_name
-                ),
-                "ORGANizer (scan)",
-                packet,
-            )
+            # LOG: log_rx(
+            # LOG:     describe_endpoint(
+            # LOG:         endpoint.name, endpoint.device_id, endpoint.input_name
+            # LOG:     ),
+            # LOG:     "ORGANizer (scan)",
+            # LOG:     packet,
+            # LOG: )
             record_message(endpoint, packet)
 
         try:
@@ -341,10 +341,11 @@ class DeviceScanner:
                         )
                         remove_listeners.append(remove_listener)
                     except Exception:
-                        logger.exception(
-                            "Could not register MIDI listener for %s",
-                            info.input_name,
-                        )
+                        # LOG: logger.exception(
+                        # LOG:     "Could not register MIDI listener for %s",
+                        # LOG:     info.input_name,
+                        # LOG: )
+                        pass  # LOG: placeholder
                     continue
 
                 midi_in = None
@@ -368,12 +369,12 @@ class DeviceScanner:
                     )
 
                 except Exception:
-                    logger.exception(
-                        "Could not open MIDI input port '%s' (device_id=%s, port=%s)",
-                        info.input_name,
-                        info.device_id,
-                        info.input_port,
-                    )
+                    # LOG: logger.exception(
+                    # LOG:     "Could not open MIDI input port '%s' (device_id=%s, port=%s)",
+                    # LOG:     info.input_name,
+                    # LOG:     info.device_id,
+                    # LOG:     info.input_port,
+                    # LOG: )
 
                     if midi_in is not None and midi_in not in ports:
                         MidiDevice._close_port(midi_in, cancel_callback=True)
@@ -391,10 +392,12 @@ class DeviceScanner:
                 try:
                     remove_listener()
                 except Exception:
-                    logger.exception("Could not remove MIDI message listener")
+                    # LOG: logger.exception("Could not remove MIDI message listener")
+                    pass  # LOG: placeholder
 
             for midi_in in ports:
                 try:
                     MidiDevice._close_port(midi_in, cancel_callback=True)
                 except Exception:
-                    logger.exception("Could not close MIDI input port")
+                    # LOG: logger.exception("Could not close MIDI input port")
+                    pass  # LOG: placeholder

@@ -31,6 +31,6 @@ class Task(QRunnable):
         try:
             result = self.operation()
         except Exception as exc:
-            logger.exception("MIDI background operation failed")
+            # LOG: logger.exception("MIDI background operation failed")
             error = str(exc)
         self.signals.completed.emit(self.kind, result, error)

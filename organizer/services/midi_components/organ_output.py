@@ -102,12 +102,13 @@ class OrganOutput:
                 ) and isinstance(request[0], str):
                     device_id = request[0]
                     if device_id not in self._reported_output_failures:
-                        logger.warning(
-                            "MIDI output for '%s' is unavailable: %s",
-                            device_id,
-                            exc,
-                        )
+                        # LOG: logger.warning(
+                        # LOG:     "MIDI output for '%s' is unavailable: %s",
+                        # LOG:     device_id,
+                        # LOG:     exc,
+                        # LOG: )
                         self._reported_output_failures.add(device_id)
                 else:
-                    logger.exception("Could not send MIDI message")
+                    # LOG: logger.exception("Could not send MIDI message")
+                    pass  # LOG: placeholder
                 # self.error_occurred.emit(str(exc))

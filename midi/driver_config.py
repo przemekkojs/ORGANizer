@@ -64,12 +64,12 @@ def load_configuration(driver: Any, data: dict[str, Any]) -> None:
                 settings["output_name"] = legacy_port
             else:
                 settings["legacy_port_name"] = legacy_port
-                logger.warning(
-                    "Legacy MIDI endpoint '%s' for '%s' has no direction; "
-                    "leaving it unassigned.",
-                    legacy_port,
-                    device_id,
-                )
+                # LOG: logger.warning(
+                # LOG:     "Legacy MIDI endpoint '%s' for '%s' has no direction; "
+                # LOG:     "leaving it unassigned.",
+                # LOG:     legacy_port,
+                # LOG:     device_id,
+                # LOG: )
         if (
             "input_name" not in settings
             and "output_name" not in settings
@@ -79,11 +79,12 @@ def load_configuration(driver: Any, data: dict[str, Any]) -> None:
                 for key in ("input_port", "output_port", "port")
             )
         ):
-            logger.warning(
-                "Legacy MIDI device '%s' stores runtime port indices only; "
-                "endpoint assignments were left unconfigured.",
-                device_id,
-            )
+            # LOG: logger.warning(
+            # LOG:     "Legacy MIDI device '%s' stores runtime port indices only; "
+            # LOG:     "endpoint assignments were left unconfigured.",
+            # LOG:     device_id,
+            # LOG: )
+            pass  # LOG: placeholder
         settings.pop("input_port", None)
         settings.pop("output_port", None)
         settings.pop("port", None)
@@ -154,12 +155,13 @@ def load_virtual_port_names(driver: Any, data: dict[str, Any]) -> None:
     legacy = data.get("virtual_port_name")
     if input_name is None and output_name is None and legacy is not None:
         if legacy != LEGACY_VIRTUAL_PORT_NAME:
-            logger.warning(
-                "Legacy single virtual port '%s' replaced by '%s' / '%s'",
-                legacy,
-                driver.input_port_name,
-                driver.output_port_name,
-            )
+            # LOG: logger.warning(
+            # LOG:     "Legacy single virtual port '%s' replaced by '%s' / '%s'",
+            # LOG:     legacy,
+            # LOG:     driver.input_port_name,
+            # LOG:     driver.output_port_name,
+            # LOG: )
+            pass  # LOG: placeholder
     if input_name is not None:
         driver.input_port_name = input_name
     if output_name is not None:
@@ -192,11 +194,11 @@ def save_device_endpoint_assignment(
 def save_configuration(driver: Any) -> None:
     with driver._lock:
         if driver._config_load_failed:
-            logger.warning(
-                "MIDI configuration was not saved because the existing file "
-                "could not be loaded: %s",
-                driver.configuration_error,
-            )
+            # LOG: logger.warning(
+            # LOG:     "MIDI configuration was not saved because the existing file "
+            # LOG:     "could not be loaded: %s",
+            # LOG:     driver.configuration_error,
+            # LOG: )
             return
         for device_id, device in driver._devices.items():
             settings = driver._preferences.setdefault(device_id, {})

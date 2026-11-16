@@ -65,7 +65,7 @@ def build_stylesheet(styles_dir: Path, mapping: dict[str, str]) -> str:
     for name in COMPONENT_ORDER:
         path = styles_dir / "components" / f"{name}.qss"
         if not path.is_file():
-            logger.warning("Stylesheet component missing: %s", path)
+            # LOG: logger.warning("Stylesheet component missing: %s", path)
             continue
         parts.append(_read(path))
     text = "\n".join(parts)
