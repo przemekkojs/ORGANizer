@@ -39,6 +39,12 @@ class ChangeRequestManager:
 
     # -- silent (suppressed) updates ------------------------------------------
 
+    def clear_pending(self) -> None:
+        """Forget in-flight requests and silent baselines (panic)."""
+        self._pending.clear()
+        self._suppressed.clear()
+        self._suppressed_groups.clear()
+
     def is_suppressed(self, group: str) -> bool:
         return group in self._suppressed_groups
 

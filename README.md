@@ -164,6 +164,15 @@ assigned devices; a Note On/Off from the host or an assigned device toggles it.
 Tremolo is also a row in Crescendo stages, Generals and combinations, and is
 never shown as "(Unavailable)".
 
+## Panic buttons
+
+Two always-visible buttons sit in the top-right corner of the window: **Panic R** (registers) and **Panic K** (keyboards). They act at once and never wait for the host or a device to confirm.
+
+- **Panic R** sends Note Off for every voice, coupler and assigned tremolo, plus All Notes Off / All Sound Off on the register channels, to the host and to devices with a MIDI OUT. In the app every register, coupler (including default unisons) and tremolo goes OFF and the active General and Crescendo are deactivated. Fonds/Anches and Reed/Mixture switches are left alone.
+- **Panic K** sends Note Off for all 128 notes plus All Notes Off / All Sound Off on every keyboard channel (1-11 and 16), releases the built-in sound engine's pipes and forgets held notes.
+
+At startup (after the first MIDI scan) the Fonds/Anches switch states (every keyboard and the General) are also sent to the controllers assigned to them, so lamps match the app.
+
 ## MIDI traffic log
 
 Every MIDI message the app receives or sends is printed to the terminal it was

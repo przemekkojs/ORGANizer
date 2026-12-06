@@ -1,0 +1,39 @@
+"""Panic: put every register in the model OFF, without sending anything."""
+from __future__ import annotations
+
+from organizer.services.organ_components.context import OrganContext
+
+
+class PanicManager:
+    def __init__(self, ctx: OrganContext) -> None:
+        self._ctx = ctx
+
+    def reset_registers(self) -> None:
+        """Voices, couplers (default unisons too) and tremolos go OFF; the
+        active General and Crescendo are deactivated so nothing re-enables
+        them. Group switches (Fonds/Anches, Reed/Mixture) are left alone.
+        Nothing is requested: the caller already put Off on the wire."""
+        host = self._ctx.host
+        state = self._ctx.state
+        host._requests.clear_pending()
+        previous_general_id = self._ctx.active_general_id
+        self._ctx.active_general_id = None
+        if previous_general_id is not None:
+            host._general_switched_off(previous_general_id)
+        controller = state.crescendo
+        if controller is not None:
+            controller.active = False
+        for voice in state.voices.values():
+            voice.enabled = False
+            voice.crescendo_enabled = False
+            voice.general_enabled = None
+        for coupler in state.couplers:
+            coupler.enabled = False
+            coupler.crescendo_enabled = False
+            coupler.general_enabled = None
+        for tremolo in state.tremolos.values():
+            tremolo.enabled = False
+            tremolo.crescendo_enabled = False
+            tremolo.general_enabled = None
+            tremolo.announced = False
+        state.refresh_cancellations()

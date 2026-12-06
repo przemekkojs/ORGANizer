@@ -105,6 +105,12 @@ class ConfirmationTracker:
             tuple[float, ControlKey, tuple[int, set[ConfirmerId], bool]]
         ] = []
 
+    def clear(self) -> None:
+        """Forget every pending request and expected echo (panic)."""
+        self._queues.clear()
+        self._tombstones.clear()
+        self._echo_deadlines = []
+
     def _prune_echoes(self) -> None:
         """Forget echo entries that were consumed or cleared meanwhile."""
         self._echo_deadlines = [

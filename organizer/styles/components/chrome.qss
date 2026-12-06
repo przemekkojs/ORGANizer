@@ -31,3 +31,22 @@ QToolButton[role="chrome-close"]:pressed {
 QToolButton[role="chrome"]:focus, QToolButton[role="chrome-close"]:focus {
     border: {{border_width}}px solid {{focus}};
 }
+
+QToolButton[role="panic"] {
+    background: transparent;
+    color: {{error}};
+    border: {{border_width}}px solid {{error}};
+    border-radius: {{radius_small}}px;
+    padding: 1px 8px;
+    margin: 4px 2px;
+    font-weight: bold;
+}
+
+QToolButton[role="panic"]:hover {
+    background-color: {{error}};
+    color: {{background}};
+}
+
+QToolButton[role="panic"]:focus {
+    border: {{border_width}}px solid {{focus}};
+}

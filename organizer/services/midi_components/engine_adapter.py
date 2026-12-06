@@ -32,7 +32,11 @@ from typing import Any
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 
-from midi.constants import COUPLER_LOGICAL_CHANNEL, VOICE_LOGICAL_CHANNELS
+from midi.constants import (
+    COUPLER_LOGICAL_CHANNEL,
+    DEVICE_LOGICAL_CHANNELS,
+    VOICE_LOGICAL_CHANNELS,
+)
 from midi.messages import ControlKey
 from organizer.models import combination_controls, midi_control_id, voice_label
 
@@ -59,6 +63,15 @@ class _Route:
         self.key = key
         self.confirmers = confirmers
         self.label = label
+
+
+def _all_off_messages(channels: Iterable[int]) -> list[list[int]]:
+    """CC 123 (All Notes Off) and CC 120 (All Sound Off) per channel."""
+    return [
+        [0xB0 | (channel - 1), controller, 0]
+        for channel in channels
+        for controller in (123, 120)
+    ]
 
 
 def voice_key(voice_id: int) -> ControlKey:
@@ -455,6 +468,34 @@ class EngineAdapter(QObject):
         if route is None or send is None:
             return False
         send(route.key, 0, set(route.confirmers))
+        return True
+
+    def panic_registers_off(self) -> bool:
+        """Emergency Off for every possible voice key and every coupler, plus
+        All Notes/Sound Off on the register channels. Blind and unconfirmed:
+        the model may have diverged from the host, so nothing is looked up."""
+        panic = getattr(self._engine, "panic", None)
+        if panic is None:
+            return False
+        controls = [(voice_key(voice_id), 0) for voice_id in range(256)]
+        controls += [
+            (coupler_key(coupler.midi_note), 0) for coupler in self._organ.state.couplers
+        ]
+        channels = (COUPLER_LOGICAL_CHANNEL, *VOICE_LOGICAL_CHANNELS)
+        panic(controls=controls, raw=_all_off_messages(channels))
+        return True
+
+    def panic_keyboards_off(self) -> bool:
+        """Note Off for all 128 notes plus All Notes/Sound Off on every
+        ordinary keyboard channel; held-note re-targets are cleared."""
+        panic = getattr(self._engine, "panic", None)
+        if panic is None:
+            return False
+        raw = []
+        for channel in DEVICE_LOGICAL_CHANNELS:
+            raw += [[0x80 | (channel - 1), note, 0] for note in range(128)]
+        raw += _all_off_messages(DEVICE_LOGICAL_CHANNELS)
+        panic(raw=raw, release_holds=True)
         return True
 
     def pulse(self, control_id: str) -> bool:

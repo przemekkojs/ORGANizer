@@ -302,7 +302,21 @@ class MainWindow(
         preferences_action = QAction("Preferences...", self)
         preferences_action.triggered.connect(self._open_preferences)
         settings_menu.addAction(preferences_action)
-        self._chrome = WindowChrome(self, self.sound_service)
+        self._chrome = WindowChrome(
+            self, self.sound_service,
+            on_panic_registers=self._panic_registers,
+            on_panic_keyboards=self._panic_keyboards,
+        )
+
+    def _panic_registers(self) -> None:
+        """Panic: Off on the wire at once, every register OFF in the model."""
+        self.midi_service.panic_registers()
+        self._refresh(Panel.VOICES, Panel.KEYBOARDS, Panel.GENERALS,
+                      Panel.CRESCENDO, Panel.CONTROLLERS)
+
+    def _panic_keyboards(self) -> None:
+        """Panic: Note Off on every keyboard channel and note."""
+        self.midi_service.panic_keyboards()
 
     def _open_preferences(self) -> None:
         if self._ui_settings is None:

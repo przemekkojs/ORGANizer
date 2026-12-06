@@ -669,6 +669,38 @@ class MidiCommunicationDriver(MidiDriver):
         echoes are absorbed (best effort, like a rollback)."""
         self._send_unconfirmed(key, value, set(confirmers), "notification")
 
+    def panic(
+        self,
+        controls: Iterable[tuple[ControlKey, int]] = (),
+        raw: Iterable[list[int]] = (),
+        *,
+        release_holds: bool = False,
+    ) -> None:
+        """Emergency silence: drop queued output and every pending request
+        (no timeout, no rollback), then send ``controls`` (to the host and the
+        control's confirmers, echoes absorbed) and ``raw`` messages (to the
+        host and every device with an output), all unconfirmed."""
+        controls = list(controls)
+        raw = [list(message) for message in raw]
+        self._drain(self._output_queue)
+        with self._timer_condition:
+            self._tracker.clear()
+            self._timer_condition.notify_all()
+        with self._origin_lock:
+            self._origin_replies.clear()
+        for key, value in controls:
+            confirmers = set(self._confirmer_resolver(key)) | {HOST_CONFIRMER}
+            self._send_unconfirmed(key, value, confirmers, "panic")
+        if raw:
+            with self._lock:
+                device_ids = list(self._devices)
+            for message in raw:
+                for target in (HOST_CONFIRMER, *device_ids):
+                    self._send_to_confirmer(target, message, _ignore)
+        if release_holds:
+            with self._lock:
+                self._note_holds.clear()
+
     def flush_controls(
         self, items: Iterable[tuple[ControlKey, int, int | None]]
     ) -> None:

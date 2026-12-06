@@ -31,6 +31,7 @@ from organizer.services.organ_components.combinations import CombinationManager
 from organizer.services.organ_components.midi_assignments import MidiAssignmentManager
 from organizer.services.organ_components.requests import ChangeRequestManager
 from organizer.services.organ_components.tremolos import TremoloManager
+from organizer.services.organ_components.panic import PanicManager
 from organizer.services.profile_store import ProfileStorageError, ProfileStore
 
 logger = logging.getLogger(__name__)
@@ -50,6 +51,7 @@ class OrganService:
         self._midi_assignments = MidiAssignmentManager(self._organ_ctx)
         self._requests = ChangeRequestManager(self._organ_ctx)
         self._tremolos = TremoloManager(self._organ_ctx)
+        self._panic = PanicManager(self._organ_ctx)
         if config_path is None:
             config_path = Path.home() / ".organizer" / "organizer.json"
         self._store = ConfigStore(config_path)
@@ -499,6 +501,11 @@ class OrganService:
     def set_change_requester(self, requester: Any) -> None:
         """Attach an ``EngineAdapter``-like requester (``None`` detaches)."""
         self._requests.requester = requester
+
+    def panic_reset_registers(self) -> None:
+        """Panic: every register OFF in the model, sending nothing."""
+        self._panic.reset_registers()
+        self._apply_current_crescendo_value()
 
     def _general_switched_off(self, general_id: str) -> None:
         """A General lost its place to another one: notify its devices."""

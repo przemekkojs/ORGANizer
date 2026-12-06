@@ -37,6 +37,7 @@ from organizer.services.midi_components.jobs import (
     Task as _Task,
     TaskSignals as _TaskSignals,
 )
+from organizer.services.organ_components.cancelers import GENERAL_SCOPE
 from organizer.services.organ_service import OrganService
 
 logger = logging.getLogger(__name__)
@@ -491,6 +492,17 @@ class MidiService(QObject):
                 midi_control_id("coupler", *coupler.key),
                 int(coupler.is_enabled),
             )
+        # Fonds/Anches switches (default ON, runtime only) reach only devices
+        # assigned to them; an unassigned switch has no route and is skipped.
+        for kind in ("anches", "fonds"):
+            for scope in (
+                GENERAL_SCOPE,
+                *(keyboard.object_id for keyboard in self.organ_service.state.keyboards),
+            ):
+                self._engine_adapter.send_state(
+                    midi_control_id("canceler", kind, scope),
+                    int(self.organ_service.group_state(kind, scope)),
+                )
         # Tremolos have no protocol key: only assigned ones are sent, as
         # unconfirmed assignment feedback (host and assigned devices).
         for keyboard_id, tremolo in self.organ_service.state.tremolos.items():
@@ -498,6 +510,32 @@ class MidiService(QObject):
             if control_id in self.organ_service.state.midi_assignments:
                 tremolo.announced = tremolo.is_enabled
                 self._feedback.send_state_feedback(control_id)
+
+    def panic_registers(self) -> None:
+        """Panic: Off to the host and devices at once (no confirmation), then
+        every register OFF in the model, then device lamps follow."""
+        adapter = self._engine_adapter
+        if adapter is not None:
+            try:
+                adapter.panic_registers_off()
+            except Exception:
+                logger.exception("Panic (registers) could not reach the engine")
+        self.organ_service.panic_reset_registers()
+        state = self.organ_service.state
+        for control_id in tuple(state.midi_assignments):
+            if control_id.partition(":")[0] in {"voice", "coupler", "tremolo"}:
+                self._feedback.send_state_feedback(control_id)
+
+    def panic_keyboards(self) -> None:
+        """Panic: Note Off on every keyboard channel and note, immediately;
+        the sound engine releases its pipes through ``note_inputs_reset``."""
+        adapter = self._engine_adapter
+        if adapter is not None:
+            try:
+                adapter.panic_keyboards_off()
+            except Exception:
+                logger.exception("Panic (keyboards) could not reach the engine")
+        self.note_inputs_reset.emit()
 
     def _device_has_output(self, device_id: str) -> bool:
         """A device profile with a MIDI OUT configured confirms changes."""

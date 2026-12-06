@@ -117,7 +117,8 @@ def window_minimized(window: QMainWindow) -> bool:
 
 
 class WindowChrome(QObject):
-    def __init__(self, window: QMainWindow, sound_service=None) -> None:
+    def __init__(self, window: QMainWindow, sound_service=None,
+                 on_panic_registers=None, on_panic_keyboards=None) -> None:
         super().__init__(window)
         self._window = window
         self._alive = True
@@ -131,7 +132,14 @@ class WindowChrome(QObject):
         self.minimize_button = self._button("Minimize", "chrome", lambda: self._window.showMinimized())
         self.fullscreen_button = self._button("Full screen", "chrome", self.toggle_fullscreen)
         self.close_button = self._button("Close", "chrome-close", lambda: self._window.close())
-        for button in (self.minimize_button, self.fullscreen_button, self.close_button):
+        self.panic_registers_button = self._panic_button(
+            "Panic R", "Panic Registers: all registers off",
+            "panic-registers", on_panic_registers)
+        self.panic_keyboards_button = self._panic_button(
+            "Panic K", "Panic Keyboards: release all notes",
+            "panic-keyboards", on_panic_keyboards)
+        for button in (self.panic_registers_button, self.panic_keyboards_button,
+                       self.minimize_button, self.fullscreen_button, self.close_button):
             layout.addWidget(button)
         window.menuBar().setCornerWidget(self.container, Qt.Corner.TopRightCorner)
         self.container.show()
@@ -162,6 +170,18 @@ class WindowChrome(QObject):
         button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         button.setCursor(Qt.CursorShape.ArrowCursor)
         button.clicked.connect(lambda _checked=False: slot())
+        return button
+
+    def _panic_button(self, text: str, tooltip: str, name: str, handler) -> QToolButton:
+        button = QToolButton(self.container)
+        button.setObjectName(name)
+        button.setProperty("role", "panic")
+        button.setText(text)
+        button.setToolTip(tooltip)
+        button.setAccessibleName(tooltip)
+        button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        button.setCursor(Qt.CursorShape.ArrowCursor)
+        button.clicked.connect(lambda _checked=False: handler() if handler else None)
         return button
 
     def toggle_fullscreen(self) -> None:
