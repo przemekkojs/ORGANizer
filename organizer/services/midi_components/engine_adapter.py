@@ -200,7 +200,12 @@ def build_routes(
     for scope, scope_label in [("general", "General")] + [
         (item.object_id, item.name) for item in state.keyboards
     ]:
-        for kind, text in (("reed", "Reeds off"), ("mixture", "Mixtures off")):
+        for kind, text in (
+            ("reed", "Reeds off"),
+            ("mixture", "Mixtures off"),
+            ("anches", "Anches"),
+            ("fonds", "Fonds"),
+        ):
             control_id = midi_control_id("canceler", kind, scope)
             canceler_ids.add(control_id)
             assigned.append((control_id, f"{scope_label}: {text}"))

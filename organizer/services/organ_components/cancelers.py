@@ -34,6 +34,10 @@ class CancelerManager:
             raise ValueError(f"Keyboard {scope} was not found") from None
 
     def canceler_state(self, kind: str, scope: str) -> bool:
+        # Anches/Fonds share the canceler control ids; their state is "on"
+        # (lit, default ON) instead of "engaged".
+        if kind in GROUP_KINDS:
+            return self.group_state(kind, scope)
         keyboard = self._check(kind, scope)
         if keyboard is None:
             return getattr(self._ctx.state, f"general_{kind}_off")
@@ -42,6 +46,8 @@ class CancelerManager:
     def set_canceler(
         self, kind: str, scope: str, engaged: bool, confirmed: bool = False
     ) -> bool:
+        if kind in GROUP_KINDS:
+            return self._set_group_requested(kind, scope, engaged, confirmed)
         current = self.canceler_state(kind, scope)
         engaged = bool(engaged)
         if not confirmed and current != engaged:
@@ -76,8 +82,21 @@ class CancelerManager:
         owner, attr = self._group_owner(kind, scope)
         return getattr(owner, attr)
 
+    def _set_group_requested(
+        self, kind: str, scope: str, on: bool, confirmed: bool
+    ) -> bool:
+        current = self.group_state(kind, scope)
+        on = bool(on)
+        if not confirmed and current != on:
+            if self._ctx.host._request_change(
+                midi_control_id("canceler", kind, scope), int(on), int(current)
+            ):
+                return False
+        return self.set_group(kind, scope, on)
+
     def set_group(self, kind: str, scope: str, on: bool) -> bool:
-        """Runtime-only Anches/Fonds switch; no routing, host gets differences."""
+        """Anches/Fonds switch (runtime only); the host gets the differences.
+        A MIDI assignment (control id ``canceler:[kind, scope]``) confirms it."""
         on = bool(on)
         if self.group_state(kind, scope) == on:
             return False

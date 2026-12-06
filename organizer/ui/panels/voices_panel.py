@@ -186,12 +186,12 @@ class VoicesPanel:
             tile.setObjectName(prefix + kind)
             tile.setToolTip(text)
             tile.setChecked(self._switch_state(kind, scope))
+            self._make_midi_assignable(
+                tile,
+                midi_control_id("canceler", kind, scope),
+                f"{scope_label}: {text}",
+            )
             if kind in ("reed", "mixture"):
-                self._make_midi_assignable(
-                    tile,
-                    midi_control_id("canceler", kind, scope),
-                    f"{scope_label}: {text}",
-                )
                 tile.toggled.connect(
                     lambda engaged, kind_item=kind, scope_item=scope:
                         self._canceler_toggled(kind_item, scope_item, engaged)
@@ -220,7 +220,8 @@ class VoicesPanel:
 
     def _group_toggled(self, kind: str, scope: str, on: bool) -> None:
         """Anches/Fonds switch: runtime only; Registers and Console follow."""
-        self._perform(lambda: self.organ_service.set_group(kind, scope, on))
+        if self.organ_service.group_state(kind, scope) != on:
+            self._perform(lambda: self.organ_service.set_group(kind, scope, on))
         self._refresh(Panel.VOICES)
 
     def _sync_cancelers(self) -> None:

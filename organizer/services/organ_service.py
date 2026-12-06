@@ -448,7 +448,9 @@ class OrganService:
         return self._cancelers.group_state(kind, scope)
 
     def set_group(self, kind: str, scope: str, on: bool) -> bool:
-        return self._cancelers.set_group(kind, scope, on)
+        # Goes through the change request when the group is MIDI-assigned.
+        self._cancelers.group_state(kind, scope)  # validates kind and scope
+        return self._cancelers.set_canceler(kind, scope, on)
 
     def tremolo_enabled(self, keyboard_id: str) -> bool:
         return self._tremolos.tremolo_enabled(keyboard_id)

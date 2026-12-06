@@ -23,6 +23,7 @@ def test_combination_presets_persist_with_stable_object_ids(tmp_path):
     service.set_coupler(*coupler.key, True)
     service.save_combination(5)
     service.set_selected_combination(2345)
+    service.flush()  # the selection is persisted deferred
 
     restored = OrganService(path)
     preset = restored.combination_states(5)

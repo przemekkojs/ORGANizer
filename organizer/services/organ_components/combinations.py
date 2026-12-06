@@ -406,11 +406,8 @@ class CombinationManager:
             return
         previous = self._ctx.state.selected_combination
         self._ctx.state.selected_combination = number
-        try:
-            self._ctx.host.save()
-        except Exception:
-            self._ctx.state.selected_combination = previous
-            raise
+        # Persisted by the next flush (30 ms poll / close), not per click.
+        self._ctx.host.save_deferred()
 
     def _validate_combinations_device(self, device_id: str) -> None:
         assigned_devices = {

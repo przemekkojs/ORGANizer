@@ -815,6 +815,23 @@ def _engine_organ(tmp_path, voice_count=2):
     return organ, voices, engine, adapter
 
 
+def test_confirmed_recall_changes_write_once_on_flush(tmp_path):
+    from midi.messages import ControlKey
+
+    organ, voices, engine, _adapter = _engine_organ(tmp_path, voice_count=20)
+    organ.set_combination_states({v.voice_id: True for v in voices}, {})
+    saves = []
+    original = organ.save
+    organ.save = lambda: (saves.append(1), original())[1]
+
+    for voice in voices:
+        engine.on_apply(ControlKey("note", 14, voice.voice_id), 1)
+    assert saves == []
+    organ.flush()
+    organ.flush()
+    assert saves == [1]
+
+
 def test_combination_recall_creates_independent_requests_and_partial_failure_keeps_confirmed_ones(
     tmp_path,
 ):

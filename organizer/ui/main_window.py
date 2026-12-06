@@ -550,6 +550,8 @@ class MainWindow(
     def _poll_midi(self) -> None:
         # Device feedback is the engine's job now; this only drains input.
         self.midi_service.poll_messages()
+        # Coalesces the writes deferred by applied engine changes.
+        self._perform(self.organ_service.flush)
 
     def _control_state_changed(
         self, control_id: str, value: int, external: bool

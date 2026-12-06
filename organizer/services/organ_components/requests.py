@@ -250,7 +250,8 @@ class ChangeRequestManager:
             voice.enabled = enabled
             if origin == "recall" or (not enabled and origin != "restore"):
                 voice.crescendo_enabled = False
-            host.save()
+            # A recall confirms many controls in a row: write once, later.
+            host.save_deferred()
             if enabled and voice.cancelled:
                 # The host heard On for a voice a canceler silences: say Off again.
                 send_host = getattr(self.requester, "send_host", None)
@@ -264,6 +265,6 @@ class ChangeRequestManager:
             coupler.enabled = enabled
             if origin == "recall" or (not enabled and origin != "restore"):
                 coupler.crescendo_enabled = False
-            host.save()
+            host.save_deferred()
         else:
             host._apply_assigned_midi_change(control_id, kind, parts, value)
