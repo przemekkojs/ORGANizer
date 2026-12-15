@@ -1,0 +1,794 @@
+//! The engine: a control side (any non-audio thread, serialised by a mutex)
+//! and an audio side (`Renderer`, one thread at a time) that share nothing but
+//! two lock-free rings and atomic counters.
+//!
+//! Real-time contract of `render`: no allocation, no deallocation, no blocking
+//! lock. Sources reach the audio side as `Arc`s inside commands and leave it
+//! through the garbage ring, so their last reference is always dropped on the
+//! control side. Starts carry a `SourceId`, so the audio side never touches a
+//! reference count.
+
+use std::cell::UnsafeCell;
+use std::fmt;
+use std::ops::{Deref, DerefMut};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
+
+use rtrb::{Consumer, Producer, PushError};
+
+use crate::bus::{Bus, BusParam};
+use crate::command::{self, Command, Controller, Garbage, COMMAND_CAPACITY};
+use crate::denormal::FtzGuard;
+use crate::handles::HandleMap;
+use crate::limiter::Limiter;
+use crate::source::{BlockCtx, ReleaseMode, Source, SourceId, StartParams};
+use crate::stats::{SharedStats, StatsSnapshot};
+use crate::voices::{Slot, SlotPool, SlotState};
+use crate::{BLOCK, MAX_BUSES, MAX_POLYPHONY, MAX_SOURCES, STEAL_FADE_MS};
+
+#[derive(Clone, Copy, Debug)]
+pub struct EngineConfig {
+    pub sample_rate: u32,
+    pub max_polyphony: u32,
+    /// Render threads including the audio thread; 0 = automatic. Single-threaded
+    /// until the worker pool exists (Task 4).
+    pub threads: usize,
+    /// Seed of the random start phases.
+    pub seed: u64,
+}
+
+impl Default for EngineConfig {
+    fn default() -> Self {
+        EngineConfig {
+            sample_rate: 48000,
+            max_polyphony: 256,
+            threads: 0,
+            seed: 0,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum EngineError {
+    /// All `MAX_SOURCES` ids are in use.
+    TooManySources,
+}
+
+impl fmt::Display for EngineError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            EngineError::TooManySources => f.write_str("too many sources"),
+        }
+    }
+}
+
+impl std::error::Error for EngineError {}
+
+/// Exclusive access to the audio side without a blocking lock: whoever flips
+/// `busy` from false to true owns the value until the guard drops.
+struct AudioCell<T> {
+    busy: AtomicBool,
+    value: UnsafeCell<T>,
+}
+
+struct AudioGuard<'a, T> {
+    cell: &'a AudioCell<T>,
+}
+
+impl<T> AudioCell<T> {
+    fn new(value: T) -> AudioCell<T> {
+        AudioCell {
+            busy: AtomicBool::new(false),
+            value: UnsafeCell::new(value),
+        }
+    }
+
+    /// `None` if another thread is inside.
+    fn try_enter(&self) -> Option<AudioGuard<'_, T>> {
+        if self.busy.swap(true, Ordering::Acquire) {
+            None
+        } else {
+            Some(AudioGuard { cell: self })
+        }
+    }
+}
+
+impl<T> Deref for AudioGuard<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        // SAFETY: the guard exists only while `busy` was set by its creator.
+        unsafe { &*self.cell.value.get() }
+    }
+}
+
+impl<T> DerefMut for AudioGuard<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        // SAFETY: as in `deref`; the guard is the only way to the value.
+        unsafe { &mut *self.cell.value.get() }
+    }
+}
+
+impl<T> Drop for AudioGuard<'_, T> {
+    // Also runs while unwinding, so a panic in render does not wedge the engine.
+    fn drop(&mut self) {
+        self.cell.busy.store(false, Ordering::Release);
+    }
+}
+
+pub struct Engine {
+    control: Mutex<Controller>,
+    audio: AudioCell<Renderer>,
+    stats: Arc<SharedStats>,
+}
+
+// SAFETY: the only non-Sync part is `audio`. Its `Renderer` is reached solely
+// through `AudioCell::try_enter`, whose `busy.swap(true)` admits one thread
+// at a time (Acquire/Release order its accesses between threads). The control
+// side never touches the `Renderer`; it talks to it through the SPSC rings,
+// whose producer ends sit behind the control mutex and whose consumer ends
+// belong to the `Renderer`. Everything inside is `Send` (sources are
+// `Send + Sync`).
+unsafe impl Send for Engine {}
+unsafe impl Sync for Engine {}
+
+impl Engine {
+    pub fn new(cfg: EngineConfig) -> Engine {
+        let threads = 1;
+        let stats = Arc::new(SharedStats::new(threads));
+        let (controller, commands, garbage) = command::channels();
+        let renderer = Renderer::new(&cfg, commands, garbage, Arc::clone(&stats));
+        Engine {
+            control: Mutex::new(controller),
+            audio: AudioCell::new(renderer),
+            stats,
+        }
+    }
+
+    fn control(&self) -> MutexGuard<'_, Controller> {
+        // A panic under the lock leaves the controller consistent (each
+        // operation is a single push or pop), so poisoning is ignored.
+        self.control.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Drop the sources the audio side handed back; publish the backlog.
+    fn housekeeping(&self, c: &mut Controller) {
+        let drained = c.drain_garbage();
+        if drained.sources > 0 {
+            self.stats
+                .sources
+                .fetch_sub(drained.sources, Ordering::Relaxed);
+            self.stats
+                .source_bytes
+                .fetch_sub(drained.bytes, Ordering::Relaxed);
+        }
+        self.stats.backlog.store(c.backlog_len(), Ordering::Relaxed);
+    }
+
+    fn send(&self, cmd: Command) {
+        let mut c = self.control();
+        c.send(cmd);
+        self.housekeeping(&mut c);
+    }
+
+    fn reject(&self) {
+        self.stats.rejected.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Register a source; its id stays valid until `remove_source`.
+    pub fn add_source(&self, src: Arc<dyn Source>) -> Result<SourceId, EngineError> {
+        let bytes = src.bytes() as u64;
+        let mut c = self.control();
+        self.housekeeping(&mut c);
+        let id = c.alloc_id().ok_or(EngineError::TooManySources)?;
+        // Counted before the command is visible, so a quick drain cannot underflow.
+        self.stats.sources.fetch_add(1, Ordering::Relaxed);
+        self.stats.source_bytes.fetch_add(bytes, Ordering::Relaxed);
+        c.send(Command::AddSource(id, src));
+        self.stats.backlog.store(c.backlog_len(), Ordering::Relaxed);
+        Ok(id)
+    }
+
+    /// Fade out every instance of the source; the id is reused once the audio
+    /// side has let go of it and a control call (e.g. `flush`) collected it.
+    pub fn remove_source(&self, id: SourceId) {
+        if (id.0 as usize) < MAX_SOURCES {
+            self.send(Command::RemoveSource(id));
+        }
+    }
+
+    /// Start an instance. Handle 0, a bus out of range, and (on the audio side)
+    /// an empty or removed source are counted as rejected. Restarting a live
+    /// handle steal-fades its old instance.
+    pub fn start(&self, handle: u64, source: SourceId, bus: u8, params: StartParams) {
+        if handle == 0 || bus as usize >= MAX_BUSES {
+            self.reject();
+            return;
+        }
+        self.send(Command::Start {
+            handle,
+            source,
+            bus,
+            params,
+        });
+    }
+
+    pub fn release(&self, handle: u64) {
+        self.send(Command::Release(handle));
+    }
+
+    pub fn release_all(&self) {
+        self.send(Command::ReleaseAll);
+    }
+
+    /// Clamped to 0..=1; non-finite values are ignored.
+    pub fn set_master(&self, value: f32) {
+        if value.is_finite() {
+            self.send(Command::SetMaster(value.clamp(0.0, 1.0)));
+        }
+    }
+
+    /// Clamped to 1..=MAX_POLYPHONY; applies from the next start.
+    pub fn set_max_polyphony(&self, n: u32) {
+        self.send(Command::SetMaxPolyphony(n.clamp(1, MAX_POLYPHONY)));
+    }
+
+    /// Changes ramp steps and `BlockCtx.sample_rate` only; instances keep playing.
+    pub fn set_sample_rate(&self, rate: u32) {
+        if rate > 0 {
+            self.send(Command::SetSampleRate(rate));
+        }
+    }
+
+    pub fn set_bus_param(&self, bus: u8, param: BusParam, value: f32) {
+        if (bus as usize) < MAX_BUSES {
+            self.send(Command::SetBusParam { bus, param, value });
+        }
+    }
+
+    /// Push the backlog into the ring and drop collected sources.
+    pub fn flush(&self) {
+        let mut c = self.control();
+        c.push_backlog();
+        self.housekeeping(&mut c);
+    }
+
+    /// Render interleaved frames (`channels` 1 or 2) into `out`. Audio side:
+    /// a second thread entering while one is inside gets silence and a
+    /// `rejected` count, as does a bad channel count or length.
+    pub fn render(&self, out: &mut [f32], channels: usize) {
+        let started = Instant::now();
+        let Some(mut audio) = self.audio.try_enter() else {
+            out.fill(0.0);
+            self.reject();
+            return;
+        };
+        if !(channels == 1 || channels == 2) || out.len() % channels != 0 {
+            out.fill(0.0);
+            self.reject();
+            return;
+        }
+        audio.render(out, channels);
+        drop(audio);
+        self.stats
+            .record_render(started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
+    }
+
+    /// Counters; reading resets `render_ns_max`.
+    pub fn stats(&self) -> StatsSnapshot {
+        self.stats.snapshot()
+    }
+
+    /// Test hook: pretend a render is in progress (or end the pretence).
+    #[doc(hidden)]
+    pub fn debug_set_audio_busy(&self, busy: bool) {
+        self.audio.busy.store(busy, Ordering::SeqCst);
+    }
+}
+
+/// Frames of a linear ramp of `ms` milliseconds, at least one.
+fn ramp_frames(ms: f32, sample_rate: f32) -> f32 {
+    (ms * 0.001 * sample_rate).max(1.0)
+}
+
+/// Per-frame step of a linear fade from `env` to 0 over `ms`.
+fn fade_step(env: f32, ms: f32, sample_rate: f32) -> f32 {
+    if env > 0.0 {
+        -env / ramp_frames(ms, sample_rate)
+    } else {
+        -1.0
+    }
+}
+
+/// Put a slot (just moved to Stolen) into the steal fade and drop its handle,
+/// so `HandleMap` never points at a stolen slot (a full pool may reuse it
+/// without notice).
+fn begin_steal(slot: &mut Slot, handles: &mut HandleMap, sample_rate: f32) {
+    if slot.handle != 0 {
+        handles.remove(slot.handle);
+        slot.handle = 0;
+    }
+    slot.env_step = fade_step(slot.env, STEAL_FADE_MS, sample_rate);
+}
+
+/// Render one instance and add it, under its envelope and gains, to its bus
+/// accumulator. Touches only `slot`, the scratch and the accumulator, so
+/// slots can be rendered on several threads with their own buffers. Sets
+/// `slot.finished` when the instance has ended.
+fn render_slot(
+    slot: &mut Slot,
+    src: &dyn Source,
+    ctx: &BlockCtx,
+    scratch: (&mut [f32], &mut [f32]),
+    acc: (&mut [f32], &mut [f32]),
+) {
+    let frames = ctx.frames;
+    let (sl, sr) = scratch;
+    let (al, ar) = acc;
+    let n = src.render(&mut slot.voice, ctx, sl, sr).min(frames);
+    let (gl, gr) = (slot.gain_l, slot.gain_r);
+    let mut env = slot.env;
+    let mut step = slot.env_step;
+    let frames_in = al[..n]
+        .iter_mut()
+        .zip(&mut ar[..n])
+        .zip(sl[..n].iter().zip(&sr[..n]));
+    if step == 0.0 {
+        let (a, b) = (env * gl, env * gr);
+        for ((ol, or), (&xl, &xr)) in frames_in {
+            *ol += xl * a;
+            *or += xr * b;
+        }
+    } else {
+        // A fade snaps to 0 within half a step, so f32 rounding never leaves
+        // a residue sounding into the next block.
+        let snap = if step < 0.0 { -0.5 * step } else { 0.0 };
+        for ((ol, or), (&xl, &xr)) in frames_in {
+            env += step;
+            if env >= 1.0 {
+                env = 1.0;
+            } else if env < snap {
+                env = 0.0;
+            }
+            *ol += xl * env * gl;
+            *or += xr * env * gr;
+        }
+        if step > 0.0 && env >= 1.0 {
+            step = 0.0;
+        } else if step < 0.0 && env <= 0.0 {
+            slot.finished = true;
+        }
+    }
+    if n < frames {
+        slot.finished = true;
+    }
+    slot.env = env;
+    slot.env_step = step;
+}
+
+/// The audio side. Everything is allocated in `new`.
+struct Renderer {
+    commands: Consumer<Command>,
+    garbage: Producer<Garbage>,
+    sources: Box<[Option<Arc<dyn Source>>]>,
+    /// Non-free slots per source.
+    refcount: Box<[u32]>,
+    /// Removed; waits for its last slot (and, if the garbage ring was full, for room).
+    retiring: Box<[bool]>,
+    /// Retired ids whose garbage push found the ring full (a stack).
+    pending: Box<[u32]>,
+    pending_len: usize,
+    pool: SlotPool,
+    handles: HandleMap,
+    buses: Box<[Bus]>,
+    limiter: Limiter,
+    master: f32,
+    sample_rate: f32,
+    rng: u64,
+    scratch_l: Box<[f32]>,
+    scratch_r: Box<[f32]>,
+    /// Per bus: `BLOCK` left samples, then `BLOCK` right samples.
+    acc: Box<[f32]>,
+    mix_l: Box<[f32]>,
+    mix_r: Box<[f32]>,
+    stats: Arc<SharedStats>,
+}
+
+impl Renderer {
+    fn new(
+        cfg: &EngineConfig,
+        commands: Consumer<Command>,
+        garbage: Producer<Garbage>,
+        stats: Arc<SharedStats>,
+    ) -> Renderer {
+        let sample_rate = cfg.sample_rate.max(1) as f32;
+        let mut pool = SlotPool::new();
+        pool.set_limit(cfg.max_polyphony);
+        let zeros = |n: usize| vec![0.0f32; n].into_boxed_slice();
+        Renderer {
+            commands,
+            garbage,
+            sources: (0..MAX_SOURCES).map(|_| None).collect(),
+            refcount: vec![0; MAX_SOURCES].into_boxed_slice(),
+            retiring: vec![false; MAX_SOURCES].into_boxed_slice(),
+            pending: vec![0; MAX_SOURCES].into_boxed_slice(),
+            pending_len: 0,
+            pool,
+            handles: HandleMap::new(),
+            buses: (0..MAX_BUSES).map(|_| Bus::new(sample_rate)).collect(),
+            limiter: Limiter::new(sample_rate),
+            master: 1.0,
+            sample_rate,
+            // xorshift64* must not start at 0.
+            rng: if cfg.seed == 0 {
+                0x9E37_79B9_7F4A_7C15
+            } else {
+                cfg.seed
+            },
+            scratch_l: zeros(BLOCK),
+            scratch_r: zeros(BLOCK),
+            acc: zeros(MAX_BUSES * 2 * BLOCK),
+            mix_l: zeros(BLOCK),
+            mix_r: zeros(BLOCK),
+            stats,
+        }
+    }
+
+    /// xorshift64*, mapped to [0, 1).
+    fn next_random(&mut self) -> f64 {
+        let mut x = self.rng;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.rng = x;
+        (x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    fn render(&mut self, out: &mut [f32], channels: usize) {
+        let total = out.len() / channels;
+        let mut done = 0;
+        while done < total {
+            let frames = (total - done).min(BLOCK);
+            self.block(frames);
+            let dst = &mut out[done * channels..(done + frames) * channels];
+            let mix = self.mix_l[..frames].iter().zip(&self.mix_r[..frames]);
+            if channels == 2 {
+                for (f, (&l, &r)) in dst.chunks_exact_mut(2).zip(mix) {
+                    f[0] = l;
+                    f[1] = r;
+                }
+            } else {
+                for (o, (&l, &r)) in dst.iter_mut().zip(mix) {
+                    *o = 0.5 * (l + r);
+                }
+            }
+            done += frames;
+        }
+        self.stats
+            .active
+            .store(self.pool.active(), Ordering::Relaxed);
+    }
+
+    /// Steps 1-7 and 9 of the block flow; the mix ends in `mix_l`/`mix_r`.
+    fn block(&mut self, frames: usize) {
+        // 1. Subnormals flush to zero for the whole block.
+        let _ftz = FtzGuard::new();
+        // 2. Commands, then garbage that found the ring full last time.
+        self.drain_commands();
+        self.retry_pending();
+        // 3. Bus modulation for this block.
+        for bus in self.buses.iter_mut() {
+            bus.prepare(frames);
+        }
+        self.render_slots(frames);
+        // 5-6. Buses, sum, master.
+        let (mix_l, mix_r) = (&mut self.mix_l[..frames], &mut self.mix_r[..frames]);
+        mix_l.fill(0.0);
+        mix_r.fill(0.0);
+        for (bus, chunk) in self
+            .buses
+            .iter_mut()
+            .zip(self.acc.chunks_exact_mut(2 * BLOCK))
+        {
+            let (al, ar) = chunk.split_at_mut(BLOCK);
+            let (al, ar) = (&mut al[..frames], &mut ar[..frames]);
+            bus.process(al, ar);
+            for ((ml, mr), (&l, &r)) in mix_l
+                .iter_mut()
+                .zip(mix_r.iter_mut())
+                .zip(al.iter().zip(ar.iter()))
+            {
+                *ml += l;
+                *mr += r;
+            }
+        }
+        let master = self.master;
+        for (l, r) in mix_l.iter_mut().zip(mix_r.iter_mut()) {
+            *l *= master;
+            *r *= master;
+        }
+        // 7. Limiter.
+        if self.limiter.process(mix_l, mix_r) {
+            self.stats.limiter_hits.fetch_add(1, Ordering::Relaxed);
+        }
+        if self.limiter.had_non_finite() {
+            self.stats.rejected.fetch_add(1, Ordering::Relaxed);
+        }
+        // 9. (8, the output, is written by the caller from the mix.)
+        self.free_finished();
+    }
+
+    /// Step 4: every non-free slot into its bus accumulator.
+    fn render_slots(&mut self, frames: usize) {
+        let Renderer {
+            sources,
+            pool,
+            buses,
+            scratch_l,
+            scratch_r,
+            acc,
+            sample_rate,
+            ..
+        } = self;
+        for chunk in acc.chunks_exact_mut(2 * BLOCK) {
+            chunk[..frames].fill(0.0);
+            chunk[BLOCK..BLOCK + frames].fill(0.0);
+        }
+        // Immutable borrows of the buses, released before they are processed.
+        let pitches: [Option<&[f32]>; MAX_BUSES] = std::array::from_fn(|b| buses[b].pitch(frames));
+        for k in 0..pool.active_slots().len() {
+            let s = pool.active_slots()[k] as usize;
+            let slot = pool.slot_mut(s);
+            let Some(src) = sources[slot.source.0 as usize].as_deref() else {
+                // Unreachable (a non-free slot holds a reference); end it quietly.
+                slot.finished = true;
+                continue;
+            };
+            let bus = slot.bus as usize;
+            let ctx = BlockCtx {
+                sample_rate: *sample_rate,
+                frames,
+                pitch: pitches[bus],
+            };
+            let (al, ar) = acc[bus * 2 * BLOCK..(bus + 1) * 2 * BLOCK].split_at_mut(BLOCK);
+            render_slot(
+                slot,
+                src,
+                &ctx,
+                (&mut scratch_l[..frames], &mut scratch_r[..frames]),
+                (&mut al[..frames], &mut ar[..frames]),
+            );
+        }
+    }
+
+    fn drain_commands(&mut self) {
+        // Bounded, so a busy control side cannot keep the audio thread here.
+        for _ in 0..COMMAND_CAPACITY {
+            let Ok(cmd) = self.commands.pop() else {
+                break;
+            };
+            match cmd {
+                Command::AddSource(id, src) => self.add_source(id, src),
+                Command::RemoveSource(id) => self.remove_source(id),
+                Command::Start {
+                    handle,
+                    source,
+                    bus,
+                    params,
+                } => self.start(handle, source, bus, &params),
+                Command::Release(handle) => {
+                    if let Some(s) = self.handles.get(handle) {
+                        self.release_slot(s as usize);
+                    }
+                }
+                Command::ReleaseAll => {
+                    for k in 0..self.pool.active_slots().len() {
+                        self.release_slot(self.pool.active_slots()[k] as usize);
+                    }
+                }
+                Command::SetMaster(value) => self.master = value,
+                Command::SetMaxPolyphony(n) => self.pool.set_limit(n),
+                Command::SetSampleRate(rate) => self.set_sample_rate(rate as f32),
+                Command::SetBusParam { bus, param, value } => {
+                    if let Some(b) = self.buses.get_mut(bus as usize) {
+                        b.set_param(param, value);
+                    }
+                }
+            }
+        }
+    }
+
+    fn add_source(&mut self, id: SourceId, src: Arc<dyn Source>) {
+        let i = id.0 as usize;
+        // Ids are handed out only once the audio side has emptied them (they
+        // come back through the garbage ring), so the entry is empty.
+        debug_assert!(self.sources[i].is_none() && self.refcount[i] == 0);
+        if let Some(old) = self.sources[i].replace(src) {
+            // Unreachable; never free on the audio thread.
+            std::mem::forget(old);
+        }
+        self.retiring[i] = false;
+    }
+
+    fn remove_source(&mut self, id: SourceId) {
+        let i = id.0 as usize;
+        if i >= MAX_SOURCES || self.sources[i].is_none() || self.retiring[i] {
+            return;
+        }
+        self.retiring[i] = true;
+        for k in 0..self.pool.active_slots().len() {
+            let s = self.pool.active_slots()[k] as usize;
+            if self.pool.slot(s).source == id {
+                self.steal_slot(s);
+            }
+        }
+        if self.refcount[i] == 0 {
+            self.retire(i);
+        }
+    }
+
+    /// Move a retiring source with no slots left into the garbage ring, or
+    /// onto the pending stack if the ring is full.
+    fn retire(&mut self, i: usize) {
+        if !self.try_push_garbage(i) {
+            self.pending[self.pending_len] = i as u32;
+            self.pending_len += 1;
+        }
+    }
+
+    fn try_push_garbage(&mut self, i: usize) -> bool {
+        let Some(src) = self.sources[i].take() else {
+            return true;
+        };
+        match self.garbage.push((SourceId(i as u32), src)) {
+            Ok(()) => {
+                self.retiring[i] = false;
+                true
+            }
+            Err(PushError::Full((_, src))) => {
+                self.sources[i] = Some(src);
+                false
+            }
+        }
+    }
+
+    fn retry_pending(&mut self) {
+        while self.pending_len > 0 {
+            let i = self.pending[self.pending_len - 1] as usize;
+            if !self.try_push_garbage(i) {
+                break;
+            }
+            self.pending_len -= 1;
+        }
+    }
+
+    /// Steal-fade a sounding or releasing slot outside the polyphony limit.
+    fn steal_slot(&mut self, s: usize) {
+        let slot = self.pool.slot_mut(s);
+        if matches!(slot.state, SlotState::Sounding | SlotState::Releasing) {
+            begin_steal(slot, &mut self.handles, self.sample_rate);
+            self.pool.steal(s);
+        }
+    }
+
+    /// Return a slot to the pool and drop its reference to the source.
+    fn free_slot(&mut self, s: usize) {
+        let slot = self.pool.slot(s);
+        let (handle, i) = (slot.handle, slot.source.0 as usize);
+        if handle != 0 {
+            self.handles.remove(handle);
+        }
+        self.pool.free(s);
+        debug_assert!(self.refcount[i] > 0);
+        self.refcount[i] = self.refcount[i].saturating_sub(1);
+        if self.refcount[i] == 0 && self.retiring[i] {
+            self.retire(i);
+        }
+    }
+
+    /// Step 9: free every slot whose instance ended in this block.
+    fn free_finished(&mut self) {
+        let mut k = 0;
+        while k < self.pool.active_slots().len() {
+            let s = self.pool.active_slots()[k] as usize;
+            if self.pool.slot(s).finished {
+                // Swap-remove: the last dense entry moves to k.
+                self.free_slot(s);
+            } else {
+                k += 1;
+            }
+        }
+    }
+
+    fn start(&mut self, handle: u64, source: SourceId, bus: u8, params: &StartParams) {
+        let i = source.0 as usize;
+        let usable = i < MAX_SOURCES && self.sources[i].is_some() && !self.retiring[i];
+        if !usable || handle == 0 || bus as usize >= MAX_BUSES {
+            self.stats.rejected.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        if let Some(old) = self.handles.get(handle) {
+            self.steal_slot(old as usize);
+        }
+        if self.pool.free_count() == 0 {
+            // Reclaim the oldest fading slot here, not inside `acquire`, so
+            // its source reference is released.
+            if let Some(s) = self.pool.oldest_stolen() {
+                self.free_slot(s);
+            }
+        }
+        let random = self.next_random();
+        let Renderer {
+            sources,
+            refcount,
+            pool,
+            handles,
+            sample_rate,
+            stats,
+            ..
+        } = self;
+        let sample_rate = *sample_rate;
+        let mut stolen = 0u64;
+        let s = pool.acquire(|victim| {
+            begin_steal(victim, handles, sample_rate);
+            stolen += 1;
+        });
+        if stolen > 0 {
+            stats.stolen_total.fetch_add(stolen, Ordering::Relaxed);
+        }
+        let Some(src) = sources[i].as_deref() else {
+            unreachable!("checked above");
+        };
+        let slot = pool.slot_mut(s);
+        slot.source = source;
+        slot.bus = bus;
+        slot.handle = handle;
+        let pan = params.pan.clamp(-1.0, 1.0);
+        slot.gain_l = params.gain * (1.0 - pan).min(1.0);
+        slot.gain_r = params.gain * (1.0 + pan).min(1.0);
+        let attack = src.attack_ms() * 0.001 * sample_rate;
+        if attack >= 1.0 {
+            slot.env = 0.0;
+            slot.env_step = 1.0 / attack;
+        } else {
+            slot.env = 1.0;
+            slot.env_step = 0.0;
+        }
+        src.start(&mut slot.voice, params, random);
+        refcount[i] += 1;
+        handles.insert(handle, s as u32);
+    }
+
+    /// Key up of a sounding slot; others are left alone.
+    fn release_slot(&mut self, s: usize) {
+        if self.pool.slot(s).state != SlotState::Sounding {
+            return;
+        }
+        self.pool.release(s);
+        let slot = self.pool.slot_mut(s);
+        let Some(src) = self.sources[slot.source.0 as usize].as_deref() else {
+            return;
+        };
+        slot.voice.released = true;
+        match src.release_mode() {
+            ReleaseMode::Ramp { ms } => {
+                slot.env_step = fade_step(slot.env, ms, self.sample_rate);
+            }
+            // The envelope keeps its course; the source ends with a short render.
+            ReleaseMode::Source => src.release(&mut slot.voice),
+        }
+    }
+
+    fn set_sample_rate(&mut self, rate: f32) {
+        let ratio = self.sample_rate / rate;
+        for k in 0..self.pool.active_slots().len() {
+            let s = self.pool.active_slots()[k] as usize;
+            self.pool.slot_mut(s).env_step *= ratio;
+        }
+        for bus in self.buses.iter_mut() {
+            bus.set_sample_rate(rate);
+        }
+        self.limiter.set_sample_rate(rate);
+        self.sample_rate = rate;
+    }
+}

@@ -1,9 +1,19 @@
 //! Real-time core of the ORGANizer sound engine.
 
+pub mod bus;
+pub mod command;
+pub mod denormal;
+pub mod engine;
 pub mod handles;
+pub mod limiter;
 pub mod source;
+pub mod stats;
 pub mod table;
 pub mod voices;
+
+pub use bus::BusParam;
+pub use engine::{Engine, EngineConfig, EngineError};
+pub use stats::StatsSnapshot;
 
 #[cfg(feature = "python")]
 mod py;

@@ -30,6 +30,10 @@ pub struct Slot {
     pub bus: u8,
     pub handle: u64,
     pub env: f32,
+    /// Envelope change per frame: > 0 attack, < 0 fade (release or steal), 0 steady.
+    pub env_step: f32,
+    /// Set while rendering when the instance has ended; the engine frees it afterwards.
+    pub finished: bool,
     pub gain_l: f32,
     pub gain_r: f32,
     pub voice: VoiceState,
@@ -45,6 +49,8 @@ impl Slot {
         bus: 0,
         handle: 0,
         env: 0.0,
+        env_step: 0.0,
+        finished: false,
         gain_l: 0.0,
         gain_r: 0.0,
         voice: VoiceState {
@@ -157,7 +163,9 @@ impl SlotPool {
     /// The slot returned is Sounding, at the tail of the sounding list, with
     /// every public field reset (source 0, bus 0, handle 0, env 0, gains 0,
     /// default voice state). When no slot is free it is the oldest Stolen slot,
-    /// reused without another `on_steal` call.
+    /// reused without another `on_steal` call; a caller that keeps per-slot
+    /// resources (the engine's source refcounts) frees `oldest_stolen()` itself
+    /// first when `free_count()` is 0, so this fallback never drops them.
     pub fn acquire(&mut self, mut on_steal: impl FnMut(&mut Slot)) -> usize {
         while self.active >= self.limit {
             let victim = if self.releasing.head != NIL {
@@ -242,6 +250,16 @@ impl SlotPool {
         freed.state = SlotState::Free;
         self.free_stack[self.free_len] = s;
         self.free_len += 1;
+    }
+
+    /// Free slots left.
+    pub fn free_count(&self) -> usize {
+        self.free_len
+    }
+
+    /// The slot stolen longest ago, if any.
+    pub fn oldest_stolen(&self) -> Option<usize> {
+        (self.stolen.head != NIL).then_some(self.stolen.head as usize)
     }
 
     /// Dense list of every non-Free slot (order changes on `free`).
@@ -442,6 +460,36 @@ mod tests {
             }
             check_invariants(&pool);
         }
+    }
+
+    #[test]
+    fn free_count_and_oldest_stolen_let_the_caller_reclaim() {
+        let mut pool = SlotPool::new();
+        pool.set_limit(2);
+        assert_eq!(pool.free_count(), SLOT_CAPACITY);
+        assert_eq!(pool.oldest_stolen(), None);
+        let a = pool.acquire(|_| {});
+        let b = pool.acquire(|_| {});
+        pool.acquire(|_| {});
+        pool.acquire(|_| {});
+        assert_eq!(pool.free_count(), SLOT_CAPACITY - 4);
+        assert_eq!(pool.oldest_stolen(), Some(a));
+        pool.free(a);
+        assert_eq!(pool.oldest_stolen(), Some(b));
+        assert_eq!(pool.free_count(), SLOT_CAPACITY - 3);
+    }
+
+    #[test]
+    fn acquire_resets_engine_fields() {
+        let mut pool = SlotPool::new();
+        let a = pool.acquire(|_| {});
+        pool.slot_mut(a).env_step = 0.5;
+        pool.slot_mut(a).finished = true;
+        pool.free(a);
+        let b = pool.acquire(|_| {});
+        assert_eq!(a, b);
+        assert_eq!(pool.slot(b).env_step, 0.0);
+        assert!(!pool.slot(b).finished);
     }
 
     #[test]
