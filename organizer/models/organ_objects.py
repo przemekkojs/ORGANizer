@@ -3,6 +3,14 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+from organizer.models.engine_options import (
+    DEFAULT_ENGINE_MODE,
+    DEFAULT_TEMPERAMENT,
+    DEFAULT_TUNING_A4,
+    read_engine_mode,
+    read_temperament,
+    read_tuning_a4,
+)
 from organizer.models.voice_types import VoiceType
 
 logger = logging.getLogger(__name__)
@@ -202,6 +210,9 @@ class OrganState:
     generals: list[RegisterGeneral] = field(default_factory=list)
     midi_assignments: dict[str, MidiControlAssignment] = field(default_factory=dict)
     console_keyboard_order: list[str] = field(default_factory=list)
+    engine_mode: str = DEFAULT_ENGINE_MODE
+    tuning_a4: float = DEFAULT_TUNING_A4
+    temperament: str = DEFAULT_TEMPERAMENT
     general_reed_off: bool = False
     general_mixture_off: bool = False
     general_anches_on: bool = field(default=True, compare=False)
@@ -383,6 +394,13 @@ class OrganState:
             result["general_mixture_off"] = True
         if self.console_keyboard_order:
             result["console_keyboard_order"] = list(self.console_keyboard_order)
+        # Additive: only non-default sound options are written.
+        if self.engine_mode != DEFAULT_ENGINE_MODE:
+            result["engine_mode"] = self.engine_mode
+        if self.tuning_a4 != DEFAULT_TUNING_A4:
+            result["tuning_a4"] = self.tuning_a4
+        if self.temperament != DEFAULT_TEMPERAMENT:
+            result["temperament"] = self.temperament
         return result
 
     @classmethod
@@ -617,6 +635,9 @@ class OrganState:
             tremolos=_read_tremolos(
                 data.get("tremolos", []), {item.object_id for item in keyboards}
             ),
+            engine_mode=read_engine_mode(data.get("engine_mode")),
+            tuning_a4=read_tuning_a4(data.get("tuning_a4")),
+            temperament=read_temperament(data.get("temperament")),
         )
         state.ensure_tremolos()
         state.refresh_cancellations()

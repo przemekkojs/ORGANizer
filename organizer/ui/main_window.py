@@ -213,6 +213,18 @@ class MainWindow(
         ):
             profile_actions.addWidget(button)
         instrument_layout.addLayout(profile_actions)
+        sample_actions = QHBoxLayout()
+        self.create_from_samples_button = QPushButton("Create from samples")
+        self.create_from_samples_button.setObjectName("create-from-samples")
+        self.import_library_button = QPushButton("Import library")
+        self.import_library_button.setObjectName("import-library")
+        for button in (self.create_from_samples_button, self.import_library_button):
+            # Placeholders until the sample importer exists.
+            button.setEnabled(False)
+            button.setToolTip("Not available yet: arrives with the sample importer.")
+            sample_actions.addWidget(button)
+        sample_actions.addStretch(1)
+        instrument_layout.addLayout(sample_actions)
         self.profile_error_label = QLabel()
         self.profile_error_label.setWordWrap(True)
         instrument_layout.addWidget(self.profile_error_label)
