@@ -207,6 +207,9 @@ fn master_scales_output() {
         let s = e.add_source(sine()).unwrap();
         e.start(1, s, 0, params(RATE_440, 0.05, 0.0));
     }
+    // Past the attack and the 10 ms master ramp.
+    render(&full, 4800);
+    render(&half, 4800);
     let (a, _) = render(&full, 9600);
     let (b, _) = render(&half, 9600);
     assert!((rms(&b) / rms(&a) - 0.5).abs() < 0.005);
@@ -215,8 +218,40 @@ fn master_scales_output() {
     loud.set_master(3.0);
     let s = loud.add_source(sine()).unwrap();
     loud.start(1, s, 0, params(RATE_440, 0.05, 0.0));
+    render(&loud, 4800);
     let (c, _) = render(&loud, 9600);
     assert!((rms(&c) / rms(&a) - 1.0).abs() < 0.005);
+}
+
+#[test]
+fn master_is_smoothed() {
+    let e = engine(256);
+    let s = e.add_source(constant(1.0)).unwrap();
+    e.start(1, s, 0, params(1.0, 0.05, 0.0));
+    let (l, _) = render(&e, 512);
+    let level = l[511];
+    assert!((level - 0.05).abs() < 1e-6);
+    e.set_master(0.0);
+    let (l, _) = render(&e, organ_engine::BLOCK);
+    assert!((level - l[0]).abs() <= level / 480.0 + 1e-7);
+    for w in l.windows(2) {
+        assert!(
+            (w[1] - w[0]).abs() <= level / 480.0 + 1e-7,
+            "{} -> {}",
+            w[0],
+            w[1]
+        );
+    }
+    assert!(l[..479].iter().all(|&x| x > 0.0));
+    assert!(l[479..].iter().all(|&x| x == 0.0), "zero after 10 ms");
+    // And back up, ramped too.
+    e.set_master(1.0);
+    let (l, _) = render(&e, organ_engine::BLOCK);
+    assert!(l[0] <= level / 480.0 + 1e-7);
+    for w in l.windows(2) {
+        assert!((w[1] - w[0]).abs() <= level / 480.0 + 1e-7);
+    }
+    assert!(l[479..].iter().all(|&x| (x - level).abs() < 1e-7));
 }
 
 #[test]
@@ -371,13 +406,15 @@ fn render_is_rejected_while_already_rendering() {
     let e = engine(256);
     let s = e.add_source(constant(1.0)).unwrap();
     e.start(1, s, 0, params(1.0, 0.05, 0.0));
-    e.debug_set_audio_busy(true);
+    // SAFETY: no other thread renders.
+    unsafe { e.debug_set_audio_busy(true) };
     let mut out = vec![1.0f32; 1024];
     e.render(&mut out, 2);
     assert!(out.iter().all(|&x| x == 0.0));
     assert_eq!(e.stats().rejected, 1);
     assert_eq!(e.stats().active, 0, "the commands were not drained");
-    e.debug_set_audio_busy(false);
+    // SAFETY: as above.
+    unsafe { e.debug_set_audio_busy(false) };
     e.render(&mut out, 2);
     assert_eq!(e.stats().active, 1);
     assert!(out.iter().any(|&x| x != 0.0));

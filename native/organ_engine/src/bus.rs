@@ -11,44 +11,32 @@ pub enum BusParam {
     Gain = 0,
 }
 
-pub struct Bus {
+/// A stereo gain that moves to a new value linearly over `GAIN_RAMP_MS`, so
+/// changes never click (bus gain, master volume).
+pub struct SmoothedGain {
     gain: f32,
     target: f32,
     step: f32,
     sample_rate: f32,
-    /// Per-frame pitch factor for `BlockCtx.pitch`; filled by `prepare` once a
-    /// bus modulates pitch (plan 2). Nothing does in plan 1.
-    pitch: Box<[f32; BLOCK]>,
-    pitch_active: bool,
 }
 
-impl Bus {
-    pub fn new(sample_rate: f32) -> Bus {
-        Bus {
-            gain: 1.0,
-            target: 1.0,
+impl SmoothedGain {
+    pub fn new(gain: f32, sample_rate: f32) -> SmoothedGain {
+        SmoothedGain {
+            gain,
+            target: gain,
             step: 0.0,
             sample_rate: sample_rate.max(1.0),
-            pitch: Box::new([1.0; BLOCK]),
-            pitch_active: false,
         }
     }
 
-    fn ramp_step(&self) -> f32 {
-        (self.target - self.gain) / (GAIN_RAMP_MS * 0.001 * self.sample_rate).max(1.0)
-    }
-
-    /// Non-finite values are ignored; gain is at least 0.
-    pub fn set_param(&mut self, param: BusParam, value: f32) {
-        if !value.is_finite() {
+    /// Ramp from the current gain to `target`; non-finite values are ignored.
+    pub fn set(&mut self, target: f32) {
+        if !target.is_finite() {
             return;
         }
-        match param {
-            BusParam::Gain => {
-                self.target = value.max(0.0);
-                self.step = self.ramp_step();
-            }
-        }
+        self.target = target;
+        self.step = (self.target - self.gain) / (GAIN_RAMP_MS * 0.001 * self.sample_rate).max(1.0);
     }
 
     /// A ramp in progress keeps its remaining time in milliseconds.
@@ -58,18 +46,7 @@ impl Bus {
         self.step *= ratio;
     }
 
-    /// Fill the per-frame modulation for the next `frames` (≤ `BLOCK`).
-    pub fn prepare(&mut self, frames: usize) {
-        debug_assert!(frames <= BLOCK);
-    }
-
-    /// The pitch buffer for `BlockCtx.pitch`, `None` when the bus does not
-    /// modulate pitch (always in plan 1).
-    pub fn pitch(&self, frames: usize) -> Option<&[f32]> {
-        self.pitch_active.then(|| &self.pitch[..frames])
-    }
-
-    /// Apply the bus to its stereo sum in place.
+    /// Multiply `l`/`r` in place, advancing the ramp one step per frame.
     pub fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
         if self.step == 0.0 {
             let g = self.gain;
@@ -100,9 +77,68 @@ impl Bus {
     }
 }
 
+pub struct Bus {
+    gain: SmoothedGain,
+    /// Per-frame pitch factor for `BlockCtx.pitch`; filled by `prepare` once a
+    /// bus modulates pitch (plan 2). Nothing does in plan 1.
+    pitch: Box<[f32; BLOCK]>,
+    pitch_active: bool,
+}
+
+impl Bus {
+    pub fn new(sample_rate: f32) -> Bus {
+        Bus {
+            gain: SmoothedGain::new(1.0, sample_rate),
+            pitch: Box::new([1.0; BLOCK]),
+            pitch_active: false,
+        }
+    }
+
+    /// Non-finite values are ignored; gain is at least 0.
+    pub fn set_param(&mut self, param: BusParam, value: f32) {
+        if !value.is_finite() {
+            return;
+        }
+        match param {
+            BusParam::Gain => self.gain.set(value.max(0.0)),
+        }
+    }
+
+    /// A ramp in progress keeps its remaining time in milliseconds.
+    pub fn set_sample_rate(&mut self, sample_rate: f32) {
+        self.gain.set_sample_rate(sample_rate);
+    }
+
+    /// Fill the per-frame modulation for the next `frames` (≤ `BLOCK`).
+    pub fn prepare(&mut self, frames: usize) {
+        debug_assert!(frames <= BLOCK);
+    }
+
+    /// The pitch buffer for `BlockCtx.pitch`, `None` when the bus does not
+    /// modulate pitch (always in plan 1).
+    pub fn pitch(&self, frames: usize) -> Option<&[f32]> {
+        self.pitch_active.then(|| &self.pitch[..frames])
+    }
+
+    /// Apply the bus to its stereo sum in place.
+    pub fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
+        self.gain.process(l, r);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn non_finite_gain_is_ignored() {
+        let mut bus = Bus::new(48000.0);
+        bus.set_param(BusParam::Gain, f32::NAN);
+        let mut l = vec![0.5f32; 8];
+        let mut r = vec![0.5f32; 8];
+        bus.process(&mut l, &mut r);
+        assert!(l.iter().all(|&x| x == 0.5));
+    }
 
     #[test]
     fn default_gain_is_unity_and_no_pitch() {

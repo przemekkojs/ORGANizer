@@ -17,7 +17,7 @@ use std::time::Instant;
 
 use rtrb::{Consumer, Producer, PushError};
 
-use crate::bus::{Bus, BusParam};
+use crate::bus::{Bus, BusParam, SmoothedGain};
 use crate::command::{self, Command, Controller, Garbage, COMMAND_CAPACITY};
 use crate::denormal::FtzGuard;
 use crate::handles::HandleMap;
@@ -221,7 +221,7 @@ impl Engine {
         self.send(Command::ReleaseAll);
     }
 
-    /// Clamped to 0..=1; non-finite values are ignored.
+    /// Clamped to 0..=1; non-finite values are ignored. Ramped over 10 ms.
     pub fn set_master(&self, value: f32) {
         if value.is_finite() {
             self.send(Command::SetMaster(value.clamp(0.0, 1.0)));
@@ -280,8 +280,12 @@ impl Engine {
     }
 
     /// Test hook: pretend a render is in progress (or end the pretence).
+    ///
+    /// # Safety
+    /// `busy = false` must not be called while a thread is inside `render`:
+    /// that would admit a second thread and give two `&mut Renderer`.
     #[doc(hidden)]
-    pub fn debug_set_audio_busy(&self, busy: bool) {
+    pub unsafe fn debug_set_audio_busy(&self, busy: bool) {
         self.audio.busy.store(busy, Ordering::SeqCst);
     }
 }
@@ -382,7 +386,7 @@ struct Renderer {
     handles: HandleMap,
     buses: Box<[Bus]>,
     limiter: Limiter,
-    master: f32,
+    master: SmoothedGain,
     sample_rate: f32,
     rng: u64,
     scratch_l: Box<[f32]>,
@@ -417,7 +421,7 @@ impl Renderer {
             handles: HandleMap::new(),
             buses: (0..MAX_BUSES).map(|_| Bus::new(sample_rate)).collect(),
             limiter: Limiter::new(sample_rate),
-            master: 1.0,
+            master: SmoothedGain::new(1.0, sample_rate),
             sample_rate,
             // xorshift64* must not start at 0.
             rng: if cfg.seed == 0 {
@@ -502,11 +506,7 @@ impl Renderer {
                 *mr += r;
             }
         }
-        let master = self.master;
-        for (l, r) in mix_l.iter_mut().zip(mix_r.iter_mut()) {
-            *l *= master;
-            *r *= master;
-        }
+        self.master.process(mix_l, mix_r);
         // 7. Limiter.
         if self.limiter.process(mix_l, mix_r) {
             self.stats.limiter_hits.fetch_add(1, Ordering::Relaxed);
@@ -586,7 +586,7 @@ impl Renderer {
                         self.release_slot(self.pool.active_slots()[k] as usize);
                     }
                 }
-                Command::SetMaster(value) => self.master = value,
+                Command::SetMaster(value) => self.master.set(value),
                 Command::SetMaxPolyphony(n) => self.pool.set_limit(n),
                 Command::SetSampleRate(rate) => self.set_sample_rate(rate as f32),
                 Command::SetBusParam { bus, param, value } => {
@@ -788,6 +788,7 @@ impl Renderer {
         for bus in self.buses.iter_mut() {
             bus.set_sample_rate(rate);
         }
+        self.master.set_sample_rate(rate);
         self.limiter.set_sample_rate(rate);
         self.sample_rate = rate;
     }
