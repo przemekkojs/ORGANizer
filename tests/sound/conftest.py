@@ -17,10 +17,17 @@ def pytest_configure(config):
         "markers", "slow: starts a real child process (deselect with -m 'not slow')")
 
 
-@pytest.fixture
-def native():
-    """The built Rust core; tests using it are skipped without a build."""
+def load_native_or_skip():
+    """Skip without a build; a build that cannot be used fails loudly."""
     try:
         return load_native()
     except NativeEngineUnavailable as exc:
-        pytest.skip(str(exc))
+        if isinstance(exc.__cause__, ModuleNotFoundError):
+            pytest.skip(str(exc))
+        pytest.fail(str(exc))
+
+
+@pytest.fixture
+def native():
+    """The built Rust core (see load_native_or_skip)."""
+    return load_native_or_skip()

@@ -7,6 +7,7 @@ import pytest
 from sound import native
 from sound.native import (REQUIRED_API_VERSION, NativeEngineUnavailable,
                           source_hash)
+from tests.sound.conftest import load_native_or_skip
 from tools import build_engine
 
 
@@ -61,3 +62,14 @@ def test_installed_build_matches_sources(native):  # skipped without a build
     assert native.API_VERSION == REQUIRED_API_VERSION
     assert native.SOURCE_HASH == source_hash(), \
         "stale build: run python tools/build_engine.py"
+
+
+def test_fixture_skips_only_when_the_module_is_absent(monkeypatch, tmp_path):
+    monkeypatch.setattr(native, "NATIVE_SITE", tmp_path / "absent")
+    monkeypatch.setitem(sys.modules, "organ_engine", None)
+    with pytest.raises(pytest.skip.Exception):
+        load_native_or_skip()
+    monkeypatch.setitem(sys.modules, "organ_engine",
+                        SimpleNamespace(API_VERSION=999, SOURCE_HASH="0"))
+    with pytest.raises(pytest.fail.Exception, match="rebuild"):
+        load_native_or_skip()
