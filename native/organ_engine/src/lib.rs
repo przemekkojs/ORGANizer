@@ -6,6 +6,7 @@ pub mod denormal;
 pub mod engine;
 pub mod handles;
 pub mod limiter;
+pub mod pool;
 pub mod source;
 pub mod stats;
 pub mod table;
@@ -32,3 +33,9 @@ pub const MAX_BUSES: usize = 8;
 pub const BLOCK: usize = 1024;
 /// Fade-out length of a stolen instance.
 pub const STEAL_FADE_MS: f32 = 8.0;
+/// Fewer non-free slots than this render on the audio thread alone.
+pub const PARALLEL_MIN_ACTIVE: usize = 64;
+/// Slots of the dense active list handed out per unit of parallel work.
+pub const RENDER_CHUNK: usize = 32;
+/// Most render threads (the audio thread included) an engine starts.
+pub const MAX_RENDER_THREADS: usize = 64;

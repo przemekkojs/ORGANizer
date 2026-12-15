@@ -1,6 +1,8 @@
 //! The engine: a control side (any non-audio thread, serialised by a mutex)
 //! and an audio side (`Renderer`, one thread at a time) that share nothing but
-//! two lock-free rings and atomic counters.
+//! two lock-free rings and atomic counters. With enough instances the audio
+//! side hands step 4 (rendering the instances) to a fixed worker pool
+//! (`pool.rs`) and waits for it; everything else stays on the audio thread.
 //!
 //! Real-time contract of `render`: no allocation, no deallocation, no blocking
 //! lock. Sources reach the audio side as `Arc`s inside commands and leave it
@@ -11,7 +13,7 @@
 use std::cell::UnsafeCell;
 use std::fmt;
 use std::ops::{Deref, DerefMut};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
@@ -22,17 +24,21 @@ use crate::command::{self, Command, Controller, Garbage, COMMAND_CAPACITY};
 use crate::denormal::FtzGuard;
 use crate::handles::HandleMap;
 use crate::limiter::Limiter;
+use crate::pool::WorkerPool;
 use crate::source::{BlockCtx, ReleaseMode, Source, SourceId, StartParams};
 use crate::stats::{SharedStats, StatsSnapshot};
 use crate::voices::{Slot, SlotPool, SlotState};
-use crate::{BLOCK, MAX_BUSES, MAX_POLYPHONY, MAX_SOURCES, STEAL_FADE_MS};
+use crate::{
+    BLOCK, MAX_BUSES, MAX_POLYPHONY, MAX_RENDER_THREADS, MAX_SOURCES, PARALLEL_MIN_ACTIVE,
+    RENDER_CHUNK, STEAL_FADE_MS,
+};
 
 #[derive(Clone, Copy, Debug)]
 pub struct EngineConfig {
     pub sample_rate: u32,
     pub max_polyphony: u32,
-    /// Render threads including the audio thread; 0 = automatic. Single-threaded
-    /// until the worker pool exists (Task 4).
+    /// Render threads including the audio thread (capped at
+    /// `MAX_RENDER_THREADS`); 0 = one per core, 2 to 8.
     pub threads: usize,
     /// Seed of the random start phases.
     pub seed: u64,
@@ -128,16 +134,20 @@ pub struct Engine {
 // side never touches the `Renderer`; it talks to it through the SPSC rings,
 // whose producer ends sit behind the control mutex and whose consumer ends
 // belong to the `Renderer`. Everything inside is `Send` (sources are
-// `Send + Sync`).
+// `Send + Sync`). The `Renderer`'s worker threads reach its data only inside
+// `WorkerPool::run`, called by the thread that holds the cell, which waits
+// for them before it returns.
 unsafe impl Send for Engine {}
 unsafe impl Sync for Engine {}
 
 impl Engine {
+    /// Starts the render workers (`EngineConfig.threads`); dropping the
+    /// engine stops and joins them.
     pub fn new(cfg: EngineConfig) -> Engine {
-        let threads = 1;
-        let stats = Arc::new(SharedStats::new(threads));
+        let workers = WorkerPool::new(worker_count(cfg.threads));
+        let stats = Arc::new(SharedStats::new(workers.workers() + 1));
         let (controller, commands, garbage) = command::channels();
-        let renderer = Renderer::new(&cfg, commands, garbage, Arc::clone(&stats));
+        let renderer = Renderer::new(&cfg, commands, garbage, Arc::clone(&stats), workers);
         Engine {
             control: Mutex::new(controller),
             audio: AudioCell::new(renderer),
@@ -288,6 +298,100 @@ impl Engine {
     pub unsafe fn debug_set_audio_busy(&self, busy: bool) {
         self.audio.busy.store(busy, Ordering::SeqCst);
     }
+
+    /// Test hook: render jobs run on worker threads (not the audio thread)
+    /// since the engine was made.
+    #[doc(hidden)]
+    pub fn debug_worker_jobs(&self) -> u64 {
+        self.stats.worker_jobs.load(Ordering::Relaxed)
+    }
+}
+
+/// Worker threads for `EngineConfig.threads`: 0 = cores - 1, at least 1 and
+/// at most 7; otherwise `threads - 1` (so 1 = none).
+fn worker_count(threads: usize) -> usize {
+    if threads == 0 {
+        std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .saturating_sub(1)
+            .clamp(1, 7)
+    } else {
+        threads.min(MAX_RENDER_THREADS) - 1
+    }
+}
+
+/// Floats of one participant's bus accumulators: per bus `BLOCK` left
+/// samples, then `BLOCK` right samples.
+const ACC_LEN: usize = MAX_BUSES * 2 * BLOCK;
+/// Floats per participant: its accumulators, then its scratch (left, right).
+const STRIDE: usize = ACC_LEN + 2 * BLOCK;
+// One bit per bus in a participant's `used` mask.
+const _: () = assert!(MAX_BUSES <= 8);
+
+/// Per-participant buffers of the parallel step 4, all allocated in `new`.
+struct RenderWork {
+    /// `participants * STRIDE` floats.
+    buf: Box<[f32]>,
+    /// Per participant: bit b set = bus b of its accumulators holds this
+    /// block's sum (buses it never touched are not even zeroed).
+    used: Box<[AtomicU8]>,
+    /// Next chunk of `RENDER_CHUNK` dense entries to hand out.
+    next_chunk: AtomicUsize,
+}
+
+impl RenderWork {
+    fn new(participants: usize) -> RenderWork {
+        RenderWork {
+            buf: vec![0.0; participants * STRIDE].into_boxed_slice(),
+            used: (0..participants).map(|_| AtomicU8::new(0)).collect(),
+            next_chunk: AtomicUsize::new(0),
+        }
+    }
+
+    /// Sum the first `participants` accumulators into participant 0's, bus
+    /// by bus in participant order, so the result does not depend on which
+    /// thread finished first.
+    fn gather(&mut self, participants: usize, frames: usize) {
+        let (first, rest) = self.buf.split_at_mut(STRIDE);
+        for bus in 0..MAX_BUSES {
+            let bit = 1u8 << bus;
+            let at = bus * 2 * BLOCK;
+            let (dl, dr) = first[at..at + 2 * BLOCK].split_at_mut(BLOCK);
+            let (dl, dr) = (&mut dl[..frames], &mut dr[..frames]);
+            if self.used[0].load(Ordering::Relaxed) & bit == 0 {
+                dl.fill(0.0);
+                dr.fill(0.0);
+            }
+            for p in 1..participants {
+                if self.used[p].load(Ordering::Relaxed) & bit == 0 {
+                    continue;
+                }
+                let src = &rest[(p - 1) * STRIDE + at..(p - 1) * STRIDE + at + 2 * BLOCK];
+                let (sl, sr) = src.split_at(BLOCK);
+                for (d, s) in dl.iter_mut().zip(&sl[..frames]) {
+                    *d += s;
+                }
+                for (d, s) in dr.iter_mut().zip(&sr[..frames]) {
+                    *d += s;
+                }
+            }
+        }
+    }
+}
+
+/// A raw pointer that render jobs on several threads may hold. Read it with
+/// `get` (a closure that named the field would capture the bare pointer,
+/// which is not `Sync`).
+struct SharedMut<T>(*mut T);
+
+// SAFETY: only a pointer; every dereference is an `unsafe` block that states
+// why the access is exclusive.
+unsafe impl<T: Send> Sync for SharedMut<T> {}
+
+impl<T> SharedMut<T> {
+    fn get(&self) -> *mut T {
+        self.0
+    }
 }
 
 /// Frames of a linear ramp of `ms` milliseconds, at least one.
@@ -389,10 +493,10 @@ struct Renderer {
     master: SmoothedGain,
     sample_rate: f32,
     rng: u64,
-    scratch_l: Box<[f32]>,
-    scratch_r: Box<[f32]>,
-    /// Per bus: `BLOCK` left samples, then `BLOCK` right samples.
-    acc: Box<[f32]>,
+    /// Step 4 helpers; participant 0 (the audio thread) also holds the
+    /// summed bus accumulators.
+    workers: WorkerPool,
+    work: RenderWork,
     mix_l: Box<[f32]>,
     mix_r: Box<[f32]>,
     stats: Arc<SharedStats>,
@@ -404,6 +508,7 @@ impl Renderer {
         commands: Consumer<Command>,
         garbage: Producer<Garbage>,
         stats: Arc<SharedStats>,
+        workers: WorkerPool,
     ) -> Renderer {
         let sample_rate = cfg.sample_rate.max(1) as f32;
         let mut pool = SlotPool::new();
@@ -429,9 +534,8 @@ impl Renderer {
             } else {
                 cfg.seed
             },
-            scratch_l: zeros(BLOCK),
-            scratch_r: zeros(BLOCK),
-            acc: zeros(MAX_BUSES * 2 * BLOCK),
+            work: RenderWork::new(workers.workers() + 1),
+            workers,
             mix_l: zeros(BLOCK),
             mix_r: zeros(BLOCK),
             stats,
@@ -484,7 +588,9 @@ impl Renderer {
         for bus in self.buses.iter_mut() {
             bus.prepare(frames);
         }
-        self.render_slots(frames);
+        // 4. Instances, on the worker pool when there are enough of them.
+        let participants = self.render_slots(frames);
+        self.work.gather(participants, frames);
         // 5-6. Buses, sum, master.
         let (mix_l, mix_r) = (&mut self.mix_l[..frames], &mut self.mix_r[..frames]);
         mix_l.fill(0.0);
@@ -492,7 +598,7 @@ impl Renderer {
         for (bus, chunk) in self
             .buses
             .iter_mut()
-            .zip(self.acc.chunks_exact_mut(2 * BLOCK))
+            .zip(self.work.buf[..ACC_LEN].chunks_exact_mut(2 * BLOCK))
         {
             let (al, ar) = chunk.split_at_mut(BLOCK);
             let (al, ar) = (&mut al[..frames], &mut ar[..frames]);
@@ -518,46 +624,95 @@ impl Renderer {
         self.free_finished();
     }
 
-    /// Step 4: every non-free slot into its bus accumulator.
-    fn render_slots(&mut self, frames: usize) {
+    /// Step 4: every non-free slot into its bus accumulator, in its
+    /// participant's own accumulators; returns how many participants took
+    /// part (their `used` masks are this block's). Slots that end only get
+    /// `finished` set; freeing them stays on the audio thread (step 9).
+    fn render_slots(&mut self, frames: usize) -> usize {
         let Renderer {
             sources,
             pool,
             buses,
-            scratch_l,
-            scratch_r,
-            acc,
+            workers,
+            work,
             sample_rate,
+            stats,
             ..
         } = self;
-        for chunk in acc.chunks_exact_mut(2 * BLOCK) {
-            chunk[..frames].fill(0.0);
-            chunk[BLOCK..BLOCK + frames].fill(0.0);
-        }
+        let sample_rate = *sample_rate;
+        let sources: &[Option<Arc<dyn Source>>] = sources;
+        let stats: &SharedStats = stats;
         // Immutable borrows of the buses, released before they are processed.
         let pitches: [Option<&[f32]>; MAX_BUSES] = std::array::from_fn(|b| buses[b].pitch(frames));
-        for k in 0..pool.active_slots().len() {
-            let s = pool.active_slots()[k] as usize;
-            let slot = pool.slot_mut(s);
-            let Some(src) = sources[slot.source.0 as usize].as_deref() else {
-                // Unreachable (a non-free slot holds a reference); end it quietly.
-                slot.finished = true;
-                continue;
-            };
-            let bus = slot.bus as usize;
-            let ctx = BlockCtx {
-                sample_rate: *sample_rate,
-                frames,
-                pitch: pitches[bus],
-            };
-            let (al, ar) = acc[bus * 2 * BLOCK..(bus + 1) * 2 * BLOCK].split_at_mut(BLOCK);
-            render_slot(
-                slot,
-                src,
-                &ctx,
-                (&mut scratch_l[..frames], &mut scratch_r[..frames]),
-                (&mut al[..frames], &mut ar[..frames]),
-            );
+        let (dense, slots) = pool.render_view();
+        let slots = SharedMut(slots);
+        let buf = SharedMut(work.buf.as_mut_ptr());
+        let (used, next_chunk) = (&*work.used, &work.next_chunk);
+        // Published to the workers by `run` (its epoch is a Release).
+        next_chunk.store(0, Ordering::Relaxed);
+        let job = |p: usize| {
+            // SAFETY: `buf` holds `participants * STRIDE` floats and `p` is a
+            // participant index, so the range is in bounds. Each participant
+            // (one thread each, see `WorkerPool::run`) touches only range `p`,
+            // and nothing else uses `work.buf` until `run` has returned.
+            let mine = unsafe { std::slice::from_raw_parts_mut(buf.get().add(p * STRIDE), STRIDE) };
+            let (acc, scratch) = mine.split_at_mut(ACC_LEN);
+            let (scratch_l, scratch_r) = scratch.split_at_mut(BLOCK);
+            let mut mask = 0u8;
+            loop {
+                // Relaxed is enough: the read-modify-writes of one atomic are
+                // totally ordered, so each chunk index goes to one participant.
+                let start = next_chunk.fetch_add(1, Ordering::Relaxed) * RENDER_CHUNK;
+                if start >= dense.len() {
+                    break;
+                }
+                for &s in &dense[start..(start + RENDER_CHUNK).min(dense.len())] {
+                    // SAFETY: the dense list holds distinct slot indices below
+                    // SLOT_CAPACITY (`render_view`), and the chunk counter gives
+                    // each dense range to exactly one participant, so this is
+                    // the only reference to slot `s` on any thread. The pool is
+                    // borrowed mutably for the whole step, so nothing else
+                    // touches the slots until `run` (or `job(0)`) has returned.
+                    let slot = unsafe { &mut *slots.get().add(s as usize) };
+                    let Some(src) = sources[slot.source.0 as usize].as_deref() else {
+                        // Unreachable (a non-free slot holds a reference); end it quietly.
+                        slot.finished = true;
+                        continue;
+                    };
+                    let bus = slot.bus as usize;
+                    let ctx = BlockCtx {
+                        sample_rate,
+                        frames,
+                        pitch: pitches[bus],
+                    };
+                    let (al, ar) = acc[bus * 2 * BLOCK..(bus + 1) * 2 * BLOCK].split_at_mut(BLOCK);
+                    let (al, ar) = (&mut al[..frames], &mut ar[..frames]);
+                    if mask & (1 << bus) == 0 {
+                        mask |= 1 << bus;
+                        al.fill(0.0);
+                        ar.fill(0.0);
+                    }
+                    render_slot(
+                        slot,
+                        src,
+                        &ctx,
+                        (&mut scratch_l[..frames], &mut scratch_r[..frames]),
+                        (al, ar),
+                    );
+                }
+            }
+            // Read by `gather` after `run` returned (its join is an Acquire).
+            used[p].store(mask, Ordering::Relaxed);
+            if p != 0 {
+                stats.worker_jobs.fetch_add(1, Ordering::Relaxed);
+            }
+        };
+        if workers.workers() > 0 && dense.len() >= PARALLEL_MIN_ACTIVE {
+            workers.run(&job);
+            workers.workers() + 1
+        } else {
+            job(0);
+            1
         }
     }
 

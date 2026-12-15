@@ -1,8 +1,11 @@
-//! The render path must neither allocate nor free.
+//! The render path must neither allocate nor free, on any thread.
+//!
+//! The allocator counts every thread (the workers included), so the tests in
+//! this binary take `SERIAL` and never count at the same time.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use organ_engine::source::{Source, StartParams};
 use organ_engine::table::TableSource;
@@ -11,6 +14,7 @@ use organ_engine::{Engine, EngineConfig};
 static COUNTING: AtomicBool = AtomicBool::new(false);
 static ALLOCS: AtomicUsize = AtomicUsize::new(0);
 static DEALLOCS: AtomicUsize = AtomicUsize::new(0);
+static SERIAL: Mutex<()> = Mutex::new(());
 
 struct Counting;
 
@@ -41,18 +45,21 @@ fn sine(cycles: usize) -> Arc<dyn Source> {
     Arc::new(TableSource::new(data, 8.0, 60.0).unwrap())
 }
 
-#[test]
-fn render_does_not_allocate_or_free() {
+/// Starts `instances` (more than the limit, so some are stolen), releases a
+/// third, removes one source and releases everything; then renders 50 blocks
+/// of 512 while counting and checks nothing was allocated or freed.
+fn check_render_does_not_allocate(threads: usize, instances: u64, limit: u32) -> (usize, u64) {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let engine = Engine::new(EngineConfig {
         sample_rate: 48000,
-        max_polyphony: 256,
-        threads: 1,
+        max_polyphony: limit,
+        threads,
         seed: 7,
     });
     let ids: Vec<_> = (1..=4)
         .map(|c| engine.add_source(sine(c)).unwrap())
         .collect();
-    for h in 1..=300u64 {
+    for h in 1..=instances {
         let params = StartParams {
             rate: 440.0 / 48000.0,
             gain: 0.01,
@@ -60,13 +67,15 @@ fn render_does_not_allocate_or_free() {
         };
         engine.start(h, ids[h as usize % 4], (h % 8) as u8, params);
     }
-    for h in 1..=100u64 {
+    for h in 1..=instances / 3 {
         engine.release(h * 3);
     }
     engine.remove_source(ids[0]);
     engine.release_all();
     let mut out = vec![0.0f32; 512 * 2];
 
+    ALLOCS.store(0, Ordering::SeqCst);
+    DEALLOCS.store(0, Ordering::SeqCst);
     COUNTING.store(true, Ordering::SeqCst);
     for _ in 0..50 {
         engine.render(&mut out, 2);
@@ -80,4 +89,19 @@ fn render_does_not_allocate_or_free() {
     assert!(stats.stolen_total > 0, "the starts forced steals");
     engine.flush(); // garbage dropped here, outside the counted window
     assert_eq!(engine.stats().sources, 3);
+    // The engine is dropped (workers joined) while `SERIAL` is still held.
+    (engine.stats().threads, engine.debug_worker_jobs())
+}
+
+#[test]
+fn render_does_not_allocate_or_free() {
+    let (threads, _) = check_render_does_not_allocate(1, 300, 256);
+    assert_eq!(threads, 1);
+}
+
+#[test]
+fn render_does_not_allocate_with_workers() {
+    let (threads, worker_jobs) = check_render_does_not_allocate(4, 600, 512);
+    assert_eq!(threads, 4);
+    assert!(worker_jobs > 0, "the workers rendered");
 }

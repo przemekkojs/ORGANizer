@@ -36,6 +36,8 @@ pub struct SharedStats {
     pub sources: AtomicU32,
     pub source_bytes: AtomicU64,
     pub threads: AtomicUsize,
+    /// Test hook, not in the snapshot: jobs the pool's workers have run.
+    pub worker_jobs: AtomicU64,
 }
 
 impl SharedStats {

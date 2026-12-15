@@ -274,6 +274,15 @@ impl SlotPool {
     pub fn slot_mut(&mut self, i: usize) -> &mut Slot {
         &mut self.slots[i]
     }
+
+    /// The dense list (distinct indices, each `< SLOT_CAPACITY`) and a raw
+    /// pointer to slot 0, for rendering slots on several threads. Both come
+    /// from one exclusive borrow, so nothing else can change the pool while
+    /// the list is borrowed; the caller must keep the `&mut Slot`s it makes
+    /// from the pointer disjoint.
+    pub fn render_view(&mut self) -> (&[u32], *mut Slot) {
+        (&self.dense[..self.dense_len], self.slots.as_mut_ptr())
+    }
 }
 
 impl Default for SlotPool {
