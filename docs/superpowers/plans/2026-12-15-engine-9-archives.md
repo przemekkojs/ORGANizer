@@ -1,8 +1,8 @@
-# Organ Engine Plan 9: Import from Archives (.rar, .zip, .7z) Implementation Plan
+# Organ Engine Plan 9: Import from Archives (.rar, .zip) Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Import Hauptwerk sample sets straight from their downloaded archives (`*.CompPkg.Hauptwerk.rar`, multi-volume `.rar` + `.r00`.. or `.partN.rar`, `.zip`, `.7z`) without installing them in Hauptwerk. Only the files the chosen perspective needs are extracted, into a fresh temporary folder, with protection against hostile archive contents, and the folder is removed afterwards.
+**Goal:** Import Hauptwerk sample sets straight from their downloaded archives (`*.CompPkg.Hauptwerk.rar`, multi-volume `.rar` + `.r00`.. or `.partN.rar`, `.zip`) without installing them in Hauptwerk. Only the files the chosen perspective needs are extracted, into a fresh temporary folder, with protection against hostile archive contents, and the folder is removed afterwards.
 
 **Architecture:** A bundled 7-Zip command-line program (`7z.exe` + `7z.dll`, the full build, because the standalone `7za.exe` cannot read RAR) is driven by `voicelib/archives/` in plan 5's import worker process. `sevenzip.py` runs 7-Zip safely and parses its technical listing. `safety.py` validates every entry name and the volume set (Qt-free, pure). `extract.py` extracts an explicit, validated list of entries into a fresh empty directory, watches disk space while it runs, and checks the result with `lstat`. `source.py` turns a set of archives into plan 3's `SampleSetSource`. It extracts definitions, temperaments and package descriptions first, then, once a definition and perspective are known, exactly the sample files that `build_preview` will read. Plan 5's worker gains the `"archives"` source kind; its picker gains the archive entry.
 
@@ -34,7 +34,7 @@
 
 ## Decisions this plan makes
 
-- **7-Zip, not a Python RAR library.** The user's archives are RAR4 (`Rar!\x1a\x07\x00`, verified on all eight); Python has no maintained pure RAR decoder, and `rarfile` needs an external `unrar` anyway. 7-Zip reads RAR4, RAR5, ZIP and 7z with one program. The full `7z.exe` + `7z.dll` is needed: the standalone `7za.exe` has no RAR support.
+- **7-Zip, not a Python RAR library.** The user's archives are RAR4 (`Rar!\x1a\x07\x00`, verified on all eight); Python has no maintained pure RAR decoder, and `rarfile` needs an external `unrar` anyway. 7-Zip reads RAR4, RAR5 and ZIP with one program (`.7z` archives are deliberately not offered). The full `7z.exe` + `7z.dll` is needed: the standalone `7za.exe` has no RAR support.
 - **Version and source:** the newest 7-Zip x64 release available at Task 0 (24.09 or later; older versions had RAR-related security fixes), taken from the official MSI (`7z<ver>-x64.msi` from 7-zip.org) by an administrative extract (`msiexec /a <msi> /qn TARGETDIR=<abs folder>`), which unpacks files without installing anything. Files kept: `7z.exe`, `7z.dll`, `License.txt`, `readme.txt`. The user downloads the MSI, or explicitly allows the controller to download it.
 - **Listing:** `7z l -slt -ba -sccUTF-8 -p<dummy> -- <archive>`. The dummy password (`-pORGANIZER-NO-PASSWORD`) prevents an interactive prompt on encrypted archives; an archive with encrypted headers then fails to list with exit code 2 and is reported as encrypted.
 - **Extraction:** `7z x -y -bso0 -bse1 -bsp1 -sccUTF-8 -scsUTF-8 -spd -p<dummy> -o<dest> -- <archive> @<listfile>`. Never `-spf` (absolute paths), `-snl` (links as links) or `-sns` (alternate streams). Progress comes from `-bsp1` percentages on stdout.
@@ -197,7 +197,7 @@ def check_listing(entries: list[ArchiveEntry], dest_len: int) -> CheckedListing
 @dataclass(frozen=True)
 class VolumeSet: first: Path; volumes: tuple[Path, ...]
 def volume_sets(paths: Iterable[Path]) -> tuple[list[VolumeSet], list[str]]
-    # groups chosen files: "X.rar" + "X.r00".."X.rNN"; "X.part1.rar".."X.partN.rar" (any digit count); single .rar/.zip/.7z;
+    # groups chosen files: "X.rar" + "X.r00".."X.rNN"; "X.part1.rar".."X.partN.rar" (any digit count); single .rar/.zip;
     # choosing any volume selects its set; a gap or a missing first volume -> an error string per set ("St.Maximin.2.21.CompPkg.Hauptwerk.r01 is missing")
 ```
 
@@ -382,7 +382,7 @@ git commit -m "feat(voicelib): archive sample-set source in the import worker"
 - Test: `tests/test_import_sources.py`
 
 **Interfaces:**
-- Produces: the picker item "Hauptwerk archives (.rar, .zip, .7z)..." opens a themed file dialog (`QFileDialog.getOpenFileNames` with `DontUseNativeDialog` off, filter `Archives (*.rar *.r?? *.zip *.7z)`), groups the choice with `volume_sets`, shows the sets in `QListWidget#import-source-archives` (name, volume count, total size) and the errors in `QLabel#dialog-error`, and sends `OpenSource(ImportSourceSpec("archives", root=<remembered installed root or None>, archives=<first volumes>))`. The last archive folder is remembered in `UiSettings.import_source_root`'s sibling key `import_archive_dir`. While `"list"`/`"extract"` run, plan 5's progress dialog shows them.
+- Produces: the picker item "Hauptwerk archives (.rar, .zip)..." opens a themed file dialog (`QFileDialog.getOpenFileNames` with `DontUseNativeDialog` off, filter `Archives (*.rar *.r?? *.zip)`), groups the choice with `volume_sets`, shows the sets in `QListWidget#import-source-archives` (name, volume count, total size) and the errors in `QLabel#dialog-error`, and sends `OpenSource(ImportSourceSpec("archives", root=<remembered installed root or None>, archives=<first volumes>))`. The last archive folder is remembered in `UiSettings.import_source_root`'s sibling key `import_archive_dir`. While `"list"`/`"extract"` run, plan 5's progress dialog shows them.
 - Produces: `tests/voicelib/test_real_archives.py` (skipped unless `ORGANIZER_ARCHIVE_DIR` is set and 7-Zip is vendored): lists every `*.rar` set in that folder, checks `check_listing` rejects nothing but junk, and stage-1 extracts the definitions of the smallest set into a temp root, then removes it. It never writes into the archive folder.
 
 - [ ] **Step 1: Write the failing tests**

@@ -15,7 +15,7 @@ Spec: `docs/superpowers/specs/2026-12-15-organ-engine-design.md` (Polish). Every
 | 7 | `2026-12-15-engine-7-synthesizer.md` | Synthesizer sources and parameter tables, voice parameters dialog | 1, 2 |
 | 7b | `2026-12-15-engine-7b-synth-voicing.md` | Interactive voicing of the synth presets with the user | 7 |
 | 8 | `2026-12-15-engine-8-distribution.md` | PyInstaller one-folder build, installer, smoke mode, notices, signing hook | 1, 4, 5 (9 optional) |
-| 9 | `2026-12-15-engine-9-archives.md` | Import from .rar/.zip/.7z through a bundled 7-Zip | 3, 5 |
+| 9 | `2026-12-15-engine-9-archives.md` | Import from .rar/.zip through a bundled 7-Zip | 3, 5 |
 
 The spec lists plan 6 as depending on 3 and 4 only. Plan 6 as written uses plan 5's worker hook, checkbox and library dialog, so it runs after 5.
 

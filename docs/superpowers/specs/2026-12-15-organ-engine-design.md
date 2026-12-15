@@ -103,7 +103,7 @@ Wejścia przy panelu głównym: **Create from samples** (import + nowy profil) i
 
 - Źródła: najpierw już zainstalowany folder Hauptwerka (`OrganDefinitions/` +
   `OrganInstallationPackages/`, plan 3), potem archiwa `.rar` (także wieloczęściowe:
-  `.rar` + `.r00`…), `.zip`, `.7z` (osobny plan 9). 7-Zip nie jest dziś zainstalowany;
+  `.rar` + `.r00`…) i `.zip` (osobny plan 9; `.7z` celowo pominięte). 7-Zip nie jest dziś zainstalowany;
   plan 9 dołącza go do aplikacji.
 - Instrument może składać się z wielu paczek, a **perspektywy to osobne paczki** (Caen:
   przód 1318–1320+1691, tył 1692–1695; St. Maximin: przód 839/840, tył 841/842, wspólna
@@ -229,7 +229,7 @@ Pełny automat, bez ręcznego wskazywania piszczałek.
 | 7 | Syntezator i jego edytor | 1, 2 |
 | 7b | Strojenie brzmienia syntezatora na ucho (renderer WAV + sesje z użytkownikiem) | 7 |
 | 8 | Dystrybucja i instalator (poza rdzeniem) | 4, 5 |
-| 9 | Import z archiwów `.rar`/`.zip`/`.7z` (poza rdzeniem) | 3, 5 |
+| 9 | Import z archiwów `.rar`/`.zip` (poza rdzeniem) | 3, 5 |
 
 Modele i przydział zadań opisują plany.
 
