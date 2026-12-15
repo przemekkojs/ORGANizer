@@ -171,13 +171,10 @@ impl SlotPool {
             on_steal(&mut self.slots[victim as usize]);
         }
         if self.free_len == 0 {
-            debug_assert!(self.stolen.head != NIL);
-            let oldest = if self.stolen.head != NIL {
-                self.stolen.head
-            } else {
-                self.sounding.head
-            };
-            self.free(oldest as usize);
+            // Unreachable while limit <= MAX_POLYPHONY < SLOT_CAPACITY (stealing
+            // above leaves fewer than MAX_POLYPHONY sounding + releasing).
+            debug_assert!(self.stolen.head != NIL, "full pool without a stolen slot");
+            self.free(self.stolen.head as usize);
         }
         self.free_len -= 1;
         let s = self.free_stack[self.free_len];

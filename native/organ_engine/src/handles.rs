@@ -1,13 +1,15 @@
 //! Fixed-size open-addressing map `u64 handle -> u32 slot`.
 //!
 //! Linear probing, backward-shift deletion (no tombstones), key 0 reserved as
-//! empty. Handles are increasing integers, so the bucket is the handle masked
-//! to the capacity: consecutive handles never collide. Allocates only in `new`.
+//! empty. The bucket is a Fibonacci hash of the handle: handles are increasing
+//! integers, and with an identity bucket all live handles would form one long
+//! run, so every remove would scan the rest of it. Allocates only in `new`.
 
 use crate::HANDLE_MAP_CAPACITY;
 
 const MASK: usize = HANDLE_MAP_CAPACITY - 1;
-const _: () = assert!(HANDLE_MAP_CAPACITY.is_power_of_two());
+const BITS: u32 = HANDLE_MAP_CAPACITY.trailing_zeros();
+const _: () = assert!(HANDLE_MAP_CAPACITY.is_power_of_two() && BITS > 0);
 
 pub struct HandleMap {
     keys: Box<[u64]>,
@@ -17,7 +19,7 @@ pub struct HandleMap {
 
 #[inline]
 fn bucket(handle: u64) -> usize {
-    handle as usize & MASK
+    (handle.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - BITS)) as usize
 }
 
 impl HandleMap {
@@ -123,24 +125,34 @@ mod tests {
     use super::*;
     use crate::HANDLE_MAP_CAPACITY as CAP;
 
+    /// The first `n` handles (from 1) whose bucket satisfies `want`.
+    fn handles_where(n: usize, want: impl Fn(usize) -> bool) -> Vec<u64> {
+        (1u64..).filter(|&h| want(bucket(h))).take(n).collect()
+    }
+
     #[test]
     fn insert_get_remove_with_collisions_and_wraparound() {
         let mut map = HandleMap::new();
-        // The last bucket, so the chain wraps around to the start.
-        let h = (CAP - 1) as u64;
-        map.insert(h, 1);
-        map.insert(h + CAP as u64, 2);
-        map.insert(h + 2 * CAP as u64, 3);
-        assert_eq!(map.get(h), Some(1));
-        assert_eq!(map.get(h + CAP as u64), Some(2));
-        assert_eq!(map.get(h + 2 * CAP as u64), Some(3));
-        assert_eq!(map.remove(h + CAP as u64), Some(2));
-        assert_eq!(map.get(h + CAP as u64), None);
-        assert_eq!(map.get(h), Some(1));
-        assert_eq!(map.get(h + 2 * CAP as u64), Some(3));
-        assert_eq!(map.remove(h + CAP as u64), None);
-        assert_eq!(map.remove(h), Some(1));
-        assert_eq!(map.get(h + 2 * CAP as u64), Some(3));
+        // Three handles in the last bucket: the chain wraps around to the start.
+        let hs = handles_where(3, |b| b == MASK);
+        let (h0, h1, h2) = (hs[0], hs[1], hs[2]);
+        map.insert(h0, 1);
+        map.insert(h1, 2);
+        map.insert(h2, 3);
+        assert_eq!((map.keys[MASK], map.keys[0], map.keys[1]), (h0, h1, h2));
+        assert_eq!(map.get(h0), Some(1));
+        assert_eq!(map.get(h1), Some(2));
+        assert_eq!(map.get(h2), Some(3));
+        assert_eq!(map.remove(h1), Some(2));
+        assert_eq!(map.get(h1), None);
+        assert_eq!(map.get(h0), Some(1));
+        assert_eq!(map.get(h2), Some(3));
+        // Backward shift moved h2 into the hole at index 0.
+        assert_eq!((map.keys[0], map.keys[1]), (h2, 0));
+        assert_eq!(map.remove(h1), None);
+        assert_eq!(map.remove(h0), Some(1));
+        assert_eq!(map.get(h2), Some(3));
+        assert_eq!(map.keys[MASK], h2);
         assert_eq!(map.len(), 1);
     }
 
@@ -148,6 +160,9 @@ mod tests {
     fn random_operations_match_std_hashmap() {
         let mut map = HandleMap::new();
         let mut reference = std::collections::HashMap::new();
+        // 512 handles in the 64 buckets around the wrap point, so runs grow,
+        // collide and wrap.
+        let pool = handles_where(512, |b| !(32..CAP - 32).contains(&b));
         let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
         let mut next = || {
             seed = seed
@@ -156,8 +171,7 @@ mod tests {
             seed >> 33
         };
         for _ in 0..200_000 {
-            // Few distinct buckets, many colliding keys, so runs grow and wrap.
-            let key = 1 + (next() % 64) * CAP as u64 + (CAP as u64 - 32 + next() % 64) % CAP as u64;
+            let key = pool[next() as usize % pool.len()];
             if next() % 3 == 0 {
                 assert_eq!(map.remove(key), reference.remove(&key));
             } else {
@@ -171,6 +185,44 @@ mod tests {
         for (k, v) in &reference {
             assert_eq!(map.get(*k), Some(*v));
         }
+    }
+
+    /// Longest run of occupied entries (cyclic): bounds the probe steps of
+    /// every get, insert and remove (backward shift scans to the run's end).
+    fn longest_run(map: &HandleMap) -> usize {
+        let start = map
+            .keys
+            .iter()
+            .position(|&k| k == 0)
+            .expect("an empty entry");
+        let (mut best, mut run) = (0, 0);
+        for i in 1..=CAP {
+            if map.keys[(start + i) % CAP] != 0 {
+                run += 1;
+                best = best.max(run);
+            } else {
+                run = 0;
+            }
+        }
+        best
+    }
+
+    #[test]
+    fn consecutive_handles_keep_probe_runs_short() {
+        let mut map = HandleMap::new();
+        let first = 1_000_000u64;
+        for h in first..first + 16384 {
+            map.insert(h, h as u32);
+        }
+        let run = longest_run(&map);
+        assert!(run <= 64, "longest probe run {run}");
+        for h in first..first + 16384 {
+            assert_eq!(map.remove(h), Some(h as u32));
+            if h % 1024 == 0 {
+                assert!(longest_run(&map) <= 64);
+            }
+        }
+        assert!(map.is_empty());
     }
 
     #[test]
