@@ -101,10 +101,11 @@ czysta addytywna na żywo (koszt 32× bez proporcjonalnej korzyści), modelowani
 Wejścia przy panelu głównym: **Create from samples** (import + nowy profil) i
 **Import library** (tylko biblioteka).
 
-- Źródła: najpierw już zainstalowany folder Hauptwerka (`OrganDefinitions/` +
-  `OrganInstallationPackages/`, plan 3), potem archiwa `.rar` (także wieloczęściowe:
-  `.rar` + `.r00`…) i `.zip` (osobny plan 9; `.7z` celowo pominięte). 7-Zip nie jest dziś zainstalowany;
-  plan 9 dołącza go do aplikacji.
+- Źródła: najpierw folder w układzie Hauptwerka (`OrganDefinitions/` +
+  `OrganInstallationPackages/`: zainstalowany albo samodzielnie rozpakowany, plan 3), potem
+  archiwa `.zip` (osobny plan 9, sam Python). **`.rar` i `.7z` nie są rozpakowywane przez
+  aplikację** (decyzja użytkownika: ograniczenia licencji unRAR; `tar.exe` z Windows nie
+  radzi sobie z tymi archiwami). Żadne zewnętrzne programy nie są dołączane.
 - Instrument może składać się z wielu paczek, a **perspektywy to osobne paczki** (Caen:
   przód 1318–1320+1691, tył 1692–1695; St. Maximin: przód 839/840, tył 841/842, wspólna
   838). Brakujące paczki są sprawdzane tylko dla wybranej perspektywy.
@@ -229,7 +230,7 @@ Pełny automat, bez ręcznego wskazywania piszczałek.
 | 7 | Syntezator i jego edytor | 1, 2 |
 | 7b | Strojenie brzmienia syntezatora na ucho (renderer WAV + sesje z użytkownikiem) | 7 |
 | 8 | Dystrybucja i instalator (poza rdzeniem) | 4, 5 |
-| 9 | Import z archiwów `.rar`/`.zip` (poza rdzeniem) | 3, 5 |
+| 9 | Import z archiwów `.zip` (poza rdzeniem) | 3, 5 |
 
 Modele i przydział zadań opisują plany.
 

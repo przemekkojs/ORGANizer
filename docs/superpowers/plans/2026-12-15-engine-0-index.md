@@ -15,7 +15,7 @@ Spec: `docs/superpowers/specs/2026-12-15-organ-engine-design.md` (Polish). Every
 | 7 | `2026-12-15-engine-7-synthesizer.md` | Synthesizer sources and parameter tables, voice parameters dialog | 1, 2 |
 | 7b | `2026-12-15-engine-7b-synth-voicing.md` | Interactive voicing of the synth presets with the user | 7 |
 | 8 | `2026-12-15-engine-8-distribution.md` | PyInstaller one-folder build, installer, smoke mode, notices, signing hook | 1, 4, 5 (9 optional) |
-| 9 | `2026-12-15-engine-9-archives.md` | Import from .rar/.zip through a bundled 7-Zip | 3, 5 |
+| 9 | `2026-12-15-engine-9-archives.md` | Import from .zip archives (no .rar, no bundled programs) | 3, 5 |
 
 The spec lists plan 6 as depending on 3 and 4 only. Plan 6 as written uses plan 5's worker hook, checkbox and library dialog, so it runs after 5.
 
@@ -48,7 +48,7 @@ wave F:  8                     (last; after 9 if archive import ships)
 | 7 | Opus 5.5 | Opus/Fable for sources and tables (T2 Fable); Sonnet for UI | Fable 5.2 |
 | 7b | Opus 5.5, interactive, no subagents except optional Haiku render batches | - | Sonnet 5.5 |
 | 8 | Opus 5.5 (decisions and clean-machine test with the user) | Sonnet; Opus for frozen multiprocessing (T2) | Sonnet 5.5 |
-| 9 | Opus 5.5 (7-Zip download and real archives with the user) | Opus for validation and extraction; Sonnet for UI | Fable 5.2 (security review) |
+| 9 | Opus 5.5 | Opus for validation and extraction; Sonnet for UI | Opus 5.5 (security review) |
 
 Fable 5.2 (claude-fable-5-2) is reserved for the hardest numerical or concurrent code and for security boundaries; Haiku 5.5 only reviews docs and trivial tasks. **Fallback:** wherever Fable 5.2 is unavailable, use Opus 5.5; where Fable was both implementer and reviewer of a task, add a second independent Opus 5.5 review with a fresh context. Each plan's "Execution models" section repeats this.
 
@@ -63,7 +63,7 @@ Fable 5.2 (claude-fable-5-2) is reserved for the hardest numerical or concurrent
 | 6 | none; Task 6 listening session needs the user |
 | 7, 7b | plan 1 build; 7b needs the user for listening |
 | 8 | PyInstaller, Inno Setup (or the user's choice), the user's decisions on signing, licence and installer |
-| 9 | the user's consent to download 7-Zip (or the MSI provided by the user) |
+| 9 | none |
 
 ## Known cross-plan conflicts and how to resolve them
 
@@ -116,5 +116,3 @@ Each entry names the plan that must change. The executing controller of that pla
 - Plan 8: installer technology, code-signing certificate, per-user versus per-machine install, licence of the bundle, version and update channel.
 - Plan 1 / 4: whether to move the audio stream into Rust (plan 1 Task 10), only if dropouts are measured with the Python callback.
 - Plan 4: a volume or cents change on a voice restarts its held notes (retrigger) instead of changing them live; acceptable for now?
-- Plan 9: whether `find_7zip` may fall back to an installed `%ProgramFiles%\7-Zip` (unpinned version); the plans default to the bundled, `vendor/7zip` or `ORGANIZER_7Z` copy only.
-- Plan 9: consent to download 7-Zip (or the MSI supplied by the user); bundling 7-Zip versus requiring an installed one; acceptance of the 7-Zip/unRAR licence terms in the distribution.
