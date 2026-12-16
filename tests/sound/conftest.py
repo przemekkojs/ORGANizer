@@ -1,15 +1,7 @@
-"""Sound test setup: keep numba's cache out of the real home directory."""
-import os
-import tempfile
-
+"""Sound test setup: the ``slow`` marker and the native-core fixture."""
 import pytest
 
 from sound.native import NativeEngineUnavailable, load_native
-
-# Before any sound module imports numba; spawned children inherit it.
-os.environ.setdefault(
-    "NUMBA_CACHE_DIR",
-    os.path.join(tempfile.gettempdir(), "organizer-test-numba-cache"))
 
 
 def pytest_configure(config):

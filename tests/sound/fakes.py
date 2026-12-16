@@ -151,24 +151,35 @@ def make_fake_engine(sample_rate: int, max_polyphony: int) -> FakeNativeEngine:
 
 
 class FakeAudioBackend:
-    """Audio backend without a device: tests pull buffers via ``callback``."""
+    """Audio backend without a device: tests fill buffers via ``callback``
+    (the ``render`` given to ``open``, which writes ``(frames, 2)`` in place).
+
+    ``fail_on_open`` fails every open; ``fail_on_attempts`` maps 1-based open
+    attempt numbers to the exception that attempt raises. ``opens`` lists the
+    successful opens only."""
 
     def __init__(self, fail_on_open: BaseException | None = None,
-                 devices: tuple[str, ...] = ("Fake Output",)):
+                 devices: tuple[str, ...] = ("Fake Output",),
+                 fail_on_attempts: dict[int, BaseException] | None = None):
         self.fail_on_open = fail_on_open
+        self.fail_on_attempts = dict(fail_on_attempts or {})
         self.devices = list(devices)
+        self.attempts = 0
         self.opens: list[tuple] = []
         self.closes = 0
         self.callback = None
         self.is_open = False
         self.last_exclusive = None
+        self.underruns = 0
 
-    def open(self, device, sample_rate, buffer_size, callback, exclusive=False) -> None:
-        if self.fail_on_open is not None:
-            raise self.fail_on_open
+    def open(self, device, sample_rate, buffer_size, render, exclusive=False) -> None:
+        self.attempts += 1
+        failure = self.fail_on_attempts.get(self.attempts, self.fail_on_open)
+        if failure is not None:
+            raise failure
         self.last_exclusive = exclusive
         self.opens.append((device, sample_rate, buffer_size))
-        self.callback = callback
+        self.callback = render
         self.is_open = True
 
     def close(self) -> None:

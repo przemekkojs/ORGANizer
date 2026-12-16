@@ -1,64 +1,67 @@
-"""Sound engine process: owns the audio stream and the engine core.
+"""Sound engine process: owns the audio stream, the Rust engine and the core.
 
 ``run_sound_process`` is the ``multiprocessing.Process`` target (spawn-safe).
-Threads: a reader thread only moves inbox messages into a ``SimpleQueue``; the
-audio callback thread is the only one that touches the core and mixer (it
-drains the queue, then renders); the calling thread opens/reopens/closes the
-backend and sends ``Stage``/``Ready``/``Failed``/``Stats`` to the outbox.
+
+Threads:
+
+- **Main thread** (the caller): stages, engine and core creation, every
+  ``backend.open``/``close``, ``StreamStatus``, ``Ready``, ``Stats`` every
+  ``STATS_INTERVAL`` and ``engine.flush()`` on every loop turn. It is the only
+  writer to the outbox. While no stream is open (a failed open or reopen) it
+  also runs the idle command pump: ``engine.render`` into a scratch buffer
+  (output discarded), because the engine drains its command ring only inside
+  ``render``. The pump never runs while a stream is open, and it stops before
+  every ``backend.open``, which runs on this same thread.
+- **Control thread**: reads the inbox and calls ``core.handle``; it is the only
+  thread that touches the core and the ``NativeMixer``. ``SettingsChanged`` with
+  a new sample rate and ``AudioConfigChanged`` record a reopen request and wake
+  the main thread. ``Shutdown`` or a closed inbox stops the process.
+- **Audio callback**: ``engine.render(outdata)`` only.
+
+A failed open never ends the process: it stays alive and silent until
+``AudioConfigChanged`` or ``Shutdown``. On shutdown the backend closes (the
+stream stops calling ``render``) before ``engine.close()``.
 """
 from __future__ import annotations
 
-import os
-from pathlib import Path
+import sys
+import threading
+import time
+import traceback
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from multiprocessing.connection import Connection
+from typing import Any, Protocol
 
+import numpy as np
 
-def default_numba_cache_dir() -> Path:
-    return Path.home() / ".organizer" / "numba-cache"
-
-
-def configure_numba_cache(default: str | os.PathLike | None = None) -> str:
-    """Use ``NUMBA_CACHE_DIR`` if already set, else ``default`` (created)."""
-    path = os.environ.setdefault(
-        "NUMBA_CACHE_DIR", str(default if default is not None else default_numba_cache_dir()))
-    try:
-        os.makedirs(path, exist_ok=True)
-    except OSError:
-        pass  # numba falls back to not caching
-    return path
-
-
-# Must run before anything imports sound.kernel (core and mixer do).
-configure_numba_cache()
-
-import queue  # noqa: E402
-import threading  # noqa: E402
-import time  # noqa: E402
-from collections.abc import Callable  # noqa: E402
-from multiprocessing.connection import Connection  # noqa: E402
-from typing import Protocol  # noqa: E402
-
-import numpy as np  # noqa: E402
-
-from sound.core import SoundEngineCore  # noqa: E402
-from sound.devices import (  # noqa: E402
+from sound.core import SoundEngineCore
+from sound.devices import (
     list_output_devices, resolve_output_device, wasapi_default_output,
 )
-from sound.kernel import render  # noqa: E402
-from sound.mixer import Mixer  # noqa: E402
-from sound.pipes import TABLE_SIZE  # noqa: E402
-from sound.protocol import (  # noqa: E402
-    Failed, Ready, SettingsChanged, Shutdown, Stage, Stats,
+from sound.native import create_engine
+from sound.native_mixer import NativeMixer
+from sound.protocol import (
+    AudioConfigChanged, Failed, Ready, SettingsChanged, Shutdown, Stage, Stats,
+    StreamStatus,
 )
-from sound.settings import DRIVER_WASAPI_EXCLUSIVE, SoundSettings  # noqa: E402
+from sound.settings import DRIVER_WASAPI_EXCLUSIVE, SoundSettings
 
 STATS_INTERVAL = 0.25
+IDLE_PUMP_FRAMES = 256
+SWITCH_INTERVAL = 0.001  # the control thread must not hold the GIL for 5 ms
+_LOOP_INTERVAL = 0.05    # at most one main-loop turn (pump, flush) per 50 ms
 _POLL_INTERVAL = 0.1
+
+Render = Callable[[np.ndarray], None]
+EngineFactory = Callable[[int, int], Any]
 
 
 class AudioBackend(Protocol):
     def open(self, device: str | None, sample_rate: int, buffer_size: int,
-             callback: Callable[[int], np.ndarray],
-             exclusive: bool = False) -> None: ...
+             render: Render, exclusive: bool = False) -> None:
+        """Start a stream; ``render`` fills ``outdata`` (frames x channels
+        float32) in place."""
 
     def close(self) -> None: ...
 
@@ -66,15 +69,14 @@ class AudioBackend(Protocol):
 
 
 class SoundDeviceBackend:
-    """``sounddevice`` output stream; mono duplicated to every channel."""
+    """``sounddevice`` output stream, one or two channels."""
 
     def __init__(self):
         self._stream = None
         self.underruns = 0
 
     def open(self, device: str | None, sample_rate: int, buffer_size: int,
-             callback: Callable[[int], np.ndarray],
-             exclusive: bool = False) -> None:
+             render: Render, exclusive: bool = False) -> None:
         import sounddevice as sd  # lazy: the module must import without it
 
         self.close()
@@ -91,13 +93,12 @@ class SoundDeviceBackend:
         info = sd.query_devices(target, "output")
         channels = max(1, min(2, int(info["max_output_channels"])))
 
-        def _fill(outdata, frames, _time, status):
+        def _fill(outdata, _frames, _time, status):
             if status.output_underflow:
                 self.underruns += 1
             try:
-                mono = callback(frames)
-                outdata[:] = np.asarray(mono[:frames], dtype=np.float32)[:, None]
-            except Exception:
+                render(outdata)
+            except Exception:  # noqa: BLE001 - never kill the stream
                 self.underruns += 1
                 outdata.fill(0)
 
@@ -120,50 +121,59 @@ class SoundDeviceBackend:
         return list_output_devices()
 
 
-def warm_up_kernel() -> None:
-    """Compile (or load from cache) ``render`` with the mixer's dtypes."""
-    render(np.zeros(16, dtype=np.float32), np.zeros(TABLE_SIZE, dtype=np.float32),
-           np.zeros(1, dtype=np.int8), np.zeros(1, dtype=np.float64),
-           np.zeros(1, dtype=np.float64), np.zeros(1, dtype=np.float32),
-           np.zeros(1, dtype=np.float32), np.zeros(1, dtype=np.int64),
-           0.01, 0.01, 1.0)
+@dataclass(frozen=True)
+class _StreamConfig:
+    device: str | None
+    sample_rate: int
+    buffer_size: int
+    driver: str
 
 
 class _SoundProcess:
     def __init__(self, inbox: Connection, outbox: Connection,
-                 settings: SoundSettings, backend: AudioBackend):
+                 settings: SoundSettings, backend: AudioBackend,
+                 engine_factory: EngineFactory):
         self._inbox = inbox
         self._outbox = outbox
         self._settings = settings
         self._backend = backend
-        self._queue: queue.SimpleQueue = queue.SimpleQueue()
+        self._engine_factory = engine_factory
+        self._engine = None
+        self._core: SoundEngineCore | None = None
+        # The wanted stream: written by the control thread, read by the main.
+        self._lock = threading.Lock()
+        self._config = _StreamConfig(settings.device, int(settings.sample_rate),
+                                     int(settings.buffer_size), settings.driver)
+        self._reopen = False
         self._wake = threading.Event()
         self._stop = threading.Event()
-        self._core: SoundEngineCore | None = None
-        self._rate = int(settings.sample_rate)
-        self._reopen_rate: int | None = None  # set by the audio thread
-        self._errors = 0
-        self._active = 0
+        # Main thread only.
+        self._stream_open = False
+        self._limiter_hits = 0
+        self._idle_buf = np.zeros((IDLE_PUMP_FRAMES, 2), np.float32)
+        # Audio thread only (read by the main thread for Stats).
+        self._render_errors = 0
 
-    # -- calling thread -------------------------------------------------
+    # -- main thread ----------------------------------------------------
 
     def run(self) -> None:
-        reader = threading.Thread(target=self._read, name="sound-reader", daemon=True)
-        opened = False
+        control = threading.Thread(target=self._control, name="sound-control",
+                                   daemon=True)
         try:
             self._send(Stage("Starting sound process", 0.1))
-            self._core = SoundEngineCore(Mixer)
             s = self._settings
-            # No audio thread yet: the core defaults differ from the settings.
+            self._engine = engine = self._engine_factory(int(s.sample_rate),
+                                                         int(s.max_polyphony))
+            self._send(Stage("Loading sound engine", 0.3))
+            self._core = SoundEngineCore(
+                lambda rate, polyphony: NativeMixer(engine, rate, polyphony))
+            # The core defaults differ from the settings.
             self._core.handle(SettingsChanged(int(s.sample_rate), int(s.max_polyphony),
                                               float(s.master_volume)))
-            self._send(Stage("Compiling synthesis kernel", 0.3))
-            warm_up_kernel()
             self._send(Stage("Opening audio device", 0.8))
-            self._open()
-            opened = True
+            self._open(self._config)
             self._send(Ready())
-            reader.start()
+            control.start()
             self._loop()
         except Exception as exc:  # noqa: BLE001 - reported to the app
             try:
@@ -172,47 +182,81 @@ class _SoundProcess:
                 pass
         finally:
             self._stop.set()
-            if opened:
+            if control.is_alive():
+                control.join(1.0)
+            try:
+                self._backend.close()  # the stream stops rendering first
+            except Exception:  # noqa: BLE001
+                pass
+            if self._engine is not None:
                 try:
-                    self._backend.close()
+                    self._engine.close()
                 except Exception:  # noqa: BLE001
                     pass
-            if reader.is_alive():
-                reader.join(1.0)
 
     def _loop(self) -> None:
+        engine = self._engine
         next_stats = time.monotonic() + STATS_INTERVAL
-        while True:
-            self._wake.wait(max(0.0, next_stats - time.monotonic()))
+        while not self._stop.is_set():
             self._wake.clear()
-            if self._stop.is_set():
-                return
-            rate = self._reopen_rate
-            if rate is not None:
-                self._backend.close()
-                self._rate = rate
-                self._reopen_rate = None
-                self._open()
+            if self._reopen:
+                self._reopen_stream()
+            if not self._stream_open:
+                try:
+                    engine.render(self._idle_buf)  # idle pump, output discarded
+                except Exception:  # noqa: BLE001
+                    pass
+            try:
+                engine.flush()
+            except Exception:  # noqa: BLE001
+                pass
             now = time.monotonic()
             if now >= next_stats:
-                underruns = self._errors + int(getattr(self._backend, "underruns", 0))
                 try:
-                    self._send(Stats(self._active, underruns))
+                    self._send(self._stats())
                 except (OSError, EOFError):
                     return  # the app is gone
                 next_stats = max(next_stats + STATS_INTERVAL, now)
+            self._wake.wait(min(_LOOP_INTERVAL, max(0.0, next_stats - now)))
 
-    def _open(self) -> None:
-        s = self._settings
-        self._backend.open(s.device, self._rate, int(s.buffer_size), self._callback,
-                           exclusive=(s.driver == DRIVER_WASAPI_EXCLUSIVE))
+    def _reopen_stream(self) -> None:
+        with self._lock:
+            config = self._config
+            self._reopen = False
+        try:
+            self._backend.close()
+        except Exception:  # noqa: BLE001 - a dead stream may fail to close
+            pass
+        self._stream_open = False
+        self._open(config)
+
+    def _open(self, config: _StreamConfig) -> None:
+        error = None
+        try:
+            self._backend.open(config.device, config.sample_rate, config.buffer_size,
+                               self._render,
+                               exclusive=(config.driver == DRIVER_WASAPI_EXCLUSIVE))
+            self._stream_open = True
+        except Exception as exc:  # noqa: BLE001 - reported, the process stays
+            self._stream_open = False
+            error = str(exc) or type(exc).__name__
+        self._send(StreamStatus(self._stream_open, error, config.driver))
+
+    def _stats(self) -> Stats:
+        stats = self._engine.stats()
+        hits = int(stats.limiter_hits)
+        limiter_active = hits > self._limiter_hits
+        self._limiter_hits = hits
+        underruns = self._render_errors + int(getattr(self._backend, "underruns", 0))
+        return Stats(int(stats.active), underruns, limiter_active)
 
     def _send(self, msg) -> None:
         self._outbox.send(msg)
 
-    # -- reader thread --------------------------------------------------
+    # -- control thread -------------------------------------------------
 
-    def _read(self) -> None:
+    def _control(self) -> None:
+        core = self._core
         try:
             while not self._stop.is_set():
                 if not self._inbox.poll(_POLL_INTERVAL):
@@ -220,47 +264,57 @@ class _SoundProcess:
                 msg = self._inbox.recv()
                 if isinstance(msg, Shutdown):
                     break
-                self._queue.put(msg)
+                if isinstance(msg, AudioConfigChanged):
+                    self._request_reopen(device=msg.device,
+                                         buffer_size=int(msg.buffer_size),
+                                         driver=msg.driver)
+                    continue
+                try:
+                    core.handle(msg)
+                except Exception:  # noqa: BLE001 - one bad message, keep going
+                    traceback.print_exc()
+                if isinstance(msg, SettingsChanged):
+                    with self._lock:
+                        rate_changed = int(msg.sample_rate) != self._config.sample_rate
+                    if rate_changed:
+                        self._request_reopen(sample_rate=int(msg.sample_rate))
         except (OSError, EOFError):
             pass  # the app closed its end: shut down
         self._stop.set()
         self._wake.set()
 
-    # -- audio thread ---------------------------------------------------
+    def _request_reopen(self, **changes) -> None:
+        with self._lock:
+            self._config = replace(self._config, **changes)
+            self._reopen = True
+        self._wake.set()
 
-    def _callback(self, frames: int) -> np.ndarray:
+    # -- audio callback -------------------------------------------------
+
+    def _render(self, out: np.ndarray) -> None:
         try:
-            if self._reopen_rate is not None:
-                return np.zeros(frames, dtype=np.float32)
-            core = self._core
-            while True:
-                try:
-                    msg = self._queue.get_nowait()
-                except queue.Empty:
-                    break
-                core.handle(msg)
-                if (isinstance(msg, SettingsChanged)
-                        and int(msg.sample_rate) != self._rate):
-                    self._reopen_rate = int(msg.sample_rate)
-                    self._wake.set()
-                    return np.zeros(frames, dtype=np.float32)
-            out = core.process(frames)
-            self._active = core.active_pipes
-            return out
+            self._engine.render(out)
         except Exception:  # noqa: BLE001 - never kill the stream
-            self._errors += 1
-            return np.zeros(frames, dtype=np.float32)
+            self._render_errors += 1
+            out.fill(0)
 
 
 def run_sound_process(inbox: Connection, outbox: Connection, settings: SoundSettings,
-                      backend_factory: Callable[[], AudioBackend] | None = None) -> None:
+                      backend_factory: Callable[[], AudioBackend] | None = None,
+                      engine_factory: EngineFactory | None = None) -> None:
     """Process target: run the engine until ``Shutdown`` or the inbox closes."""
+    previous_switch = sys.getswitchinterval()
+    sys.setswitchinterval(SWITCH_INTERVAL)
     try:
-        backend = (backend_factory or SoundDeviceBackend)()
-    except Exception as exc:  # noqa: BLE001
         try:
-            outbox.send(Failed(str(exc) or type(exc).__name__))
-        except (OSError, EOFError):
-            pass
-        return
-    _SoundProcess(inbox, outbox, settings, backend).run()
+            backend = (backend_factory or SoundDeviceBackend)()
+        except Exception as exc:  # noqa: BLE001
+            try:
+                outbox.send(Failed(str(exc) or type(exc).__name__))
+            except (OSError, EOFError):
+                pass
+            return
+        _SoundProcess(inbox, outbox, settings, backend,
+                      engine_factory or create_engine).run()
+    finally:
+        sys.setswitchinterval(previous_switch)

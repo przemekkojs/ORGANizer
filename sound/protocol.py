@@ -54,6 +54,15 @@ class SettingsChanged:
 
 
 @dataclass(frozen=True)
+class AudioConfigChanged:
+    """Reopen the audio stream with these; the core (voices, held notes,
+    sources) is untouched."""
+    device: str | None
+    buffer_size: int
+    driver: str
+
+
+@dataclass(frozen=True)
 class ReleaseAll:
     """Release every pipe and forget held notes (MIDI input stopped or was
     lost, so their Note Offs may never come); voices, keyboards and the drawn
@@ -92,6 +101,15 @@ class Failed:
 
 
 @dataclass(frozen=True)
+class StreamStatus:
+    """Sent after every attempt to open the audio stream."""
+    open: bool
+    error: str | None
+    driver: str
+
+
+@dataclass(frozen=True)
 class Stats:
     active_pipes: int
     underruns: int
+    limiter_active: bool = False  # limiter_hits rose since the previous Stats
