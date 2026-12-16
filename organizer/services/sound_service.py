@@ -91,7 +91,7 @@ class _SpawnedProcess:
     """``sound.entry.run`` in a ``spawn`` child with two one-way pipes.
 
     The target is the light ``sound.entry`` module, so this process never
-    imports numpy/numba; the child imports ``sound.process`` itself."""
+    imports numpy or the native engine; the child imports ``sound.process``."""
 
     def __init__(self, settings: SoundSettings) -> None:
         import multiprocessing

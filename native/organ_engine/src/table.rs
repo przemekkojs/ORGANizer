@@ -1,5 +1,4 @@
-//! Looping single-cycle wavetable, the same interpolation as the Python
-//! `sound.kernel.render`.
+//! Looping single-cycle wavetable with linear interpolation.
 
 use crate::source::{BlockCtx, ReleaseMode, Source, StartParams, VoiceState};
 

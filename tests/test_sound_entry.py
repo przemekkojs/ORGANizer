@@ -1,4 +1,4 @@
-"""The app process never imports numpy, numba or the native engine: the spawn
+"""The app process never imports numpy or the native engine: the spawn
 target is ``sound.entry.run``."""
 import subprocess
 import sys
@@ -30,7 +30,7 @@ _SCRIPT = textwrap.dedent("""
     import organizer.services.sound_service as service
     from sound.settings import SoundSettings
 
-    HEAVY = ("numba", "numpy", "organ_engine")
+    HEAVY = ("numpy", "organ_engine")
     assert not [m for m in HEAVY if m in sys.modules], "import"
     service._SpawnedProcess(SoundSettings()).close()
     target = started[0]
@@ -41,7 +41,7 @@ _SCRIPT = textwrap.dedent("""
 """)
 
 
-def test_parent_process_never_imports_numba():
+def test_parent_process_never_imports_the_heavy_modules():
     result = subprocess.run(
         [sys.executable, "-E", "-c", _SCRIPT.format(root=str(ROOT))], cwd=ROOT,
         capture_output=True, text=True, timeout=120)
