@@ -24,7 +24,7 @@ use crate::command::{self, Command, Controller, Garbage, COMMAND_CAPACITY};
 use crate::denormal::FtzGuard;
 use crate::handles::HandleMap;
 use crate::limiter::Limiter;
-use crate::pool::WorkerPool;
+use crate::pool::{usable_cpus, WorkerPool};
 use crate::source::{BlockCtx, ReleaseMode, Source, SourceId, StartParams};
 use crate::stats::{SharedStats, StatsSnapshot};
 use crate::voices::{Slot, SlotPool, SlotState};
@@ -37,8 +37,9 @@ use crate::{
 pub struct EngineConfig {
     pub sample_rate: u32,
     pub max_polyphony: u32,
-    /// Render threads including the audio thread (capped at
-    /// `MAX_RENDER_THREADS`); 0 = one per core, 2 to 8.
+    /// Render threads including the audio thread, capped at the CPUs the
+    /// process may use (`pool::usable_cpus`) and `MAX_RENDER_THREADS`;
+    /// 0 = one per usable CPU, at most 8. `stats().threads` says what runs.
     pub threads: usize,
     /// Seed of the random start phases.
     pub seed: u64,
@@ -144,7 +145,7 @@ impl Engine {
     /// Starts the render workers (`EngineConfig.threads`); dropping the
     /// engine stops and joins them.
     pub fn new(cfg: EngineConfig) -> Engine {
-        let workers = WorkerPool::new(worker_count(cfg.threads));
+        let workers = WorkerPool::new(worker_count(cfg.threads, usable_cpus()));
         let stats = Arc::new(SharedStats::new(workers.workers() + 1));
         let (controller, commands, garbage) = command::channels();
         let renderer = Renderer::new(&cfg, commands, garbage, Arc::clone(&stats), workers);
@@ -307,16 +308,17 @@ impl Engine {
     }
 }
 
-/// Worker threads for `EngineConfig.threads`: 0 = cores - 1, at least 1 and
-/// at most 7; otherwise `threads - 1` (so 1 = none).
-fn worker_count(threads: usize) -> usize {
+/// Worker threads for `EngineConfig.threads` on `cpus` usable CPUs: 0 =
+/// `cpus - 1`, at most 7 (so one CPU means none); otherwise `threads - 1`,
+/// with `threads` capped at `cpus` and `MAX_RENDER_THREADS`. More render
+/// threads than CPUs would only make the audio thread wait for a worker
+/// that cannot run.
+fn worker_count(threads: usize, cpus: usize) -> usize {
+    let cpus = cpus.max(1);
     if threads == 0 {
-        std::thread::available_parallelism()
-            .map_or(1, |n| n.get())
-            .saturating_sub(1)
-            .clamp(1, 7)
+        (cpus - 1).min(7)
     } else {
-        threads.min(MAX_RENDER_THREADS) - 1
+        threads.min(cpus).min(MAX_RENDER_THREADS) - 1
     }
 }
 
@@ -625,8 +627,10 @@ impl Renderer {
     }
 
     /// Step 4: every non-free slot into its bus accumulator, in its
-    /// participant's own accumulators; returns how many participants took
-    /// part (their `used` masks are this block's). Slots that end only get
+    /// participant's own accumulators; returns how many participants may
+    /// have taken part (their `used` masks are this block's). The chunks are
+    /// shared dynamically, so the audio thread renders whatever the workers
+    /// do not (all of it if none wakes in time). Slots that end only get
     /// `finished` set; freeing them stays on the audio thread (step 9).
     fn render_slots(&mut self, frames: usize) -> usize {
         let Renderer {
@@ -648,8 +652,13 @@ impl Renderer {
         let slots = SharedMut(slots);
         let buf = SharedMut(work.buf.as_mut_ptr());
         let (used, next_chunk) = (&*work.used, &work.next_chunk);
-        // Published to the workers by `run` (its epoch is a Release).
+        // Published to the workers by `run` (its epoch is a Release). A
+        // worker that wakes too late skips the block and leaves its mask
+        // as reset here, so `gather` ignores its accumulators.
         next_chunk.store(0, Ordering::Relaxed);
+        for mask in used {
+            mask.store(0, Ordering::Relaxed);
+        }
         let job = |p: usize| {
             // SAFETY: `buf` holds `participants * STRIDE` floats and `p` is a
             // participant index, so the range is in bounds. Each participant
@@ -946,5 +955,87 @@ impl Renderer {
         self.master.set_sample_rate(rate);
         self.limiter.set_sample_rate(rate);
         self.sample_rate = rate;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::table::TableSource;
+
+    #[test]
+    fn worker_count_follows_the_usable_cpus() {
+        // Automatic: one per CPU besides the audio thread, at most 7.
+        assert_eq!(worker_count(0, 1), 0);
+        assert_eq!(worker_count(0, 2), 1);
+        assert_eq!(worker_count(0, 8), 7);
+        assert_eq!(worker_count(0, 32), 7);
+        // Explicit: threads - 1, never more threads than CPUs.
+        assert_eq!(worker_count(1, 8), 0);
+        assert_eq!(worker_count(4, 8), 3);
+        assert_eq!(worker_count(4, 2), 1);
+        assert_eq!(worker_count(4, 1), 0);
+        assert_eq!(worker_count(100, 8), 7);
+        assert_eq!(worker_count(1000, 1000), MAX_RENDER_THREADS - 1);
+        // A bogus CPU count of 0 counts as 1.
+        assert_eq!(worker_count(0, 0), 0);
+        assert_eq!(worker_count(4, 0), 0);
+    }
+
+    fn render_with(threads: usize, hold: bool) -> (Vec<f32>, u64, usize) {
+        let e = Engine::new(EngineConfig {
+            sample_rate: 48000,
+            max_polyphony: 2048,
+            threads,
+            seed: 7,
+        });
+        if hold {
+            e.audio.try_enter().unwrap().workers.hold_workers(true);
+        }
+        let data: Box<[f32]> = (0..2048)
+            .map(|i| (std::f64::consts::TAU * i as f64 / 2048.0).sin() as f32)
+            .collect();
+        let s = e
+            .add_source(Arc::new(TableSource::new(data, 8.0, 20.0).unwrap()))
+            .unwrap();
+        for h in 1..=1500u64 {
+            let params = StartParams {
+                rate: (55.0 + (h % 97) as f64 * 7.0) / 48000.0,
+                gain: 0.002,
+                pan: 0.0,
+            };
+            e.start(h, s, (h % 6) as u8, params);
+        }
+        let mut all = Vec::new();
+        for block in 0..10 {
+            if block == 4 {
+                for h in (1..=1500u64).step_by(3) {
+                    e.release(h);
+                }
+            }
+            let mut out = vec![0.0f32; 1024];
+            e.render(&mut out, 2);
+            all.extend(out);
+        }
+        let threads = e.stats().threads;
+        let jobs = e.debug_worker_jobs();
+        if hold {
+            e.audio.try_enter().unwrap().workers.hold_workers(false);
+        }
+        (all, jobs, threads)
+    }
+
+    #[test]
+    fn audio_thread_renders_everything_when_no_worker_gets_in() {
+        let (single, _, _) = render_with(1, false);
+        let (held, jobs, threads) = render_with(4, true);
+        assert_eq!(threads, 4.min(usable_cpus()));
+        assert_eq!(jobs, 0, "no worker passed the gate");
+        // The audio thread took every chunk, in order: bit for bit the same.
+        assert!(single.iter().any(|&x| x != 0.0));
+        assert!(single
+            .iter()
+            .zip(&held)
+            .all(|(a, b)| a.to_bits() == b.to_bits()));
     }
 }

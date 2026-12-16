@@ -102,6 +102,7 @@ fn render_does_not_allocate_or_free() {
 #[test]
 fn render_does_not_allocate_with_workers() {
     let (threads, worker_jobs) = check_render_does_not_allocate(4, 600, 512);
-    assert_eq!(threads, 4);
-    assert!(worker_jobs > 0, "the workers rendered");
+    let expected = 4.min(organ_engine::pool::usable_cpus());
+    assert_eq!(threads, expected);
+    assert_eq!(worker_jobs > 0, expected > 1, "the workers rendered");
 }
