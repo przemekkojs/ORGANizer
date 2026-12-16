@@ -119,6 +119,7 @@ class ControllerManager:
             if not 0 <= value <= 127:
                 raise ValueError("MIDI value must be between 0 and 127")
             controller.value = value
+            controller.value_received = True
         if active is not None:
             toggled = kind == "Crescendo" and bool(active) != controller.active
             effective_before = (
@@ -177,6 +178,7 @@ class ControllerManager:
             else None
         )
         controller.value = value
+        controller.value_received = True
         changed = [controller]
         if kind == "Crescendo" and controller.active:
             self._ctx.host._apply_crescendo_transition(previous_value, value)
@@ -186,6 +188,7 @@ class ControllerManager:
         if kind == "General Swell" and isinstance(controller, GeneralSwellObject):
             for swell_id in controller.swell_ids:
                 swell = self._controller("Swell", swell_id)
+                swell.value_received = True
                 if swell.value != value:
                     swell.value = value
                     changed.append(swell)
@@ -217,6 +220,7 @@ class ControllerManager:
             changed = []
             requester = self._ctx.host._requests.requester
             for kind, item in matches:
+                item.value_received = True
                 value = 127 - midi_value if item.inverted else midi_value
                 confirmers = (
                     requester.confirmers_of(

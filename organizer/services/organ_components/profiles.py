@@ -22,6 +22,7 @@ class ProfileManager:
     def list_profiles(self) -> list[dict[str, str]]:
         profiles = self._ctx.profile_store.list_profiles()
         errors = list(self._ctx.profile_store.last_errors)
+        errors.extend(self._ctx.host._migration_errors)
         if self._ctx.host._startup_profile_error is not None:
             errors.insert(0, self._ctx.host._startup_profile_error)
         self._ctx.host._profile_storage_errors = list(dict.fromkeys(errors))

@@ -49,6 +49,8 @@ class ControllerObject:
     active: bool = True
     inverted: bool = False
     host_confirms: bool = False
+    # Runtime only: until set, the pedal position is unknown.
+    value_received: bool = field(default=False, repr=False, compare=False)
 
 
 @dataclass

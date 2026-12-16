@@ -171,8 +171,8 @@ class CrescendoManager:
 
     def _state_with_stages(self, stages: Any) -> OrganState:
         """A rebuilt state with other Crescendo stages that keeps the
-        runtime-only Anches/Fonds switches (reset only on app start and
-        profile load). The caller re-applies the active General."""
+        runtime-only Anches/Fonds switches and received pedal positions
+        (reset only on app start and profile load). The caller re-applies the active General."""
         current = self._ctx.state
         data = current.to_dict()
         data["crescendo_stages"] = stages
@@ -187,6 +187,16 @@ class CrescendoManager:
             )
         state.general_anches_on = current.general_anches_on
         state.general_fonds_on = current.general_fonds_on
+        received = {
+            item.object_id
+            for item in (*current.swells, *current.general_swells,
+                         current.crescendo, current.combinations)
+            if item is not None and item.value_received
+        }
+        for item in (*state.swells, *state.general_swells,
+                     state.crescendo, state.combinations):
+            if item is not None:
+                item.value_received = item.object_id in received
         state.refresh_cancellations()
         return state
 
