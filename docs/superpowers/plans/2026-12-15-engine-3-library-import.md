@@ -97,13 +97,13 @@ Default values that matter (verified on every rank: exactly one pipe per rank la
 
 | Set | Version | Stops with pipes | Files | RAM GiB | Notes |
 |---|---|---|---|---|---|
-| Caen (front) | 9 | 55 | 7904 | 7.85 / 11.78 | celestes 49 keys from key 48; Cornet V 37 keys from 60 |
+| Caen (front) | 9 | 55 | 7904 | 7.49 / 11.24 | celestes 49 keys from key 48; Cornet V 37 keys from 60 |
 | Erfurt (front) | 9 | 57 | 5374 | 5.03 / 7.54 | switch walk |
-| St. Maximin Extended (front) | 9 | 51 | - | 4.58 / 6.87 | manuals 56 keys (36-91); Dessus stops 32 keys from 60 |
-| St. Maximin Original (front) | 4.20 | 43 | - | 4.26 / 6.40 | manuals 51 keys (36-86); no pedal stops |
-| Cracov | 9 | 40 | - | 5.38 / 8.07 | Cornet 44 keys from 53 |
-| Lipiny | 9 | 25 | - | 2.64 / 3.96 | manuals 54, pedal 30 |
-| Szczecinek | 9 | 35 | - | 2.89 / 4.34 | manuals 56, pedal 30 |
+| St. Maximin Extended (front) | 9 | 51 | - | 4.11 / 6.16 | manuals 56 keys (36-91); Dessus stops 32 keys from 60 |
+| St. Maximin Original (front) | 4.20 | 43 | - | 3.83 / 5.75 | manuals 51 keys (36-86); no pedal stops |
+| Cracov | 9 | 40 | - | 5.20 / 7.79 | Cornet 44 keys from 53 |
+| Lipiny | 9 | 25 | - | 2.57 / 3.85 | manuals 54, pedal 30 |
+| Szczecinek | 9 | 35 | - | 2.79 / 4.19 | manuals 56, pedal 30 |
 | St Anne's | 6 | 30 | 0 | 0 | every sample `.hbw` (3202 references): unsupported |
 | Polyphony 512 | 6 | 2 | 61 | small | 10 / 20 pipes per key |
 
@@ -871,8 +871,8 @@ def test_shared_release_file_with_different_ends(switch_set, tmp_library): ...  
 
 ```python
 @pytest.mark.parametrize("name,stops,ram16_gib", [
-    ("Caen", 55, 7.85), ("Erfurt", 57, 5.03), ("St. Maximin, Surround Extended", 51, 4.58),
-    ("St. Maximin, Surround Original", 43, 4.26), ("Cracov", 40, 5.38), ("Lipiny", 25, 2.64), ("Szczecinek", 35, 2.89)])
+    ("Caen", 55, 7.49), ("Erfurt", 57, 5.03), ("St. Maximin, Surround Extended", 51, 4.11),
+    ("St. Maximin, Surround Original", 43, 3.83), ("Cracov", 40, 5.20), ("Lipiny", 25, 2.57), ("Szczecinek", 35, 2.79)])
 def test_real_set_preview(name, stops, ram16_gib): ...
 
 def test_st_maximin_uses_its_temperament_file(): ...   # tuning.source == "file", a4 == 390.0

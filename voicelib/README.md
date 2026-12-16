@@ -1,0 +1,156 @@
+# voicelib
+
+Reads Hauptwerk sample sets and imports them into the ORGANizer voice library.
+Qt-free; it imports none of `organizer`, `midi`, `sound` or PySide6. numpy is
+imported only lazily, in `voicelib.pitch` (measuring pitch) and
+`voicelib.wav.read_frames`, so the app process runs an import in a worker
+process. Sample sets are only read, never written.
+
+Copying samples into the library is the user's own responsibility under the
+license of the sample set.
+
+## Public API
+
+Everything below is re-exported from `voicelib`.
+
+| Area | Names |
+|---|---|
+| Source | `SampleSetSource` (`installed(root)`, or the three folder lists), `scan_installation(source) -> list[DefinitionEntry]` |
+| Preview | `build_preview(source, definition, *, perspective=None, progress=None, cancel=None) -> ImportPreview` with `VoicePreview`, `Problem` |
+| Import | `run_import(preview, choices, library, *, progress=None, cancel=None) -> ImportReport`; `ImportChoices`, `VoiceOverride`, `InsufficientSpace` |
+| Progress | `Progress`, `ProgressFn`, `CancelToken`, `ImportCancelled` |
+| Library | `Library`, `VoiceRef`, `ImportInfo`, `default_library_root()` |
+| Format | `FORMAT_VERSION`, `VoiceFile`, `KeyLayers`, `LayerData`, `AttackData`, `ReleaseData`, `SourceInfo`, `ImportManifest`, `VoiceFormatError` |
+| Tuning | `SourceTuning`, `Temperament`, `BUILTIN_TEMPERAMENTS` |
+| Audio | `read_wav_info(path) -> WavInfo`, `read_frames(path, info, start, count)` (float32 `(n, channels)`), `Loop` |
+
+`build_preview` raises `DefinitionError`, `ValueError` (unknown perspective) or
+`ImportCancelled`. After editing `VoicePreview.selected` call
+`preview.recompute_totals()`. Only compacted definitions can be imported.
+`.hbw` (encrypted) samples are unsupported; their voices cannot be selected.
+
+`Library`: `imports()`, `imports_of(organ_id, perspective)`, `voices()` (also
+returns the broken files), `find_voice`, `load_voice`, `save_voice` (atomic),
+`audio_path(rel_path, file)` (refuses `..`), `missing_audio`, `delete_import`.
+
+## Library layout
+
+The root is `default_library_root()` (`~/.organizer/library`) unless the caller
+passes another folder (in the app, `UiSettings.library_directory`).
+
+```
+<root>/<import folder>/
+    import.json                  # ImportManifest (format "organizer-import")
+    <voice name>.voice
+    audio/<package id, 6 digits>/<path inside the package>
+    audio/generated/<voice_id>/<note>-<hash8>.wav
+    audio/generated/<voice_id>/<note>-<hash8>-rel.wav
+```
+
+The `generated` files belong to the compass extension (not yet written by
+this package). The hash covers the sources, the algorithm version and the
+parameters, so a regenerated file always has a new path. A profile refers to a
+voice by `voice_id` and `rel_path` (`"<import folder>/<file>.voice"`).
+
+`run_import` works in `.tmp-*` inside the root and publishes the folder with one
+rename, so a failed or cancelled import leaves the library unchanged. A replace
+that was interrupted (the process died between its two renames) is repaired on
+the next `run_import` into that library; nothing repairs it at startup.
+Concurrent imports into one library are not coordinated: run one at a time.
+
+## `.voice` schema, version 1
+
+UTF-8 JSON, `format: "organizer-voice"`. The fields are those of `VoiceFile`
+and its parts (`voicefile.py`). Values here are illustrative.
+
+```json
+{
+ "format": "organizer-voice", "version": 1,
+ "voice_id": "4f1c…", "name": "Montre 8", "footage": "8", "voice_type": "principal", "anches": false,
+ "source": {"organ": "Caen Surround", "organ_id": "1318", "builder": "Aristide Cavaille-Coll", "location": "",
+            "supplier": "Jiri Zurek", "supplier_id": "5", "definition": "Caen St. Etienne, Cavaille-Coll, Surround.Organ_Hauptwerk_xml",
+            "stop_id": 52, "stop_name": "GO: Montre 8", "division": "GrandOrgue", "keyboard": "1. manual [lowest]", "perspective": "front"},
+ "compass": [36, 96], "partial_compass": false, "warnings": [],
+ "source_tuning": {"a4_hz": 436.75, "offsets_cents": [0.9, 0.9, 1.0, 0.7, 0.4, 0.8, 0.3, 0.6, 0.4, 0.0, 0.4, 0.4],
+                   "source": "measured", "temperament_name": null, "samples_used": 3402},
+ "keys": [{"key": 36, "layers": [{
+   "rank": "Front: GO: Montre 8", "pipe_id": 1234, "harmonic": 8.0, "sounding_note": 36, "nominal_hz": 65.406,
+   "pitch_hz": 65.43, "pitch_source": "smpl", "tuning_deviation_cents": null, "gain_db": -8.0,
+   "sample_rate": 48000, "channels": 2, "bits": 24, "float_samples": false, "generated": false,
+   "attack": {"file": "audio/001691/…/036-C.wav", "start": 0, "end": 412345, "loop": [180000, 402000], "loop_crossfade_ms": null},
+   "release": {"file": "audio/001691/…/rel/036-C.wav", "start": 0, "end": 210000, "crossfade_ms": null, "auto_scale": true, "phase_align": false}
+ }]}]
+}
+```
+
+Rules for readers:
+
+- Frames are sample frames at the file's own rate; `loop` is
+  `[start, end_exclusive]`. Keep the attack from `start` to `loop[1]` (or `end`
+  without a loop). The release plays `start..end` of its file, which may be the
+  attack file.
+- `layer.gain_db` already includes the organ's master adjustment.
+- Several layers on a key are several pipes (mixtures, L/R components); each is
+  one unit of polyphony.
+- `release` may be `null`. `generated: true` marks compass extension layers.
+- Unknown keys are kept when the file is saved again. A `version` above the
+  reader's raises `VoiceFormatError` (the voice is listed as broken). The
+  version changes only for a semantic change.
+
+## Tuning
+
+`source_tuning` is the tuning the set was recorded in: `a4_hz` and 12 offsets in
+cents (C..B, relative to A). Its `source`, in order of preference:
+
+| `source` | From |
+|---|---|
+| `file` | the temperament file the set ships with (same supplier id and organ name) |
+| `definition` | pitches stated by the definition, when at least 80% of the pipes state one |
+| `measured` | `smpl` chunks, or autocorrelation during the import |
+| `unknown` | nothing usable |
+
+Pitch estimates use octave ranks only (no mixtures or celestes), drop outliers
+beyond 60 cents and take the median per pitch class. A temperament file wins
+over an estimate; more than 25 cents between them is reported as
+`tuning-file-mismatch`.
+
+To retune a layer to `(A_t, T_t)` from `(A_s, T_s) = source_tuning`, with
+`pc = sounding_note % 12`:
+
+```
+f_target = pitch_hz * (A_t / A_s) * 2 ** ((T_t[pc] - T_s[pc]) / 1200)
+rate     = f_target / pitch_hz * sr_file / sr_out
+```
+
+- "Original" temperament: `T_t = T_s`, so only A shifts.
+- `sounding_note = null` (unpitched): `rate = A_t / A_s * sr_file / sr_out`.
+- `source == "unknown"`: **no correction at all**, `rate = sr_file / sr_out`.
+  Its `a4_hz` of 440 and zero offsets are placeholders; the pipes play at their
+  recorded pitch.
+
+The formula keeps each pipe's own deviation (celestes).
+
+## Import phases
+
+1. `scan_installation`: the definitions and their missing packages (fast).
+2. `build_preview`: reads the definition and every sample header (phase
+   `headers`; minutes per large set on a cold disk).
+3. Choose: voices, overrides, and replace or new version
+   (`library.imports_of(preview.organ_id, preview.perspective)`).
+4. `run_import`: phases `copy` (with `bytes_done`/`bytes_total`), `pitch` (only
+   layers whose pitch is not stated) and `write`, then one rename.
+
+Progress callbacks run on the importing thread. `CancelToken.cancel()` may be
+called from any thread; the running call raises `ImportCancelled`.
+`InsufficientSpace` carries `needed` and `free`. Changing the perspective needs
+a new preview.
+
+## Survey of an installation
+
+```powershell
+python -m tools.voicelib_survey [--root PATH] [--perspective P] [--import-small]
+```
+
+The default root is the standard Hauptwerk samples folder on drive D, or
+`ORGANIZER_HAUPTWERK_ROOT`. `tests/voicelib/test_real_sets.py` checks known
+sets there and is skipped without the folder.

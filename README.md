@@ -370,6 +370,15 @@ Settings are saved in `~/.organizer/sound-engine.json`. Requirements: `numpy`,
 [Run](#run)) and a working audio output device. Without one the engine reports an error and the rest of the app works
 as before.
 
+## Voice library
+
+The `voicelib` package (see `voicelib/README.md`) imports voices from installed
+Hauptwerk sample sets into a voice library folder: `~/.organizer/library`, or
+the folder chosen in Preferences. An import copies the sample files there; the
+installed set is only read. Copying samples is your own responsibility under the
+license of the sample set. The app does not yet offer an import dialog or play
+the library.
+
 ## Theming and dialogs
 
 The interface is styled by a shared QSS stylesheet plus JSON themes (`organizer/themes/`: Graphite

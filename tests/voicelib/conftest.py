@@ -8,6 +8,11 @@ from voicelib.voicefile import (AttackData, KeyLayers, LayerData, ReleaseData, S
                                 VoiceFile)
 
 
+def pytest_configure(config):
+    # tests/sound registers it too; this covers running tests/voicelib alone
+    config.addinivalue_line("markers", "slow: reads real sample sets (deselect with -m 'not slow')")
+
+
 @pytest.fixture
 def mini_set(tmp_path):
     return make_mini_set(tmp_path / "mini")
