@@ -445,6 +445,31 @@ fn bad_starts_are_rejected_and_stats_report_sources() {
 }
 
 #[test]
+fn non_finite_start_params_are_rejected_and_do_not_silence_the_output() {
+    let e = engine(256);
+    let s = e.add_source(constant(1.0)).unwrap();
+    e.start(1, s, 0, params(1.0, 0.05, 0.0));
+    e.start(2, s, 0, params(f64::NAN, 0.05, 0.0));
+    e.start(3, s, 0, params(f64::INFINITY, 0.05, 0.0));
+    e.start(4, s, 0, params(1.0, f32::NAN, 0.0));
+    e.start(5, s, 0, params(1.0, f32::INFINITY, 0.0));
+    e.start(6, s, 0, params(1.0, 0.05, f32::NAN));
+    e.start(7, s, 0, params(1.0, 0.05, f32::NEG_INFINITY));
+    let mut out = vec![0.0f32; 1024];
+    for _ in 0..4 {
+        e.render(&mut out, 2);
+    }
+    let st = e.stats();
+    assert_eq!(st.rejected, 6);
+    assert_eq!(st.active, 1);
+    assert!(out.iter().all(|x| x.is_finite()));
+    assert!(
+        out.iter().any(|&x| x != 0.0),
+        "the good instance still sounds"
+    );
+}
+
+#[test]
 fn same_handle_restarted_replaces_the_old_instance() {
     let e = engine(256);
     let s = e.add_source(sine()).unwrap();

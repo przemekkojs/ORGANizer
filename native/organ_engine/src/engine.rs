@@ -208,11 +208,17 @@ impl Engine {
         }
     }
 
-    /// Start an instance. Handle 0, a bus out of range, and (on the audio side)
-    /// an empty or removed source are counted as rejected. Restarting a live
-    /// handle steal-fades its old instance.
+    /// Start an instance. Handle 0, a bus out of range, a non-finite rate,
+    /// gain or pan (one NaN would silence the whole master output) and (on the
+    /// audio side) an empty or removed source are counted as rejected.
+    /// Restarting a live handle steal-fades its old instance.
     pub fn start(&self, handle: u64, source: SourceId, bus: u8, params: StartParams) {
-        if handle == 0 || bus as usize >= MAX_BUSES {
+        if handle == 0
+            || bus as usize >= MAX_BUSES
+            || !params.rate.is_finite()
+            || !params.gain.is_finite()
+            || !params.pan.is_finite()
+        {
             self.reject();
             return;
         }

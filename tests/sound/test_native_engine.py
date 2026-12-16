@@ -157,6 +157,21 @@ def test_handle_zero_and_bad_bus_raise(native):
         engine.close()
 
 
+@pytest.mark.parametrize("rate, gain, pan", [
+    (float("nan"), 0.05, 0.0), (float("inf"), 0.05, 0.0),
+    (440 / RATE, float("nan"), 0.0), (440 / RATE, float("inf"), 0.0),
+    (440 / RATE, 0.05, float("nan")), (440 / RATE, 0.05, float("-inf")),
+])
+def test_non_finite_start_params_raise(native, rate, gain, pan):
+    engine = make_engine(native)
+    try:
+        sid = sine(engine)
+        with pytest.raises(ValueError, match="finite"):
+            engine.start(1, sid, 0, rate, gain, pan)
+    finally:
+        engine.close()
+
+
 def test_add_table_rejects_non_power_of_two(native):
     engine = make_engine(native)
     try:

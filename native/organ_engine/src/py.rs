@@ -205,6 +205,9 @@ impl PyEngine {
         if handle == 0 {
             return Err(PyValueError::new_err("handle 0 is reserved"));
         }
+        if !(rate.is_finite() && gain.is_finite() && pan.is_finite()) {
+            return Err(PyValueError::new_err("rate, gain and pan must be finite"));
+        }
         let bus = bus_index(bus)?;
         self.with(|e| {
             e.start(

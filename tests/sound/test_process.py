@@ -585,6 +585,76 @@ def test_backend_is_active_follows_the_stream(monkeypatch):
     assert backend.is_active() is False
 
 
+def _recording_sd(log, terminate_error=None, init_errors=0):
+    """Fake ``sounddevice`` that logs close, PortAudio re-init and device
+    resolution in order."""
+    sd = _fake_sd([{"name": "MME", "default_output_device": 0}])
+    state = {"init_errors": init_errors}
+
+    class Stream(_FakeStream):
+        def close(self):
+            log.append("close")
+
+    def output_stream(**kwargs):
+        s = Stream(**kwargs)
+        sd.streams.append(s)
+        return s
+
+    def terminate():
+        log.append("terminate")
+        if terminate_error:
+            raise terminate_error
+
+    def initialize():
+        log.append("initialize")
+        if state["init_errors"]:
+            state["init_errors"] -= 1
+            raise RuntimeError("Pa_Initialize failed")
+
+    def query_devices(device=None, kind=None):
+        log.append("query")
+        return {"name": "Speakers", "hostapi": 0, "max_output_channels": 2}
+
+    sd.OutputStream = staticmethod(output_stream)
+    sd._terminate = staticmethod(terminate)
+    sd._initialize = staticmethod(initialize)
+    sd.query_devices = staticmethod(query_devices)
+    return sd
+
+
+def test_backend_reopen_reinitialises_portaudio_after_close(monkeypatch):
+    """sounddevice enumerates devices once per PortAudio init: a reopen in
+    the same process must re-init after the old stream is closed and before
+    the device is resolved (unplug/replug, new Windows default)."""
+    log = []
+    backend, _ = _open_with(monkeypatch, _recording_sd(log), False)
+    assert log == ["terminate", "initialize", "query"]
+    log.clear()
+    backend.open(None, 48000, 256, lambda out: None)
+    assert log == ["close", "terminate", "initialize", "query"]
+
+
+def test_backend_terminate_failure_still_initialises_and_opens(monkeypatch):
+    """Pa_Terminate fails when PortAudio is already down (an earlier
+    re-init failed): initialising again brings it back."""
+    log = []
+    _open_with(monkeypatch, _recording_sd(log, RuntimeError("not init")), False)
+    assert log == ["terminate", "initialize", "query"]
+
+
+def test_backend_reinit_retries_initialize_once(monkeypatch):
+    log = []
+    _open_with(monkeypatch, _recording_sd(log, init_errors=1), False)
+    assert log == ["terminate", "initialize", "initialize", "query"]
+
+
+def test_backend_open_reports_portaudio_left_down(monkeypatch):
+    log = []
+    with pytest.raises(RuntimeError, match="Pa_Initialize failed"):
+        _open_with(monkeypatch, _recording_sd(log, init_errors=2), False)
+    assert log == ["terminate", "initialize", "initialize"]
+
+
 def test_backend_callback_counts_underflow_and_render_errors(monkeypatch):
     def broken(out):
         out.fill(1.0)

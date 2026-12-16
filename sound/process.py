@@ -76,6 +76,27 @@ class AudioBackend(Protocol):
     def list_devices(self) -> list[str]: ...
 
 
+def _refresh_portaudio(sd) -> None:
+    """Re-initialise PortAudio so the device list and default output are
+    current: ``sounddevice`` enumerates them once per init, and a reopen
+    happens in the same process (unplug/replug, a new Windows default).
+    Call only with no stream open. A failed terminate is ignored (PortAudio
+    may already be down); ``initialize`` is retried once and its error is
+    raised only if PortAudio could not be brought back (``open`` reports it)."""
+    terminate = getattr(sd, "_terminate", None)
+    initialize = getattr(sd, "_initialize", None)
+    if terminate is None or initialize is None:
+        return
+    try:
+        terminate()
+    except Exception:  # noqa: BLE001 - e.g. not initialised; init below
+        pass
+    try:
+        initialize()
+    except Exception:  # noqa: BLE001 - one retry, then the open fails
+        initialize()
+
+
 class SoundDeviceBackend:
     """``sounddevice`` output stream, one or two channels."""
 
@@ -88,6 +109,7 @@ class SoundDeviceBackend:
         import sounddevice as sd  # lazy: the module must import without it
 
         self.close()
+        _refresh_portaudio(sd)
         extra = None
         if exclusive:
             default = wasapi_default_output(sd)

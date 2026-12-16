@@ -32,7 +32,10 @@ is current.
 - `native/organ_engine`: wavetable sources, voice slots (beyond the polyphony
   limit releasing ones are stolen first, then the oldest sounding one, with a
   short fade), one bus per keyboard, limiter, and a fixed pool of render
-  threads. `render` runs without the GIL and never allocates or blocks.
+  threads. The Rust `Engine::render` never allocates, frees or takes a blocking
+  lock; the Python `render` runs without the GIL and adds one small
+  buffer-descriptor allocation and an uncontended read lock, and waiting on the
+  render threads yields the CPU after 20 us.
 
 ## Protocol and core
 
