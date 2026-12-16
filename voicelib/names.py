@@ -1,0 +1,112 @@
+"""Stop-name heuristics: voice type, footage, noise, perspective, division."""
+
+import re
+from fractions import Fraction
+
+# Equals organizer's VoiceType values (pinned by a test).
+VOICE_TYPES = ("flute", "string", "principal", "mixture", "reed")
+
+
+def _keywords(pattern: str) -> re.Pattern:
+    # Non-ASCII letters become ".", so a U+FFFD (or lost accent) still matches.
+    return re.compile(re.sub(r"[^\x00-\x7f]", ".", pattern))
+
+
+# First match wins; no match means principal.
+_TYPES = (
+    ("reed", _keywords(
+        r"trompet|trumpet|tromba|posaun|bombard|contrebombard|clairon|cromorne|krummhorn|"
+        r"cromhorn|basson|fagott|dulcian(?!a)|hautbois|oboe|clarinet|schalme|chalumeau|"
+        r"regal|voix humaine|vox humana|cornopean|tuba|ophicleide|zink|kornett(?!.*fach)|"
+        r"trąbka|puzon|szałamaja|dulcjan|euphon|physharmonica|rankett|sordun|ranket|"
+        r"cor anglais|english horn|clarinette")),
+    ("mixture", _keywords(
+        r"mixtur|mixture|fourniture|plein\s*jeu|cymbel|cimbale|zimbel|scharf|scharff|"
+        r"sesquialt|rauschpfeife|rauschquint|terzian|cornet|kornett|cornett|progressio|"
+        r"harmonia aeth|aliquot|carillon|akuta|mikstura|oberton|"
+        r"\d+\s*(?:fach|f\.?|x|rks|chör)\b|"
+        r"\b(?:xii|xi|x|ix|viii|vii|vi|iv|v|iii|ii)"
+        r"(?:\s*-\s*(?:xii|xi|x|ix|viii|vii|vi|iv|v|iii|ii))?\s*$")),
+    ("string", _keywords(
+        r"gamb|viol|salicional|salicet|salizional|aeolin|äolin|eoline|fugara|unda maris|"
+        r"voix c(?:e|é)leste|vox c(?:o|oe)elestis|celeste|dolce|dulciana|geigen|cello|"
+        r"violon|kontrabass|contrebasse|spitzgamba|harfenprincipal|keraulophon")),
+    ("flute", _keywords(
+        r"fl(?:ö|o|ô|u|a)t|flaut|flet|bourdon|bordun|burdon|gedackt|gedeckt|gedakt|"
+        r"subba(?:ss|ß)|soubasse|quintat|quintade|rohr|röhr|hohl|nachthorn|cor de nuit|"
+        r"waldfl|spitzfl|koppel|pommer|nasard|nazard|nassat|tierce|terz|l[`'’]?arigot|"
+        r"piccolo|octavin|sifflet|sifflöte|portunal|doppel|lieblich|echobass|"
+        r"offenba(?:ss|ß)|zartfl|tibia|kryty|rurflet|kwinta(?!d)")),
+)
+
+# Digit counts are bounded so int() cannot fail on absurd input.
+_FOOTAGE = re.compile(
+    r"(?<![\d/])(\d{1,4}\s+\d{1,4}/\d{1,4}|\d{1,4}/\d{1,4}|\d{1,4})\s*"
+    r"(?:('|’|′|fuß|fuss|fu\ufffd|ft\b)|\b(?=\s*$))")
+# A bare trailing number after these is a rank count, not a footage.
+_COUNT_BEFORE = re.compile(r"(?:\b[ivx]+|fach|\bf\.?|\bx|rks)\s*$")
+
+_NOISE = re.compile(
+    r"nois|special\s*:|tracker|blower|key\s*action|stop\s*action|key\s*o(n|ff)\b|keyoff|"
+    r"keyon|drawstop|traktur|ambient|calcant|mechanism|shutter|motor|ger(ä|a|\ufffd)usch|"
+    r"szum|ha(ł|l|\ufffd)as|bruit|wind\s*(noise|supply)|blank", re.IGNORECASE)
+
+_PERSPECTIVES = "front|rear|close|middle|surround|direct|diffuse|far|near|distant|wet|dry"
+_PREFIX = re.compile(rf"^\s*({_PERSPECTIVES})\s*:\s*", re.IGNORECASE)
+_SUFFIX = re.compile(rf"\s*\(({_PERSPECTIVES})(?:\s*,\s*tremmed)?\)\s*$", re.IGNORECASE)
+
+_ANCHES = re.compile(r"anch[e\ufffd]s", re.IGNORECASE)
+
+# Division tag ("II.", "GO:", "012. Ped") or a bare number tag, only if text follows.
+_TAG = re.compile(
+    r"^\s*(?:(?:\d+\.\s*)?(?:(?:P|I{1,3}|IV|V)\.?|Ped|Pos|Rec|GO|Sw|Gt|Ch)\s*[:.]?\s+"
+    r"|\d+\.\s+)(?=\S)")
+
+
+def guess_voice_type(name: str) -> str:
+    text = _SUFFIX.sub("", name.casefold())
+    return next((kind for kind, pattern in _TYPES if pattern.search(text)), "principal")
+
+
+def parse_footage(name: str) -> Fraction | None:
+    text = _SUFFIX.sub("", name.casefold())
+    for match in _FOOTAGE.finditer(text):
+        if not match[2] and _COUNT_BEFORE.search(text, 0, match.start()):
+            continue
+        try:
+            value = sum((Fraction(part) for part in match[1].split()), Fraction(0))
+        except ZeroDivisionError:
+            continue
+        if value:
+            return value
+    return None
+
+
+def format_footage(value: Fraction) -> str:
+    whole, rest = divmod(value.numerator, value.denominator)
+    if not rest:
+        return str(whole)
+    fraction = f"{rest}/{value.denominator}"
+    return f"{whole} {fraction}" if whole else fraction
+
+
+def footage_from_harmonic(harmonic: float) -> Fraction:
+    return Fraction(64) / Fraction(harmonic).limit_denominator(64)
+
+
+def is_noise(name: str) -> bool:
+    return _NOISE.search(name) is not None
+
+
+def rank_perspective(name: str) -> tuple[str | None, bool]:
+    match = _PREFIX.search(name) or _SUFFIX.search(name)
+    return match[1].lower() if match else None, "tremmed" in name.casefold()
+
+
+def is_anches_division(name: str) -> bool:
+    return _ANCHES.search(name) is not None
+
+
+def clean_stop_name(name: str) -> str:
+    text = _SUFFIX.sub("", _PREFIX.sub("", name))
+    return " ".join(_TAG.sub("", text).split())
