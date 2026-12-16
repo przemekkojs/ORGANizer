@@ -15,3 +15,9 @@
 | 11 survey + docs | done |
 
 Next step: final review, then PR.
+
+Final review (Opus): done, fixes in 3011f6b, re-review approved.
+Gate at 3011f6b: 1511 passed, 4 skipped, 3 known failures.
+Parked: preview RAM estimate ignores the attack-range loop filter (plan 4: share one loop picker).
+Open for the user: Caen "Compass Selector" default (12 picks the _050 attacks).
+PR: waiting for feature/organ-engine on origin.
