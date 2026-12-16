@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 from organizer.models.engine_options import TEMPERAMENTS
@@ -50,6 +52,19 @@ def test_bad_files_are_rejected_and_skipped(tmp_path, old, new):
     assert find_set_temperament(GENERAL, [tmp_path]) is None
     write(tmp_path, "good")
     assert find_set_temperament(GENERAL, [tmp_path]).source_path.endswith("good" + SUFFIX)
+
+
+@pytest.mark.parametrize("value", ["0", "-440", "nan", "inf"])
+@pytest.mark.parametrize("note", [10, 64, 69])
+def test_bad_pitch_values_are_rejected(tmp_path, value, note):
+    p = write(tmp_path, "bad")
+    head = f"<MIDINoteNumberOnEightFootStop>{note}</MIDINoteNumberOnEightFootStop><PitchHz>"
+    text, count = re.subn(re.escape(head) + "[^<]*", head + value,
+                          p.read_text(encoding="utf-8"))
+    assert count == 1
+    p.write_text(text, encoding="utf-8")
+    with pytest.raises(DefinitionError):
+        read_temperament_file(p)
 
 
 def test_set_match_needs_supplier_and_name(tmp_path):

@@ -56,6 +56,8 @@ def read_temperament_file(path: Path) -> Temperament:
         pitches = {int(note.findtext("MIDINoteNumberOnEightFootStop")):
                    float(note.findtext("PitchHz"))
                    for note in root.iterfind("ObjectList/note")}
+        if not all(math.isfinite(hz) and hz > 0 for hz in pitches.values()):
+            raise DefinitionError(f"{path.name}: bad PitchHz")
         a4 = pitches[69]
         offsets = tuple(
             round(1200 * math.log2(pitches[n] / (a4 * 2 ** ((n - 69) / 12))), 2)
