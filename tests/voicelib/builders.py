@@ -1,6 +1,9 @@
 """Synthetic test files. Written independently of voicelib.wav on purpose."""
 import struct
 from pathlib import Path
+from xml.sax.saxutils import escape
+
+from voicelib.odf.schema import FIELDS
 
 # Bytes 2..16 of the KSDATAFORMAT_SUBTYPE_* GUIDs.
 _GUID_TAIL = bytes.fromhex("000000001000800000aa00389b71")
@@ -69,3 +72,60 @@ def write_wav(path, samples, *, sample_rate=48000, bits=24, channels=1, float32=
     path = Path(path)
     path.write_bytes(b"RIFF" + struct.pack("<I", len(body)) + bytes(body))
     return path
+
+
+def _xml_fields(fields):
+    return "".join(f"<{tag}>{escape(str(value))}</{tag}>" for tag, value in fields.items())
+
+
+def _write_xml(path, file_format, version, lists):
+    """`lists` is {object type: (element tag, [fields, ...])}."""
+    parts = ['<?xml version="1.0" encoding="UTF-8"?>\n',
+             f'<Hauptwerk FileFormat="{file_format}" FileFormatVersion="{version}">\n']
+    for object_type, (element, records) in lists.items():
+        parts.append(f'<ObjectList ObjectType="{object_type}">\n')
+        parts += [f"<{element}>{_xml_fields(r)}</{element}>\n" for r in records]
+        parts.append("</ObjectList>\n")
+    parts.append("</Hauptwerk>\n")
+    path = Path(path)
+    path.write_text("".join(parts), encoding="utf-8")
+    return path
+
+
+class OdfBuilder:
+    """Organ definition; attrs are FIELDS names, unknown ones are written as raw tags."""
+
+    def __init__(self, version="9.00000", compacted=True):
+        self.version = version
+        self.compacted = compacted
+        self._general = {}
+        self._objects = {}
+
+    def general(self, **fields):
+        self._general.update(fields)
+
+    def add(self, object_type, /, **attrs):
+        if self.compacted:
+            letters = {attr: letter for letter, attr in FIELDS.get(object_type, {}).items()}
+            attrs = {letters.get(attr, attr): value for attr, value in attrs.items()}
+        self._objects.setdefault(object_type, []).append(attrs)
+
+    def write(self, path):
+        general = {"Control_FileIsCompacted_AlwaysSetThisToNIfEditingManually":
+                   "Y" if self.compacted else "N", **self._general}
+        lists = {"_General": ("_General", [general])}
+        for object_type, records in self._objects.items():
+            lists[object_type] = ("o" if self.compacted else object_type, records)
+        return _write_xml(path, "Organ", self.version, lists)
+
+
+def write_temperament(path, *, name, supplier_id, a4, offsets_cents, temperament_id=900):
+    """Offsets are cents from equal temperament for classes C..B, taken relative to A."""
+    general = {"UniqueTemperamentID": temperament_id, "Name": name, "ShortName": name,
+               "SupplierID": f"{supplier_id:06d}", "SupplierName": "Test"}
+    notes = [{"MIDINoteNumberOnEightFootStop": n,
+              "PitchHz": a4 * 2 ** ((n - 69) / 12
+                                    + (offsets_cents[n % 12] - offsets_cents[9]) / 1200)}
+             for n in range(133)]
+    return _write_xml(path, "Temperament", "5.00",
+                      {"_General": ("_General", [general]), "note": ("note", notes)})
