@@ -37,7 +37,8 @@ def load_native() -> ModuleType:
 
 
 def create_engine(sample_rate: int, max_polyphony: int) -> Any:
-    raise NotImplementedError("the native core has no engine yet")
+    """A Rust `organ_engine.Engine`; raises NativeEngineUnavailable without a build."""
+    return load_native().Engine(sample_rate, max_polyphony)
 
 
 def source_hash(root: Path = NATIVE_DIR) -> str:
