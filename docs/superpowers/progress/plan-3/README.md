@@ -7,11 +7,11 @@
 | 3 name heuristics | done |
 | 4 organ structure | done |
 | 5 switch walk | done |
-| 6 temperaments | todo |
+| 6 temperaments | done |
 | 7 pitch | todo |
 | 8 .voice + library | todo |
 | 9 preview | todo |
 | 10 import | todo |
 | 11 survey + docs | todo |
 
-Next step: Task 6.
+Next step: Task 7.
