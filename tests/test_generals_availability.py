@@ -135,6 +135,29 @@ def test_panel_marks_registers_unavailable_when_host_is_down(tmp_path):
                for text in _route_labels(window))
 
 
+class _EngineMidiService(_FakeMidiService):
+    """The host port is down but the built-in sound engine plays."""
+
+    def __init__(self) -> None:
+        super().__init__(host_up=False)
+
+    def registers_available(self) -> bool:
+        return True
+
+
+def test_engine_on_makes_registers_available_without_host(tmp_path):
+    _qt_app()
+    service, *_ = _organ(tmp_path)
+    service.create_general("Full")
+    window = _Window(service, _EngineMidiService())
+
+    window._render_generals()
+
+    texts = _route_labels(window)
+    assert any(text.startswith("Principal") for text in texts)
+    assert not any("(Unavailable)" in text for text in texts)
+
+
 def test_matrix_labels_have_no_suffix_when_nothing_unavailable(tmp_path):
     _qt_app()
     service, _, _, principal, _ = _organ(tmp_path)

@@ -54,10 +54,15 @@ class GeneralsPanel:
         )
         guidance.setWordWrap(True)
         self.generals_body.addWidget(guidance)
+        # The built-in sound engine makes registers available without the
+        # host port (``registers_available``); older services only know the host.
+        registers_available = getattr(
+            self.midi_service,
+            "registers_available",
+            self.midi_service.host_available,
+        )
         unavailable_voice_ids, unavailable_coupler_keys = (
-            unavailable_register_ids(
-                state, self.midi_service.host_available()
-            )
+            unavailable_register_ids(state, registers_available())
         )
         couplers = self._crescendo_couplers()
 

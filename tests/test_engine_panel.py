@@ -221,6 +221,21 @@ def test_non_restart_changes_apply_immediately(env, monkeypatch):
     assert calls[-1].master_volume == pytest.approx(0.1)
 
 
+def test_enabled_toggle_refreshes_generals(env, monkeypatch):
+    # Whether the engine plays decides register availability without the host.
+    window, _ = env
+    calls = _spy(window, monkeypatch)
+    refreshed = []
+    original = window._refresh
+    monkeypatch.setattr(
+        window, "_refresh", lambda *panels: (refreshed.append(panels), original(*panels))
+    )
+    enabled = _w(window, QCheckBox, "engine-enabled")
+    enabled.setChecked(not enabled.isChecked())
+    assert calls[-1].enabled is enabled.isChecked()
+    assert (Panel.GENERALS,) in refreshed
+
+
 def test_pending_change_is_flushed_on_close(tmp_path):
     window, midi, _ = _make(tmp_path)
     try:

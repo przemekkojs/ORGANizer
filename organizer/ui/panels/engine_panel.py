@@ -34,6 +34,7 @@ from organizer.models.engine_options import (
     MIN_TUNING_A4,
 )
 from organizer.ui.dialogs.engine_startup_dialog import EngineStartupDialog
+from organizer.ui.render_scope import Panel
 from sound.devices import device_for_driver, filter_devices, migrate_device_name
 from sound.settings import (
     DRIVER_SHARED,
@@ -154,8 +155,7 @@ class EnginePanel:
         form.addRow("Activity:", self.engine_stats)
         self.engine_body.addWidget(form_host)
 
-        self.engine_enabled.toggled.connect(
-            lambda on: self._engine_apply(enabled=bool(on)))
+        self.engine_enabled.toggled.connect(self._engine_enabled_toggled)
         self.engine_driver.currentIndexChanged.connect(self._engine_driver_changed)
         self.engine_device.currentIndexChanged.connect(
             lambda _i: self._engine_defer(device=self.engine_device.currentData()))
@@ -308,6 +308,12 @@ class EnginePanel:
         self._engine_defer(driver=driver, device=device)
 
     # ---- widget -> settings ----------------------------------------------
+    def _engine_enabled_toggled(self, on: bool) -> None:
+        """A user edit (not a status slot): whether the engine plays decides
+        whether registers are available without the host port."""
+        self._engine_apply(enabled=bool(on))
+        self._refresh(Panel.GENERALS)
+
     def _engine_apply(self, **changes) -> None:
         current = self.sound_service.settings
         updated = replace(current, **changes)

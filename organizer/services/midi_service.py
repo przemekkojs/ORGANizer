@@ -145,6 +145,9 @@ class MidiService(QObject):
         )
         self._status = "Idle"
         self._engine_adapter: EngineAdapter | None = None
+        # Whether the built-in sound engine plays (``set_local_sound``); then
+        # a missing host port no longer blocks registers.
+        self._local_sound: Callable[[], bool] = lambda: False
 
         self._clear_reserved_channel_reservations()
         for info in self._infos.values():
@@ -275,6 +278,16 @@ class MidiService(QObject):
     def host_available(self) -> bool:
         """The virtual host (Hauptwerk) ports opened without error."""
         return not self.driver.virtual_midi_error
+
+    def set_local_sound(self, predicate: Callable[[], bool]) -> None:
+        """Tell whether the built-in sound engine plays (called on engine
+        threads too, so it must only read attributes). With it on and the
+        host ports down, registers work model-only without the host."""
+        self._local_sound = predicate
+
+    def registers_available(self) -> bool:
+        """Registers can sound: through the host, or the built-in engine."""
+        return self.host_available() or bool(self._local_sound())
 
     def is_registered(self, device_id: str) -> bool:
         return self._endpoints.is_registered(device_id)
@@ -457,6 +470,8 @@ class MidiService(QObject):
             owning_profile_id=self._owning_profile_id,
             device_has_output=self._device_has_output,
             routes_signature=lambda: tuple(sorted(self.driver.assignments.items())),
+            host_available=self.host_available,
+            host_optional=lambda: self._local_sound(),
             parent=self,
         )
         adapter.midi_error.connect(self.error_occurred.emit)
@@ -573,9 +588,12 @@ class MidiService(QObject):
         Off through the engine, unconfirmed (nothing is left to confirm)."""
         if not 0 <= voice_id <= 255:
             raise ValueError("Voice ID must be between 0 and 255")
-        engine = getattr(self._engine_adapter, "_engine", None)
-        if engine is not None:
-            engine.send_unconfirmed(voice_key(voice_id), 0, {"host"})
+        adapter = self._engine_adapter
+        engine = getattr(adapter, "_engine", None)
+        if engine is None or adapter._host_skipped():
+            return  # the host ports are down: nothing to tell
+        engine.send_unconfirmed(voice_key(voice_id), 0, {"host"})
+
     def poll_messages(self) -> None:
         for device in tuple(self._devices.values()):
             for message in device.get_messages():

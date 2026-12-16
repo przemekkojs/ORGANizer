@@ -135,6 +135,13 @@ in `virtual_midi_status` (`input_port`, `output_port`, `running`) and
 - `send_unconfirmed(key, value, confirmers)`: send without a confirmation round
   (notifications, rollbacks, forwards). Their echoes are absorbed for one
   timeout, not reported as external changes.
+- `panic(controls=(), raw=(), *, release_holds=False, include_host=True)`:
+  emergency silence. Drops queued output and every pending request (no
+  timeout, no rollback), then sends `controls` (`(key, value)` pairs, to the
+  host and the control's confirmers) and `raw` messages (to the host and every
+  device with an output), all unconfirmed; `release_holds` clears held-note
+  re-targets. With `include_host=False` neither goes to the host (its ports
+  are down and the app's built-in sound engine plays on its own).
 - `set_callbacks(on_apply, on_timeout, on_external, on_error)`:
   `on_apply(key, value)` once all confirmers mirrored; `on_timeout(key, value)`
   when the deadline passed (the previous value is sent to the confirmers that

@@ -258,11 +258,16 @@ class EngineAdapter(QObject):
         owning_profile_id: Callable[[str], str] | None = None,
         device_has_output: Callable[[str], bool] | None = None,
         routes_signature: Callable[[], Any] | None = None,
+        host_available: Callable[[], bool] | None = None,
+        host_optional: Callable[[], bool] | None = None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
         self._engine = engine
         self._organ = organ_service
+        # Both are called on engine threads and must only read attributes.
+        self._host_available = host_available or (lambda: True)
+        self._host_optional = host_optional or (lambda: False)
         self._channel_for_device = channel_for_device or (lambda device_id: None)
         self._owning_profile_id = owning_profile_id or (lambda device_id: device_id)
         self._device_has_output = device_has_output or (lambda device_id: True)
@@ -363,9 +368,26 @@ class EngineAdapter(QObject):
         route = self._routes.by_key.get(key)
         return set(route.confirmers) if route is not None else set()
 
+    def _host_skipped(self) -> bool:
+        """The host ports are down and the built-in sound engine plays: the
+        host is neither awaited nor sent to (engine threads too)."""
+        return bool(self._host_optional()) and not self._host_available()
+
     def _unawaited(self, key: ControlKey) -> set[str]:
         route = self._routes.by_key.get(key)
-        return set(route.unawaited) if route is not None else set()
+        if route is None:
+            return set()
+        if self._host_skipped():
+            # Not awaited, so request_change drops the missing host and the
+            # change applies model-only, with no "Cannot change" error.
+            return set(route.unawaited | ({HOST} & route.confirmers))
+        return set(route.unawaited)
+
+    def _targets(self, route: _Route) -> set[str]:
+        targets = set(route.confirmers)
+        if self._host_skipped():
+            targets.discard(HOST)
+        return targets
 
     def _intercept_press(self, key: ControlKey, value: int, device_id: str) -> bool:
         """Engine thread. Under an active General a device's voice/coupler
@@ -443,20 +465,24 @@ class EngineAdapter(QObject):
         self._ensure_routes()
         route = self._by_id.get(control_id)
         send = getattr(self._engine, "send_unconfirmed", None)
-        if route is None or send is None:
+        if route is None or send is None or self._host_skipped():
             return False
         send(route.key, int(value), {HOST})
         return True
 
     def send_state(self, control_id: str, value: int) -> bool:
         """Tell a control's confirmers (host and OUT devices) its current
-        value, unconfirmed (startup: nothing to await, no timeout)."""
+        value, unconfirmed (startup: nothing to await, no timeout). A skipped
+        host is left out; False when no target is left."""
         self._ensure_routes()
         route = self._by_id.get(control_id)
         send = getattr(self._engine, "send_unconfirmed", None)
         if route is None or send is None:
             return False
-        send(route.key, int(value), set(route.confirmers))
+        targets = self._targets(route)
+        if not targets:
+            return False
+        send(route.key, int(value), targets)
         return True
 
     def notify_off(self, control_id: str) -> bool:
@@ -472,8 +498,16 @@ class EngineAdapter(QObject):
         send = getattr(self._engine, "send_unconfirmed", None)
         if route is None or send is None:
             return False
-        send(route.key, 0, set(route.confirmers))
+        targets = self._targets(route)
+        if not targets:
+            return False
+        send(route.key, 0, targets)
         return True
+
+    def _panic_kwargs(self) -> dict[str, bool]:
+        # Only pass include_host when it differs, so engines without the
+        # keyword (and today's host-up calls) are untouched.
+        return {"include_host": False} if self._host_skipped() else {}
 
     def panic_registers_off(self) -> bool:
         """Emergency Off for every possible voice key and every coupler, plus
@@ -487,7 +521,11 @@ class EngineAdapter(QObject):
             (coupler_key(coupler.midi_note), 0) for coupler in self._organ.state.couplers
         ]
         channels = (COUPLER_LOGICAL_CHANNEL, *VOICE_LOGICAL_CHANNELS)
-        panic(controls=controls, raw=_all_off_messages(channels))
+        panic(
+            controls=controls,
+            raw=_all_off_messages(channels),
+            **self._panic_kwargs(),
+        )
         return True
 
     def panic_keyboards_off(self) -> bool:
@@ -500,7 +538,7 @@ class EngineAdapter(QObject):
         for channel in DEVICE_LOGICAL_CHANNELS:
             raw += [[0x80 | (channel - 1), note, 0] for note in range(128)]
         raw += _all_off_messages(DEVICE_LOGICAL_CHANNELS)
-        panic(raw=raw, release_holds=True)
+        panic(raw=raw, release_holds=True, **self._panic_kwargs())
         return True
 
     def pulse(self, control_id: str) -> bool:

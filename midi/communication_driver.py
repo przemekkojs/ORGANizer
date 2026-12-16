@@ -675,11 +675,13 @@ class MidiCommunicationDriver(MidiDriver):
         raw: Iterable[list[int]] = (),
         *,
         release_holds: bool = False,
+        include_host: bool = True,
     ) -> None:
         """Emergency silence: drop queued output and every pending request
         (no timeout, no rollback), then send ``controls`` (to the host and the
         control's confirmers, echoes absorbed) and ``raw`` messages (to the
-        host and every device with an output), all unconfirmed."""
+        host and every device with an output), all unconfirmed. With
+        ``include_host=False`` neither goes to the host (its ports are down)."""
         controls = list(controls)
         raw = [list(message) for message in raw]
         self._drain(self._output_queue)
@@ -690,12 +692,15 @@ class MidiCommunicationDriver(MidiDriver):
             self._origin_replies.clear()
         for key, value in controls:
             confirmers = set(self._confirmer_resolver(key)) | {HOST_CONFIRMER}
+            if not include_host:
+                confirmers.discard(HOST_CONFIRMER)
             self._send_unconfirmed(key, value, confirmers, "panic")
         if raw:
             with self._lock:
                 device_ids = list(self._devices)
+            hosts = (HOST_CONFIRMER,) if include_host else ()
             for message in raw:
-                for target in (HOST_CONFIRMER, *device_ids):
+                for target in (*hosts, *device_ids):
                     self._send_to_confirmer(target, message, _ignore)
         if release_holds:
             with self._lock:
