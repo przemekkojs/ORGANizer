@@ -4,7 +4,7 @@
 |---|---|
 | 1 WAV reader | done |
 | 2 definition reader | done |
-| 3 name heuristics | todo |
+| 3 name heuristics | done |
 | 4 organ structure | todo |
 | 5 switch walk | todo |
 | 6 temperaments | todo |
@@ -14,4 +14,4 @@
 | 10 import | todo |
 | 11 survey + docs | todo |
 
-Next step: Task 3.
+Next step: Task 4.
