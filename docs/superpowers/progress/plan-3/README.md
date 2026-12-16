@@ -11,7 +11,7 @@
 | 7 pitch | done |
 | 8 .voice + library | done |
 | 9 preview | done |
-| 10 import | todo |
+| 10 import | done |
 | 11 survey + docs | todo |
 
-Next step: Task 10.
+Next step: Task 11.
