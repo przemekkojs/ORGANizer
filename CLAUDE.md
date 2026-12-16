@@ -13,6 +13,8 @@ python -m organizer.main                     # run the Qt app (also: python main
 python -m pytest                             # all tests
 python -m pytest tests/test_router.py::test_name   # single test
 python -m pytest tests/sound -q              # sound engine only (Qt-free)
+python -m pytest tests/voicelib -q           # voice library only (real-set tests skip without Hauptwerk)
+python -m tools.voicelib_survey              # what voicelib sees in the Hauptwerk installation (read-only)
 $env:ORGANIZER_PERF=1; python -m pytest tests/sound/test_engine_perf.py -s   # render-time budget, 2000 pipes
 ```
 
@@ -20,7 +22,7 @@ Tests use fakes (`tests/fakes.py`) in place of `rtmidi`, so no MIDI hardware is 
 
 ## Architecture
 
-Three top-level packages: `organizer` (Qt app) depends on `midi` (no Qt, reusable library) and `sound` (no Qt, no `organizer`/`midi` imports; its DSP core is the Rust crate `native/organ_engine`). The root `README.md` documents user-facing behaviour, `midi/README.md` the MIDI library API and `sound/README.md` (short) the sound engine's pipe/voice/protocol/process API and measurements.
+Four top-level packages: `organizer` (Qt app) depends on `midi` (no Qt, reusable library) and `sound` (no Qt, no `organizer`/`midi` imports; its DSP core is the Rust crate `native/organ_engine`); `voicelib` (sample-set import and voice library, `voicelib/README.md`; no Qt, imports none of the other three, numpy only lazily) is for `organizer` and `sound` to use. The root `README.md` documents user-facing behaviour, `midi/README.md` the MIDI library API and `sound/README.md` (short) the sound engine's pipe/voice/protocol/process API and measurements.
 
 ### `midi/` — MIDI layer
 - `MidiDriver` (`driver.py`) is the base: registers `MidiDevice`s to logical channels (1–16 in the API, 0–15 on the wire), and persists config via `ConfigStore` (`config.py`, JSON). Config load/save, channel mapping and coupler logic live in plain-function modules taking the driver as first arg: `driver_config.py`, `channel_mapping.py` (strategies), `couplers.py`; `MidiDriver` delegates to them. `midi/` stays Qt-free. The app uses its subclass `MidiCommunicationDriver` (`communication_driver.py`, the **engine**): two loopMIDI ports (the Output port is never read, so no self-echo), rtmidi callbacks only enqueue, one input thread, one output thread (blocking queues, counted overflow) and one timer thread. Old single-port `ORGANizer` configs migrate to the two names.
@@ -36,6 +38,12 @@ Three top-level packages: `organizer` (Qt app) depends on `midi` (no Qt, reusabl
 - `native/organ_engine` (Rust, PyO3, Python module `organ_engine`): wavetable sources, slot pool with voice stealing (releasing first, then oldest sounding), random start phases (`seed`), buses, limiter, parallel rendering on a fixed worker pool. The Rust `Engine::render` never allocates, frees or takes a blocking lock (the Python `Engine.render` releases the GIL and adds one small buffer-descriptor allocation and an uncontended read lock; waiting on the worker pool yields the CPU after 20 us); control methods reach it through a lock-free ring, and note commands must come from one thread. `native.py` `load_native()` imports it from `native/organ_engine/build/site`; a boundary change bumps `API_VERSION` (Rust) and `REQUIRED_API_VERSION` together.
 - `process.py` `run_sound_process` (spawn target behind `entry.py` `run`, which imports it only in the child). Threads: main (engine creation, every backend open/close, `StreamStatus`, `Stats`, `engine.flush`; renders into a scratch buffer while no stream is open so commands still drain), control (reads the inbox; the only thread touching the core and `NativeMixer`), the audio callback (`engine.render` only) and the Rust workers. A new device/buffer/driver/sample rate reopens the stream in the same process; a failed open or a stopped stream leaves it alive and silent.
 - `settings.py`: `SoundSettings`/`SoundSettingsStore` (`sound-engine.json` beside `organizer.json`; default `max_polyphony` 2048); `devices.py`: output devices via `sounddevice`, named `"<name>, <host API>"` (bare names are ambiguous on Windows); `resolve_output_device` maps a saved name (qualified, or bare -> first output match) to a PortAudio index for `SoundDeviceBackend.open`.
+
+### `voicelib/` — sample set import and voice library
+- Qt-free top-level package; never imports `organizer`/`midi`/`sound`/PySide6; numpy only lazily (`pitch.measure_pitch`, `wav.read_frames`). API, `.voice` schema, library layout and tuning rules: `voicelib/README.md`.
+- `odf/` reads compacted Hauptwerk definitions (letter tables in `odf/schema.py`), `organ/` turns them into stops/pipes/keyboards, `preview.build_preview` reads sample headers only, `importer.run_import` copies into `.tmp-*` and commits with one rename; `library.Library` reads the result.
+- Sample sets are untrusted data and read-only: paths stay inside their package, DTDs/entities are refused.
+- A source tuning of `"unknown"` means no retuning at all. `temperaments.py` is the single temperament table.
 
 ### `organizer/` — application
 - `models/organ_objects.py`: dataclasses (keyboards, couplers, voices, controllers, generals/swell, combination presets, crescendo stages, MIDI control assignments). Voices and couplers are referenced by **stable IDs** (voices: global registry of up to 256; couplers: persistent per-keyboard slots, max 6 keyboards) — never by position — so combinations/crescendo configs survive renames and add/remove.
