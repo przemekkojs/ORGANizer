@@ -10,8 +10,8 @@
 | 6 temperaments | done |
 | 7 pitch | done |
 | 8 .voice + library | done |
-| 9 preview | todo |
+| 9 preview | done |
 | 10 import | todo |
 | 11 survey + docs | todo |
 
-Next step: Task 9.
+Next step: Task 10.
