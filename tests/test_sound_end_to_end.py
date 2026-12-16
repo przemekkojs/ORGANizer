@@ -2,17 +2,13 @@
 
 In-process: a real ``OrganService`` model, a real ``MidiCommunicationDriver``
 on the rtmidi fakes, and a fake engine channel that hands every message the
-service sends to a real ``SoundEngineCore`` + ``Mixer`` + numba kernel. No
-audio device and no child process; audio is checked by FFT peaks.
+service sends to a real ``SoundEngineCore`` + ``NativeMixer`` + Rust engine
+(skipped without a build). No audio device and no child process; audio is
+checked by FFT peaks.
 """
 import os
-import tempfile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-# Before sound.kernel imports numba: keep its cache out of the source tree.
-os.environ.setdefault(
-    "NUMBA_CACHE_DIR",
-    os.path.join(tempfile.gettempdir(), "organizer-test-numba-cache"))
 
 import queue  # noqa: E402
 import time  # noqa: E402
@@ -28,10 +24,11 @@ from organizer.models.voice_types import VoiceType  # noqa: E402
 from organizer.services.organ_service import OrganService  # noqa: E402
 from organizer.services.sound_service import SoundService  # noqa: E402
 from sound.core import DEFAULT_SAMPLE_RATE, SoundEngineCore  # noqa: E402
-from sound.mixer import Mixer  # noqa: E402
+from sound.native_mixer import NativeMixer  # noqa: E402
 from sound.protocol import NoteEvent, Ready  # noqa: E402
 from sound.settings import SoundSettings, SoundSettingsStore  # noqa: E402
 from tests.fakes import FakeRtMidi  # noqa: E402
+from tests.sound.conftest import load_native_or_skip  # noqa: E402
 
 INPUT = "ORGANizer-Input 1"
 OUTPUT = "ORGANizer-Output 2"
@@ -97,8 +94,13 @@ class CoreChannel:
         return [m for m in self.handled if isinstance(m, NoteEvent)]
 
 
+@pytest.fixture
+def native():
+    return load_native_or_skip()
+
+
 class Rig:
-    def __init__(self, tmp_path):
+    def __init__(self, tmp_path, native):
         QApplication.instance() or QApplication([])
         self.organ = OrganService(tmp_path / "organizer.json")
         self.organ.create_empty_profile("Sound")
@@ -125,7 +127,9 @@ class Rig:
             MidiDevice("Swell", "swell", rtmidi_module=self.rtmidi),
             channel=self.swell.channel)
 
-        self.core = SoundEngineCore(Mixer)
+        self.engine = native.Engine(RATE, 256, seed=1)
+        self.core = SoundEngineCore(
+            lambda rate, poly: NativeMixer(self.engine, rate, poly))
         self.channel = CoreChannel(self.core)
         store = SoundSettingsStore(tmp_path / "sound-engine.json")
         store.save(SoundSettings(enabled=True))
@@ -142,6 +146,7 @@ class Rig:
     def close(self):
         self.service.shutdown()
         self.driver.stop()
+        self.engine.close()
 
     def settle(self, delay=0.05):
         """Let the MIDI input and sender threads drain, then feed the core."""
@@ -159,9 +164,14 @@ class Rig:
         self.service.poll()  # the 30 ms poll: incremental sync
         self.settle()
 
+    def render(self, frames):
+        out = np.zeros((frames, 2), np.float32)
+        self.engine.render(out)
+        return out
+
     def spectrum(self):
-        self.core.process(RATE // 10)  # past attack/release ramps
-        audio = np.array(self.core.process(FRAMES), dtype=np.float64)
+        self.render(RATE // 10)  # past attack/release ramps
+        audio = np.array(self.render(FRAMES)[:, 0], dtype=np.float64)
         return np.abs(np.fft.rfft(audio * np.hanning(audio.size))) / audio.size
 
     @staticmethod
@@ -171,8 +181,8 @@ class Rig:
 
 
 @pytest.fixture
-def rig(tmp_path):
-    r = Rig(tmp_path)
+def rig(tmp_path, native):
+    r = Rig(tmp_path, native)
     yield r
     r.close()
 
@@ -191,6 +201,13 @@ def test_key_sounds_both_drawn_voices_at_their_footage(rig):
 
     rig.play("Great", on=False)
     assert rig.peak(rig.spectrum(), C4) < 1e-6
+
+
+def test_left_and_right_are_identical_for_centred_pipes(rig):
+    rig.play("Great")
+    out = rig.render(RATE // 10)
+    assert np.abs(out).max() > 0.01
+    assert np.array_equal(out[:, 0], out[:, 1])
 
 
 def test_toggling_a_voice_off_removes_its_peak(rig):

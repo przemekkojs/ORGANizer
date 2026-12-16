@@ -2,12 +2,14 @@
 import sys
 import threading
 import time
+from fractions import Fraction
 
 import numpy as np
 import pytest
 
 from sound import native as native_loader
-from sound.pipes import additive_table
+from sound.native_mixer import NativeMixer
+from sound.pipes import FluePrincipalPipe, additive_table
 
 RATE = 48000
 
@@ -230,5 +232,41 @@ def test_create_engine_builds_a_native_engine(native):
     engine = native_loader.create_engine(RATE, 128)
     try:
         assert isinstance(engine, native.Engine)
+    finally:
+        engine.close()
+
+
+def test_native_mixer_principal_level_matches_the_old_kernel(native):
+    engine = make_engine(native, seed=3)
+    try:
+        mixer = NativeMixer(engine, RATE, 256)
+        pipe = FluePrincipalPipe(60, Fraction(8), RATE)
+        mixer.note_on(("GO", 1, 60), pipe)
+        engine.render(np.zeros((RATE // 10, 2), np.float32))  # past the attack
+        out = np.zeros((RATE, 2), np.float32)
+        engine.render(out)
+
+        def rms(x):
+            return float(np.sqrt(np.mean(np.square(x, dtype=np.float64))))
+
+        assert rms(out[:, 0]) == pytest.approx(0.05 * rms(pipe.make_sound()), rel=0.02)
+    finally:
+        engine.close()
+
+
+def test_native_mixer_repress_during_release_sounds_two_instances(native):
+    engine = make_engine(native)
+    try:
+        mixer = NativeMixer(engine, RATE, 256)
+        pipe = FluePrincipalPipe(60, Fraction(8), RATE)
+        key = ("GO", 1, 60)
+        out = np.zeros((480, 2), np.float32)  # 10 ms of the 60 ms release
+        mixer.note_on(key, pipe)
+        engine.render(out)
+        mixer.note_off(key)
+        engine.render(out)
+        mixer.note_on(key, pipe)
+        engine.render(out)
+        assert engine.stats().active == 2
     finally:
         engine.close()

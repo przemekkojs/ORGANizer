@@ -22,7 +22,8 @@ class Voice:
 
     def _build(self, note: int, params: dict | None) -> VirtualPipe:
         cls = PIPE_CLASSES.get(self.voice_type, FluePrincipalPipe)
-        return cls(note, self.footage, self.sample_rate, params)
+        return cls(note, self.footage, self.sample_rate, params,
+                   voice_id=self.voice_id)
 
     def _rebuild_base(self) -> None:
         params = getattr(self, "base_pipe", None) and self.base_pipe.params

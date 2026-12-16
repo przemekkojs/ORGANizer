@@ -1,7 +1,7 @@
 """Engine core: mirror voices, keyboards, held notes and what sounds.
 
-Driven from one thread by ``handle(message)`` and ``process(frames)``; it owns
-no audio stream, process or threads. Mixer keys are
+Driven from one thread by ``handle(message)``; it owns no audio stream, process
+or threads (the mixer's engine renders on its own). Mixer keys are
 ``(keyboard_id, voice_id, note)``.
 """
 from __future__ import annotations
@@ -9,9 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from fractions import Fraction
 
-import numpy as np
-
-from sound.mixer import Mixer
+from sound.native_mixer import NativeMixer
 from sound.protocol import (
     DrawnState, FullSync, KeyboardsChanged, NoteEvent, ReleaseAll,
     SettingsChanged, Shutdown, VoiceAdded, VoiceChanged, VoiceRemoved,
@@ -38,7 +36,7 @@ def parse_footage(text: str | None) -> Fraction | None:
 
 
 class SoundEngineCore:
-    def __init__(self, mixer_factory: Callable[[int, int], Mixer]):
+    def __init__(self, mixer_factory: Callable[[int, int], NativeMixer]):
         self._mixer_factory = mixer_factory
         self._sample_rate = DEFAULT_SAMPLE_RATE
         self._max_polyphony = DEFAULT_MAX_POLYPHONY
@@ -71,9 +69,6 @@ class SoundEngineCore:
         if handler is not None:
             handler(message)
 
-    def process(self, frames: int) -> np.ndarray:
-        return self._mixer.process(frames)
-
     @property
     def active_pipes(self) -> int:
         """Slots the mixer is sounding or releasing (0 if it cannot tell)."""
@@ -100,11 +95,13 @@ class SoundEngineCore:
         if voice.voice_type == msg.voice_type and voice.footage == footage:
             voice.name = msg.name  # pipes unchanged: nothing to restart
             return
+        self._drop_voice_sound(msg.voice_id)  # its pipes are rebuilt
         voice.update(name=msg.name, voice_type=msg.voice_type, footage=footage)
-        self._sync(restart=lambda key: key[1] == msg.voice_id)
+        self._sync()  # restarts held keys on the new pipes
 
     def _voice_removed(self, msg: VoiceRemoved) -> None:
         if self._voices.pop(msg.voice_id, None) is not None:
+            self._drop_voice_sound(msg.voice_id)
             self._sync()
 
     def _keyboards_changed(self, msg: KeyboardsChanged) -> None:
@@ -149,9 +146,7 @@ class SoundEngineCore:
             self._mixer.set_master(self._master)
             return
         self._sample_rate = int(msg.sample_rate)
-        self._mixer.release_all()
-        self._sounding.clear()
-        self._mixer = self._new_mixer()
+        self._replace_mixer()
         for voice in self._voices.values():
             voice.set_sample_rate(self._sample_rate)
         self._sync()  # restart held notes on the new mixer
@@ -162,6 +157,7 @@ class SoundEngineCore:
 
     def _full_sync(self, msg: FullSync) -> None:
         self._release_all()
+        self._replace_mixer()  # frees the previous profile's sources
         self._voices.clear()
         self._keyboards = {}
         self._channel_kb = {}
@@ -173,10 +169,27 @@ class SoundEngineCore:
 
     # -- sounding -------------------------------------------------------
 
-    def _new_mixer(self) -> Mixer:
+    def _new_mixer(self) -> NativeMixer:
         mixer = self._mixer_factory(self._sample_rate, self._max_polyphony)
         mixer.set_master(self._master)
         return mixer
+
+    def _replace_mixer(self) -> None:
+        self._mixer.release_all()
+        self._sounding.clear()
+        close = getattr(self._mixer, "close", None)
+        if close is not None:
+            close()
+        self._mixer = self._new_mixer()
+
+    def _drop_voice_sound(self, voice_id: int) -> None:
+        """Stop the voice's keys and free its sources."""
+        for key in list(self._sounding):
+            if key[1] == voice_id:
+                self._stop(key)
+        remove = getattr(self._mixer, "remove_sources", None)
+        if remove is not None:
+            remove(lambda source_key: source_key[1] == voice_id)
 
     def _release_all(self) -> None:
         self._mixer.release_all()

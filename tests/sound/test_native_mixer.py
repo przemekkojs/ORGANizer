@@ -1,0 +1,190 @@
+"""NativeMixer against a fake engine (no Rust)."""
+import itertools
+from fractions import Fraction
+
+import numpy as np
+import pytest
+
+from sound import native_mixer
+from sound.native_mixer import MAX_BUSES, NativeMixer, register_uploader
+from sound.pipes import FluePrincipalPipe
+from sound.sources import Layer, TableData
+from tests.sound.fakes import FakeNativeEngine
+
+SR = 48000
+KEY = ("GO", 1, 60)
+
+
+@pytest.fixture(autouse=True)
+def fresh_handles(monkeypatch):
+    """Handles are unique per process; restart them so tests can name them."""
+    monkeypatch.setattr(NativeMixer, "_handles", itertools.count(1))
+
+
+def make(polyphony=256):
+    engine = FakeNativeEngine()
+    return engine, NativeMixer(engine, SR, polyphony)
+
+
+def pipe(note=60, voice_id=1):
+    return FluePrincipalPipe(note, Fraction(8), SR, voice_id=voice_id)
+
+
+def test_init_configures_the_engine():
+    engine, mixer = make(64)
+    assert engine.calls == [("set_sample_rate", (SR,)), ("set_max_polyphony", (64,))]
+    mixer.set_master(0.5)
+    mixer.set_max_polyphony(8)
+    assert engine.calls[2:] == [("set_master", (0.5,)), ("set_max_polyphony", (8,))]
+    assert mixer.active_count == 0
+
+
+def test_table_uploaded_once_per_pipe():
+    engine, mixer = make()
+    p = pipe()
+    mixer.note_on(KEY, p)
+    mixer.note_on(("SW", 1, 60), p)
+    assert len(engine.named("add_table")) == 1
+    assert len(engine.named("start")) == 2
+    assert mixer.active_count == 2
+
+
+def test_note_on_starts_one_handle_per_layer_with_bus_rate_gain():
+    engine, mixer = make()
+    p = pipe()
+    mixer.note_on(KEY, p)
+    assert engine.named("start") == [(1, 0, 0, p.frequency / 48000, 0.05, 0.0)]
+    assert mixer.is_sounding(KEY)
+
+
+class _TwoLayers:
+    audible = True
+
+    def layers(self):
+        data = TableData(np.zeros(4, np.float32))
+        return (Layer("a", lambda: data, 0.5, gain=0.5, pan=-1.0),
+                Layer("b", lambda: data, 0.25, pan=1.0))
+
+
+def test_every_layer_gets_its_own_handle_and_is_released():
+    engine, mixer = make()
+    mixer.note_on(KEY, _TwoLayers(), gain=0.1)
+    assert engine.named("start") == [(1, 0, 0, 0.5, 0.05, -1.0), (2, 1, 0, 0.25, 0.1, 1.0)]
+    mixer.note_off(KEY)
+    assert engine.named("release") == [(1,), (2,)]
+
+
+def test_repress_during_release_starts_a_new_handle():
+    engine, mixer = make()
+    p = pipe()
+    mixer.note_on(KEY, p)
+    mixer.note_off(KEY)
+    assert not mixer.is_sounding(KEY)
+    mixer.note_on(KEY, p)
+    mixer.note_off(KEY)
+    mixer.note_off(KEY)
+    assert [args[0] for args in engine.named("start")] == [1, 2]
+    assert engine.named("release") == [(1,), (2,)]
+
+
+def test_note_on_on_a_held_key_restarts_it():
+    engine, mixer = make()
+    p = pipe()
+    mixer.note_on(KEY, p)
+    mixer.note_on(KEY, p)
+    assert [(name, args[0]) for name, args in engine.calls
+            if name in ("start", "release")] == [("start", 1), ("release", 1), ("start", 2)]
+
+
+def test_handles_are_fresh_across_mixers_of_one_engine():
+    engine, mixer = make()
+    mixer.note_on(KEY, pipe())
+    mixer.close()
+    NativeMixer(engine, SR, 256).note_on(KEY, pipe())
+    assert [args[0] for args in engine.named("start")] == [1, 2]
+
+
+def test_release_all_releases_and_forgets():
+    engine, mixer = make()
+    mixer.note_on(KEY, pipe())
+    mixer.release_all()
+    mixer.note_off(KEY)
+    assert engine.named("release_all") == [()]
+    assert engine.named("release") == []
+    assert not mixer.is_sounding(KEY)
+
+
+def test_inaudible_pipe_starts_nothing():
+    engine, mixer = make()
+    mixer.note_on(KEY, FluePrincipalPipe(127, Fraction(1, 2), SR))
+    assert engine.named("add_table") == [] and engine.named("start") == []
+    assert not mixer.is_sounding(KEY)
+
+
+def test_buses_follow_first_use_and_cap_at_last_bus():
+    engine, mixer = make()
+    p = pipe()
+    for i in range(9):
+        mixer.note_on((f"kb{i}", 1, 60), p)
+    buses = [args[2] for args in engine.named("start")]
+    assert buses == [0, 1, 2, 3, 4, 5, 6, 7, 7]
+    assert mixer.bus_for("kb0") == 0 and mixer.bus_for("kb8") == MAX_BUSES - 1 == 7
+
+
+def test_close_releases_and_removes_every_uploaded_source():
+    engine, mixer = make()
+    mixer.note_on(KEY, pipe())
+    mixer.note_on(("GO", 1, 62), pipe(62))
+    mixer.note_off(KEY)
+    mixer.close()
+    assert engine.named("release_all") == [()]
+    assert sorted(engine.named("remove_source")) == [(0,), (1,)]
+    assert not mixer.is_sounding(("GO", 1, 62))
+    mixer.close()
+    assert len(engine.named("remove_source")) == 2
+    assert engine.named("close") == []  # the engine is not the mixer's to close
+
+
+def test_unknown_source_data_type_raises_type_error():
+    engine, mixer = make()
+
+    class Odd:
+        audible = True
+
+        def layers(self):
+            return (Layer("odd", lambda: object(), 0.1),)
+
+    with pytest.raises(TypeError):
+        mixer.note_on(KEY, Odd())
+    assert engine.named("start") == [] and not mixer.is_sounding(KEY)
+
+
+def test_register_uploader_adds_a_source_type(monkeypatch):
+    monkeypatch.setattr(native_mixer, "UPLOADERS", dict(native_mixer.UPLOADERS))
+    engine, mixer = make()
+
+    class Data:
+        pass
+
+    class Custom:
+        audible = True
+
+        def layers(self):
+            return (Layer("c", Data, 0.1),)
+
+    register_uploader(Data, lambda eng, data: 99)
+    mixer.note_on(KEY, Custom())
+    assert engine.named("start")[0][1] == 99
+
+
+def test_remove_sources_removes_only_matching_keys():
+    engine, mixer = make()
+    one, two = pipe(voice_id=1), pipe(voice_id=2)
+    mixer.note_on(("GO", 1, 60), one)
+    mixer.note_on(("GO", 2, 60), two)
+    assert mixer.remove_sources(lambda k: k[1] == 1) == 1
+    assert engine.named("remove_source") == [(0,)]
+    mixer.note_on(("GO", 1, 60), one)
+    mixer.note_on(("GO", 2, 60), two)
+    assert len(engine.named("add_table")) == 3
+    assert engine.named("start")[-2][1] == 2  # re-uploaded under a new id

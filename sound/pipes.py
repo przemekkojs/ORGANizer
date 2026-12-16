@@ -6,6 +6,7 @@ from fractions import Fraction
 import numpy as np
 
 from sound.frequency import pipe_frequency
+from sound.sources import Layer, TableData
 
 TABLE_SIZE = 2048
 _PEAK = 0.9
@@ -32,12 +33,19 @@ def additive_table(harmonics: dict[int, float]) -> np.ndarray:
 
 class VirtualPipe:
     def __init__(self, note: int, footage: Fraction | None, sample_rate: int,
-                 params: dict | None = None):
+                 params: dict | None = None, *, voice_id: int | None = None):
+        self.voice_id = voice_id
         self.note = note
         self.sample_rate = sample_rate
         self.params = dict(params or {})
         self.frequency = pipe_frequency(note, footage)
         self.audible = self.frequency < _AUDIBLE_RATIO * sample_rate
+
+    def layers(self) -> tuple[Layer, ...]:
+        # The pipe ends the key: a rebuilt pipe never reuses a stale table.
+        return (Layer(("table", self.voice_id, self.note, self),
+                      lambda: TableData(self.make_sound()),
+                      self.frequency / self.sample_rate),)
 
     def _max_harmonic(self) -> int:
         # Strictly below Nyquist and representable in the table.
