@@ -8,10 +8,10 @@
 | 4 organ structure | done |
 | 5 switch walk | done |
 | 6 temperaments | done |
-| 7 pitch | todo |
+| 7 pitch | done |
 | 8 .voice + library | todo |
 | 9 preview | todo |
 | 10 import | todo |
 | 11 survey + docs | todo |
 
-Next step: Task 7.
+Next step: Task 8.
