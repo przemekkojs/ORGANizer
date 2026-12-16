@@ -337,3 +337,44 @@ def test_shared_release_file_with_different_ends(switch_set, tmp_library):
     assert [r.end for r in releases] == [3000, 3100]
     files = {f for v in pv.voices if v.selected for f in v.files}
     assert rep.copied_files == len(files) == len(manifest(tmp_library, rep.folder).files)
+
+
+def test_old_import_survives_when_its_name_was_taken(mini_set, tmp_library, monkeypatch):
+    first = run(mini_set, tmp_library)
+    old_id = manifest(tmp_library, first.folder).import_id
+    stranded = tmp_library.root / f".trash-abc~{first.folder}"  # died between the renames
+    (tmp_library.root / first.folder).rename(stranded)
+    os.utime(stranded, (0, 0))
+    real = os.rename
+
+    def locked(source, target):
+        if Path(source) == stranded:
+            raise PermissionError("locked")
+        real(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "rename", locked)
+        assert run(mini_set, tmp_library).folder == first.folder  # takes the name
+        run(mini_set, tmp_library)
+        assert stranded.is_dir()
+    run(mini_set, tmp_library)
+    assert not stranded.exists()
+    assert old_id in [i.manifest.import_id for i in tmp_library.imports()]
+
+
+def test_replaced_import_still_marked_is_deleted(mini_set, tmp_library, monkeypatch):
+    first = run(mini_set, tmp_library)
+    real = os.rename
+
+    def locked(source, target):
+        if Path(source).name.startswith(".trash-"):
+            raise PermissionError("locked")
+        real(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "rename", locked)  # the marker cannot be dropped
+        run(mini_set, tmp_library, mode="replace", replace_folder=first.folder)
+    stranded = next(tmp_library.root.glob(".trash-*~*"))
+    os.utime(stranded, (0, 0))
+    run(mini_set, tmp_library)
+    assert not stranded.exists() and len(tmp_library.imports()) == 2

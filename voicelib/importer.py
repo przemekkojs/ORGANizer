@@ -111,6 +111,13 @@ def _replaced_import(library: Library, choices: ImportChoices) -> ImportManifest
         raise ValueError(f"not an import folder: {folder!r}") from error
 
 
+def _manifest_of(folder: Path) -> ImportManifest | None:
+    try:
+        return load_manifest((folder / _MANIFEST).read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
 def _clean_leftovers(library: Library) -> None:
     """What a crashed import left: restore a half-replaced one, delete old scraps."""
     try:
@@ -123,9 +130,19 @@ def _clean_leftovers(library: Library) -> None:
         path = library.root / name
         original = name.partition("~")[2] if name.startswith(".trash-") else ""
         try:
-            if original and not (library.root / original).exists():
-                os.rename(path, library.root / original)  # the only copy
-            elif time.time() - path.stat().st_mtime > _LEFTOVER_AGE:
+            if original:
+                home = library.root / original
+                if not home.exists():
+                    os.rename(path, home)  # the only copy
+                    continue
+                # disposable only if what holds the name is the import that replaced it
+                old, new = _manifest_of(path), _manifest_of(home)
+                if old is None:
+                    continue
+                if new is None or new.previous != old.import_id:
+                    os.rename(path, library.root / library.unique_folder_name(original))
+                    continue
+            if time.time() - path.stat().st_mtime > _LEFTOVER_AGE:
                 shutil.rmtree(path, ignore_errors=True)
         except OSError:
             pass  # try again next time
@@ -239,6 +256,7 @@ def _pitches(pipes: list[PipeRef], copies: _Copies, tmp: Path, progress: Progres
                 unknown.append((layer.layer_id, _key(layer.attack)))
     for done, (layer_id, key) in enumerate(unknown, 1):
         cancel.check()
+        os.utime(tmp)
         pitch = found[layer_id]
         hz = measure_pitch(tmp / copies.paths[key], copies.info[key], pitch.nominal)
         pitch.hz, pitch.source = ((pitch.nominal, "nominal") if hz is None
