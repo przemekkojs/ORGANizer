@@ -7,8 +7,8 @@ Baseline (6042abd): 3 known failures, 1511 passed, 4 skipped.
 | 2 Rust bus modulation | done |
 | 3 engine-side Python | done |
 | 4 mode, migration, profile v3 | done |
-| 5 SoundService | todo |
+| 5 SoundService | done |
 | 6 Engine tab | todo |
 | 7 docs | todo |
 
-Next step: Task 5.
+Next step: Task 6.
