@@ -8,8 +8,12 @@ import numpy as np
 import pytest
 
 from sound import native as native_loader
-from sound.native_mixer import NativeMixer
-from sound.pipes import FluePrincipalPipe, additive_table
+from sound import native_mixer
+from sound.native_mixer import DEFAULT_GAIN, NativeMixer
+from sound.pipes import (
+    FlueFlutePipe, FluePrincipalPipe, FlueStringPipe, MixturePipe, ReedPipe,
+    additive_table,
+)
 
 RATE = 48000
 
@@ -24,6 +28,7 @@ def sine(engine):
 
 def test_constants(native):
     assert native.MAX_POLYPHONY == 16384 and native.MAX_BUSES == 8 and native.BUS_GAIN == 0
+    assert native.MAX_BUSES == native_mixer.MAX_BUSES
     assert native.SLOT_CAPACITY == 32768 and native.MAX_SOURCES == 262144
     assert isinstance(native.SOURCE_HASH, str)
 
@@ -246,9 +251,6 @@ def test_native_mixer_principal_level_matches_the_old_kernel(native):
         out = np.zeros((RATE, 2), np.float32)
         engine.render(out)
 
-        def rms(x):
-            return float(np.sqrt(np.mean(np.square(x, dtype=np.float64))))
-
         assert rms(out[:, 0]) == pytest.approx(0.05 * rms(pipe.make_sound()), rel=0.02)
     finally:
         engine.close()
@@ -270,3 +272,72 @@ def test_native_mixer_repress_during_release_sounds_two_instances(native):
         assert engine.stats().active == 2
     finally:
         engine.close()
+
+
+EIGHT = Fraction(8)
+CHORD = (48, 52, 55, 60, 64)  # C3 E3 G3 C4 E4
+STOPS = [(FluePrincipalPipe, Fraction(8)), (FluePrincipalPipe, Fraction(4)),
+         (FluePrincipalPipe, Fraction(16)), (FluePrincipalPipe, Fraction(2)),
+         (FlueFlutePipe, Fraction(8)), (FlueFlutePipe, Fraction(4)),
+         (FlueFlutePipe, Fraction(8, 3)), (FlueStringPipe, Fraction(8)),
+         (FlueStringPipe, Fraction(8)), (ReedPipe, Fraction(8)),
+         (ReedPipe, Fraction(16)), (ReedPipe, Fraction(4)),
+         (MixturePipe, Fraction(2)), (MixturePipe, Fraction(1)),
+         (FluePrincipalPipe, Fraction(8)), (FlueFlutePipe, Fraction(2)),
+         (FlueStringPipe, Fraction(4)), (ReedPipe, Fraction(8)),
+         (FluePrincipalPipe, Fraction(4)), (FlueFlutePipe, Fraction(16))]
+
+
+def render_pipes(native, pipes, seed, gain=DEFAULT_GAIN):
+    """Half a second of settled left channel and the limiter hits so far."""
+    engine = make_engine(native, seed=seed)
+    try:
+        mixer = NativeMixer(engine, RATE, 256)
+        for i, pipe in enumerate(pipes):
+            mixer.note_on(("kb", i, pipe.note), pipe, gain)
+        engine.render(np.zeros((RATE // 10, 2), np.float32))  # past the attack
+        out = np.zeros((RATE // 2, 2), np.float32)
+        engine.render(out)
+        stats = engine.stats()
+        assert stats.active == len(pipes)
+        return out[:, 0].astype(np.float64), stats.limiter_hits
+    finally:
+        engine.close()
+
+
+def rms(x):
+    return float(np.sqrt(np.mean(np.square(x, dtype=np.float64))))
+
+
+def principals(count):
+    return [FluePrincipalPipe(60, EIGHT, RATE) for _ in range(count)]
+
+
+def test_same_pitch_on_many_stops_does_not_add_coherently(native):
+    ten, _ = render_pipes(native, principals(10), seed=3)
+    one, _ = render_pipes(native, principals(1), seed=3)
+    # Coherent (all phase 0) would be 10x; random phases give about sqrt(10).
+    assert rms(ten) < 6.0 * rms(one)
+
+
+def test_initial_phases_are_random_but_seedable(native):
+    first, _ = render_pipes(native, principals(4), seed=1)
+    again, _ = render_pipes(native, principals(4), seed=1)
+    other, _ = render_pipes(native, principals(4), seed=2)
+    assert np.array_equal(first, again)
+    assert not np.allclose(first, other, atol=1e-3)
+
+
+def test_full_chord_stays_within_bounds_and_single_pipe_is_audible(native):
+    # 100 pipes: a 5-note chord on 20 stops. The old documented bounds before
+    # the limiter at master 1.0: RMS < 0.5, peak < 1.5; one pipe alone RMS
+    # > 0.01 (about -40 dBFS). Rendered at a tenth of the gain, so the limiter
+    # stays out of the way, then scaled back. (At the full gain the chord's
+    # peaks, about 0.93-1.07, do touch the -1 dBFS limiter.)
+    chord = [cls(note, footage, RATE) for cls, footage in STOPS for note in CHORD]
+    quiet, hits = render_pipes(native, chord, seed=7, gain=DEFAULT_GAIN / 10)
+    assert hits == 0
+    assert rms(quiet) * 10 < 0.5
+    assert np.abs(quiet).max() * 10 < 1.5
+    alone, _ = render_pipes(native, principals(1), seed=7)
+    assert rms(alone) > 0.01
