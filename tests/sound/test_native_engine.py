@@ -1,0 +1,358 @@
+"""Python bindings of the Rust sound core (skipped without a build)."""
+import sys
+import threading
+import time
+from fractions import Fraction
+
+import numpy as np
+import pytest
+
+from sound import native as native_loader
+from sound import native_mixer
+from sound.native_mixer import DEFAULT_GAIN, NativeMixer
+from sound.pipes import (
+    FlueFlutePipe, FluePrincipalPipe, FlueStringPipe, MixturePipe, ReedPipe,
+    additive_table,
+)
+
+RATE = 48000
+
+
+def make_engine(native, polyphony=256, **kwargs):
+    return native.Engine(RATE, polyphony, **kwargs)
+
+
+def sine(engine):
+    return engine.add_table(additive_table({1: 1.0}))
+
+
+def test_constants(native):
+    assert native.MAX_POLYPHONY == 16384 and native.MAX_BUSES == 8 and native.BUS_GAIN == 0
+    assert native.MAX_BUSES == native_mixer.MAX_BUSES
+    assert native.SLOT_CAPACITY == 32768 and native.MAX_SOURCES == 262144
+    assert isinstance(native.SOURCE_HASH, str)
+
+
+def test_render_writes_stereo_440(native):
+    engine = make_engine(native, seed=7)
+    try:
+        sid = sine(engine)
+        engine.start(1, sid, 0, 440 / RATE, 0.05)
+        engine.render(np.zeros((RATE // 10, 2), np.float32))  # past the attack
+        out = np.zeros((RATE, 2), np.float32)
+        engine.render(out)
+        spectrum = np.abs(np.fft.rfft(out[:, 0]))
+        assert int(np.argmax(spectrum)) == 440  # 1 Hz bins over one second
+        assert np.abs(out).max() > 0.01
+        assert np.array_equal(out[:, 0], out[:, 1])
+    finally:
+        engine.close()
+
+
+def test_render_accepts_mono(native):
+    engine = make_engine(native)
+    try:
+        sid = sine(engine)
+        engine.start(1, sid, 0, 440 / RATE, 0.05)
+        out = np.zeros((4800, 1), np.float32)
+        engine.render(out)
+        assert np.abs(out).max() > 0.0
+    finally:
+        engine.close()
+
+
+def test_render_rejects_bad_buffers(native):
+    engine = make_engine(native)
+    try:
+        read_only = np.zeros((64, 2), np.float32)
+        read_only.flags.writeable = False
+        bad = [
+            np.zeros((64, 2), np.float64),
+            read_only,
+            np.zeros(128, np.float32),
+            np.zeros((64, 3), np.float32),
+            np.zeros((64, 4), np.float32)[:, ::2],
+            np.zeros((2, 64), np.float32).T,
+        ]
+        for out in bad:
+            with pytest.raises(ValueError):
+                engine.render(out)
+        with pytest.raises(ValueError):
+            engine.render(bytearray(64))
+    finally:
+        engine.close()
+
+
+def test_render_releases_the_gil(native):
+    engine = make_engine(native, polyphony=1024)
+    try:
+        sid = sine(engine)
+        for handle in range(1, 501):
+            engine.start(handle, sid, 0, (110 + handle) / RATE, 0.001)
+        engine.flush()
+        counter = 0
+        running = True
+
+        def count():
+            nonlocal counter
+            while running:
+                counter += 1
+                time.sleep(0.0001)  # hands the GIL back on every pass
+
+        # No forced GIL switches during the test: the counter can only run
+        # while the main thread has released the GIL, i.e. inside render().
+        interval = sys.getswitchinterval()
+        sys.setswitchinterval(30.0)
+        thread = threading.Thread(target=count)
+        thread.start()
+        try:
+            out = np.zeros((4096, 2), np.float32)
+            before = counter
+            for _ in range(200):
+                engine.render(out)
+            advanced = counter - before
+        finally:
+            running = False
+            thread.join()
+            sys.setswitchinterval(interval)
+        assert advanced > 0
+        assert engine.stats().active == 500
+    finally:
+        engine.close()
+
+
+def test_release_then_active_drops_to_zero(native):
+    engine = make_engine(native)
+    try:
+        sid = sine(engine)
+        for handle in (1, 2, 3):
+            engine.start(handle, sid, 0, 440 / RATE, 0.05)
+        out = np.zeros((1024, 2), np.float32)
+        engine.render(out)
+        assert engine.stats().active == 3
+        engine.release(1)
+        engine.release_all()
+        for _ in range(10):  # 60 ms release = 2880 frames
+            engine.render(out)
+        assert engine.stats().active == 0
+    finally:
+        engine.close()
+
+
+def test_handle_zero_and_bad_bus_raise(native):
+    engine = make_engine(native)
+    try:
+        sid = sine(engine)
+        with pytest.raises(ValueError):
+            engine.start(0, sid, 0, 440 / RATE, 0.05)
+        with pytest.raises(ValueError):
+            engine.start(1, sid, native.MAX_BUSES, 440 / RATE, 0.05)
+        with pytest.raises(ValueError):
+            engine.set_bus_param(native.MAX_BUSES, native.BUS_GAIN, 1.0)
+        with pytest.raises(ValueError):
+            engine.set_bus_param(0, 99, 1.0)
+        engine.set_bus_param(0, native.BUS_GAIN, 0.5)
+        assert engine.stats().rejected == 0
+    finally:
+        engine.close()
+
+
+@pytest.mark.parametrize("rate, gain, pan", [
+    (float("nan"), 0.05, 0.0), (float("inf"), 0.05, 0.0),
+    (440 / RATE, float("nan"), 0.0), (440 / RATE, float("inf"), 0.0),
+    (440 / RATE, 0.05, float("nan")), (440 / RATE, 0.05, float("-inf")),
+])
+def test_non_finite_start_params_raise(native, rate, gain, pan):
+    engine = make_engine(native)
+    try:
+        sid = sine(engine)
+        with pytest.raises(ValueError, match="finite"):
+            engine.start(1, sid, 0, rate, gain, pan)
+    finally:
+        engine.close()
+
+
+def test_add_table_rejects_non_power_of_two(native):
+    engine = make_engine(native)
+    try:
+        with pytest.raises(ValueError):
+            engine.add_table(np.zeros(1000, np.float32))
+        with pytest.raises(ValueError):
+            engine.add_table(np.zeros(1, np.float32))
+        with pytest.raises(ValueError):
+            engine.add_table(np.zeros((32, 2), np.float32))
+        with pytest.raises(ValueError):
+            engine.add_table(np.zeros(256, np.float64))
+        with pytest.raises(ValueError):
+            engine.add_table(np.zeros(512, np.float32)[::2])
+        before = engine.stats()
+        sid = engine.add_table(np.zeros(256, np.float32), attack_ms=0.0, release_ms=10.0)
+        after = engine.stats()
+        assert isinstance(sid, int)
+        assert (after.sources, after.source_bytes - before.source_bytes) == (1, 1024)
+        engine.remove_source(sid)
+    finally:
+        engine.close()
+
+
+def test_close_is_idempotent_and_blocks_later_calls(native):
+    engine = make_engine(native)
+    sid = sine(engine)
+    engine.close()
+    engine.close()
+    calls = [
+        lambda: engine.add_table(np.zeros(64, np.float32)),
+        lambda: engine.remove_source(sid),
+        lambda: engine.start(1, sid, 0, 0.01, 0.05),
+        lambda: engine.release(1),
+        engine.release_all,
+        lambda: engine.set_master(0.5),
+        lambda: engine.set_max_polyphony(8),
+        lambda: engine.set_sample_rate(44100),
+        lambda: engine.set_bus_param(0, 0, 1.0),
+        engine.flush,
+        lambda: engine.render(np.zeros((64, 2), np.float32)),
+        engine.stats,
+    ]
+    for call in calls:
+        with pytest.raises(RuntimeError, match="engine closed"):
+            call()
+
+
+def test_stats_render_ns_max_resets_on_read(native):
+    engine = make_engine(native, threads=1)
+    try:
+        sid = sine(engine)
+        engine.start(1, sid, 0, 440 / RATE, 0.05)
+        engine.render(np.zeros((4096, 2), np.float32))
+        stats = engine.stats()
+        assert stats.render_ns_max > 0 and stats.render_ns_last > 0
+        assert stats.threads == 1
+        assert engine.stats().render_ns_max == 0
+        with pytest.raises(AttributeError):
+            stats.active = 5
+    finally:
+        engine.close()
+
+
+def test_control_calls_and_seedless_engine(native):
+    engine = make_engine(native)
+    try:
+        engine.set_master(0.5)
+        engine.set_max_polyphony(64)
+        engine.set_sample_rate(44100)
+        engine.flush()
+        stats = engine.stats()
+        assert stats.backlog == 0 and stats.sources == 0 and stats.threads >= 1
+    finally:
+        engine.close()
+
+
+def test_create_engine_builds_a_native_engine(native):
+    engine = native_loader.create_engine(RATE, 128)
+    try:
+        assert isinstance(engine, native.Engine)
+    finally:
+        engine.close()
+
+
+def test_native_mixer_principal_level_matches_the_old_kernel(native):
+    engine = make_engine(native, seed=3)
+    try:
+        mixer = NativeMixer(engine, RATE, 256)
+        pipe = FluePrincipalPipe(60, Fraction(8), RATE)
+        mixer.note_on(("GO", 1, 60), pipe)
+        engine.render(np.zeros((RATE // 10, 2), np.float32))  # past the attack
+        out = np.zeros((RATE, 2), np.float32)
+        engine.render(out)
+
+        assert rms(out[:, 0]) == pytest.approx(0.05 * rms(pipe.make_sound()), rel=0.02)
+    finally:
+        engine.close()
+
+
+def test_native_mixer_repress_during_release_sounds_two_instances(native):
+    engine = make_engine(native)
+    try:
+        mixer = NativeMixer(engine, RATE, 256)
+        pipe = FluePrincipalPipe(60, Fraction(8), RATE)
+        key = ("GO", 1, 60)
+        out = np.zeros((480, 2), np.float32)  # 10 ms of the 60 ms release
+        mixer.note_on(key, pipe)
+        engine.render(out)
+        mixer.note_off(key)
+        engine.render(out)
+        mixer.note_on(key, pipe)
+        engine.render(out)
+        assert engine.stats().active == 2
+    finally:
+        engine.close()
+
+
+EIGHT = Fraction(8)
+CHORD = (48, 52, 55, 60, 64)  # C3 E3 G3 C4 E4
+STOPS = [(FluePrincipalPipe, Fraction(8)), (FluePrincipalPipe, Fraction(4)),
+         (FluePrincipalPipe, Fraction(16)), (FluePrincipalPipe, Fraction(2)),
+         (FlueFlutePipe, Fraction(8)), (FlueFlutePipe, Fraction(4)),
+         (FlueFlutePipe, Fraction(8, 3)), (FlueStringPipe, Fraction(8)),
+         (FlueStringPipe, Fraction(8)), (ReedPipe, Fraction(8)),
+         (ReedPipe, Fraction(16)), (ReedPipe, Fraction(4)),
+         (MixturePipe, Fraction(2)), (MixturePipe, Fraction(1)),
+         (FluePrincipalPipe, Fraction(8)), (FlueFlutePipe, Fraction(2)),
+         (FlueStringPipe, Fraction(4)), (ReedPipe, Fraction(8)),
+         (FluePrincipalPipe, Fraction(4)), (FlueFlutePipe, Fraction(16))]
+
+
+def render_pipes(native, pipes, seed, gain=DEFAULT_GAIN):
+    """Half a second of settled left channel and the limiter hits so far."""
+    engine = make_engine(native, seed=seed)
+    try:
+        mixer = NativeMixer(engine, RATE, 256)
+        for i, pipe in enumerate(pipes):
+            mixer.note_on(("kb", i, pipe.note), pipe, gain)
+        engine.render(np.zeros((RATE // 10, 2), np.float32))  # past the attack
+        out = np.zeros((RATE // 2, 2), np.float32)
+        engine.render(out)
+        stats = engine.stats()
+        assert stats.active == len(pipes)
+        return out[:, 0].astype(np.float64), stats.limiter_hits
+    finally:
+        engine.close()
+
+
+def rms(x):
+    return float(np.sqrt(np.mean(np.square(x, dtype=np.float64))))
+
+
+def principals(count):
+    return [FluePrincipalPipe(60, EIGHT, RATE) for _ in range(count)]
+
+
+def test_same_pitch_on_many_stops_does_not_add_coherently(native):
+    ten, _ = render_pipes(native, principals(10), seed=3)
+    one, _ = render_pipes(native, principals(1), seed=3)
+    # Coherent (all phase 0) would be 10x; random phases give about sqrt(10).
+    assert rms(ten) < 6.0 * rms(one)
+
+
+def test_initial_phases_are_random_but_seedable(native):
+    first, _ = render_pipes(native, principals(4), seed=1)
+    again, _ = render_pipes(native, principals(4), seed=1)
+    other, _ = render_pipes(native, principals(4), seed=2)
+    assert np.array_equal(first, again)
+    assert not np.allclose(first, other, atol=1e-3)
+
+
+def test_full_chord_stays_within_bounds_and_single_pipe_is_audible(native):
+    # 100 pipes: a 5-note chord on 20 stops. The old documented bounds before
+    # the limiter at master 1.0: RMS < 0.5, peak < 1.5; one pipe alone RMS
+    # > 0.01 (about -40 dBFS). Rendered at a tenth of the gain, so the limiter
+    # stays out of the way, then scaled back. (At the full gain the chord's
+    # peaks, about 0.93-1.07, do touch the -1 dBFS limiter.)
+    chord = [cls(note, footage, RATE) for cls, footage in STOPS for note in CHORD]
+    quiet, hits = render_pipes(native, chord, seed=7, gain=DEFAULT_GAIN / 10)
+    assert hits == 0
+    assert rms(quiet) * 10 < 0.5
+    assert np.abs(quiet).max() * 10 < 1.5
+    alone, _ = render_pipes(native, principals(1), seed=7)
+    assert rms(alone) > 0.01

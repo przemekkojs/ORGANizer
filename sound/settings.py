@@ -23,7 +23,7 @@ class SoundSettings:
     device: str | None = None
     buffer_size: int = 512
     sample_rate: int = 48000
-    max_polyphony: int = 256
+    max_polyphony: int = 2048
     master_volume: float = 0.8
     driver: str = DRIVER_SHARED
     sample_bits: int = 16  # sampler memory format (not used yet)

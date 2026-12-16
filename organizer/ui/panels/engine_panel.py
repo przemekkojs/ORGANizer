@@ -34,6 +34,7 @@ from organizer.models.engine_options import (
     MIN_TUNING_A4,
 )
 from organizer.ui.dialogs.engine_startup_dialog import EngineStartupDialog
+from organizer.ui.render_scope import Panel
 from sound.devices import device_for_driver, filter_devices, migrate_device_name
 from sound.settings import (
     DRIVER_SHARED,
@@ -64,7 +65,7 @@ _STATUS_TEXT = {
 
 
 class EnginePanel:
-    # Device, buffer size and sample rate restart the engine process, so
+    # Device, buffer size and sample rate reopen the audio stream, so
     # their edits are collected and applied once after this quiet period.
     ENGINE_DEBOUNCE_MS = 400
 
@@ -142,14 +143,19 @@ class EnginePanel:
         self.engine_status = QLabel()
         self.engine_status.setObjectName("engine-status")
         self.engine_status.setWordWrap(True)
-        form.addRow("Status:", self.engine_status)
+        self.engine_limiter = QLabel("Limiter")
+        self.engine_limiter.setObjectName("engine-limiter")
+        self.engine_limiter.setProperty("active", "false")
+        status_row = QHBoxLayout()
+        status_row.addWidget(self.engine_status, 1)
+        status_row.addWidget(self.engine_limiter)
+        form.addRow("Status:", status_row)
         self.engine_stats = QLabel()
         self.engine_stats.setObjectName("engine-stats")
         form.addRow("Activity:", self.engine_stats)
         self.engine_body.addWidget(form_host)
 
-        self.engine_enabled.toggled.connect(
-            lambda on: self._engine_apply(enabled=bool(on)))
+        self.engine_enabled.toggled.connect(self._engine_enabled_toggled)
         self.engine_driver.currentIndexChanged.connect(self._engine_driver_changed)
         self.engine_device.currentIndexChanged.connect(
             lambda _i: self._engine_defer(device=self.engine_device.currentData()))
@@ -212,6 +218,7 @@ class EnginePanel:
         service.stage_changed.connect(self._engine_stage_changed)
         service.error_occurred.connect(self._engine_error)
         service.stats_changed.connect(self._engine_stats_changed)
+        service.limiter_changed.connect(self._engine_limiter_changed)
 
     # ---- render (sync widgets from settings) -----------------------------
     def _render_engine(self) -> None:
@@ -301,6 +308,12 @@ class EnginePanel:
         self._engine_defer(driver=driver, device=device)
 
     # ---- widget -> settings ----------------------------------------------
+    def _engine_enabled_toggled(self, on: bool) -> None:
+        """A user edit (not a status slot): whether the engine plays decides
+        whether registers are available without the host port."""
+        self._engine_apply(enabled=bool(on))
+        self._refresh(Panel.GENERALS)
+
     def _engine_apply(self, **changes) -> None:
         current = self.sound_service.settings
         updated = replace(current, **changes)
@@ -376,6 +389,12 @@ class EnginePanel:
     def _engine_stats_changed(self, active_pipes: int, underruns: int) -> None:
         self.engine_stats.setText(
             f"{active_pipes} pipes sounding, {underruns} underruns")
+
+    def _engine_limiter_changed(self, active: bool) -> None:
+        self.engine_limiter.setProperty("active", "true" if active else "false")
+        style = self.engine_limiter.style()
+        style.unpolish(self.engine_limiter)
+        style.polish(self.engine_limiter)
 
     # ---- startup dialog --------------------------------------------------
     def _engine_open_dialog(self) -> None:

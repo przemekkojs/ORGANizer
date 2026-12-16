@@ -89,6 +89,14 @@ class ProfilesPanel:
         self.statusBar().showMessage(message, 10000)
 
     def _show_virtual_midi_unavailable(self, detail: str) -> None:
+        if self.sound_service.plays_locally():
+            # The built-in engine sounds without Hauptwerk: no modal warning.
+            self.statusBar().showMessage(
+                "Hauptwerk ports not found; the built-in sound engine plays "
+                "on its own. " + detail,
+                10000,
+            )
+            return
         show_warning(
             self,
             "ORGANizer Virtual MIDI port unavailable",

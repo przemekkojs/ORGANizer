@@ -79,6 +79,8 @@ class MainWindow(
         self.sound_service = sound_service or SoundService(
             self.organ_service, self.midi_service, parent=self
         )
+        # With the built-in engine playing, registers work without Hauptwerk.
+        self.midi_service.set_local_sound(self.sound_service.plays_locally)
         # Audio output device names for the Engine tab (lazy, injectable).
         self._device_lister = device_lister or list_output_devices
         self.setWindowTitle("ORGANizer")

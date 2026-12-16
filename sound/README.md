@@ -1,7 +1,10 @@
 # sound
 
 Built-in sound engine. Qt-free; never imports `organizer` or `midi`. It runs in
-its own process and is driven only by the messages in `protocol.py`.
+its own process and is driven only by the messages in `protocol.py`. Audio is
+rendered by the Rust crate `native/organ_engine` (Python module `organ_engine`):
+build it with `python tools/build_engine.py`; `--check` tells whether the build
+is current.
 
 ## Pipes and voices
 
@@ -17,42 +20,84 @@ its own process and is driven only by the messages in `protocol.py`.
 
 ## Mixing
 
-- `mixer.py`: `Mixer(sample_rate, max_polyphony, attack_ms, release_ms, seed)`
-  with `note_on(key, pipe, gain=DEFAULT_GAIN)`, `note_off`, `release_all`,
-  `process(frames)` (a reused buffer) and `set_master` / `set_max_polyphony`.
-  Slots start at a random phase; beyond the polyphony limit releasing slots
-  are stolen first, then the oldest sounding one (fast ramp-out, no click).
-  Per-note bookkeeping (free-slot stack, age heaps for stealing, incremental
-  active count) never scans all slots and is independent of the slot count,
-  so the cap can be raised (`MAX_POLYPHONY` 16384) cheaply.
-- `kernel.py`: the numba `render` kernel (`cache=True`), ending in a `tanh`
-  safety limiter; it returns the sounding plus releasing slot count.
+- `sources.py`: `TableData` (table, attack, release) and `Layer` (source key,
+  builder, rate, gain, pan); a pipe's `layers()` returns what it plays.
+- `native.py`: `load_native()` / `create_engine()` import the build from
+  `native/organ_engine/build/site` and check `API_VERSION`
+  (`NativeEngineUnavailable` otherwise); `source_hash()` detects stale builds.
+- `native_mixer.py`: `NativeMixer(engine, sample_rate, max_polyphony)` with
+  `note_on(key, pipe, gain=DEFAULT_GAIN)`, `note_off`, `release_all`,
+  `set_master`, `set_max_polyphony`, `remove_sources(predicate)` and `close`.
+  Keys are `(keyboard_id, voice_id, note)`; each source is uploaded once.
+- `native/organ_engine`: wavetable sources, voice slots (beyond the polyphony
+  limit releasing ones are stolen first, then the oldest sounding one, with a
+  short fade), one bus per keyboard, limiter, and a fixed pool of render
+  threads. The Rust `Engine::render` never allocates, frees or takes a blocking
+  lock; the Python `render` runs without the GIL and adds one small
+  buffer-descriptor allocation and an uncontended read lock, and waiting on the
+  render threads yields the CPU after 20 us.
 
 ## Protocol and core
 
 - `protocol.py`: frozen, picklable messages. App -> engine: `VoiceAdded`,
   `VoiceChanged`, `VoiceRemoved`, `KeyboardsChanged`, `DrawnState`,
-  `NoteEvent`, `SettingsChanged`, `ReleaseAll` (release every pipe and forget
-  held notes; voices, keyboards and the drawn state stay), `Shutdown`,
-  `FullSync`. Engine -> app: `Stage`, `Ready`, `Failed`, `Stats`.
-- `core.py`: `SoundEngineCore(mixer_factory)` with `handle(message)` and
-  `process(frames)`; what sounds is held notes x drawn voices of the keyboard
-  on that channel.
+  `NoteEvent`, `SettingsChanged` (sample rate, polyphony, master),
+  `AudioConfigChanged` (device, buffer size, driver), `ReleaseAll` (release
+  every pipe and forget held notes; voices, keyboards and the drawn state
+  stay), `Shutdown`, `FullSync`. Engine -> app: `Stage`, `Ready`, `Failed`
+  (fatal), `StreamStatus(open, error, driver)`,
+  `Stats(active_pipes, underruns, limiter_active)`.
+- `core.py`: `SoundEngineCore(mixer_factory)` with `handle(message)`; what
+  sounds is held notes x drawn voices of the keyboard on that channel.
 
 ## Process
 
-- `entry.py`: `run(inbox, outbox, settings, backend_factory=None)`, the light
-  spawn target (the app never imports numba); it calls
-  `process.run_sound_process`.
-- `process.py`: opens the audio backend (`SoundDeviceBackend` or an injected
-  one), reports `Stage`s then `Ready` or `Failed`, then `Stats` every
-  `STATS_INTERVAL` (0.25 s). Only the audio callback thread touches the core; a new sample rate
-  reopens the stream in the same process.
+- `entry.py`: `run(inbox, outbox, settings, backend_factory=None,
+  engine_factory=None)`, the light spawn target (the app never imports numpy or
+  the native module); it calls `process.run_sound_process`.
+- `process.py`: the main thread creates the engine, opens and closes the audio
+  backend (`SoundDeviceBackend` or an injected one) and sends `Stage`s, a
+  `StreamStatus` per open attempt, `Ready`, then `Stats` every `STATS_INTERVAL`
+  (0.25 s); a control thread is the only one touching the core and mixer; the
+  audio callback only calls `engine.render`. A new device, buffer size, driver
+  or sample rate reopens the stream in the same process. A failed open or a
+  stream that stops by itself leaves the process alive and silent until
+  `AudioConfigChanged`, a new sample rate or `Shutdown`; `Failed` (a startup
+  error or a render panic) ends it.
 - `devices.py`: `list_output_devices()` returns `"<name>, <host API>"`;
   `resolve_output_device(name, sd)` maps a saved (qualified or bare) name to a
   PortAudio index.
 - `settings.py`: `SoundSettings` / `SoundSettingsStore` (JSON, clamped);
-  `driver` is `"shared"` or `"wasapi-exclusive"`.
-- Exclusive mode: `process.py` opens a WASAPI exclusive stream
-  (`devices.filter_devices` / `resolve_output_device(..., driver)`); if it
-  fails the engine reports `Failed` (the app then falls back to shared).
+  `driver` is `"shared"` or `"wasapi-exclusive"`; `max_polyphony` defaults to
+  2048.
+- Exclusive mode: a WASAPI exclusive stream. If it fails to open, the app saves
+  shared and sends `AudioConfigChanged`.
+
+## Measurements
+
+2026-12-16, Intel Core i7-9700KF (8 cores, 8 threads), Windows 10 19045,
+release build of `organ_engine`, 48000 Hz, 60 s per run, silent. Load: 200
+table sources of 65536 float32 (52 MB). Other programs were running and may
+have loaded the machine or held a device (Hauptwerk, loopMIDI, Avast, Google
+Drive; about 4 % CPU when checked).
+
+`tests/sound/test_engine_perf.py` (`ORGANIZER_PERF=1`, offline, 2000 pipes,
+512 frames, 8 threads): p50 0.856 ms, p99 1.930 ms, max 3.236 ms.
+
+`tools/engine_dropout_check.py` could not open the default output ("USB Audio
+CODEC", probably in use by another program): all three loads failed in shared
+mode (`Device unavailable [PaErrorCode -9985]`) and in wasapi-exclusive mode
+(`Invalid device [PaErrorCode -9996]`). The lines below are from a second "USB
+audio CODEC" output chosen with `--device` (shared: MME; exclusive: WASAPI).
+
+| driver | buffer / pipes | result |
+|---|---|---|
+| shared | 512 / 2000 | `underruns=0 p99_render_ms=1.262 max_render_ms=1.723 threads=8` |
+| shared | 256 / 1000 | `underruns=0 p99_render_ms=0.422 max_render_ms=1.025 threads=8` |
+| shared | 128 / 500 | `underruns=0 p99_render_ms=0.184 max_render_ms=0.364 threads=8` |
+| wasapi-exclusive | 512 / 2000 | `underruns=0 p99_render_ms=1.041 max_render_ms=1.234 threads=8` |
+| wasapi-exclusive | 256 / 1000 | `underruns=0 p99_render_ms=0.345 max_render_ms=0.416 threads=8` |
+| wasapi-exclusive | 128 / 500 | `underruns=0 p99_render_ms=0.161 max_render_ms=0.323 threads=8` |
+
+No underruns at 512 / 2000 in shared mode, so the default `max_polyphony` is
+2048 (saved settings keep their value).

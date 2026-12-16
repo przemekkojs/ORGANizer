@@ -1,9 +1,12 @@
 """Test doubles for the sound package."""
 from __future__ import annotations
 
+import itertools
+from types import SimpleNamespace
+
 import numpy as np
 
-from sound.mixer import DEFAULT_GAIN
+from sound.native_mixer import DEFAULT_GAIN
 
 
 class RecordingMixer:
@@ -15,6 +18,8 @@ class RecordingMixer:
         self.master = 1.0
         self.calls: list[tuple] = []
         self.sounding: dict = {}
+        self.closed = False
+        self.removed: list = []  # the predicates given to remove_sources
 
     def note_on(self, key, pipe, gain: float = DEFAULT_GAIN) -> None:
         self.calls.append(("on", key, pipe))
@@ -28,9 +33,14 @@ class RecordingMixer:
         self.calls.append(("release_all",))
         self.sounding.clear()
 
-    def process(self, frames: int) -> np.ndarray:
-        self.calls.append(("process", frames))
-        return np.zeros(frames, dtype=np.float32)
+    def remove_sources(self, predicate) -> int:
+        self.calls.append(("remove_sources",))
+        self.removed.append(predicate)
+        return 0
+
+    def close(self) -> None:
+        self.calls.append(("close",))
+        self.closed = True
 
     def set_master(self, value: float) -> None:
         self.master = value
@@ -59,26 +69,124 @@ class MixerFactory:
         return self.created[-1]
 
 
+class FakeNativeEngine:
+    """The ``organ_engine.Engine`` API without Rust; records every call."""
+
+    def __init__(self, sample_rate: int = 48000, max_polyphony: int = 256,
+                 threads: int = 0, seed: int | None = None):
+        self.sample_rate = sample_rate
+        self.max_polyphony = max_polyphony
+        self.calls: list[tuple] = []
+        self.poisoned = False
+        self.closed = False
+        self._held: set[int] = set()
+        self._source_ids = itertools.count(0)
+        self._sources: set[int] = set()
+
+    def _record(self, method: str, *args) -> None:
+        self.calls.append((method, args))
+
+    def named(self, method: str) -> list[tuple]:
+        return [args for name, args in self.calls if name == method]
+
+    def add_table(self, data, attack_ms: float = 8.0, release_ms: float = 60.0) -> int:
+        self._record("add_table", data, attack_ms, release_ms)
+        source_id = next(self._source_ids)
+        self._sources.add(source_id)
+        return source_id
+
+    def remove_source(self, source_id: int) -> None:
+        self._record("remove_source", source_id)
+        self._sources.discard(source_id)
+
+    def start(self, handle: int, source_id: int, bus: int, rate: float,
+              gain: float, pan: float = 0.0) -> None:
+        self._record("start", handle, source_id, bus, rate, gain, pan)
+        self._held.add(handle)
+
+    def release(self, handle: int) -> None:
+        self._record("release", handle)
+        self._held.discard(handle)
+
+    def release_all(self) -> None:
+        self._record("release_all")
+        self._held.clear()
+
+    def set_master(self, value: float) -> None:
+        self._record("set_master", value)
+
+    def set_max_polyphony(self, n: int) -> None:
+        self._record("set_max_polyphony", n)
+        self.max_polyphony = n
+
+    def set_sample_rate(self, rate: int) -> None:
+        self._record("set_sample_rate", rate)
+        self.sample_rate = rate
+
+    def set_bus_param(self, bus: int, param: int, value: float) -> None:
+        self._record("set_bus_param", bus, param, value)
+
+    def flush(self) -> None:
+        self._record("flush")
+
+    def render(self, out: np.ndarray) -> None:
+        self._record("render", len(out))
+        out[...] = 0.25 if self._held else 0.0
+
+    def stats(self) -> SimpleNamespace:
+        self._record("stats")
+        return SimpleNamespace(
+            active=len(self._held), stolen_total=0, limiter_hits=0, rejected=0,
+            render_ns_last=0, render_ns_max=0, backlog=0,
+            sources=len(self._sources), source_bytes=0, threads=1)
+
+    def close(self) -> None:
+        self._record("close")
+        self.closed = True
+
+
+def make_fake_engine(sample_rate: int, max_polyphony: int) -> FakeNativeEngine:
+    """Module-level factory, so it pickles for spawn."""
+    return FakeNativeEngine(sample_rate, max_polyphony)
+
+
 class FakeAudioBackend:
-    """Audio backend without a device: tests pull buffers via ``callback``."""
+    """Audio backend without a device: tests fill buffers via ``callback``
+    (the ``render`` given to ``open``, which writes ``(frames, 2)`` in place).
+
+    ``fail_on_open`` fails every open; ``fail_on_attempts`` maps 1-based open
+    attempt numbers to the exception that attempt raises. ``opens`` lists the
+    successful opens only."""
 
     def __init__(self, fail_on_open: BaseException | None = None,
-                 devices: tuple[str, ...] = ("Fake Output",)):
+                 devices: tuple[str, ...] = ("Fake Output",),
+                 fail_on_attempts: dict[int, BaseException] | None = None):
         self.fail_on_open = fail_on_open
+        self.fail_on_attempts = dict(fail_on_attempts or {})
         self.devices = list(devices)
+        self.attempts = 0
         self.opens: list[tuple] = []
         self.closes = 0
         self.callback = None
         self.is_open = False
+        self.active = False
         self.last_exclusive = None
+        self.underruns = 0
 
-    def open(self, device, sample_rate, buffer_size, callback, exclusive=False) -> None:
-        if self.fail_on_open is not None:
-            raise self.fail_on_open
+    def open(self, device, sample_rate, buffer_size, render, exclusive=False) -> None:
+        self.attempts += 1
+        failure = self.fail_on_attempts.get(self.attempts, self.fail_on_open)
+        if failure is not None:
+            raise failure
         self.last_exclusive = exclusive
         self.opens.append((device, sample_rate, buffer_size))
-        self.callback = callback
+        self.callback = render
         self.is_open = True
+        self.active = True
+
+    def is_active(self) -> bool:
+        """False once a test sets ``active = False`` (the stream died)."""
+        return self.is_open and self.active
 
     def close(self) -> None:
         if self.is_open:

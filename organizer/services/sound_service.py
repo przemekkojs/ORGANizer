@@ -6,10 +6,17 @@ and forwards keyboard notes from the driver tap. Threads:
 - Qt thread: ``start``/``stop``/``apply_settings``/``sync*`` and the 30 ms
   ``poll`` timer (drains engine -> app messages, emits the signals).
 - MIDI input thread: the tap listener only does a non-blocking
-  ``SimpleQueue.put`` (or drops the note when the engine is not running).
+  ``SimpleQueue.put`` (or drops the note when the engine is not ready).
 - Sender thread (one per process): the only place that calls ``send`` on the
   app -> engine pipe, so a full pipe never blocks the Qt or MIDI thread and
   every message keeps its order.
+
+A device, buffer size or driver change reopens the audio stream inside the
+running process (``AudioConfigChanged``). The status is RUNNING only while the
+process is ready and its last ``StreamStatus`` was open; the registry, drawn
+state and notes are mirrored whenever it is ready, stream or not. A *failed
+open* in WASAPI exclusive mode falls back to shared; a stream that stops by
+itself and a fatal ``Failed`` never change the saved driver.
 
 ``FullSync`` is sent on ``Ready`` (start/restart) and by ``sync_registry``
 (profile load/create/delete/import); everything else is incremental and
@@ -32,6 +39,8 @@ from typing import Any, Protocol
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from sound.protocol import (
+    STREAM_STOPPED,
+    AudioConfigChanged,
     DrawnState,
     Failed,
     FullSync,
@@ -43,6 +52,7 @@ from sound.protocol import (
     Shutdown,
     Stage,
     Stats,
+    StreamStatus,
     VoiceAdded,
     VoiceChanged,
     VoiceRemoved,
@@ -81,7 +91,7 @@ class _SpawnedProcess:
     """``sound.entry.run`` in a ``spawn`` child with two one-way pipes.
 
     The target is the light ``sound.entry`` module, so this process never
-    imports numpy/numba; the child imports ``sound.process`` itself."""
+    imports numpy or the native engine; the child imports ``sound.process``."""
 
     def __init__(self, settings: SoundSettings) -> None:
         import multiprocessing
@@ -176,6 +186,7 @@ class SoundService(QObject):
     error_occurred = Signal(str)
     stats_changed = Signal(int, int)
     driver_fallback = Signal(str)
+    limiter_changed = Signal(bool)
 
     def __init__(
         self,
@@ -196,6 +207,9 @@ class SoundService(QObject):
         # Read by the MIDI thread: the queue to enqueue notes on, or None.
         self._note_queue: queue.SimpleQueue | None = None
         self._status = STOPPED
+        self._ready = False  # the engine process sent Ready
+        self._stream_open = False  # its last StreamStatus
+        self._limiter_active = False
         self._active_pipes = 0
         self._shut_down = False
         self._sent_voices: dict[int, VoiceAdded] = {}
@@ -234,12 +248,20 @@ class SoundService(QObject):
     def status(self) -> str:
         return self._status
 
+    def plays_locally(self) -> bool:
+        """Whether this app makes the sound: enabled, and the engine process
+        is not blocked by ``ORGANIZER_DISABLE_SOUND``."""
+        return self._settings.enabled and not self._spawn_blocked()
+
+    def _spawn_blocked(self) -> bool:
+        return self._factory is None and bool(os.environ.get(DISABLE_ENV))
+
     # -- lifecycle (Qt thread) ------------------------------------------
 
     def start(self) -> None:
         if self._shut_down or self._session is not None or not self._settings.enabled:
             return
-        if self._factory is None and os.environ.get(DISABLE_ENV):
+        if self._spawn_blocked():
             return
         factory = self._factory or _SpawnedProcess
         self._set_status(STARTING)
@@ -248,7 +270,10 @@ class SoundService(QObject):
         except Exception as exc:  # noqa: BLE001 - reported to the UI
             # LOG: logger.exception("Could not start the sound engine")
             reason = str(exc) or type(exc).__name__
+            # No process to reopen: the fallback is a new start.
             if self._fallback_to_shared(reason):
+                self._set_status(STOPPED)
+                self.start()
                 return
             self._set_status(ERROR)
             self.error_occurred.emit(reason)
@@ -293,15 +318,18 @@ class SoundService(QObject):
             return
         if ((new.device, new.buffer_size, new.driver)
                 != (old.device, old.buffer_size, old.driver)):
-            self.restart()
-        elif ((new.sample_rate, new.max_polyphony, new.master_volume)
-              != (old.sample_rate, old.max_polyphony, old.master_volume)):
+            self._send_audio_config()
+        if ((new.sample_rate, new.max_polyphony, new.master_volume)
+                != (old.sample_rate, old.max_polyphony, old.master_volume)):
             self._send(SettingsChanged(int(new.sample_rate), int(new.max_polyphony),
                                        float(new.master_volume)))
 
     def _teardown(self, graceful: bool) -> None:
         session, self._session = self._session, None
         self._note_queue = None
+        self._ready = False
+        self._stream_open = False
+        self._set_limiter(False)
         self._active_pipes = 0
         self._timer.stop()
         self._sent_voices = {}
@@ -311,18 +339,39 @@ class SoundService(QObject):
             session.close(graceful)
 
     def _fallback_to_shared(self, reason: str) -> bool:
-        """Exclusive mode failed to open: save shared and start again.
+        """Exclusive mode failed to open: save shared. The caller reopens.
 
         Only runs while the setting is exclusive, so it cannot loop."""
         if self._settings.driver != DRIVER_WASAPI_EXCLUSIVE:
             return False
-        self._teardown(graceful=True)
         self._settings = replace(self._settings, driver=DRIVER_SHARED)
         self._store.save(self._settings)
         self.driver_fallback.emit(reason)
-        self._set_status(STOPPED)
-        self.start()
         return True
+
+    def _stream_status(self, msg: StreamStatus) -> None:
+        self._stream_open = bool(msg.open)
+        if msg.open:
+            if self._ready:
+                self._set_status(RUNNING)
+            return
+        self._active_pipes = 0
+        self._set_limiter(False)
+        error = msg.error or "audio stream failed to open"
+        failed_open = (msg.error != STREAM_STOPPED
+                       and msg.driver == DRIVER_WASAPI_EXCLUSIVE)
+        if failed_open and self._fallback_to_shared(error):
+            if self._ready:
+                self._set_status(STOPPED)  # until the shared stream opens
+            self._send_audio_config()
+            return
+        self._set_status(ERROR)
+        self.error_occurred.emit(error)
+
+    def _set_limiter(self, active: bool) -> None:
+        if active != self._limiter_active:
+            self._limiter_active = active
+            self.limiter_changed.emit(active)
 
     def _fail(self, error: str) -> None:
         self._teardown(graceful=True)
@@ -347,7 +396,7 @@ class SoundService(QObject):
             if self._drain(session):
                 self._fail("Sound engine process exited unexpectedly")
             return
-        if self._status == RUNNING:
+        if self._ready:
             # Safety net: applied state changes that reached no hook.
             self.sync()
 
@@ -367,19 +416,27 @@ class SoundService(QObject):
     def _handle_message(self, msg: Any) -> None:
         if isinstance(msg, Stage):
             self.stage_changed.emit(msg.name, float(msg.fraction))
+        elif isinstance(msg, StreamStatus):
+            self._stream_status(msg)
         elif isinstance(msg, Ready):
-            self._set_status(RUNNING)
+            self._ready = True
+            if self._stream_open:
+                self._set_status(RUNNING)
             self.sync_registry()
             if self._session is not None:
                 self._note_queue = self._session.queue
         elif isinstance(msg, Failed):
-            if not self._fallback_to_shared(msg.error):
-                self._fail(msg.error)
-        elif isinstance(msg, Stats):
+            self._fail(msg.error)  # fatal: never a reason to change driver
+        elif isinstance(msg, Stats) and self._status == RUNNING:
+            self._set_limiter(bool(msg.limiter_active))
             self._active_pipes = int(msg.active_pipes)
             self.stats_changed.emit(int(msg.active_pipes), int(msg.underruns))
 
     # -- app -> engine ---------------------------------------------------
+
+    def _send_audio_config(self) -> None:
+        s = self._settings
+        self._send(AudioConfigChanged(s.device, int(s.buffer_size), s.driver))
 
     def _send(self, msg: Any) -> None:
         if self._session is not None:
@@ -410,7 +467,7 @@ class SoundService(QObject):
 
     def sync_registry(self) -> None:
         """Send the whole registry and drawn state (clears held keys)."""
-        if self._status != RUNNING:
+        if not self._ready:
             return
         voices, keyboards = self._snapshot()
         drawn = self._drawn()
@@ -419,7 +476,7 @@ class SoundService(QObject):
 
     def sync_structure(self) -> None:
         """Send voice/keyboard differences from the last sent snapshot."""
-        if self._status != RUNNING:
+        if not self._ready:
             return
         voices, keyboards = self._snapshot()
         sent = self._sent_voices
@@ -439,7 +496,7 @@ class SoundService(QObject):
 
     def sync_drawn(self) -> None:
         """Send ``DrawnState`` if the effectively drawn voices changed."""
-        if self._status != RUNNING:
+        if not self._ready:
             return
         drawn = self._drawn()
         if drawn != self._sent_drawn:
@@ -453,5 +510,5 @@ class SoundService(QObject):
     def release_all(self) -> None:
         """Release every sounding pipe (MIDI input stopped or was lost, so
         held keys' Note Offs may never come). Ordered after queued notes."""
-        if self._status == RUNNING:
+        if self._ready:
             self._send(ReleaseAll())
