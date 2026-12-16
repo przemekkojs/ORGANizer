@@ -2,7 +2,6 @@
 import os
 import sys
 import types
-from dataclasses import replace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -10,7 +9,6 @@ import pytest  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication,
-    QCheckBox,
     QComboBox,
     QLabel,
     QProgressBar,
@@ -71,7 +69,7 @@ def env(tmp_path, monkeypatch):
 @pytest.fixture
 def loaded(tmp_path):
     window, midi, lister = _make(tmp_path, SoundSettings(
-        enabled=True, device="Headphones", buffer_size=1024,
+        device="Headphones", buffer_size=1024,
         sample_rate=96000, max_polyphony=128, master_volume=0.5,
     ))
     yield window, lister
@@ -113,9 +111,8 @@ def test_engine_tab_exists_and_is_owned_by_engine_panel(env):
     assert PANEL_TAB_KEYS[Panel.ENGINE] == "Engine"
 
 
-def test_widgets_have_object_names_and_enabled_by_default(env):
+def test_widgets_have_object_names(env):
     window, _ = env
-    assert _w(window, QCheckBox, "engine-enabled").isChecked()
     _w(window, QComboBox, "engine-device")
     buffer = _w(window, QSpinBox, "engine-buffer")
     assert (buffer.minimum(), buffer.maximum()) == (64, 4096)
@@ -127,15 +124,6 @@ def test_widgets_have_object_names_and_enabled_by_default(env):
     assert (volume.minimum(), volume.maximum()) == (0, 100)
     _w(window, QLabel, "engine-status")
     _w(window, QLabel, "engine-stats")
-
-
-def test_unchecking_enabled_applies_disabled_settings(env, monkeypatch):
-    window, _ = env
-    calls = _spy(window, monkeypatch)
-    _w(window, QCheckBox, "engine-enabled").setChecked(False)
-    assert len(calls) == 1
-    assert calls[0] == replace(SoundSettings(), enabled=False)
-    assert window.sound_service.settings.enabled is False
 
 
 def test_widgets_reflect_loaded_settings(loaded):
@@ -219,21 +207,6 @@ def test_non_restart_changes_apply_immediately(env, monkeypatch):
     assert calls[-1].max_polyphony == 2049
     _w(window, QSlider, "engine-volume").setValue(10)
     assert calls[-1].master_volume == pytest.approx(0.1)
-
-
-def test_enabled_toggle_refreshes_generals(env, monkeypatch):
-    # Whether the engine plays decides register availability without the host.
-    window, _ = env
-    calls = _spy(window, monkeypatch)
-    refreshed = []
-    original = window._refresh
-    monkeypatch.setattr(
-        window, "_refresh", lambda *panels: (refreshed.append(panels), original(*panels))
-    )
-    enabled = _w(window, QCheckBox, "engine-enabled")
-    enabled.setChecked(not enabled.isChecked())
-    assert calls[-1].enabled is enabled.isChecked()
-    assert (Panel.GENERALS,) in refreshed
 
 
 def test_pending_change_is_flushed_on_close(tmp_path):

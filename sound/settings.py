@@ -19,7 +19,6 @@ SAMPLE_BITS = (16, 24)
 
 @dataclass
 class SoundSettings:
-    enabled: bool = True
     device: str | None = None
     buffer_size: int = 512
     sample_rate: int = 48000
@@ -92,8 +91,6 @@ class SoundSettingsStore:
             return s
         if not isinstance(data, dict):
             return s
-        if isinstance(data.get("enabled"), bool):
-            s.enabled = data["enabled"]
         if isinstance(data.get("device"), str):
             s.device = data["device"]
         if _is_num(data.get("buffer_size")):
@@ -113,4 +110,10 @@ class SoundSettingsStore:
         return s
 
     def save(self, settings: SoundSettings) -> None:
-        _write_json(self.path, asdict(settings))
+        data = asdict(settings)
+        # A legacy "enabled" marks a pending migration: keep it until
+        # drop_legacy_enabled removes it.
+        stored = _read_object(self.path)
+        if "enabled" in stored:
+            data["enabled"] = stored["enabled"]
+        _write_json(self.path, data)

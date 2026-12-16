@@ -50,12 +50,21 @@ def _tree(tmp_path):
 
 def test_legacy_off_writes_off_into_profiles_and_bumps_version(tmp_path):
     paths = [_profile(tmp_path, "One"), _profile(tmp_path, "Two", version=1)]
-    newer = _profile(tmp_path, "Three", version=3)
     switch = _switch(tmp_path, False)
     assert _migrate(tmp_path) == []
-    for path in (*paths, newer):
+    for path in paths:
         assert _read(path)["state"]["engine_mode"] == "off"
         assert _read(path)["version"] == 3
+    assert _read(switch) == {"buffer_size": 256}
+
+
+def test_profile_saved_by_this_build_keeps_its_mode(tmp_path):
+    # Version 3 omits the default mode: a retry must not switch it off again.
+    path = _profile(tmp_path, "One", version=3)
+    switch = _switch(tmp_path, False)
+    before = path.read_bytes()
+    assert _migrate(tmp_path) == []
+    assert path.read_bytes() == before
     assert _read(switch) == {"buffer_size": 256}
 
 

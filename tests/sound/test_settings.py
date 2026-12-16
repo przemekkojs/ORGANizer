@@ -9,7 +9,7 @@ def test_defaults_when_missing(tmp_path):
 
 def test_round_trip_creates_parent(tmp_path):
     store = SoundSettingsStore(tmp_path / "sub" / "s.json")
-    s = SoundSettings(enabled=False, device="Dev", buffer_size=256,
+    s = SoundSettings(device="Dev", buffer_size=256,
                       sample_rate=44100, max_polyphony=64, master_volume=0.5)
     store.save(s)
     assert store.load() == s
@@ -98,3 +98,24 @@ def test_polyphony_clamped_to_16384(tmp_path):
     for raw, want in ((100000, 16384), (3, 8), (16384, 16384)):
         p.write_text(json.dumps({"max_polyphony": raw}), encoding="utf-8")
         assert SoundSettingsStore(p).load().max_polyphony == want
+
+
+def test_settings_file_no_longer_has_enabled(tmp_path):
+    import json
+    p = tmp_path / "s.json"
+    store = SoundSettingsStore(p)
+    store.save(SoundSettings())
+    assert "enabled" not in json.loads(p.read_text(encoding="utf-8"))
+    p.write_text('{"enabled": false, "buffer_size": 256}', encoding="utf-8")
+    assert store.load() == SoundSettings(buffer_size=256)
+
+
+def test_save_keeps_a_stored_legacy_enabled(tmp_path):
+    # A pending migration retry depends on it; only drop_legacy_enabled removes it.
+    import json
+    p = tmp_path / "s.json"
+    p.write_text('{"enabled": false}', encoding="utf-8")
+    store = SoundSettingsStore(p)
+    store.save(SoundSettings(buffer_size=256))
+    data = json.loads(p.read_text(encoding="utf-8"))
+    assert data["enabled"] is False and data["buffer_size"] == 256

@@ -18,9 +18,11 @@ state and notes are mirrored whenever it is ready, stream or not. A *failed
 open* in WASAPI exclusive mode falls back to shared; a stream that stops by
 itself and a fatal ``Failed`` never change the saved driver.
 
-``FullSync`` is sent on ``Ready`` (start/restart) and by ``sync_registry``
-(profile load/create/delete/import); everything else is incremental and
-diffed against the last sent snapshot. Every new process starts clean, so held
+The profile's engine mode decides whether there is a process at all
+(``"off"``, or a mode that cannot run yet, has none). ``FullSync`` is sent on
+``Ready`` (start/restart) and by ``sync_registry`` (profile replaced or mode
+changed); everything else, tuning and swell/tremolo modulation included, is
+incremental and diffed against the last sent snapshot. Every new process starts clean, so held
 notes are released implicitly on stop/restart/crash. ``ReleaseAll`` is sent
 when the MIDI service resets its note inputs (``note_inputs_reset``: rescan
 start/end, endpoint (re)connect/configure, shutdown).
@@ -38,13 +40,16 @@ from typing import Any, Protocol
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
+from organizer.models.engine_options import effective_engine_mode, read_temperament, read_tuning_a4
 from sound.protocol import (
     STREAM_STOPPED,
     AudioConfigChanged,
     DrawnState,
     Failed,
     FullSync,
+    KeyboardModulation,
     KeyboardsChanged,
+    ModulationChanged,
     NoteEvent,
     Ready,
     ReleaseAll,
@@ -53,6 +58,7 @@ from sound.protocol import (
     Stage,
     Stats,
     StreamStatus,
+    TuningChanged,
     VoiceAdded,
     VoiceChanged,
     VoiceRemoved,
@@ -215,6 +221,8 @@ class SoundService(QObject):
         self._sent_voices: dict[int, VoiceAdded] = {}
         self._sent_keyboards: KeyboardsChanged | None = None
         self._sent_drawn: DrawnState | None = None
+        self._sent_tuning: TuningChanged | None = None
+        self._sent_modulation: ModulationChanged | None = None
         self._timer = QTimer(self)
         self._timer.setInterval(POLL_INTERVAL_MS)
         self._timer.timeout.connect(self.poll)
@@ -226,6 +234,10 @@ class SoundService(QObject):
         inputs_reset = getattr(midi_service, "note_inputs_reset", None)
         if inputs_reset is not None:
             inputs_reset.connect(self.release_all)
+        add_tremolo = getattr(organ_service, "add_tremolo_listener", None)
+        self._remove_tremolo_listener = (
+            add_tremolo(lambda _control_id: self.sync_modulation())
+            if add_tremolo is not None else None)
 
     @staticmethod
     def default_store_path(organ_service) -> Path:
@@ -248,10 +260,15 @@ class SoundService(QObject):
     def status(self) -> str:
         return self._status
 
+    @property
+    def engine_mode(self) -> str:
+        """The profile's mode, as far as it can run today."""
+        return effective_engine_mode(self._organ.state.engine_mode)
+
     def plays_locally(self) -> bool:
-        """Whether this app makes the sound: enabled, and the engine process
-        is not blocked by ``ORGANIZER_DISABLE_SOUND``."""
-        return self._settings.enabled and not self._spawn_blocked()
+        """Whether this app makes the sound: the mode is not off, and the
+        engine process is not blocked by ``ORGANIZER_DISABLE_SOUND``."""
+        return self.engine_mode != "off" and not self._spawn_blocked()
 
     def _spawn_blocked(self) -> bool:
         return self._factory is None and bool(os.environ.get(DISABLE_ENV))
@@ -259,7 +276,7 @@ class SoundService(QObject):
     # -- lifecycle (Qt thread) ------------------------------------------
 
     def start(self) -> None:
-        if self._shut_down or self._session is not None or not self._settings.enabled:
+        if self._shut_down or self._session is not None or self.engine_mode == "off":
             return
         if self._spawn_blocked():
             return
@@ -298,22 +315,21 @@ class SoundService(QObject):
             return
         self._shut_down = True
         self._remove_listener()
+        if self._remove_tremolo_listener is not None:
+            self._remove_tremolo_listener()
         self.stop()
 
     def apply_settings(self, settings: SoundSettings) -> None:
         old, new = self._settings, replace(settings)
         self._store.save(new)
         self._settings = new
-        if not new.enabled:
-            self.stop()
-            return
         if self._session is None:
-            # After a failed start only enabling or a restart-class change
-            # (device, buffer, sample rate) retries; volume/polyphony do not.
+            # After a failed start only a restart-class change (device,
+            # buffer, sample rate, driver) retries; volume/polyphony do not.
             restart_class = (
                 (new.device, new.buffer_size, new.sample_rate, new.driver)
                 != (old.device, old.buffer_size, old.sample_rate, old.driver))
-            if self._status != ERROR or not old.enabled or restart_class:
+            if self._status != ERROR or restart_class:
                 self.start()
             return
         if ((new.device, new.buffer_size, new.driver)
@@ -335,6 +351,8 @@ class SoundService(QObject):
         self._sent_voices = {}
         self._sent_keyboards = None
         self._sent_drawn = None
+        self._sent_tuning = None
+        self._sent_modulation = None
         if session is not None:
             session.close(graceful)
 
@@ -465,14 +483,45 @@ class SoundService(QObject):
             voice_id for voice_id, voice in self._organ.state.voices.items()
             if voice.is_enabled))
 
+    def _tuning(self) -> TuningChanged:
+        # The engine raises on an invalid tuning: only validated values.
+        state = self._organ.state
+        return TuningChanged(a4=read_tuning_a4(state.tuning_a4),
+                             temperament=read_temperament(state.temperament))
+
+    def _modulation(self) -> ModulationChanged:
+        state = self._organ.state
+        swells = {swell.object_id: swell for swell in state.swells}
+        entries = []
+        for keyboard in state.keyboards:
+            swell = swells.get(keyboard.swell_id)
+            tremolo = state.tremolos.get(keyboard.object_id)
+            entries.append(KeyboardModulation(
+                keyboard_id=keyboard.object_id,
+                # Open while the box is inactive or its position is unknown.
+                swell=(swell.value if swell is not None and swell.active
+                       and swell.value_received else None),
+                tremolo=tremolo is not None and bool(tremolo.is_enabled)))
+        return ModulationChanged(keyboards=tuple(entries))
+
     def sync_registry(self) -> None:
-        """Send the whole registry and drawn state (clears held keys)."""
+        """The profile was replaced or its mode changed: stop, start, or send
+        the whole state (clears held keys)."""
+        if self.engine_mode == "off":
+            self.stop()
+            return
+        if self._session is None:
+            self.start()  # its Ready sends the FullSync
+            return
         if not self._ready:
             return
         voices, keyboards = self._snapshot()
-        drawn = self._drawn()
-        self._send(FullSync(tuple(voices.values()), keyboards, drawn))
+        drawn, tuning, modulation = self._drawn(), self._tuning(), self._modulation()
+        self._send(FullSync(voices=tuple(voices.values()), keyboards=keyboards,
+                            drawn=drawn, tuning=tuning, modulation=modulation,
+                            mode=self.engine_mode))
         self._sent_voices, self._sent_keyboards, self._sent_drawn = voices, keyboards, drawn
+        self._sent_tuning, self._sent_modulation = tuning, modulation
 
     def sync_structure(self) -> None:
         """Send voice/keyboard differences from the last sent snapshot."""
@@ -503,9 +552,29 @@ class SoundService(QObject):
             self._send(drawn)
             self._sent_drawn = drawn
 
+    def sync_tuning(self) -> None:
+        """Send ``TuningChanged`` if A4 or the temperament changed."""
+        if not self._ready:
+            return
+        tuning = self._tuning()
+        if tuning != self._sent_tuning:
+            self._send(tuning)
+            self._sent_tuning = tuning
+
+    def sync_modulation(self) -> None:
+        """Send ``ModulationChanged`` if a swell or tremolo changed."""
+        if not self._ready:
+            return
+        modulation = self._modulation()
+        if modulation != self._sent_modulation:
+            self._send(modulation)
+            self._sent_modulation = modulation
+
     def sync(self) -> None:
         self.sync_structure()
         self.sync_drawn()
+        self.sync_tuning()
+        self.sync_modulation()
 
     def release_all(self) -> None:
         """Release every sounding pipe (MIDI input stopped or was lost, so

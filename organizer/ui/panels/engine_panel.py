@@ -16,7 +16,6 @@ from dataclasses import replace
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -34,7 +33,6 @@ from organizer.models.engine_options import (
     MIN_TUNING_A4,
 )
 from organizer.ui.dialogs.engine_startup_dialog import EngineStartupDialog
-from organizer.ui.render_scope import Panel
 from sound.devices import device_for_driver, filter_devices, migrate_device_name
 from sound.settings import (
     DRIVER_SHARED,
@@ -85,11 +83,6 @@ class EnginePanel:
         form_host = QWidget()
         form = QFormLayout(form_host)
         form.setContentsMargins(0, 0, 0, 0)
-
-        self.engine_enabled = QCheckBox("Enable sound engine")
-        self.engine_enabled.setObjectName("engine-enabled")
-        self.engine_enabled.setChecked(True)
-        form.addRow("", self.engine_enabled)
 
         self._engine_all_devices: list[str] = []
         self.engine_driver = QComboBox()
@@ -155,7 +148,6 @@ class EnginePanel:
         form.addRow("Activity:", self.engine_stats)
         self.engine_body.addWidget(form_host)
 
-        self.engine_enabled.toggled.connect(self._engine_enabled_toggled)
         self.engine_driver.currentIndexChanged.connect(self._engine_driver_changed)
         self.engine_device.currentIndexChanged.connect(
             lambda _i: self._engine_defer(device=self.engine_device.currentData()))
@@ -226,13 +218,12 @@ class EnginePanel:
         settings = self.sound_service.settings
         self._render_engine_placeholders(settings)
         widgets = (
-            self.engine_enabled, self.engine_driver, self.engine_device, self.engine_buffer,
+            self.engine_driver, self.engine_device, self.engine_buffer,
             self.engine_rate, self.engine_polyphony, self.engine_volume,
         )
         for widget in widgets:
             widget.blockSignals(True)
         try:
-            self.engine_enabled.setChecked(settings.enabled)
             self.engine_driver.setCurrentIndex(
                 max(self.engine_driver.findData(settings.driver), 0))
             self._engine_fill_devices()
@@ -308,12 +299,6 @@ class EnginePanel:
         self._engine_defer(driver=driver, device=device)
 
     # ---- widget -> settings ----------------------------------------------
-    def _engine_enabled_toggled(self, on: bool) -> None:
-        """A user edit (not a status slot): whether the engine plays decides
-        whether registers are available without the host port."""
-        self._engine_apply(enabled=bool(on))
-        self._refresh(Panel.GENERALS)
-
     def _engine_apply(self, **changes) -> None:
         current = self.sound_service.settings
         updated = replace(current, **changes)

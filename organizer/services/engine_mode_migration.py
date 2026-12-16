@@ -53,15 +53,18 @@ def migrate_legacy_engine_switch(
 def _switch_off_profile(store: ProfileStore, path: Path) -> None:
     data = profile_io.read_json(store, path)
     state = data.get("state")
+    # Version 3+ was saved by this build (which omits the default mode), so its
+    # mode is already chosen.
     if not (
         {"profile_id", "name"} <= data.keys()
         and isinstance(state, dict)
         and data.get("version") in store.SUPPORTED_VERSIONS
+        and data["version"] < _VERSION_WITH_ENGINE_OPTIONS
         and "engine_mode" not in state
     ):
         return
     state["engine_mode"] = "off"
-    data["version"] = max(data["version"], _VERSION_WITH_ENGINE_OPTIONS)
+    data["version"] = _VERSION_WITH_ENGINE_OPTIONS
     profile_io.write_json(store, path, data)
 
 

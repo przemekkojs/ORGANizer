@@ -132,7 +132,7 @@ class Rig:
             lambda rate, poly: NativeMixer(self.engine, rate, poly))
         self.channel = CoreChannel(self.core)
         store = SoundSettingsStore(tmp_path / "sound-engine.json")
-        store.save(SoundSettings(enabled=True))
+        store.save(SoundSettings())
         self.service = SoundService(
             self.organ, SimpleNamespace(driver=self.driver), store,
             process_factory=lambda settings: self.channel)
