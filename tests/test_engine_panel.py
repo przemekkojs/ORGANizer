@@ -277,6 +277,17 @@ def test_status_and_stats_labels_follow_service(env):
     assert status.property("state") == "error"
 
 
+def test_limiter_lamp_follows_the_service(env):
+    window, _ = env
+    lamp = _w(window, QLabel, "engine-limiter")
+    assert lamp.text() == "Limiter"
+    assert lamp.property("active") == "false"
+    window.sound_service.limiter_changed.emit(True)
+    assert lamp.property("active") == "true"
+    window.sound_service.limiter_changed.emit(False)
+    assert lamp.property("active") == "false"
+
+
 # ---- startup dialog --------------------------------------------------------
 
 def test_starting_shows_dialog_and_stage_updates_it(env):

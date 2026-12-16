@@ -25,7 +25,7 @@ from organizer.services.organ_service import OrganService  # noqa: E402
 from organizer.services.sound_service import SoundService  # noqa: E402
 from sound.core import DEFAULT_SAMPLE_RATE, SoundEngineCore  # noqa: E402
 from sound.native_mixer import NativeMixer  # noqa: E402
-from sound.protocol import NoteEvent, Ready  # noqa: E402
+from sound.protocol import NoteEvent, Ready, StreamStatus  # noqa: E402
 from sound.settings import SoundSettings, SoundSettingsStore  # noqa: E402
 from tests.fakes import FakeRtMidi  # noqa: E402
 from tests.sound.conftest import load_native_or_skip  # noqa: E402
@@ -55,7 +55,7 @@ class CoreChannel:
     def __init__(self, core):
         self.core = core
         self.inbox: queue.SimpleQueue = queue.SimpleQueue()
-        self.outbox = [Ready()]
+        self.outbox = [StreamStatus(True, None, "shared"), Ready()]
         self.handled: list = []
         self.alive = True
 

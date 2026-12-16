@@ -46,8 +46,8 @@ from sound.devices import (
 from sound.native import create_engine
 from sound.native_mixer import NativeMixer
 from sound.protocol import (
-    AudioConfigChanged, Failed, Ready, SettingsChanged, Shutdown, Stage, Stats,
-    StreamStatus,
+    STREAM_STOPPED, AudioConfigChanged, Failed, Ready, SettingsChanged, Shutdown,
+    Stage, Stats, StreamStatus,
 )
 from sound.settings import DRIVER_WASAPI_EXCLUSIVE, SoundSettings
 
@@ -56,7 +56,6 @@ IDLE_PUMP_FRAMES = 256
 SWITCH_INTERVAL = 0.001  # the control thread must not hold the GIL for 5 ms
 _LOOP_INTERVAL = 0.05    # at most one main-loop turn (pump, flush) per 50 ms
 _POLL_INTERVAL = 0.1
-STREAM_STOPPED = "audio stream stopped"
 ENGINE_CRASHED = "sound engine crashed (render panic); see the engine log"
 
 Render = Callable[[np.ndarray], None]

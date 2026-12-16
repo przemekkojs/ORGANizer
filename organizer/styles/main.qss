@@ -139,3 +139,11 @@ QLabel#engine-status[state="starting"] {
 QLabel#engine-status[state="error"] {
     color: {{error}};
 }
+
+QLabel#engine-limiter[active="true"] {
+    color: {{warning}};
+}
+
+QLabel#engine-limiter[active="false"] {
+    color: {{text_secondary}};
+}

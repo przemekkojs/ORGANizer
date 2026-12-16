@@ -100,9 +100,15 @@ class Failed:
     error: str
 
 
+# StreamStatus.error of an open stream that later stopped by itself (not a
+# failed open).
+STREAM_STOPPED = "audio stream stopped"
+
+
 @dataclass(frozen=True)
 class StreamStatus:
-    """Sent after every attempt to open the audio stream."""
+    """Sent after every attempt to open the audio stream, and when an open
+    stream stops by itself (``error == STREAM_STOPPED``)."""
     open: bool
     error: str | None
     driver: str

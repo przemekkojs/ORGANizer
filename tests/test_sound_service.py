@@ -16,8 +16,8 @@ from organizer.services.organ_service import OrganService  # noqa: E402
 from organizer.services.sound_service import SoundService  # noqa: E402
 from sound.protocol import (  # noqa: E402
     DrawnState, Failed, FullSync, KeyboardsChanged, NoteEvent, Ready,
-    ReleaseAll, SettingsChanged, Shutdown, Stage, Stats, VoiceAdded, VoiceChanged,
-    VoiceRemoved,
+    AudioConfigChanged, ReleaseAll, STREAM_STOPPED, SettingsChanged, Shutdown, Stage,
+    Stats, StreamStatus, VoiceAdded, VoiceChanged, VoiceRemoved,
 )
 from sound.settings import SoundSettings, SoundSettingsStore  # noqa: E402
 
@@ -68,6 +68,10 @@ class FakeProcess:
 
     def close(self) -> None:
         self.closed = True
+
+    def started(self, driver="shared"):
+        """Script the messages of a start whose stream opened."""
+        self.outbox += [StreamStatus(True, None, driver), Ready()]
 
     def messages(self, kind):
         with self._lock:
@@ -134,9 +138,9 @@ class Setup:
         return self.processes[-1]
 
     def run(self):
-        """Start and deliver Ready."""
+        """Start and deliver StreamStatus + Ready."""
         self.service.start()
-        self.process.outbox.append(Ready())
+        self.process.started(self.service.settings.driver)
         self.service.poll()
 
     def tap(self, channel, note, on):
@@ -155,10 +159,13 @@ def test_settings_path_and_load(setup):
     assert setup.service.settings.enabled is True
 
 
-def test_start_reports_starting_then_running_on_ready(setup):
+def test_start_reports_running_after_stream_status_and_ready(setup):
     setup.service.start()
     assert setup.statuses == ["starting"]
     setup.process.outbox.append(Stage("Compiling", 0.3))
+    setup.process.outbox.append(StreamStatus(True, None, "shared"))
+    setup.service.poll()
+    assert setup.statuses == ["starting"]  # not ready yet
     setup.process.outbox.append(Ready())
     setup.process.outbox.append(Stats(3, 1))
     setup.service.poll()
@@ -334,7 +341,7 @@ def test_tap_drops_notes_when_not_running(setup):
     setup.tap(1, 60, True)  # stopped
     setup.service.start()
     setup.tap(1, 61, True)  # starting: not ready yet
-    setup.process.outbox.append(Ready())
+    setup.process.started()
     setup.service.poll()
     setup.tap(1, 62, True)
     assert wait_for(lambda: setup.process.messages(NoteEvent))
@@ -419,16 +426,22 @@ def test_volume_change_sends_settings_changed(setup):
     assert len(setup.processes) == 1
 
 
-def test_device_change_restarts_with_full_sync(setup):
+def test_device_change_reopens_in_process_without_full_sync(setup):
     setup.run()
-    first = setup.process
-    setup.service.apply_settings(SoundSettings(buffer_size=256))
-    assert first.messages(Shutdown) and first.closed
-    assert len(setup.processes) == 2
-    assert setup.process.settings.buffer_size == 256
-    setup.process.outbox.append(Ready())
-    setup.service.poll()
-    assert wait_for(lambda: len(setup.process.messages(FullSync)) == 1)
+    setup.service.apply_settings(SoundSettings(device="New"))
+    assert wait_for(lambda: setup.process.messages(AudioConfigChanged))
+    assert len(setup.processes) == 1
+    assert setup.process.sent[-1] == AudioConfigChanged("New", 512, "shared")
+    assert len(setup.process.messages(FullSync)) == 1
+    assert setup.process.messages(Shutdown) == []
+
+
+def test_device_and_volume_change_send_both_messages(setup):
+    setup.run()
+    setup.service.apply_settings(SoundSettings(buffer_size=256, master_volume=0.5))
+    assert wait_for(lambda: setup.process.messages(SettingsChanged))
+    assert setup.process.sent[-2:] == [
+        AudioConfigChanged(None, 256, "shared"), SettingsChanged(48000, 256, 0.5)]
 
 
 def test_shutdown_is_idempotent_and_terminates_stuck_process(tmp_path):
@@ -461,7 +474,7 @@ def test_midi_input_reset_sends_release_all_in_order(tmp_path):
     try:
         signals.note_inputs_reset.emit()  # not running: nothing to release
         service.start()
-        processes[-1].outbox.append(Ready())
+        processes[-1].started()
         service.poll()
         for listener in driver.listeners:
             listener(1, 60, True)
@@ -522,36 +535,128 @@ def _exclusive(s, factory=None):
     s.service.driver_fallback.connect(s.fallbacks.append)
 
 
-def _failing_factory(s, fail_when):
-    """Factory whose handle answers Failed when ``fail_when(settings)``."""
-    def factory(settings):
-        process = FakeProcess(settings)
-        s.processes.append(process)
-        if fail_when(settings):
-            process.outbox.append(Failed("device busy"))
-        return process
-    return factory
-
-
-def test_driver_change_restarts_the_engine(setup):
+def test_driver_change_reopens_in_process(setup):
     setup.run()
     setup.service.apply_settings(SoundSettings(driver="wasapi-exclusive"))
-    assert len(setup.processes) == 2
-    assert setup.process.settings.driver == "wasapi-exclusive"
+    assert wait_for(lambda: setup.process.messages(AudioConfigChanged))
+    assert setup.process.messages(AudioConfigChanged) == [
+        AudioConfigChanged(None, 512, "wasapi-exclusive")]
+    assert len(setup.processes) == 1
 
 
-def test_exclusive_failure_falls_back_to_shared(setup):
-    _exclusive(setup, _failing_factory(
-        setup, lambda st: st.driver == "wasapi-exclusive"))
-    setup.service.start()
+@pytest.mark.parametrize("running", [False, True])
+def test_exclusive_failure_falls_back_to_shared_in_process(setup, running):
+    _exclusive(setup)
+    if running:  # a reopen that fails mid-session
+        setup.run()
+    else:
+        setup.service.start()
+    setup.process.outbox.append(StreamStatus(False, "busy", "wasapi-exclusive"))
+    if not running:
+        setup.process.outbox.append(Ready())
     setup.service.poll()
-    assert setup.service.settings.driver == "shared"
+    assert setup.fallbacks == ["busy"]
     assert setup.store.load().driver == "shared"
-    assert len(setup.fallbacks) == 1 and "device busy" in setup.fallbacks[0]
-    assert len(setup.processes) == 2
-    assert setup.process.settings.driver == "shared"
-    assert setup.statuses == ["starting", "stopped", "starting"]
+    assert wait_for(lambda: setup.process.messages(AudioConfigChanged))
+    assert setup.process.messages(AudioConfigChanged) == [
+        AudioConfigChanged(None, 512, "shared")]
+    assert len(setup.processes) == 1
     assert setup.errors == []
+    assert setup.service.status != "running"
+    setup.process.outbox.append(StreamStatus(True, None, "shared"))
+    setup.service.poll()
+    assert setup.service.status == "running"
+
+
+def test_shared_stream_failure_is_an_error_but_keeps_the_session(setup):
+    setup.run()
+    setup.process.outbox.append(StreamStatus(False, "gone", "shared"))
+    setup.service.poll()
+    assert setup.service.status == "error"
+    assert setup.errors == ["gone"]
+    assert not setup.process.closed
+    setup.service.apply_settings(SoundSettings(device="Other"))
+    assert wait_for(lambda: setup.process.messages(AudioConfigChanged))
+    setup.process.outbox.append(StreamStatus(True, None, "shared"))
+    setup.service.poll()
+    assert setup.service.status == "running"
+    assert len(setup.processes) == 1
+
+
+def test_stopped_exclusive_stream_does_not_fall_back(setup):
+    _exclusive(setup)
+    setup.run()
+    setup.process.outbox.append(
+        StreamStatus(False, STREAM_STOPPED, "wasapi-exclusive"))
+    setup.service.poll()
+    assert setup.service.status == "error"
+    assert setup.errors == [STREAM_STOPPED]
+    assert setup.fallbacks == []
+    assert setup.store.load().driver == "wasapi-exclusive"
+    time.sleep(0.05)
+    assert setup.process.messages(AudioConfigChanged) == []
+    assert not setup.process.closed
+
+
+@pytest.mark.parametrize("ready", [False, True])
+def test_fatal_failure_in_exclusive_does_not_fall_back(setup, ready):
+    _exclusive(setup)
+    if ready:
+        setup.run()
+    else:
+        setup.service.start()
+    setup.process.outbox.append(Failed("sound engine crashed (render panic)"))
+    setup.service.poll()
+    assert setup.service.status == "error"
+    assert setup.fallbacks == []
+    assert setup.store.load().driver == "wasapi-exclusive"
+    assert len(setup.processes) == 1
+
+
+def test_registry_is_synced_while_the_stream_is_down(setup):
+    setup.service.start()
+    setup.process.outbox += [StreamStatus(False, "gone", "shared"), Ready()]
+    setup.service.poll()
+    assert setup.service.status == "error"
+    assert wait_for(lambda: setup.process.messages(FullSync))
+    setup.tap(1, 60, True)
+    setup.service.release_all()
+    assert wait_for(lambda: setup.process.messages(ReleaseAll))
+    assert setup.process.messages(NoteEvent) == [NoteEvent(1, 60, True)]
+
+
+def test_limiter_changed_emitted_on_change_only(setup):
+    changes = []
+    setup.service.limiter_changed.connect(changes.append)
+    setup.run()
+    setup.process.outbox += [Stats(1, 0, flag) for flag in (False, True, True, False)]
+    setup.service.poll()
+    assert changes == [True, False]
+
+
+def test_limiter_clears_when_the_engine_stops(setup):
+    changes = []
+    setup.service.limiter_changed.connect(changes.append)
+    setup.run()
+    setup.process.outbox.append(Stats(1, 0, True))
+    setup.service.poll()
+    setup.service.stop()
+    assert changes == [True, False]
+
+
+def test_plays_locally_follows_enabled_and_disable_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORGANIZER_DISABLE_SOUND", "1")
+    s = Setup(tmp_path)
+    try:
+        assert s.service.plays_locally()  # an injected factory is not blocked
+        s.service._factory = None
+        assert not s.service.plays_locally()
+        monkeypatch.delenv("ORGANIZER_DISABLE_SOUND")
+        assert s.service.plays_locally()
+        s.service._settings = SoundSettings(enabled=False)
+        assert not s.service.plays_locally()
+    finally:
+        s.service.shutdown()
 
 
 def test_fallback_start_exception(setup):
@@ -572,21 +677,16 @@ def test_fallback_start_exception(setup):
 
 
 def test_shared_failure_after_fallback_is_a_normal_error(setup):
-    calls = []
-    inner = _failing_factory(setup, lambda st: True)
-
-    def factory(settings):
-        calls.append(settings.driver)
-        return inner(settings)
-
-    _exclusive(setup, factory)
+    _exclusive(setup)
     setup.service.start()
+    setup.process.outbox += [
+        StreamStatus(False, "busy", "wasapi-exclusive"), Ready(),
+        StreamStatus(False, "no device", "shared")]
     setup.service.poll()
-    setup.service.poll()
-    assert calls == ["wasapi-exclusive", "shared"]
     assert setup.service.status == "error"
-    assert len(setup.errors) == 1
-    assert len(setup.fallbacks) == 1
+    assert setup.errors == ["no device"]
+    assert setup.fallbacks == ["busy"]
+    assert len(setup.processes) == 1
 
 
 def test_shared_failure_does_not_fall_back(setup):
