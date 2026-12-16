@@ -3,7 +3,7 @@
 | Task | Status |
 |---|---|
 | 1 WAV reader | done |
-| 2 definition reader | todo |
+| 2 definition reader | done |
 | 3 name heuristics | todo |
 | 4 organ structure | todo |
 | 5 switch walk | todo |
@@ -14,4 +14,4 @@
 | 10 import | todo |
 | 11 survey + docs | todo |
 
-Next step: Task 2.
+Next step: Task 3.
