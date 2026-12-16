@@ -11,7 +11,11 @@ Threads:
   also runs the idle command pump: ``engine.render`` into a scratch buffer
   (output discarded), because the engine drains its command ring only inside
   ``render``. The pump never runs while a stream is open, and it stops before
-  every ``backend.open``, which runs on this same thread.
+  every ``backend.open``, which runs on this same thread. Each turn it also
+  checks that an open stream is still active (a stream that stopped by itself
+  is closed and reported once as ``StreamStatus(False, STREAM_STOPPED, ...)``)
+  and that the engine is not ``poisoned`` (a render panic: ``Failed`` and the
+  process ends).
 - **Control thread**: reads the inbox and calls ``core.handle``; it is the only
   thread that touches the core and the ``NativeMixer``. ``SettingsChanged`` with
   a new sample rate and ``AudioConfigChanged`` record a reopen request and wake
@@ -52,6 +56,8 @@ IDLE_PUMP_FRAMES = 256
 SWITCH_INTERVAL = 0.001  # the control thread must not hold the GIL for 5 ms
 _LOOP_INTERVAL = 0.05    # at most one main-loop turn (pump, flush) per 50 ms
 _POLL_INTERVAL = 0.1
+STREAM_STOPPED = "audio stream stopped"
+ENGINE_CRASHED = "sound engine crashed (render panic); see the engine log"
 
 Render = Callable[[np.ndarray], None]
 EngineFactory = Callable[[int, int], Any]
@@ -64,6 +70,9 @@ class AudioBackend(Protocol):
         float32) in place."""
 
     def close(self) -> None: ...
+
+    def is_active(self) -> bool:
+        """False once an opened stream has stopped on its own."""
 
     def list_devices(self) -> list[str]: ...
 
@@ -117,6 +126,12 @@ class SoundDeviceBackend:
             finally:
                 stream.close()
 
+    def is_active(self) -> bool:
+        """The stream is open and running (``open`` starts it before
+        returning; PortAudio stops it when the device goes away)."""
+        stream = self._stream
+        return stream is not None and bool(stream.active)
+
     def list_devices(self) -> list[str]:
         return list_output_devices()
 
@@ -149,6 +164,7 @@ class _SoundProcess:
         self._stop = threading.Event()
         # Main thread only.
         self._stream_open = False
+        self._open_driver = settings.driver  # driver of the last open attempt
         self._limiter_hits = 0
         self._idle_buf = np.zeros((IDLE_PUMP_FRAMES, 2), np.float32)
         # Audio thread only (read by the main thread for Stats).
@@ -199,8 +215,13 @@ class _SoundProcess:
         next_stats = time.monotonic() + STATS_INTERVAL
         while not self._stop.is_set():
             self._wake.clear()
+            if getattr(engine, "poisoned", False):
+                self._send(Failed(ENGINE_CRASHED))
+                return  # run() closes the backend, then the engine
             if self._reopen:
                 self._reopen_stream()
+            elif self._stream_open and not self._backend_active():
+                self._stream_stopped()
             if not self._stream_open:
                 try:
                     engine.render(self._idle_buf)  # idle pump, output discarded
@@ -219,6 +240,23 @@ class _SoundProcess:
                 next_stats = max(next_stats + STATS_INTERVAL, now)
             self._wake.wait(min(_LOOP_INTERVAL, max(0.0, next_stats - now)))
 
+    def _backend_active(self) -> bool:
+        is_active = getattr(self._backend, "is_active", None)
+        try:
+            return True if is_active is None else bool(is_active())
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _stream_stopped(self) -> None:
+        """The open stream stopped by itself (device unplugged): close it,
+        tell the app once and let the idle pump take over."""
+        try:
+            self._backend.close()
+        except Exception:  # noqa: BLE001
+            pass
+        self._stream_open = False
+        self._send(StreamStatus(False, STREAM_STOPPED, self._open_driver))
+
     def _reopen_stream(self) -> None:
         with self._lock:
             config = self._config
@@ -231,6 +269,7 @@ class _SoundProcess:
         self._open(config)
 
     def _open(self, config: _StreamConfig) -> None:
+        self._open_driver = config.driver
         error = None
         try:
             self._backend.open(config.device, config.sample_rate, config.buffer_size,

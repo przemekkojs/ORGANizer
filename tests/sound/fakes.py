@@ -169,6 +169,7 @@ class FakeAudioBackend:
         self.closes = 0
         self.callback = None
         self.is_open = False
+        self.active = False
         self.last_exclusive = None
         self.underruns = 0
 
@@ -181,6 +182,11 @@ class FakeAudioBackend:
         self.opens.append((device, sample_rate, buffer_size))
         self.callback = render
         self.is_open = True
+        self.active = True
+
+    def is_active(self) -> bool:
+        """False once a test sets ``active = False`` (the stream died)."""
+        return self.is_open and self.active
 
     def close(self) -> None:
         if self.is_open:

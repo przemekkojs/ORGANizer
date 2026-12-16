@@ -175,6 +175,48 @@ def test_reopen_failure_keeps_process_alive_and_recovers(harness):
     h.stop()
 
 
+def test_stream_that_stops_after_opening_is_reported_once_and_pumped(harness):
+    backend = FakeAudioBackend()
+    h = harness(backend, engine_class=_render_threads())
+    h.ready()
+    time.sleep(0.15)  # a fresh open is not reported dead
+    assert backend.is_open and h.engine.render_threads == []
+    backend.active = False  # device unplugged
+    assert recv_non_stats(h.from_engine) == StreamStatus(
+        False, "audio stream stopped", "shared")
+    assert not backend.is_open
+    assert wait_until(lambda: h.engine.render_threads, timeout=0.5)  # idle pump
+    time.sleep(0.2)
+    later = []
+    while h.from_engine.poll(0):
+        later.append(h.from_engine.recv())
+    assert all(isinstance(m, Stats) for m in later)  # reported once
+    h.send(AudioConfigChanged("Other", 256, "shared"))
+    assert recv_non_stats(h.from_engine) == StreamStatus(True, None, "shared")
+    assert backend.is_open and backend.active
+    h.stop()
+
+
+def test_render_panic_sends_failed_and_closes_backend_then_engine(harness):
+    backend = FakeAudioBackend()
+    order = []
+
+    class Panicking(FakeNativeEngine):
+        def close(self):
+            order.append(("engine", backend.is_open))
+            super().close()
+
+    h = harness(backend, engine_class=Panicking)
+    h.ready()
+    h.engine.poisoned = True
+    assert recv_non_stats(h.from_engine) == Failed(
+        "sound engine crashed (render panic); see the engine log")
+    h.thread.join(5.0)
+    assert not h.thread.is_alive()
+    assert backend.closes == 1
+    assert order == [("engine", False)]  # backend closed first
+
+
 def test_audio_config_change_reopens_without_touching_the_core(harness):
     h = harness()
     h.ready()
@@ -448,9 +490,10 @@ class _FakeWasapiSettings:
 class _FakeStream:
     def __init__(self, **kwargs):
         self.kwargs = kwargs
+        self.active = False
 
     def start(self):
-        pass
+        self.active = True
 
     def stop(self):
         pass
@@ -523,6 +566,23 @@ def test_backend_callback_renders_into_outdata_in_place(monkeypatch):
     assert len(got) == 1 and got[0] is outdata
     assert np.all(outdata == 0.5)
     assert backend.underruns == 0
+
+
+def test_backend_is_active_follows_the_stream(monkeypatch):
+    sd = _fake_sd([{"name": "MME", "default_output_device": 0}])
+    import sys
+    from sound.process import SoundDeviceBackend
+    monkeypatch.setitem(sys.modules, "sounddevice", sd)
+    backend = SoundDeviceBackend()
+    assert backend.is_active() is False
+    backend.open(None, 48000, 256, lambda out: None)
+    stream = sd.streams[-1]
+    stream.active = True
+    assert backend.is_active() is True
+    stream.active = False  # PortAudio stopped it (device gone)
+    assert backend.is_active() is False
+    backend.close()
+    assert backend.is_active() is False
 
 
 def test_backend_callback_counts_underflow_and_render_errors(monkeypatch):
