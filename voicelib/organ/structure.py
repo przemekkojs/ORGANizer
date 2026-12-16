@@ -13,9 +13,10 @@ from voicelib.odf.reader import OdfDocument, Record
 from voicelib.organ.model import (AttackChoice, DivisionInfo, KeyboardInfo, LayerChoice,
                                   OrganStructure, PipeRef, Position, RankInfo, ReleaseChoice,
                                   SampleRef, StopInfo, TremulantInfo)
+from voicelib.organ.switches import walk_pallets
 from voicelib.wav import WavInfo
 
-SwitchWalker = Callable[[OdfDocument], dict[int, dict[int, list[int]]]]
+PalletWalker = Callable[[OdfDocument], dict[int, dict[int, list[int]]]]
 
 _MIDI_NOTES = range(128)
 _DEFAULT_INPUT_NOTES = range(36, 97)
@@ -279,8 +280,9 @@ def _general_gain_db(general: dict[str, str]) -> float:
 
 
 def build_structure(doc: OdfDocument, *,
-                    switch_walker: SwitchWalker | None = None) -> OrganStructure:
-    """`switch_walker` adds pipes reached through switches: stop -> key -> pipe ids."""
+                    switch_walker: PalletWalker | None = walk_pallets) -> OrganStructure:
+    """`switch_walker` adds pipes reached through switches (stop -> key -> pipe ids);
+    None skips the walk."""
     gain_db = _general_gain_db(doc.general)
     keyboards, divisions = _divisions(doc)
     ranks = _ranks(doc)
@@ -322,7 +324,8 @@ def resolve_position(pos: Position, info: WavInfo, *, is_end: bool) -> int:
     elif pos.type == 2 and value is not None:
         frame = int(value)
     elif pos.type == 3 and value is not None:  # milliseconds
-        frame = round(value * info.sample_rate / 1000)
+        # clamp first: round() overflows on infinity
+        frame = round(max(0, min(value * info.sample_rate / 1000, info.frames)))
     elif pos.type == 4:
         frame = 0
     elif pos.type == 5 and loops:

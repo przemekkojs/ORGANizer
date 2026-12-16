@@ -194,6 +194,11 @@ def test_resolve_position_fallbacks_and_clamping():
     assert resolve_position(Position(99, None), short, is_end=False) == 0
 
 
+@pytest.mark.parametrize("value,expected", [(1e308, 4800), (-1e308, 0)])
+def test_resolve_position_huge_milliseconds(value, expected):
+    assert resolve_position(Position(3, value), wav_info(), is_end=True) == expected
+
+
 def stop_named(name, harmonics):
     pipes = tuple(PipeRef(pipe_id=i, rank_id=1, note=36, harmonic=h, tuning_scheme=1,
                           tuning_deviation=None, layers=())

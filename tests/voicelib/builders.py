@@ -320,3 +320,142 @@ def make_mini_set(root: Path, *, a4=440.0, offsets=(0.0,) * 12,
                         **start, **attrs)
     odf.write(definition)
     return mini
+
+
+@dataclass
+class SwitchSet:
+    """Paths and ids of the Erfurt-like organ written by make_switch_set."""
+    root: Path
+    definition: Path
+    stops: dict = field(default_factory=dict)  # name -> stop id
+    pallets: dict = field(default_factory=dict)  # (rank name, note) -> pallet switch id
+    package: int = 903
+    shared_release: str = "pipe/VdG/front/rel/036.wav"  # two pipes, different ends
+
+    def stop_id(self, name):
+        return self.stops[name]
+
+    def pallet_of(self, rank_name, note):
+        return self.pallets[rank_name, note]
+
+
+# stop name: (folder, own keys, keys also played by the other stop)
+_SWITCH_STOPS = {
+    "Koppelflöte 8'": ("KF", range(38, 40), ()),
+    "Viola di Gamba 8'": ("VdG", range(36, 40), range(36, 38)),
+}
+_SWITCH_PERSPECTIVES = ("front", "rear", "front, tremmed")
+
+
+def make_switch_set(root: Path) -> SwitchSet:
+    """No StopRank: stops reach their pipes through a switch network only.
+
+    Koppelflöte 8' borrows keys 36..37 from the Viola di Gamba ranks.
+    """
+    root = Path(root)
+    (root / "OrganDefinitions").mkdir(parents=True, exist_ok=True)
+    made = SwitchSet(root, root / "OrganDefinitions" / "Switch.Organ_Hauptwerk_xml")
+    odf = OdfBuilder()
+    tones = _Tones()
+    odf.general(Identification_Name="Switch", Identification_UniqueOrganID="9002",
+                AudioEngine_BasePitchHz="440")
+    odf.add("RequiredInstallationPackage", package_id=made.package, name="Switch main")
+    odf.add("Keyboard", keyboard_id=1, name="Manual", key_count=4, first_note=36,
+            division_id=1)
+    odf.add("Division", division_id=1, name="Manual")
+
+    counters = {"switch": 100, "pipe": 0, "sample": 0, "uid": 100}
+
+    def new_id(kind):
+        counters[kind] += 1
+        return counters[kind]
+
+    def switch(name):
+        switch_id = new_id("switch")
+        odf.add("Switch", switch_id=switch_id, name=name)
+        return switch_id
+
+    def link(source, dest, condition=None):
+        extra = {} if condition is None else {"condition_switch_id": condition}
+        odf.add("SwitchLinkage", source_switch_id=source, dest_switch_id=dest, **extra)
+
+    def sample(path, hz, **wav):
+        sample_id = new_id("sample")
+        tones.write(root / "OrganInstallationPackages" / f"{made.package:06d}" / path,
+                    hz, **wav)
+        odf.add("Sample", sample_id=sample_id, package_id=made.package, path=path,
+                pitch_method=4, pitch_value=f"{hz:.6f}")
+        return sample_id
+
+    keys = {}
+    for note in range(36, 40):
+        keys[note] = switch(f"Keys Div:1 MIDI:{note}")
+        odf.add("DivisionInput", division_id=1, switch_id=keys[note], note=note)
+    tremulant = switch("Tremulant")
+    odf.add("Tremulant", tremulant_id=1, name="Tremulant", switch_id=tremulant,
+            frequency_hz=5)
+    routing, loop = switch("Tremulant routing"), switch("Tremulant routing 2")
+    link(tremulant, routing)
+    link(loop, routing)
+    link(routing, loop)
+    walze = switch("Walze an")
+
+    stop_switches, gates = {}, {}
+    for stop_id, name in enumerate(_SWITCH_STOPS, 1):
+        made.stops[name] = stop_id
+        stop_switches[name] = switch(f"Stop: {name}")
+        odf.add("Stop", stop_id=stop_id, name=name, division_id=1,
+                switch_id=stop_switches[name])
+        gates[name] = switch(f"Wykonawcze: {stop_id}")
+        link(stop_switches[name], gates[name])
+        crescendo = switch(f"Crescendo: {stop_id}")
+        link(crescendo, gates[name], walze)
+
+    def pipe(rank_id, rank_name, note, pallet, hz, folder, release_end):
+        made.pallets[rank_name, note] = pallet
+        pipe_id = layer_id = new_id("pipe")
+        attrs = {"pipe_id": pipe_id, "rank_id": rank_id, "note": note,
+                 "pallet_switch_id": pallet}
+        if release_end is not None:
+            attrs["harmonic"] = 8
+        odf.add("Pipe_SoundEngine01", **attrs)
+        odf.add("Pipe_SoundEngine01_Layer", layer_id=layer_id, pipe_id=pipe_id)
+        odf.add("Pipe_SoundEngine01_AttackSample", uid=new_id("uid"), layer_id=layer_id,
+                sample_id=sample(f"{folder}/{note:03d}.wav", hz,
+                                 loops=[(_LOOP_START, _FRAMES - 1)]),
+                start_type=4, end_type=7)
+        if release_end is None:
+            return
+        path = f"{folder}/rel/{note:03d}.wav"
+        if folder == "pipe/VdG/front" and note == 37:
+            path = made.shared_release
+        odf.add("Pipe_SoundEngine01_ReleaseSample", uid=new_id("uid"), layer_id=layer_id,
+                sample_id=sample(path, hz), start_type=4, end_type=2,
+                end_value=release_end)
+
+    rank_id = 0
+    for name, (folder, notes, borrowed) in _SWITCH_STOPS.items():
+        for perspective in _SWITCH_PERSPECTIVES:
+            rank_id += 1
+            rank_name = f"{name} ({perspective})"
+            odf.add("Rank", rank_id=rank_id, name=rank_name)
+            for note in notes:
+                pallet = switch(f"__RoutingSwTremNT {rank_id} {note}")
+                delay = switch(f"__DelayStopPost {rank_id} {note}")
+                link(delay, pallet, routing)
+                players = list(_SWITCH_STOPS) if note in borrowed else [name]
+                for player in players:
+                    link(keys[note], delay, gates[player])
+                pipe(rank_id, rank_name, note, pallet, 440 * 2 ** ((note - 69) / 12),
+                     f"pipe/{folder}/{perspective.replace(', ', '-')}",
+                     3000 + 100 * (note - 36))
+
+    rank_id += 1
+    odf.add("Rank", rank_id=rank_id, name="Stop action noises")
+    for index, name in enumerate(_SWITCH_STOPS):
+        pallet = switch(f"Noise: {name}")
+        link(stop_switches[name], pallet)
+        pipe(rank_id, "Stop action noises", 36 + index, pallet, 200.0, "noise", None)
+
+    odf.write(made.definition)
+    return made
