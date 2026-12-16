@@ -1,6 +1,6 @@
 # Organ Engine Plans: Index, Order and Cross-Plan Conflicts
 
-Spec: `docs/superpowers/specs/2026-12-15-organ-engine-design.md` (Polish). Every plan is executed with superpowers:subagent-driven-development in its own session, on branch `feature/organ-engine` or a worktree branched from it. Gate everywhere: `python -m pytest -q` with no failures except the three known ones listed in plan 1.
+Spec: `docs/superpowers/specs/2026-12-15-organ-engine-design.md` (Polish). Every plan is executed with superpowers:subagent-driven-development in its own session, on branch `main` or a worktree branched from it. Gate everywhere: `python -m pytest -q` with no failures except the three known ones listed in plan 1.
 
 ## Plans
 

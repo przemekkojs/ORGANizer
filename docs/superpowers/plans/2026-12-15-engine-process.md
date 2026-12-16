@@ -15,8 +15,8 @@ Opus is used only for the final review and never writes code; Sonnet fixes its f
 
 ## Branches
 
-- Work on `engine/plan-<N>`, created from `feature/organ-engine`. If it already exists on `origin`, check it out, pull and resume.
-- Plans this one depends on (see the index) must already be merged into `feature/organ-engine`. If not, stop and ask.
+- Work on `engine/plan-<N>`, created from `main`. If it already exists on `origin`, check it out, pull and resume.
+- Plans this one depends on (see the index) must already be merged into `main`. If not, stop and ask.
 
 ## After every task (review passed)
 
@@ -32,7 +32,7 @@ Read the plan, this file and `progress/plan-<N>/README.md`, then continue from "
 
 ## After the last task
 
-Final review, fixes, test gate, then open the pull request at once, without asking: `gh pr create --base feature/organ-engine --head engine/plan-<N>`, with a short body. Never merge it, never force-push, push no other branch, never commit sample audio.
+Final review, fixes, test gate, then open the pull request at once, without asking: `gh pr create --base main --head engine/plan-<N>`, with a short body. Never merge it, never force-push, push no other branch, never commit sample audio.
 
 ## Communication
 
