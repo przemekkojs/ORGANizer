@@ -1,4 +1,4 @@
-"""Persistence of UI preferences (theme name, register button size)."""
+"""Persistence of UI preferences (theme, button size, sample library, RAM limit)."""
 
 from __future__ import annotations
 
@@ -11,6 +11,9 @@ from organizer.ui.console_sizes import ButtonSize
 logger = logging.getLogger(__name__)
 
 DEFAULT_THEME = "graphite"
+DEFAULT_MEMORY_LIMIT = 75
+MIN_MEMORY_LIMIT = 10
+MAX_MEMORY_LIMIT = 95
 
 
 def default_settings_path() -> Path:
@@ -23,6 +26,8 @@ class UiSettings:
         self.path = Path(path) if path is not None else default_settings_path()
         self.theme = DEFAULT_THEME
         self.register_button_size = ButtonSize.MEDIUM
+        self.memory_limit_percent = DEFAULT_MEMORY_LIMIT
+        self.library_path: str | None = None
         self._load()
 
     def _load(self) -> None:
@@ -38,6 +43,12 @@ class UiSettings:
         theme = data.get("theme")
         if isinstance(theme, str) and theme:
             self.theme = theme
+        limit = data.get("memory_limit_percent")
+        if type(limit) is int and MIN_MEMORY_LIMIT <= limit <= MAX_MEMORY_LIMIT:
+            self.memory_limit_percent = limit
+        library = data.get("library_path")
+        if isinstance(library, str) and library:
+            self.library_path = library
         try:
             self.register_button_size = ButtonSize(data.get("register_button_size"))
         except ValueError:
@@ -47,6 +58,8 @@ class UiSettings:
         payload = {
             "theme": self.theme,
             "register_button_size": self.register_button_size.value,
+            "memory_limit_percent": self.memory_limit_percent,
+            "library_path": self.library_path,
         }
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -57,6 +70,19 @@ class UiSettings:
 
     def save_theme(self, name: str) -> None:
         self.theme = name
+        self._save()
+
+    @property
+    def library_directory(self) -> Path:
+        """The chosen sample library folder, else ``library`` beside settings."""
+        if self.library_path:
+            return Path(self.library_path)
+        return self.path.parent / "library"
+
+    def save_sampler_preferences(self, limit: int, library: str | None) -> None:
+        self.memory_limit_percent = max(
+            MIN_MEMORY_LIMIT, min(MAX_MEMORY_LIMIT, int(limit)))
+        self.library_path = library or None
         self._save()
 
     def save_register_button_size(self, size: ButtonSize) -> None:

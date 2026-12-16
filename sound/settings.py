@@ -14,6 +14,7 @@ DRIVER_WASAPI_EXCLUSIVE = "wasapi-exclusive"
 DRIVERS: tuple[str, ...] = (DRIVER_SHARED, DRIVER_WASAPI_EXCLUSIVE)
 MIN_POLYPHONY = 8
 MAX_POLYPHONY = 16384
+SAMPLE_BITS = (16, 24)
 
 
 @dataclass
@@ -22,9 +23,10 @@ class SoundSettings:
     device: str | None = None
     buffer_size: int = 512
     sample_rate: int = 48000
-    max_polyphony: int = 256
+    max_polyphony: int = 2048
     master_volume: float = 0.8
     driver: str = DRIVER_SHARED
+    sample_bits: int = 16  # sampler memory format (not used yet)
 
 
 def default_settings_path() -> Path:
@@ -70,6 +72,8 @@ class SoundSettingsStore:
             s.master_volume = max(0.0, min(1.0, float(data["master_volume"])))
         if data.get("driver") in DRIVERS:
             s.driver = data["driver"]
+        if _is_num(data.get("sample_bits")) and data["sample_bits"] in SAMPLE_BITS:
+            s.sample_bits = int(data["sample_bits"])
         return s
 
     def save(self, settings: SoundSettings) -> None:

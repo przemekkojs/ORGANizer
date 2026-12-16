@@ -18,6 +18,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDoubleSpinBox,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -27,17 +28,34 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from organizer.models.engine_options import (
+    DEFAULT_TUNING_A4,
+    MAX_TUNING_A4,
+    MIN_TUNING_A4,
+)
 from organizer.ui.dialogs.engine_startup_dialog import EngineStartupDialog
+from organizer.ui.render_scope import Panel
 from sound.devices import device_for_driver, filter_devices, migrate_device_name
 from sound.settings import (
     DRIVER_SHARED,
     DRIVER_WASAPI_EXCLUSIVE,
     MAX_POLYPHONY,
     MIN_POLYPHONY,
+    SAMPLE_BITS,
     SAMPLE_RATES,
 )
 
 DEFAULT_DEVICE = "Default"
+_NOT_YET = "Not available yet: arrives with the new sound engine."
+_MODE_LABELS = (("Synthesizer", "synth"), ("Sampler", "sampler"), ("Off", "off"))
+_TEMPERAMENT_LABELS = (
+    ("Equal", "equal"),
+    ("Original (from samples)", "original"),
+    ("Werckmeister III", "werckmeister3"),
+    ("Kirnberger III", "kirnberger3"),
+    ("Vallotti", "vallotti"),
+    ("Quarter-comma meantone", "meantone4"),
+)
 _STATUS_TEXT = {
     "stopped": "Stopped",
     "starting": "Starting...",
@@ -47,7 +65,7 @@ _STATUS_TEXT = {
 
 
 class EnginePanel:
-    # Device, buffer size and sample rate restart the engine process, so
+    # Device, buffer size and sample rate reopen the audio stream, so
     # their edits are collected and applied once after this quiet period.
     ENGINE_DEBOUNCE_MS = 400
 
@@ -120,17 +138,24 @@ class EnginePanel:
         volume_row.addWidget(self.engine_volume_label)
         form.addRow("Master volume:", volume_row)
 
+        self._build_engine_placeholders(form)
+
         self.engine_status = QLabel()
         self.engine_status.setObjectName("engine-status")
         self.engine_status.setWordWrap(True)
-        form.addRow("Status:", self.engine_status)
+        self.engine_limiter = QLabel("Limiter")
+        self.engine_limiter.setObjectName("engine-limiter")
+        self.engine_limiter.setProperty("active", "false")
+        status_row = QHBoxLayout()
+        status_row.addWidget(self.engine_status, 1)
+        status_row.addWidget(self.engine_limiter)
+        form.addRow("Status:", status_row)
         self.engine_stats = QLabel()
         self.engine_stats.setObjectName("engine-stats")
         form.addRow("Activity:", self.engine_stats)
         self.engine_body.addWidget(form_host)
 
-        self.engine_enabled.toggled.connect(
-            lambda on: self._engine_apply(enabled=bool(on)))
+        self.engine_enabled.toggled.connect(self._engine_enabled_toggled)
         self.engine_driver.currentIndexChanged.connect(self._engine_driver_changed)
         self.engine_device.currentIndexChanged.connect(
             lambda _i: self._engine_defer(device=self.engine_device.currentData()))
@@ -144,17 +169,62 @@ class EnginePanel:
         self.engine_volume.valueChanged.connect(self._engine_volume_changed)
         self.engine_volume.sliderReleased.connect(self._engine_volume_released)
 
+    def _build_engine_placeholders(self, form: QFormLayout) -> None:
+        """Options the new engine will use; shown but disabled until then."""
+        self.engine_mode = QComboBox()
+        self.engine_mode.setObjectName("engine-mode")
+        for label, value in _MODE_LABELS:
+            self.engine_mode.addItem(label, value)
+        form.addRow("Simulation:", self.engine_mode)
+
+        self.engine_tuning = QDoubleSpinBox()
+        self.engine_tuning.setObjectName("engine-tuning")
+        self.engine_tuning.setRange(MIN_TUNING_A4, MAX_TUNING_A4)
+        self.engine_tuning.setDecimals(1)
+        self.engine_tuning.setSuffix(" Hz")
+        self.engine_tuning.setValue(DEFAULT_TUNING_A4)
+        form.addRow("Tuning (A4):", self.engine_tuning)
+
+        self.engine_temperament = QComboBox()
+        self.engine_temperament.setObjectName("engine-temperament")
+        for label, value in _TEMPERAMENT_LABELS:
+            self.engine_temperament.addItem(label, value)
+        form.addRow("Temperament:", self.engine_temperament)
+
+        self.engine_sample_bits = QComboBox()
+        self.engine_sample_bits.setObjectName("engine-sample-bits")
+        for bits in SAMPLE_BITS:
+            self.engine_sample_bits.addItem(f"{bits} bit", bits)
+        form.addRow("Sample memory:", self.engine_sample_bits)
+
+        for widget in (self.engine_mode, self.engine_tuning,
+                       self.engine_temperament, self.engine_sample_bits):
+            widget.setEnabled(False)
+            widget.setToolTip(_NOT_YET)
+
+    def _render_engine_placeholders(self, settings) -> None:
+        state = self.organ_service.state
+        self.engine_mode.setCurrentIndex(
+            max(self.engine_mode.findData(state.engine_mode), 0))
+        self.engine_tuning.setValue(state.tuning_a4)
+        self.engine_temperament.setCurrentIndex(
+            max(self.engine_temperament.findData(state.temperament), 0))
+        self.engine_sample_bits.setCurrentIndex(
+            max(self.engine_sample_bits.findData(settings.sample_bits), 0))
+
     def _connect_engine(self) -> None:
         service = self.sound_service
         service.status_changed.connect(self._engine_status_changed)
         service.stage_changed.connect(self._engine_stage_changed)
         service.error_occurred.connect(self._engine_error)
         service.stats_changed.connect(self._engine_stats_changed)
+        service.limiter_changed.connect(self._engine_limiter_changed)
 
     # ---- render (sync widgets from settings) -----------------------------
     def _render_engine(self) -> None:
         self._engine_flush()  # widgets must not revert a pending edit
         settings = self.sound_service.settings
+        self._render_engine_placeholders(settings)
         widgets = (
             self.engine_enabled, self.engine_driver, self.engine_device, self.engine_buffer,
             self.engine_rate, self.engine_polyphony, self.engine_volume,
@@ -238,6 +308,12 @@ class EnginePanel:
         self._engine_defer(driver=driver, device=device)
 
     # ---- widget -> settings ----------------------------------------------
+    def _engine_enabled_toggled(self, on: bool) -> None:
+        """A user edit (not a status slot): whether the engine plays decides
+        whether registers are available without the host port."""
+        self._engine_apply(enabled=bool(on))
+        self._refresh(Panel.GENERALS)
+
     def _engine_apply(self, **changes) -> None:
         current = self.sound_service.settings
         updated = replace(current, **changes)
@@ -313,6 +389,12 @@ class EnginePanel:
     def _engine_stats_changed(self, active_pipes: int, underruns: int) -> None:
         self.engine_stats.setText(
             f"{active_pipes} pipes sounding, {underruns} underruns")
+
+    def _engine_limiter_changed(self, active: bool) -> None:
+        self.engine_limiter.setProperty("active", "true" if active else "false")
+        style = self.engine_limiter.style()
+        style.unpolish(self.engine_limiter)
+        style.polish(self.engine_limiter)
 
     # ---- startup dialog --------------------------------------------------
     def _engine_open_dialog(self) -> None:

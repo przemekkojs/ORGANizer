@@ -216,9 +216,24 @@ def test_non_restart_changes_apply_immediately(env, monkeypatch):
     window, _ = env
     calls = _spy(window, monkeypatch)
     _w(window, QSpinBox, "engine-polyphony").stepUp()
-    assert calls[-1].max_polyphony == 257
+    assert calls[-1].max_polyphony == 2049
     _w(window, QSlider, "engine-volume").setValue(10)
     assert calls[-1].master_volume == pytest.approx(0.1)
+
+
+def test_enabled_toggle_refreshes_generals(env, monkeypatch):
+    # Whether the engine plays decides register availability without the host.
+    window, _ = env
+    calls = _spy(window, monkeypatch)
+    refreshed = []
+    original = window._refresh
+    monkeypatch.setattr(
+        window, "_refresh", lambda *panels: (refreshed.append(panels), original(*panels))
+    )
+    enabled = _w(window, QCheckBox, "engine-enabled")
+    enabled.setChecked(not enabled.isChecked())
+    assert calls[-1].enabled is enabled.isChecked()
+    assert (Panel.GENERALS,) in refreshed
 
 
 def test_pending_change_is_flushed_on_close(tmp_path):
@@ -275,6 +290,17 @@ def test_status_and_stats_labels_follow_service(env):
     service.error_occurred.emit("no device")
     assert "no device" in status.text()
     assert status.property("state") == "error"
+
+
+def test_limiter_lamp_follows_the_service(env):
+    window, _ = env
+    lamp = _w(window, QLabel, "engine-limiter")
+    assert lamp.text() == "Limiter"
+    assert lamp.property("active") == "false"
+    window.sound_service.limiter_changed.emit(True)
+    assert lamp.property("active") == "true"
+    window.sound_service.limiter_changed.emit(False)
+    assert lamp.property("active") == "false"
 
 
 # ---- startup dialog --------------------------------------------------------

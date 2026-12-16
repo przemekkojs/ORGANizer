@@ -8,6 +8,7 @@ from sound.pipes import (
     PIPE_CLASSES, TABLE_SIZE, FlueFlutePipe, FluePrincipalPipe, FlueStringPipe,
     MixturePipe, ReedPipe,
 )
+from sound.voice import Voice
 
 SR = 48000
 ALL = [FlueFlutePipe, FluePrincipalPipe, FlueStringPipe, ReedPipe, MixturePipe]
@@ -92,6 +93,19 @@ def test_low_principal_table_is_fast():
         pipe.make_sound()
     # The direct sum took ~13 ms per table; the buffer at 48 kHz is ~10 ms.
     assert (time.perf_counter() - start) / 10 < 0.002
+
+
+def test_layers_describe_one_table_at_the_pipe_frequency():
+    pipe = FluePrincipalPipe(60, Fraction(8), SR, voice_id=3)
+    (layer,) = pipe.layers()
+    assert layer.source_key == ("table", 3, 60, pipe)
+    assert layer.rate == pipe.frequency / SR
+    assert (layer.gain, layer.pan) == (1.0, 0.0)
+    data = layer.build()
+    assert (data.attack_ms, data.release_ms) == (8.0, 60.0)
+    assert np.array_equal(data.table, pipe.make_sound())
+    assert FluePrincipalPipe(60, Fraction(8), SR).layers()[0].source_key[1] is None
+    assert Voice(5, "P", "principal", Fraction(8), SR).pipe(61).voice_id == 5
 
 
 def test_registry_covers_voice_types():

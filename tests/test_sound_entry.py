@@ -1,4 +1,5 @@
-"""The app process never imports numba: the spawn target is ``sound.entry.run``."""
+"""The app process never imports numpy or the native engine: the spawn
+target is ``sound.entry.run``."""
 import subprocess
 import sys
 import textwrap
@@ -29,17 +30,18 @@ _SCRIPT = textwrap.dedent("""
     import organizer.services.sound_service as service
     from sound.settings import SoundSettings
 
-    assert "numba" not in sys.modules, "import"
+    HEAVY = ("numpy", "organ_engine")
+    assert not [m for m in HEAVY if m in sys.modules], "import"
     service._SpawnedProcess(SoundSettings()).close()
     target = started[0]
     assert (target.__module__, target.__name__) == ("sound.entry", "run"), target
-    assert "numba" not in sys.modules, "spawn"
+    assert not [m for m in HEAVY if m in sys.modules], "spawn"
     assert "sound.process" not in sys.modules
     print("ok")
 """)
 
 
-def test_parent_process_never_imports_numba():
+def test_parent_process_never_imports_the_heavy_modules():
     result = subprocess.run(
         [sys.executable, "-E", "-c", _SCRIPT.format(root=str(ROOT))], cwd=ROOT,
         capture_output=True, text=True, timeout=120)
@@ -54,5 +56,7 @@ def test_entry_run_delegates_to_run_sound_process(monkeypatch):
     calls = []
     monkeypatch.setattr(sound.process, "run_sound_process",
                         lambda *args: calls.append(args))
-    sound.entry.run("in", "out", "settings", "factory")
-    assert calls == [("in", "out", "settings", "factory")]
+    sound.entry.run("in", "out", "settings", "factory", "engines")
+    assert calls == [("in", "out", "settings", "factory", "engines")]
+    sound.entry.run("in", "out", "settings")
+    assert calls[-1] == ("in", "out", "settings", None, None)

@@ -11,8 +11,14 @@ Python 3.11 or newer is required.
 
 ```powershell
 python -m pip install -r requirements.txt
+python tools/build_engine.py
 python -m organizer.main
 ```
+
+`tools/build_engine.py` builds the built-in sound engine (a Rust extension) into
+this checkout and needs a [Rust toolchain](https://rustup.rs) (1.80 or newer).
+Run it again after the engine sources change. Without a build the app runs, but
+the engine reports an error and makes no sound.
 
 ## loopMIDI setup
 
@@ -29,7 +35,8 @@ On/Off or Control Change from ORGANizer it must send exactly the same message
 (same channel, note or CC number, and value) back on `ORGANizer-Input`. Changes
 made inside Hauptwerk are sent on the same port and update ORGANizer. If a port
 is missing the app starts anyway, reports which port is unavailable, and changes
-that need Hauptwerk are refused with an error. An old configuration naming the
+that need Hauptwerk are refused with an error (unless the built-in sound engine
+is enabled, see [Engine tab](#engine-tab-built-in-sound-engine)). An old configuration naming the
 single `ORGANizer` port is migrated to the two new names; there is no
 single-port fallback.
 
@@ -316,30 +323,36 @@ keyboard here. Each voice sounds at its footage pitch (8' = concert pitch,
 messages never sound; registers drawn by a General, Crescendo or combination
 sound like hand-drawn ones, and cancelled voices are silent.
 
+It also works without Hauptwerk: while the loopMIDI ports are missing and the
+engine is enabled, registers, Generals and Crescendo change in the app at once,
+and nothing is sent to or awaited from Hauptwerk (assigned devices still
+confirm). If the engine is enabled but failed, they still change, silently.
+
 The engine runs in its own process. At startup a progress dialog shows its
-stages (starting, compiling the synthesis kernel - slow only the first time,
-the result is cached under `~/.organizer/numba-cache` - and opening the audio
-device) and closes when it is ready; if it fails, the dialog shows the error.
+stages (starting, loading the sound engine and opening the audio device) and
+closes when it is ready; if it fails, the dialog shows the error.
 The **Engine** tab has:
 
 - **Enable sound engine**: uncheck it to stop the engine completely (Hauptwerk
   is unaffected); check it to start it again.
 - **Audio device** (Default or a listed output, shown as
   `name, host API` - for example `Speakers, Windows WASAPI` - because the same
-  device appears once per Windows audio API; **Refresh** relists them) and
-  **Buffer size**: changing these restarts the engine. A device saved by bare
-  name in older settings opens as its first match.
+  device appears once per Windows audio API; **Refresh** relists them),
+  **Buffer size** and **Sample rate**: changing these reopens the audio stream
+  inside the running engine (a short gap). A device saved by bare name in older
+  settings opens as its first match. If a stream cannot open, or stops by
+  itself (device unplugged), change the buffer size or device, or switch the
+  engine off and on, to try again.
 - **Driver**: *Windows default (shared)* (the normal Windows mixer) or *WASAPI
   exclusive* (lowest latency; takes the device for itself and lists WASAPI
-  devices only). If the exclusive stream cannot be opened (for example another
-  app holds the device) the engine reports a failure, the app switches to
-  shared and restarts it, and a warning dialog says so. Changing it restarts the engine.
-- **Sample rate**: the engine reopens its audio stream at the new rate (a
-  short gap, no restart).
-- **Max polyphony** (up to 16384; pipes sounding at once; beyond it releasing pipes are
+  devices only). If the exclusive stream fails to open (for example another app
+  holds the device) the app switches to shared, reopens the stream and shows a
+  warning dialog. A stream that stops later does not change the driver.
+- **Max polyphony** (default 2048, up to 16384; pipes sounding at once; beyond it releasing pipes are
   stolen first, then the oldest sounding one) and **Master volume**: applied
   without a restart.
-- **Status** and **Activity** (active pipes, audio underruns).
+- **Status** and **Activity** (active pipes, audio underruns), and a
+  **Limiter** lamp that lights while the output is loud enough to be limited.
 
 The menu bar shows three small meters in the middle, **RAM**, **CPU** and
 **POLY** (active pipes against max polyphony); they turn yellow and red as
@@ -353,8 +366,8 @@ reconnected or reconfigured, so no note sticks when its Note Off can no
 longer arrive.
 
 Settings are saved in `~/.organizer/sound-engine.json`. Requirements: `numpy`,
-`numba`, `sounddevice` and `psutil` (in `requirements.txt`) and a working audio output
-device. Without one the engine reports an error and the rest of the app works
+`sounddevice` and `psutil` (in `requirements.txt`), the built engine (see
+[Run](#run)) and a working audio output device. Without one the engine reports an error and the rest of the app works
 as before.
 
 ## Theming and dialogs

@@ -1,13 +1,27 @@
-"""Settings > Preferences: theme (live preview) and register button size."""
+"""Settings > Preferences: theme (live preview), button size and sample library."""
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QComboBox, QDialog, QLabel, QWidget
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSpinBox,
+    QWidget,
+)
 
 from organizer.ui.console_sizes import ButtonSize
 from organizer.ui.dialogs.base_dialog import BaseDialog
 from organizer.ui.theming.manager import ThemeManager
-from organizer.ui.theming.settings import UiSettings
+from organizer.ui.theming.settings import (
+    MAX_MEMORY_LIMIT,
+    MIN_MEMORY_LIMIT,
+    UiSettings,
+)
 
 
 class PreferencesDialog(BaseDialog):
@@ -57,6 +71,34 @@ class PreferencesDialog(BaseDialog):
         self.content_layout.addWidget(size_label)
         self.content_layout.addWidget(self.size_combo)
 
+        limit_label = QLabel("Stop loading samples above this RAM usage", self.surface)
+        limit_label.setObjectName("dialog-message")
+        self.memory_limit_spin = QSpinBox(self.surface)
+        self.memory_limit_spin.setObjectName("preferences-memory-limit")
+        self.memory_limit_spin.setAccessibleName("RAM usage limit")
+        self.memory_limit_spin.setRange(MIN_MEMORY_LIMIT, MAX_MEMORY_LIMIT)
+        self.memory_limit_spin.setSuffix(" %")
+        self.memory_limit_spin.setValue(settings.memory_limit_percent)
+        limit_label.setBuddy(self.memory_limit_spin)
+        self.content_layout.addWidget(limit_label)
+        self.content_layout.addWidget(self.memory_limit_spin)
+
+        library_label = QLabel("Sample library folder", self.surface)
+        library_label.setObjectName("dialog-message")
+        self.library_edit = QLineEdit(settings.library_path or "", self.surface)
+        self.library_edit.setObjectName("preferences-library")
+        self.library_edit.setAccessibleName("Sample library folder")
+        self.library_edit.setPlaceholderText(str(settings.library_directory))
+        self.library_browse = QPushButton("Browse...", self.surface)
+        self.library_browse.setObjectName("preferences-library-browse")
+        self.library_browse.clicked.connect(self._browse_library)
+        library_label.setBuddy(self.library_edit)
+        library_row = QHBoxLayout()
+        library_row.addWidget(self.library_edit, 1)
+        library_row.addWidget(self.library_browse)
+        self.content_layout.addWidget(library_label)
+        self.content_layout.addLayout(library_row)
+
         self.cancel_button = self.add_button(
             "Cancel", "default", "action-cancel", QDialog.DialogCode.Rejected
         )
@@ -70,10 +112,18 @@ class PreferencesDialog(BaseDialog):
         if name:
             self._manager.set_theme(name)
 
+    def _browse_library(self) -> None:
+        chosen = QFileDialog.getExistingDirectory(
+            self, "Sample library folder", self.library_edit.text())
+        if chosen:
+            self.library_edit.setText(chosen)
+
     def accept(self) -> None:
         # Save what is actually active (a broken theme falls back to Graphite).
         self._settings.save_theme(self._manager.theme_name)
         self._settings.save_register_button_size(self.size_combo.currentData())
+        self._settings.save_sampler_preferences(
+            self.memory_limit_spin.value(), self.library_edit.text().strip())
         super().accept()
 
     def reject(self) -> None:

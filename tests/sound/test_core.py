@@ -178,7 +178,7 @@ def test_full_sync_releases_all_and_rebuilds():
     core.handle(FullSync(voices=(GAMBA,),
                          keyboards=KeyboardsChanged((("SW", 3, (3,)),)),
                          drawn=DrawnState(frozenset({3}))))
-    assert ("release_all",) in f.mixer.calls
+    assert ("release_all",) in f.created[0].calls
     assert f.mixer.sounding == {}
     core.handle(NoteEvent(1, 60, True))
     assert f.mixer.sounding == {}
@@ -240,11 +240,45 @@ def test_settings_new_rate_recreates_mixer_and_restarts_held():
     assert ("release_all",) in old.calls
 
 
-def test_process_delegates_to_mixer():
+def test_full_sync_replaces_and_closes_the_mixer():
     core, f = make_core()
-    out = core.process(128)
-    assert out.shape == (128,)
-    assert ("process", 128) in f.mixer.calls
+    core.handle(SettingsChanged(f.mixer.sample_rate, 64, 0.5))
+    core.handle(FullSync(voices=(GAMBA,), keyboards=KeyboardsChanged(()),
+                         drawn=DrawnState(frozenset())))
+    assert len(f.created) == 2
+    assert f.created[-2].closed is True
+    assert (f.mixer.closed, f.mixer.max_polyphony, f.mixer.master) == (False, 64, 0.5)
+
+
+def test_new_rate_closes_the_old_mixer():
+    core, f = make_core()
+    core.handle(SettingsChanged(48000, 64, 0.5))
+    assert f.created[0].closed is True
+    assert f.mixer.closed is False
+
+
+def test_voice_removed_frees_its_sources():
+    core, f = make_core()
+    core.handle(NoteEvent(1, 60, True))
+    core.handle(VoiceRemoved(2))
+    (predicate,) = f.mixer.removed
+    assert predicate(("table", 2, 60, object()))
+    assert not predicate(("table", 1, 60, object()))
+    calls = f.mixer.calls
+    assert calls.index(("off", ("GO", 2, 60))) < calls.index(("remove_sources",))
+
+
+def test_type_change_frees_the_old_sources_and_restarts_held_notes():
+    core, f = make_core()
+    core.handle(NoteEvent(1, 60, True))
+    before = len(f.mixer.calls)
+    core.handle(VoiceChanged(1, "Principal", "flute", "8"))
+    calls = f.mixer.calls[before:]
+    assert [c[0] for c in calls] == ["off", "remove_sources", "on"]
+    assert calls[0][1] == calls[2][1] == ("GO", 1, 60)
+    (predicate,) = f.mixer.removed
+    assert predicate(("table", 1, 60, object()))
+    assert not predicate(("table", 2, 60, object()))
 
 
 def test_shutdown_releases_all():
