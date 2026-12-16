@@ -12,6 +12,6 @@
 | 8 .voice + library | done |
 | 9 preview | done |
 | 10 import | done |
-| 11 survey + docs | todo |
+| 11 survey + docs | done |
 
-Next step: Task 11.
+Next step: final review, then PR.
