@@ -24,7 +24,7 @@ use crate::table::TableSource;
 use crate::{MAX_BUSES, MAX_POLYPHONY, MAX_SOURCES, SLOT_CAPACITY};
 
 /// Bumped on every incompatible change; `sound/native.py` checks it.
-const API_VERSION: u32 = 1;
+const API_VERSION: u32 = 2;
 
 fn closed_error() -> PyErr {
     PyRuntimeError::new_err("engine closed")
@@ -241,14 +241,8 @@ impl PyEngine {
 
     fn set_bus_param(&self, bus: usize, param: u32, value: f32) -> PyResult<()> {
         let bus = bus_index(bus)?;
-        let param = match param {
-            p if p == BusParam::Gain as u32 => BusParam::Gain,
-            _ => {
-                return Err(PyValueError::new_err(format!(
-                    "unknown bus parameter {param}"
-                )))
-            }
-        };
+        let param = BusParam::from_index(param)
+            .ok_or_else(|| PyValueError::new_err(format!("unknown bus parameter {param}")))?;
         self.with(|e| e.set_bus_param(bus, param, value))
     }
 
@@ -343,7 +337,15 @@ fn organ_engine(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("SLOT_CAPACITY", SLOT_CAPACITY)?;
     module.add("MAX_SOURCES", MAX_SOURCES)?;
     module.add("MAX_BUSES", MAX_BUSES)?;
-    module.add("BUS_GAIN", BusParam::Gain as u8)?;
+    module.add("BUS_GAIN", BusParam::Gain as u32)?;
+    module.add("BUS_SWELL_GAIN", BusParam::SwellGain as u32)?;
+    module.add("BUS_SWELL_CUTOFF", BusParam::SwellCutoff as u32)?;
+    module.add("BUS_SWELL_WET", BusParam::SwellWet as u32)?;
+    module.add("BUS_TREMOLO_ON", BusParam::TremoloOn as u32)?;
+    module.add("BUS_TREMOLO_RATE", BusParam::TremoloRate as u32)?;
+    module.add("BUS_TREMOLO_PITCH", BusParam::TremoloPitch as u32)?;
+    module.add("BUS_TREMOLO_AMP", BusParam::TremoloAmp as u32)?;
+    module.add("BUS_TREMOLO_TONE", BusParam::TremoloTone as u32)?;
     module.add_class::<PyEngine>()?;
     module.add_class::<PyEngineStats>()?;
     Ok(())

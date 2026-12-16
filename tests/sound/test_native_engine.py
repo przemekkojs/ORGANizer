@@ -157,6 +157,22 @@ def test_handle_zero_and_bad_bus_raise(native):
         engine.close()
 
 
+def test_bus_param_constants(native):
+    assert [native.BUS_GAIN, native.BUS_SWELL_GAIN, native.BUS_SWELL_CUTOFF, native.BUS_SWELL_WET,
+            native.BUS_TREMOLO_ON, native.BUS_TREMOLO_RATE, native.BUS_TREMOLO_PITCH,
+            native.BUS_TREMOLO_AMP, native.BUS_TREMOLO_TONE] == list(range(9))
+
+
+def test_set_bus_param_rejects_unknown_param(native):
+    engine = make_engine(native)
+    try:
+        engine.set_bus_param(0, native.BUS_TREMOLO_TONE, 0.5)
+        with pytest.raises(ValueError):
+            engine.set_bus_param(0, 9, 1.0)
+    finally:
+        engine.close()
+
+
 @pytest.mark.parametrize("rate, gain, pan", [
     (float("nan"), 0.05, 0.0), (float("inf"), 0.05, 0.0),
     (440 / RATE, float("nan"), 0.0), (440 / RATE, float("inf"), 0.0),

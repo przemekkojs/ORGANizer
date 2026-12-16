@@ -7,7 +7,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-REQUIRED_API_VERSION = 1
+REQUIRED_API_VERSION = 2
 NATIVE_DIR = Path(__file__).resolve().parent.parent / "native" / "organ_engine"
 # Per-checkout install target, so nothing lands in the system site-packages.
 NATIVE_SITE = NATIVE_DIR / "build" / "site"
