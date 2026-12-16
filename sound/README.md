@@ -56,3 +56,32 @@ its own process and is driven only by the messages in `protocol.py`.
 - Exclusive mode: `process.py` opens a WASAPI exclusive stream
   (`devices.filter_devices` / `resolve_output_device(..., driver)`); if it
   fails the engine reports `Failed` (the app then falls back to shared).
+
+## Measurements
+
+2026-12-16, Intel Core i7-9700KF (8 cores, 8 threads), Windows 10 19045,
+release build of `organ_engine`, 48000 Hz, 60 s per run, silent. Load: 200
+table sources of 65536 float32 (52 MB). Other programs were running and may
+have loaded the machine or held a device (Hauptwerk, loopMIDI, Avast, Google
+Drive; about 4 % CPU when checked).
+
+`tests/sound/test_engine_perf.py` (`ORGANIZER_PERF=1`, offline, 2000 pipes,
+512 frames, 8 threads): p50 0.856 ms, p99 1.930 ms, max 3.236 ms.
+
+`tools/engine_dropout_check.py` could not open the default output ("USB Audio
+CODEC", probably in use by another program): all three loads failed in shared
+mode (`Device unavailable [PaErrorCode -9985]`) and in wasapi-exclusive mode
+(`Invalid device [PaErrorCode -9996]`). The lines below are from a second "USB
+audio CODEC" output chosen with `--device` (shared: MME; exclusive: WASAPI).
+
+| driver | buffer / pipes | result |
+|---|---|---|
+| shared | 512 / 2000 | `underruns=0 p99_render_ms=1.262 max_render_ms=1.723 threads=8` |
+| shared | 256 / 1000 | `underruns=0 p99_render_ms=0.422 max_render_ms=1.025 threads=8` |
+| shared | 128 / 500 | `underruns=0 p99_render_ms=0.184 max_render_ms=0.364 threads=8` |
+| wasapi-exclusive | 512 / 2000 | `underruns=0 p99_render_ms=1.041 max_render_ms=1.234 threads=8` |
+| wasapi-exclusive | 256 / 1000 | `underruns=0 p99_render_ms=0.345 max_render_ms=0.416 threads=8` |
+| wasapi-exclusive | 128 / 500 | `underruns=0 p99_render_ms=0.161 max_render_ms=0.323 threads=8` |
+
+No underruns at 512 / 2000 in shared mode, so the default `max_polyphony` is
+2048 (saved settings keep their value).

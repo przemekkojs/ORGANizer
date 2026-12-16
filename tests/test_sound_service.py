@@ -441,7 +441,7 @@ def test_device_and_volume_change_send_both_messages(setup):
     setup.service.apply_settings(SoundSettings(buffer_size=256, master_volume=0.5))
     assert wait_for(lambda: setup.process.messages(SettingsChanged))
     assert setup.process.sent[-2:] == [
-        AudioConfigChanged(None, 256, "shared"), SettingsChanged(48000, 256, 0.5)]
+        AudioConfigChanged(None, 256, "shared"), SettingsChanged(48000, 2048, 0.5)]
 
 
 def test_shutdown_is_idempotent_and_terminates_stuck_process(tmp_path):

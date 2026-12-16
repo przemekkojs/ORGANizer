@@ -216,7 +216,7 @@ def test_non_restart_changes_apply_immediately(env, monkeypatch):
     window, _ = env
     calls = _spy(window, monkeypatch)
     _w(window, QSpinBox, "engine-polyphony").stepUp()
-    assert calls[-1].max_polyphony == 257
+    assert calls[-1].max_polyphony == 2049
     _w(window, QSlider, "engine-volume").setValue(10)
     assert calls[-1].master_volume == pytest.approx(0.1)
 
