@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Process (mandatory):** read `docs/superpowers/plans/2026-12-15-engine-process.md` first: models, a commit, push and summary after every task, a pull request at the end, short messages.
+
 **Goal:** In the profile mode "Sampler", ORGANizer plays voices from the plan 3 voice library. Each voice plays attack, then loop, then one release with a phase-aligned crossfade. A background loader in the engine process loads the samples with progress and cancel, checks them against a system-wide RAM limit and locks them in RAM. The profile names each voice's library voice, volume and cents. Voices that cannot sound are marked in Registers.
 
 **Architecture:** Rust gets a `SampleSource` (the plan 1 `Source` trait). It reads its file ranges itself (GIL released), keeps them as 16-bit or packed 24-bit in `VirtualAlloc` memory and locks that memory with `VirtualLock`. It plays with 4-point cubic interpolation, loops seamlessly (with an optional loop crossfade baked in at load time) and crossfades into the release from a start point chosen by a precomputed phase-alignment table. On the Python side, the engine process gets a `SampleLoader` thread with a small worker pool. The loader owns the sample bank: it frees sources that are no longer needed first, then estimates RAM, refuses or loads, and aborts and frees the new sources if the limit is crossed. It then hands a finished `LoadedVoice` set to the core through an event queue. The core keeps sample sources independent of the mixer, so a change of tuning, sample rate or device only recomputes playback rates and never reloads anything. The app stores a `SampleVoiceRef` per voice in the profile (profile version 4), sends it with the voice messages, shows progress and cancel in a modeless dialog, and marks silent voices in Registers.
@@ -113,7 +115,7 @@ App (`organizer/`):
 
 ### Task 1: Rust sample memory, locking and file reading
 
-**Model:** implementer Opus 5.5; reviewer Opus 5.5. `unsafe` Windows FFI and accounting shared across threads; the reviewer checks every exit path for a leaked or double-freed buffer.
+**Model:** implementer Sonnet 5.5 (high); reviewer Sonnet 5.5 (medium). `unsafe` Windows FFI and accounting shared across threads; the reviewer checks every exit path for a leaked or double-freed buffer.
 
 **Files:**
 - Create: `native/organ_engine/src/sample_mem.rs`, `native/organ_engine/src/sample_load.rs` (unit tests inside, `#[cfg(test)]`)
@@ -192,7 +194,7 @@ git commit -m "feat(engine): sample memory with VirtualLock accounting and WAV r
 
 ### Task 2: `SampleSource`: cubic playback, loop, phase-aligned release crossfade
 
-**Model:** implementer Fable 5.2; reviewer Opus 5.5. This is audio-thread DSP with a state machine, unaligned packed reads and an O(1) release contract. A mistake shows up as clicks, dips or dropouts that the other tasks cannot see.
+**Model:** implementer Sonnet 5.5 (high); reviewer Sonnet 5.5 (medium). This is audio-thread DSP with a state machine, unaligned packed reads and an O(1) release contract. A mistake shows up as clicks, dips or dropouts that the other tasks cannot see.
 
 **Files:**
 - Create: `native/organ_engine/src/sample.rs`, `native/organ_engine/tests/sample.rs`
@@ -297,7 +299,7 @@ git commit -m "feat(engine): sample source with cubic playback, baked loop cross
 
 ### Task 3: `Engine.add_sample` binding
 
-**Model:** implementer Sonnet 5.5; reviewer Opus 5.5. The binding is a thin layer, but GIL release, dict extraction and error mapping are easy to get subtly wrong.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). The binding is a thin layer, but GIL release, dict extraction and error mapping are easy to get subtly wrong.
 
 **Files:**
 - Modify: `native/organ_engine/src/py.rs`, `src/lib.rs` (`API_VERSION` + 1), `sound/native.py` (`REQUIRED_API_VERSION` + 1)
@@ -367,7 +369,7 @@ git commit -m "feat(engine): add_sample binding with GIL-free file loading"
 
 ### Task 4: Playback rate, gain and sampler protocol messages
 
-**Model:** implementer Sonnet 5.5; reviewer Sonnet 5.5. A small pure module whose numbers come from the plan 3 rules, plus plain dataclasses.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). A small pure module whose numbers come from the plan 3 rules, plus plain dataclasses.
 
 **Files:**
 - Create: `sound/sample_pitch.py`
@@ -465,7 +467,7 @@ git commit -m "feat(sound): sample playback rate and gain rules; sampler protoco
 
 ### Task 5: Sample specs from `.voice`, sampler voices and pipes
 
-**Model:** implementer Sonnet 5.5; reviewer Opus 5.5. The reviewer checks frame arithmetic against the plan 3 `.voice` rules (end exclusive, loop relative to the file, the release range).
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). The reviewer checks frame arithmetic against the plan 3 `.voice` rules (end exclusive, loop relative to the file, the release range).
 
 **Files:**
 - Create: `sound/samples.py`, `sound/sampler_voice.py`
@@ -586,7 +588,7 @@ git commit -m "feat(sound): sample specs from .voice files, sampler voices and p
 
 ### Task 6: `SampleLoader`: jobs, bank, RAM estimate and abort, cancel, locking warning
 
-**Model:** implementer Opus 5.5; reviewer Fable 5.2. A coordinator thread, a worker pool, cancel and supersede, and memory accounting in which every exit path must free exactly the right sources. A mistake there leaks gigabytes or frees a source that is still playing.
+**Model:** implementer Sonnet 5.5 (high); reviewer Sonnet 5.5 (medium). A coordinator thread, a worker pool, cancel and supersede, and memory accounting in which every exit path must free exactly the right sources. A mistake there leaks gigabytes or frees a source that is still playing.
 
 **Files:**
 - Create: `sound/sample_loader.py`
@@ -686,7 +688,7 @@ git commit -m "feat(sound): background sample loader with RAM estimate, abort, c
 
 ### Task 7: Core sampler mode and engine process wiring
 
-**Model:** implementer Opus 5.5; reviewer Opus 5.5. The thread boundaries (control, loader, main, audio) and the order of mixer replacement against loaded samples decide whether notes survive and whether memory is freed.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). The thread boundaries (control, loader, main, audio) and the order of mixer replacement against loaded samples decide whether notes survive and whether memory is freed.
 
 **Files:**
 - Modify: `sound/core.py`, `sound/process.py`, `tests/sound/fakes.py` (`RecordingLoader`)
@@ -757,7 +759,7 @@ git commit -m "feat(sound): sampler mode in the engine core, loader wiring and i
 
 ### Task 8: Profile model: sample reference, version 4, Sampler selectable
 
-**Model:** implementer Sonnet 5.5; reviewer Sonnet 5.5. Additive model fields with the existing serialization and validation patterns.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). Additive model fields with the existing serialization and validation patterns.
 
 **Files:**
 - Create: `organizer/models/sample_ref.py`
@@ -825,7 +827,7 @@ git commit -m "feat: per-voice sample reference in profiles (version 4); Sampler
 
 ### Task 9: SoundService sampler plumbing
 
-**Model:** implementer Sonnet 5.5; reviewer Opus 5.5. This is service wiring against fixed messages, but the message order on `Ready` and across profile switches decides whether the first load uses the right library and bits.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). This is service wiring against fixed messages, but the message order on `Ready` and across profile switches decides whether the first load uses the right library and bits.
 
 **Files:**
 - Modify: `organizer/services/sound_service.py`
@@ -882,7 +884,7 @@ git commit -m "feat(sound): sample references, sampler config and load progress 
 
 ### Task 10: UI: Engine tab, load dialog, voice menu, sample voice dialog, silent marker
 
-**Model:** implementer Sonnet 5.5; reviewer Sonnet 5.5. Widget wiring with the existing patterns (BaseDialog, themed QSS, `_refresh` scopes).
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). Widget wiring with the existing patterns (BaseDialog, themed QSS, `_refresh` scopes).
 
 **Files:**
 - Create: `organizer/ui/dialogs/sample_load_dialog.py`, `organizer/ui/dialogs/sample_voice_dialog.py`
@@ -955,7 +957,7 @@ git commit -m "feat(ui): sampler voice menu and dialog, load progress, silent vo
 
 ### Task 11: End-to-end on the real engine, import tool, optional real-set test, docs
 
-**Model:** implementer Sonnet 5.5; reviewer Opus 5.5. The reviewer checks that the end-to-end test really goes through the real loader and Rust engine, and that the docs match the names.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). The reviewer checks that the end-to-end test really goes through the real loader and Rust engine, and that the docs match the names.
 
 **Files:**
 - Create: `tests/sound/test_sampler_end_to_end.py`, `tests/sound/test_sampler_real_sets.py`, `tools/sampler_import.py`
@@ -1036,10 +1038,7 @@ git commit -m "test(sound): sampler end to end on the Rust engine; import tool; 
 
 ## Execution models
 
-- **Controller session:** Opus 5.5. It dispatches, reads reports and reviews, and runs Task 12 with the user.
-- **Per task:** see each task's **Model:** line (implementer; reviewer). Fable 5.2 implements the DSP (Task 2) and reviews the loader (Task 6), the two places where an error is audible or leaks memory without failing a test.
-- **Final whole-branch review:** Fable 5.2. Look specifically for: any allocation, lock, file access or `Arc` drop reachable from `render`/`release` in `sample.rs`; reads past the 24-bit buffer; every exit path of `SampleLoader` (cancel, supersede, abort, error, stop) freeing exactly the sources that attempt added; the bank never freeing a spec a running voice still uses; `SourceRef` sources surviving `_install_mixer`; profile version 4 refusing nothing older; and the app process still never importing numpy or `organ_engine`.
-- **Fallback when Fable 5.2 is unavailable:** Opus 5.5 implements Task 2 (then reviewed by a second, independent Opus 5.5 with a fresh context) and reviews Task 6 and the whole branch.
+See `2026-12-15-engine-process.md`. Controller and per-task: Sonnet 5.5 / Haiku 5.5 as above. Final whole-branch review: Opus 5.5, high effort, writes no code. Look specifically for: any allocation, lock, file access or `Arc` drop reachable from `render`/`release` in `sample.rs`; reads past the 24-bit buffer; every exit path of `SampleLoader` (cancel, supersede, abort, error, stop) freeing exactly the sources that attempt added; the bank never freeing a spec a running voice still uses; `SourceRef` sources surviving `_install_mixer`; profile version 4 refusing nothing older; and the app process still never importing numpy or `organ_engine`.
 
 ---
 

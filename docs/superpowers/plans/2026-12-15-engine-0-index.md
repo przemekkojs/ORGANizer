@@ -40,17 +40,17 @@ wave F:  8                     (last; after 9 if archive import ships)
 | Plan | Controller | Implementers (by task) | Final whole-branch review |
 |---|---|---|---|
 | 1 | Opus 5.5 (Task 0 with the user) | Sonnet for wiring/docs; Opus for engine/process; Fable 5.2 for the Rust core and threading (T3, T4) | Fable 5.2 |
-| 2 | Opus 5.5 | Sonnet / Opus mix | Opus 5.5 |
-| 3 | Opus 5.5 | Sonnet for readers/names; Opus for structure, switch walk, pitch, importer | Fable 5.2 |
-| 4 | Opus 5.5 (T12 with the user) | Opus/Fable for the Rust sampler (T2 Fable); Sonnet for UI | Fable 5.2 |
-| 5 | Opus 5.5 (T11 with the user) | Opus for model loosening, worker, profile building; Sonnet for dialogs | Opus 5.5 (worker session reviewed by Fable 5.2) |
-| 6 | Opus 5.5 (listening with the user) | Fable 5.2 for the DSP (T2); Opus for rendering/extension; Sonnet for UI | Opus 5.5 |
-| 7 | Opus 5.5 | Opus/Fable for sources and tables (T2 Fable); Sonnet for UI | Fable 5.2 |
-| 7b | Opus 5.5, interactive, no subagents except optional Haiku render batches | - | Sonnet 5.5 |
-| 8 | Opus 5.5 (decisions and clean-machine test with the user) | Sonnet; Opus for frozen multiprocessing (T2) | Sonnet 5.5 |
+| 2 | Sonnet 5.5 (medium) | Sonnet 5.5 / Haiku 5.5 | Opus 5.5 (high) |
+| 3 | Sonnet 5.5 (medium) | Sonnet 5.5 / Haiku 5.5 | Opus 5.5 (high) |
+| 4 | Sonnet 5.5 (medium) | Sonnet 5.5 / Haiku 5.5 | Opus 5.5 (high) |
+| 5 | Sonnet 5.5 (medium) | Sonnet 5.5 / Haiku 5.5 | Opus 5.5 (high) |
+| 6 | Sonnet 5.5 (medium) | Sonnet 5.5 / Haiku 5.5 | Opus 5.5 (high) |
+| 7 | Sonnet 5.5 (medium) | Sonnet 5.5 / Haiku 5.5 | Opus 5.5 (high) |
+| 7b | Sonnet 5.5 (medium) | none | Opus 5.5 (high) |
+| 8 | Sonnet 5.5 (medium) | Sonnet 5.5 / Haiku 5.5 | Opus 5.5 (high) |
 | 9 | Opus 5.5 | Opus for validation and extraction; Sonnet for UI | Opus 5.5 (security review) |
 
-Fable 5.2 (claude-fable-5-2) is reserved for the hardest numerical or concurrent code and for security boundaries; Haiku 5.5 only reviews docs and trivial tasks. **Fallback:** wherever Fable 5.2 is unavailable, use Opus 5.5; where Fable was both implementer and reviewer of a task, add a second independent Opus 5.5 review with a fresh context. Each plan's "Execution models" section repeats this.
+Plans 2-8 (including 7b) follow `2026-12-15-engine-process.md` (models, commits, summaries, pull requests). Plans 1 and 9: Fable 5.2 is for the hardest concurrent code and security boundaries; where unavailable, use Opus 5.5.
 
 ## Prerequisites
 

@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Process (mandatory):** read `docs/superpowers/plans/2026-12-15-engine-process.md` first: models, a commit, push and summary after every task, a pull request at the end, short messages.
+
 **Goal:** Replace today's single static wavetable per pipe with a hybrid additive/wavetable pipe model: four band tables per pipe, each with its own envelope, plus wind noise, chiff, slow drift, stereo placement and deterministic per-pipe variation. Five voice models (principal, string, flute, mixture, reed) get a per-voice "Parameters" editor whose changes are heard at once, also on held notes. An offline WAV renderer supports voicing by ear (plan 7b).
 
 **Architecture:** Python (engine process) builds each pipe once: four band-limited tables of 2048 samples (harmonics 1 | 2–4 | 5–10 | 11–32) and a static vector of 23 per-pipe constants (type voicing × pitch scaling × deterministic jitter). Rust renders it as a new `SynthSource`: one shared phase accumulator, four linearly interpolated table reads, per-band one-pole envelopes with attack overshoot, band-passed noise and chiff, drift and panning. Everything the user can change lives in a per-voice **live parameter block** (12 floats) in a new engine-wide `ParamTable`. The table is written by a ring command and glided per block on the audio thread, and every `SynthSource` reads it at render time. That gives live changes on held notes without rebuilding sources. Changing type, footage or mixture chorus count rebuilds the voice's sources (held notes restart).
@@ -195,7 +197,7 @@ CPU budget: about 45 flops per sample per instance with noise on (4 table reads,
 
 ### Task 1: Live parameter table and wider voice state (Rust)
 
-**Model:** implementer Opus 5.5; reviewer Opus 5.5. It changes the audio-thread contract (`BlockCtx`, `VoiceState`, a new command) shared by every source.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). It changes the audio-thread contract (`BlockCtx`, `VoiceState`, a new command) shared by every source.
 
 **Files:**
 - Create: `native/organ_engine/src/params.rs`, `native/organ_engine/tests/params.rs`
@@ -271,7 +273,7 @@ git commit -m "feat(engine): glided live parameter blocks readable by every sour
 
 ### Task 2: `SynthSource` (Rust)
 
-**Model:** implementer Fable 5.2; reviewer Opus 5.5. Most of the sound quality and most of the CPU cost sit in this one render loop, and it must follow the algorithm above exactly, with no per-sample transcendental, allocation or aliasing.
+**Model:** implementer Sonnet 5.5 (high); reviewer Sonnet 5.5 (medium). Most of the sound quality and most of the CPU cost sit in this one render loop, and it must follow the algorithm above exactly, with no per-sample transcendental, allocation or aliasing.
 
 **Files:**
 - Create: `native/organ_engine/src/synth.rs`, `native/organ_engine/tests/synth.rs`
@@ -343,7 +345,7 @@ git commit -m "feat(engine): multi-band synth pipe source with envelopes, noise,
 
 ### Task 3: Python synth package: voicing, parameters, mixtures, variation, pipe builder
 
-**Model:** implementer Opus 5.5; reviewer Opus 5.5. It turns the design tables into code; mismatches between the static layout and Rust, or a Nyquist slip, are silent until heard.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). It turns the design tables into code; mismatches between the static layout and Rust, or a Nyquist slip, are silent until heard.
 
 **Files:**
 - Create: `sound/synth/__init__.py`, `sound/synth/layout.py`, `sound/synth/voicing.py`, `sound/synth/params.py`, `sound/synth/mixture.py`, `sound/synth/variation.py`, `sound/synth/pipe.py`
@@ -454,7 +456,7 @@ git commit -m "feat(sound): synth voicings, parameters, mixture composition and 
 
 ### Task 4: Engine integration: synth voices, live blocks, source removal, prewarm
 
-**Model:** implementer Sonnet 5.5; reviewer Opus 5.5. Wiring with clear interfaces; the reviewer checks restart and removal order and the idle budget.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). Wiring with clear interfaces; the reviewer checks restart and removal order and the idle budget.
 
 **Files:**
 - Modify: `sound/sources.py` (re-export `SynthData`), `sound/native_mixer.py`, `sound/voice.py`, `sound/core.py`, `sound/protocol.py`, `sound/process.py`, `tests/sound/fakes.py` (`RecordingMixer.prepare/set_param_block`, `FakeNativeEngine.add_synth/set_param_block`; `RecordingMixer.remove_sources` already exists from plan 1 Task 6), `tests/test_sound_end_to_end.py`
@@ -525,7 +527,7 @@ git commit -m "feat(sound): synth voices in the engine core with live parameter 
 
 ### Task 5: Model, persistence and app-side sync
 
-**Model:** implementer Sonnet 5.5; reviewer Sonnet 5.5. Additive model field plus one service method, following the existing voice-field pattern.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). Additive model field plus one service method, following the existing voice-field pattern.
 
 **Files:**
 - Modify: `organizer/models/organ_objects.py`, `organizer/models/serialization.py` (if voice (de)serialization lives there), `organizer/services/organ_components/voices.py`, `organizer/services/organ_service.py`, `organizer/services/sound_service.py`
@@ -574,7 +576,7 @@ git commit -m "feat: per-voice synth parameters stored in the profile and sent t
 
 ### Task 6: Register context menu and Parameters dialog
 
-**Model:** implementer Sonnet 5.5; reviewer Sonnet 5.5. A themed dialog with sliders, following `BaseDialog` and the existing context-menu wiring.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). A themed dialog with sliders, following `BaseDialog` and the existing context-menu wiring.
 
 **Files:**
 - Create: `organizer/ui/dialogs/synth_params_dialog.py`
@@ -624,7 +626,7 @@ git commit -m "feat(ui): register context menu and live synth Parameters dialog"
 
 ### Task 7: Offline WAV renderer, perf test, documentation
 
-**Model:** implementer Sonnet 5.5; reviewer Opus 5.5. A command-line tool over the real engine path; the reviewer checks that renders go through the same core, mixer and engine as live playing (otherwise plan 7b voices something else).
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). A command-line tool over the real engine path; the reviewer checks that renders go through the same core, mixer and engine as live playing (otherwise plan 7b voices something else).
 
 **Files:**
 - Create: `tools/render_synth.py`, `tests/sound/test_render_synth.py`, `tests/sound/test_synth_perf.py`
@@ -681,10 +683,7 @@ git commit -m "feat(tools): offline synth WAV renderer; synth perf test; docs"
 
 ## Execution models
 
-- **Controller session:** Opus 5.5.
-- **Per task:** see each task's **Model:** line (implementer; reviewer).
-- **Final whole-branch review:** Fable 5.2. Look specifically for: per-sample transcendental functions, allocation or `Arc` drops in `synth.rs` and `params.rs`; the Python/Rust layout constants agreeing; Nyquist safety at 44.1 kHz; live changes never restarting notes; sources freed on rebuild and removal; the app process staying numpy-free.
-- **Fallback when Fable 5.2 is unavailable:** Opus 5.5 implements Task 2 (then a second, independent Opus 5.5 review with a fresh context) and does the final review.
+See `2026-12-15-engine-process.md`. Controller and per-task: Sonnet 5.5 / Haiku 5.5 as above. Final whole-branch review: Opus 5.5, high effort, writes no code. Look specifically for: per-sample transcendental functions, allocation or `Arc` drops in `synth.rs` and `params.rs`; the Python/Rust layout constants agreeing; Nyquist safety at 44.1 kHz; live changes never restarting notes; sources freed on rebuild and removal; the app process staying numpy-free.
 
 ---
 

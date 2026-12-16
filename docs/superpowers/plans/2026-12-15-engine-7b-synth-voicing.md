@@ -2,6 +2,8 @@
 
 > **For agentic workers:** This plan is interactive. It runs in ONE session with the user, executed by the controller itself (superpowers:executing-plans), not by subagents, because every decision depends on what the user hears. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Process (mandatory):** read `docs/superpowers/plans/2026-12-15-engine-process.md` first: models, a commit, push and summary after every task, a pull request at the end, short messages.
+
 **Goal:** Tune the synthesizer's five voice models, its parameter ranges, and the swell and tremolo curves by ear with the user, until each model at default parameters sounds like a credible organ stop and the sliders' ranges are musically useful.
 
 **Architecture:** No new code. The session changes only voicing constants, renders WAV files with `tools/render_synth.py` (plan 7), the user listens and answers, and each accepted change is committed with its render hash. One hypothesis per iteration, with A/B files.
@@ -57,7 +59,7 @@ Word -> first constant to try:
 
 ### Task 0: Session setup and baseline
 
-**Model:** controller only (Opus 5.5).
+**Model:** controller only (Sonnet 5.5, medium).
 
 - [ ] **Step 1: Check the build and tests**
 
@@ -77,7 +79,7 @@ Expected: five synth folders and five legacy folders, each with `index.txt`.
 
 ### Tasks 1–5: One model each (principal, flute, string, reed, mixture)
 
-**Model:** controller only (Opus 5.5). The judgement is translating the user's words into DSP constants; a subagent cannot ask the user.
+**Model:** controller only (Sonnet 5.5, medium). The judgement is translating the user's words into DSP constants; a subagent cannot ask the user.
 
 For each model, in the order from Task 0 Step 4:
 
@@ -92,7 +94,7 @@ For each model, in the order from Task 0 Step 4:
 
 ### Task 6: Registration balance
 
-**Model:** controller only (Opus 5.5).
+**Model:** controller only (Sonnet 5.5, medium).
 
 - [ ] **Step 1:** Render the same chord (48, 55, 60, 64) for: principal 8'; principal 8' + 4'; principal chorus 8' + 4' + 2' + mixture IV; flute 8' + 4'; string 8' + flute 8'; reed 8' + principal 8'. Use one render per voice and mix in the scratchpad as in Task 5.
 - [ ] **Step 2:** Ask the user which voices stand out or vanish, and adjust only `level` values in `voicing.py`. Iterate until balanced; commit.
@@ -101,7 +103,7 @@ For each model, in the order from Task 0 Step 4:
 
 ### Task 7: Parameter ranges
 
-**Model:** controller only (Opus 5.5).
+**Model:** controller only (Sonnet 5.5, medium).
 
 - [ ] **Step 1:** For principal 8' and reed 8', note 48 single: `--vary aggression=0,0.25,0.5,0.75,1`, then brightness, width, and the advanced noise, attack, release and progression (progression over notes 36,60,84).
 - [ ] **Step 2:** The user marks, per slider, whether 0 and 1 are both usable and whether 0.5 is the most "normal". Adjust the mapping constants in `params.py` (`BRIGHT_DB_PER_BAND`, `SHARP_DB`, `TREBLE_DB_PER_OCTAVE`, the `L_ATTACK`/`L_OVERSHOOT`/`L_CHIFF`/`L_NOISE` formulas). Run `python -m pytest tests/sound -q` (the loudness-compensation test must hold); commit.
@@ -110,7 +112,7 @@ For each model, in the order from Task 0 Step 4:
 
 ### Task 8: Swell and tremolo curves (plan 2 constants)
 
-**Model:** controller only (Opus 5.5).
+**Model:** controller only (Sonnet 5.5, medium).
 
 - [ ] **Step 1:** Principal 8' chord: `--swell` at 0, 32, 64, 96, 127. The user judges the loudness steps (is the middle of the pedal the middle of the effect?) and the darkening at 0. Adjust `SWELL_CLOSED_DB`, `SWELL_CURVE`, `SWELL_CLOSED_CUTOFF_HZ`.
 - [ ] **Step 2:** Flute 8' and principal 8' chord with `--tremolo`. The user judges rate, depth and tone. Adjust `TremoloParams` defaults; `TREMOLO_ON_MS`/`TREMOLO_OFF_MS` need a rebuild (`python tools/build_engine.py`; `cargo test --release ...`).
@@ -120,7 +122,7 @@ For each model, in the order from Task 0 Step 4:
 
 ### Task 9: Live check in the app
 
-**Model:** controller only (Opus 5.5), with the user playing.
+**Model:** controller only (Sonnet 5.5, medium), with the user playing.
 
 - [ ] **Step 1:** The user starts ORGANizer with a real keyboard and a Synthesizer profile. They draw a principal chorus, hold a chord, open "Parameters..." and drag each slider. Ask: any zipper noise, clicks, re-attacks or delay? Any CPU meter spikes? Then play a full tutti on keys never played before (prewarm check).
 - [ ] **Step 2:** Problems that are constants (for example glide too slow) are fixed here: `PARAM_GLIDE_MS` (Rust, rebuild). Anything else is written as a follow-up for the user (no structural change in this plan).
@@ -129,7 +131,7 @@ For each model, in the order from Task 0 Step 4:
 
 ### Task 10: Close the session
 
-**Model:** controller runs the checks; final review by Sonnet 5.5 (a fresh reviewer reads the diff: only allowed files changed, tests pass, the "Voicing" notes match the commits).
+**Model:** controller runs the checks; final review by Opus 5.5 (high) (a fresh reviewer reads the diff: only allowed files changed, tests pass, the "Voicing" notes match the commits).
 
 - [ ] **Step 1: Run the full suite and crate tests**
 
@@ -147,6 +149,4 @@ Expected: only the files listed in Global Constraints.
 
 ## Execution models
 
-- **Controller session:** Opus 5.5, for the whole session; it does every task itself because it must talk to the user.
-- **Subagents:** none during listening. Optional: Haiku 5.5 to render large `--vary` batches in parallel (it only runs the given commands).
-- **Final review:** Sonnet 5.5 (Task 10).
+See `2026-12-15-engine-process.md`. Controller and per-task: Sonnet 5.5 / Haiku 5.5 as above. Final whole-branch review: Opus 5.5, high effort, writes no code.

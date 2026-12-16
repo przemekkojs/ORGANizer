@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Process (mandatory):** read `docs/superpowers/plans/2026-12-15-engine-process.md` first: models, a commit, push and summary after every task, a pull request at the end, short messages.
+
 **Goal:** Extend imported voices whose recorded pipes stop short, up to c4 (MIDI 96) on manuals and f1 (MIDI 65) on the pedal. Each missing pipe is made once, at import time or later from the library dialog, by transposing the pipe an octave lower up one octave. The transposition keeps the spectral envelope (formants), the attack and release durations, and rebuilds a seamless loop. The results are separate WAV files next to the originals, flagged as generated in the `.voice` file, and can be regenerated or deleted.
 
 **Architecture:** A numpy-only DSP module (`voicelib/compass/dsp.py`) implements an octave pitch shift with a peak-locked phase vocoder (Laroche-Dolson region shifting with phase rotation) and static cepstral-envelope correction. `voicelib/compass/render.py` turns one source layer into a generated layer: it shifts the attack and release, matches the level to the trend of the top real pipes, rebuilds and bakes the loop, and writes 24-bit WAVs with content-hashed names. `voicelib/compass/extend.py` plans which keys to make (numpy-free), writes them, and updates the `.voice` atomically through `Library.save_voice`; it also removes generated layers. All of it runs in plan 5's import worker process: as the `compass_hook` after an import, and as a new `CompassJob` request from the library dialog. The app process still never imports numpy.
@@ -65,7 +67,7 @@
 
 ### Task 1: Targets and extension plan (numpy-free)
 
-**Model:** implementer Sonnet 5.5; reviewer Opus 5.5. Small rules, but they decide what is generated for every voice.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). Small rules, but they decide what is generated for every voice.
 
 **Files:**
 - Create: `voicelib/compass/__init__.py`, `voicelib/compass/targets.py`
@@ -127,7 +129,7 @@ git commit -m "feat(voicelib): compass extension targets and plan"
 
 ### Task 2: DSP: octave shift with envelope correction
 
-**Model:** implementer Fable 5.2; reviewer Opus 5.5. The hardest numerical code in the plan; subtle phase errors only show up as quality metrics.
+**Model:** implementer Sonnet 5.5 (high); reviewer Sonnet 5.5 (medium). The hardest numerical code in the plan; subtle phase errors only show up as quality metrics.
 
 **Files:**
 - Create: `voicelib/compass/dsp.py`, `tests/voicelib/synth_pipes.py`
@@ -204,7 +206,7 @@ git commit -m "feat(voicelib): peak-locked octave shift with cepstral envelope c
 
 ### Task 3: Layer rendering: level, loop rebuild, files
 
-**Model:** implementer Opus 5.5; reviewer Opus 5.5. Loop placement and file ranges must agree exactly with plan 4's reader.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). Loop placement and file ranges must agree exactly with plan 4's reader.
 
 **Files:**
 - Create: `voicelib/compass/render.py`
@@ -270,7 +272,7 @@ git commit -m "feat(voicelib): render generated pipes with level trend and rebui
 
 ### Task 4: Extend, regenerate and remove a voice
 
-**Model:** implementer Opus 5.5; reviewer Fable 5.2. It rewrites `.voice` files that profiles depend on; a half-written state must never be saved.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). It rewrites `.voice` files that profiles depend on; a half-written state must never be saved.
 
 **Files:**
 - Create: `voicelib/compass/extend.py`
@@ -328,7 +330,7 @@ git commit -m "feat(voicelib): extend, regenerate and remove generated compass p
 
 ### Task 5: Worker and UI integration
 
-**Model:** implementer Sonnet 5.5; reviewer Opus 5.5. Wiring through interfaces plan 5 prepared.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). Wiring through interfaces plan 5 prepared.
 
 **Files:**
 - Modify: `voicelib/features.py` (`COMPASS_EXTENSION = True`), `voicelib/worker_protocol.py`, `voicelib/worker_session.py`, `voicelib/worker.py`, `organizer/services/import_session.py`, `organizer/services/import_rules.py`, `organizer/ui/dialogs/import_preview_dialog.py`, `organizer/ui/dialogs/library_dialog.py`, `organizer/ui/panels/import_flow.py`
@@ -383,7 +385,7 @@ git commit -m "feat: compass extension in the import worker, preview and library
 
 ### Task 6: Listening tool, docs and an optional listening session with the user
 
-**Model:** tool and docs: implementer Sonnet 5.5, reviewer Haiku 5.5. The listening session: the controller (Opus 5.5) with the user.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). The listening session: the controller (Sonnet 5.5) with the user. The listening session: the controller with the user.
 
 **Files:**
 - Create: `tools/compass_listen.py`
@@ -407,10 +409,7 @@ git commit -m "feat(tools): compass extension listening pairs; docs"
 
 ## Execution models
 
-- **Controller session:** Opus 5.5. It runs the listening session in Task 6 Step 4 with the user.
-- **Per task:** see each task's **Model:** line. Task 2 uses a Fable 5.2 implementer because it is the most demanding numerical work in the plan. Task 4 gets a Fable review because it rewrites voice files that profiles use.
-- **Final whole-branch review:** Opus 5.5. Look for: numpy reachable from the app process; any write outside `audio/generated/`; a regenerated file reusing a path with different content; generated layers that change `pitch_source` semantics; loops that end past the written data.
-- **Fallback when Fable 5.2 is unavailable:** Opus 5.5 implements Task 2 (then a second, independent Opus 5.5 review with a fresh context in place of the single review) and reviews Task 4.
+See `2026-12-15-engine-process.md`. Controller and per-task: Sonnet 5.5 / Haiku 5.5 as above. Final whole-branch review: Opus 5.5, high effort, writes no code. Look for: numpy reachable from the app process; any write outside `audio/generated/`; a regenerated file reusing a path with different content; generated layers that change `pitch_source` semantics; loops that end past the written data.
 
 ---
 

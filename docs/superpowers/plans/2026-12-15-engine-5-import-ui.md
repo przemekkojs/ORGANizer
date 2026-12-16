@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Process (mandatory):** read `docs/superpowers/plans/2026-12-15-engine-process.md` first: models, a commit, push and summary after every task, a pull request at the end, short messages.
+
 **Goal:** Turn the disabled "Create from samples" and "Import library" buttons into a working flow. The user picks a source (the installed Hauptwerk folder first), sees an editable preview of the voices with disk and RAM estimates, imports into the voice library with progress and cancel, reads a report, and with "Create from samples" gets a new Sampler profile whose keyboards have no MIDI devices yet, followed by a prompt to assign them.
 
 **Architecture:** The whole Hauptwerk pipeline of plan 3 (`voicelib`: definition parsing, WAV headers, pitch measurement with numpy, copying) runs in a separate **import worker process** (`multiprocessing` spawn, target `voicelib.worker.run`, the same pattern as `sound.entry.run`). The app process talks to it through two one-way pipes with small picklable messages (`voicelib/worker_protocol.py`) and never imports numpy. The worker keeps the heavy `ImportPreview` and sends the app a `PreviewSummary`. A reader thread in the worker turns `Cancel` into `CancelToken.cancel()`. If the worker does not answer within a grace period, the app terminates it and repairs the library from what it knows. On the app side, a Qt `ImportSession` polls the pipe, and Qt-free modules turn a finished import into an `InstrumentPlan`, which `OrganService.create_profile_from_plan` builds through the existing managers. The model learns "no device yet" (`UNASSIGNED_DEVICE = ""`) for keyboards and swells.
@@ -81,7 +83,7 @@
 
 ### Task 1: Unassigned keyboards and swells in the model; profile version 5
 
-**Model:** implementer Opus 5.5; reviewer Opus 5.5. It loosens validation that the MIDI side relies on; a mistake shows up as a device named `""` being opened, or as two keyboards on one channel.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). It loosens validation that the MIDI side relies on; a mistake shows up as a device named `""` being opened, or as two keyboards on one channel.
 
 **Files:**
 - Modify: `organizer/models/organ_objects.py`, `organizer/models/serialization.py`, `organizer/models/__init__.py` (re-export `UNASSIGNED_DEVICE`), `organizer/services/organ_components/keyboards.py`, `organizer/services/organ_components/controllers.py`, `organizer/services/organ_components/tremolos.py`, `organizer/services/organ_service.py`, `organizer/services/midi_components/channels.py`, `organizer/services/midi_components/endpoints.py`, `organizer/services/midi_components/scanner.py`, `organizer/services/midi_components/organ_output.py`, `organizer/services/midi_service.py`, `organizer/services/profile_store.py`, `organizer/services/engine_mode_migration.py`, `tests/test_profiles.py` (version 5), `tests/golden/profile_tree.json`
@@ -141,7 +143,7 @@ git commit -m "feat: keyboards and swells without a MIDI device; tremolo rate; p
 
 ### Task 2: Tremolo rate reaches the engine
 
-**Model:** implementer Sonnet 5.5; reviewer Sonnet 5.5. One optional field through an existing message path.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). One optional field through an existing message path.
 
 **Files:**
 - Modify: `sound/protocol.py`, `sound/native_mixer.py`, `sound/core.py`, `organizer/services/sound_service.py`, `tests/sound/fakes.py` (`RecordingMixer.set_modulation` records the rate)
@@ -186,7 +188,7 @@ git commit -m "feat(sound): per-keyboard tremolo rate from the profile"
 
 ### Task 3: Import worker: protocol, session and spawn target
 
-**Model:** implementer Opus 5.5; reviewer Fable 5.2. A request loop with a cancel thread around a pipeline that copies gigabytes; every exit path must answer exactly once and leave the library intact.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). A request loop with a cancel thread around a pipeline that copies gigabytes; every exit path must answer exactly once and leave the library intact.
 
 **Files:**
 - Create: `voicelib/features.py`, `voicelib/worker_protocol.py`, `voicelib/worker_session.py`, `voicelib/worker.py`
@@ -302,7 +304,7 @@ git commit -m "feat(voicelib): import worker session with cancel and picklable s
 
 ### Task 4: App-side `ImportSession`: spawn, poll, cancel, kill and repair
 
-**Model:** implementer Sonnet 5.5; reviewer Opus 5.5. Qt wiring around a process, following `SoundService`'s `_SpawnedProcess`; the reviewer checks the kill-and-repair path and the numpy-free proof.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). Qt wiring around a process, following `SoundService`'s `_SpawnedProcess`; the reviewer checks the kill-and-repair path and the numpy-free proof.
 
 **Files:**
 - Create: `voicelib/worker_repair.py`, `organizer/services/import_session.py`
@@ -383,7 +385,7 @@ git commit -m "feat: import session runs the importer in a worker process with c
 
 ### Task 5: Source picker (installed Hauptwerk folder first)
 
-**Model:** implementer Sonnet 5.5; reviewer Sonnet 5.5. A dialog and a small Qt-free detection module.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). A dialog and a small Qt-free detection module.
 
 **Files:**
 - Create: `organizer/services/import_sources.py`, `organizer/ui/dialogs/import_source_dialog.py`
@@ -434,7 +436,7 @@ git commit -m "feat(ui): sample set source picker with Hauptwerk folder detectio
 
 ### Task 6: Preview dialog (voices, perspective, estimates, limits)
 
-**Model:** implementer Sonnet 5.5; reviewer Opus 5.5. A table dialog over clear rules; the reviewer checks the rules module against the spec (defaults, limits, overrides).
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). A table dialog over clear rules; the reviewer checks the rules module against the spec (defaults, limits, overrides).
 
 **Files:**
 - Create: `organizer/services/import_rules.py`, `organizer/ui/dialogs/import_preview_dialog.py`
@@ -514,7 +516,7 @@ git commit -m "feat(ui): import preview with editable voices, perspective, estim
 
 ### Task 7: Progress and report dialogs
 
-**Model:** implementer Sonnet 5.5; reviewer Sonnet 5.5. Two themed dialogs on fixed messages.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). Two themed dialogs on fixed messages.
 
 **Files:**
 - Create: `organizer/ui/dialogs/import_progress_dialog.py`, `organizer/ui/dialogs/import_report_dialog.py`
@@ -553,7 +555,7 @@ git commit -m "feat(ui): import progress and report dialogs"
 
 ### Task 8: Instrument plan and profile creation
 
-**Model:** implementer Opus 5.5; reviewer Opus 5.5. It writes a whole profile through many managers; partial failure must roll back.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). It writes a whole profile through many managers; partial failure must roll back.
 
 **Files:**
 - Create: `organizer/services/instrument_builder.py`, `organizer/services/organ_components/instrument_import.py`
@@ -616,7 +618,7 @@ git commit -m "feat: build a Sampler profile from an import (keyboards without d
 
 ### Task 9: Main-window flow, device prompt and unassigned display
 
-**Model:** implementer Sonnet 5.5; reviewer Opus 5.5. Window wiring across dialogs; the reviewer checks the order "profile created -> `_render_all` -> `sync_registry` -> device prompt" and that no path leaves a worker running.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). Window wiring across dialogs; the reviewer checks the order "profile created -> `_render_all` -> `sync_registry` -> device prompt" and that no path leaves a worker running.
 
 **Files:**
 - Create: `organizer/ui/panels/import_flow.py` (`ImportFlow` mixin), `organizer/ui/dialogs/assign_devices_dialog.py`
@@ -668,7 +670,7 @@ git commit -m "feat(ui): Create from samples and Import library flows; device as
 
 ### Task 10: Library dialog (delete with a profile warning); documentation
 
-**Model:** implementer Sonnet 5.5; reviewer Sonnet 5.5. A list dialog over plan 3's `Library` plus a profile scan; docs.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). A list dialog over plan 3's `Library` plus a profile scan; docs.
 
 **Files:**
 - Create: `organizer/ui/dialogs/library_dialog.py`, `organizer/services/library_usage.py`
@@ -723,10 +725,7 @@ git commit -m "feat(ui): sample library dialog with profile-aware delete; docs f
 
 ## Execution models
 
-- **Controller session:** Opus 5.5. It dispatches, reads reports and reviews, and runs Task 11 with the user.
-- **Per task:** see each task's **Model:** line (implementer; reviewer). Fable 5.2 reviews the worker session (Task 3), where a missed reply hangs the UI and a missed cleanup leaves gigabytes behind.
-- **Final whole-branch review:** Opus 5.5. Look specifically for: any import path from `organizer` to numpy or `voicelib.pitch`; a request that can get two final replies or none; the worker left running after a dialog closes; `""` reaching rtmidi; the version 5 bump in `ProfileStore`, the migration and the golden file; rollback in `create_profile_from_plan`.
-- **Fallback when Fable 5.2 is unavailable:** Opus 5.5 reviews Task 3.
+See `2026-12-15-engine-process.md`. Controller and per-task: Sonnet 5.5 / Haiku 5.5 as above. Final whole-branch review: Opus 5.5, high effort, writes no code. Look specifically for: any import path from `organizer` to numpy or `voicelib.pitch`; a request that can get two final replies or none; the worker left running after a dialog closes; `""` reaching rtmidi; the version 5 bump in `ProfileStore`, the migration and the golden file; rollback in `create_profile_from_plan`.
 
 ---
 

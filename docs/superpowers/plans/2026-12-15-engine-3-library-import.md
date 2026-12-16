@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Process (mandatory):** read `docs/superpowers/plans/2026-12-15-engine-process.md` first: models, a commit, push and summary after every task, a pull request at the end, short messages.
+
 **Goal:** Build a Qt-free package `voicelib` that reads installed Hauptwerk sample sets (compacted organ definitions, WAV headers, temperament files). It produces an import preview, measures or derives the source pitch and temperament, and copies the needed samples unchanged into a voice library of versioned `.voice` JSON files that plans 4, 5, 6 and 9 build on.
 
 **Architecture:** `voicelib/` is a new top-level package next to `midi/` and `sound/`. It imports none of `organizer`, `midi`, `sound` or PySide6, so both plan 5's import worker process (never the app process itself, which must not import numpy) and the engine process (plan 4) can use it. The pipeline has three stages. (1) `odf` turns a definition file into typed records through a verified letter-to-field table. (2) `organ` resolves keyboards, divisions and the stop -> key -> pipe -> layer -> sample chain, using `StopRank` and, for Erfurt-style definitions, a backward walk over the switch network. It picks one attack, loop and release per layer and classifies ranks (perspective, noise, tremmed). (3) `preview` and `importer` read only WAV headers to estimate disk and RAM and the source tuning, then copy into a temp folder inside the library and rename it atomically. numpy is imported lazily, only by `voicelib.pitch` when a pitch must be measured from audio.
@@ -151,7 +153,7 @@ So every set except Erfurt and St. Maximin is near equal temperament but not at 
 
 ### Task 1: Package skeleton, WAV header reader and the test WAV writer
 
-**Model:** Sonnet 5.5 (implementer); Sonnet 5.5 (reviewer).
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium).
 
 **Files:**
 - Create: `voicelib/__init__.py`, `voicelib/wav.py`, `tests/voicelib/__init__.py`, `tests/voicelib/conftest.py`, `tests/voicelib/builders.py` (`write_wav` only in this task), `tests/voicelib/test_wav.py`, `tests/voicelib/test_imports.py`
@@ -224,7 +226,7 @@ git commit -m "feat(voicelib): WAV header reader and synthetic WAV writer"
 
 ### Task 2: Definition reader with the verified field tables
 
-**Model:** Sonnet 5.5 (implementer); Opus 5.5 (reviewer: compare `FIELDS`/`DEFAULTS` row by row with the Reference tables above).
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium).
 
 **Files:**
 - Create: `voicelib/odf/__init__.py`, `voicelib/odf/schema.py`, `voicelib/odf/reader.py`, `tests/voicelib/test_odf.py`
@@ -283,7 +285,7 @@ def test_read_general_stops_early(tmp_path): ...  # returns _General dict withou
 
 ### Task 3: Name heuristics (type, footage, noise, perspective, Anches)
 
-**Model:** Sonnet 5.5 (implementer); Sonnet 5.5 (reviewer).
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium).
 
 **Files:**
 - Create: `voicelib/names.py`, `tests/voicelib/test_names.py`
@@ -365,7 +367,7 @@ def test_anches_division(): assert is_anches_division("GrandOrgueAnches") and no
 
 ### Task 4: Organ structure (keyboards, StopRank mapping, sample choice, positions, gain)
 
-**Model:** Opus 5.5 (implementer); Fable 5.2 (reviewer: the Reference algorithms are the contract; check every default).
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium).
 
 **Files:**
 - Create: `voicelib/organ/__init__.py`, `voicelib/organ/model.py`, `voicelib/organ/structure.py`, `tests/voicelib/test_structure.py`
@@ -465,7 +467,7 @@ def test_footage_falls_back_to_rank_harmonic():
 
 ### Task 5: Switch-network walk (Erfurt-style definitions)
 
-**Model:** Opus 5.5 (implementer); Opus 5.5 (reviewer).
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium).
 
 **Files:**
 - Create: `voicelib/organ/switches.py`, `tests/voicelib/test_switches.py`
@@ -508,7 +510,7 @@ def test_stoprank_sets_unchanged_by_walk(mini_set): ...  # same stop keys with a
 
 ### Task 6: Temperaments (built-in table, Hauptwerk files, set matching)
 
-**Model:** Sonnet 5.5 (implementer); Sonnet 5.5 (reviewer: the tuning numbers reach the sampler, so not a Haiku-level review).
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium).
 
 **Files:**
 - Create: `voicelib/temperament.py`, `tests/voicelib/test_temperament.py`
@@ -558,7 +560,7 @@ def test_pitch_hz_equal_and_meantone(): ...              # equal A4=440 -> note 
 
 ### Task 7: Pitch (recorded pitch per layer, measurement, source tuning estimate)
 
-**Model:** Opus 5.5 (implementer); Opus 5.5 (reviewer).
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium).
 
 **Files:**
 - Create: `voicelib/pitch.py`, `tests/voicelib/test_pitch.py`
@@ -632,7 +634,7 @@ def test_numpy_only_imported_lazily(): ...                 # subprocess: import 
 
 ### Task 8: `.voice` format and the library
 
-**Model:** Sonnet 5.5 (implementer); Opus 5.5 (reviewer: the format is a contract for plans 4, 5, 6).
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium).
 
 **Files:**
 - Create: `voicelib/voicefile.py`, `voicelib/library.py`, `voicelib/progress.py`, `tests/voicelib/test_voicefile.py`, `tests/voicelib/test_library.py`
@@ -715,7 +717,7 @@ def test_non_ascii_names_round_trip(tmp_library): ...          # voice name "Fl√
 
 ### Task 9: Sources and the import preview
 
-**Model:** Opus 5.5 (implementer); Fable 5.2 (reviewer).
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium).
 
 **Files:**
 - Create: `voicelib/source.py`, `voicelib/preview.py`, `tests/voicelib/test_preview.py`
@@ -784,7 +786,7 @@ def test_scan_installation_reports_broken_definition(tmp_path): ...
 
 ### Task 10: Running an import (copy, measure, write, replace or new version)
 
-**Model:** Opus 5.5 (implementer); Fable 5.2 (reviewer: atomicity, cleanup on every exit path, Windows rename semantics).
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium).
 
 **Files:**
 - Create: `voicelib/importer.py`, `tests/voicelib/test_importer.py`
@@ -857,7 +859,7 @@ def test_shared_release_file_with_different_ends(switch_set, tmp_library): ...  
 
 ### Task 11: Real-set survey (optional), documentation
 
-**Model:** Sonnet 5.5 (implementer); Haiku 5.5 (reviewer).
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium).
 
 **Files:**
 - Create: `tools/voicelib_survey.py`, `tests/voicelib/test_real_sets.py`, `voicelib/README.md`
@@ -911,10 +913,7 @@ def test_polyphony_512_imports(tmp_path): ...          # full run_import into tm
 
 ## Execution models
 
-- **Controller session:** Opus 5.5. It dispatches, reads reports and reviews, and checks Task 11's survey output against the Reference.
-- **Per task:** see each task's **Model:** line (implementer; reviewer). Hard algorithmic tasks (4, 5, 7, 9, 10) use Opus implementers. Tasks 4, 9 and 10 get Fable reviews because a silent mistake there (a wrong pipe on a key, a wrong release, a non-atomic library) would ship into plans 4-6.
-- **Final whole-branch review:** Fable 5.2. Look specifically for: imports of `organizer`/`midi`/`sound`/PySide6/numpy at the top level of `voicelib`, any write under a source root, cleanup gaps on exceptions in `run_import`, and drift between the Reference tables and `FIELDS`/`DEFAULTS`.
-- **Fallback when Fable 5.2 is unavailable:** Opus 5.5 for the Task 4, 9 and 10 reviews and the final review.
+See `2026-12-15-engine-process.md`. Controller and per-task: Sonnet 5.5 / Haiku 5.5 as above. Final whole-branch review: Opus 5.5, high effort, writes no code. Look specifically for: imports of `organizer`/`midi`/`sound`/PySide6/numpy at the top level of `voicelib`, any write under a source root, cleanup gaps on exceptions in `run_import`, and drift between the Reference tables and `FIELDS`/`DEFAULTS`.
 
 ---
 

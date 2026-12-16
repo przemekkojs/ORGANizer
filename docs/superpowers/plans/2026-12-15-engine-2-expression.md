@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Process (mandatory):** read `docs/superpowers/plans/2026-12-15-engine-process.md` first: models, a commit, push and summary after every task, a pull request at the end, short messages.
+
 **Goal:** Swell boxes and tremulants act on the built-in engine's sound, the engine honours a per-profile tuning (A4) and temperament, and each profile chooses Synthesizer / Sampler / Off, replacing the global `SoundSettings.enabled` with a one-time migration.
 
 **Architecture:** Per-keyboard expression runs in the Rust bus (`native/organ_engine/src/bus.rs`, the plan 1 hook): a smoothed swell gain plus a wet/dry state-variable low-pass, and a tremolo LFO that produces the per-frame pitch ratio buffer (`BlockCtx.pitch`) and modulates bus amplitude and tone. Python owns every curve (`sound/expression.py`) and sends plain DSP values with `Engine.set_bus_param`. Tuning is pure Python (`sound/tuning.py`): it changes pipe frequencies, so a tuning change replaces the mixer exactly like a sample-rate change does. The engine mode lives in `OrganState.engine_mode`; `SoundService` starts or stops the engine process from it, and a migration run by `OrganService.__init__` writes `"off"` into existing profiles when the old global switch was off.
@@ -84,7 +86,7 @@ App (`organizer/`):
 
 ### Task 1: Tuning and temperaments (pure Python)
 
-**Model:** implementer Sonnet 5.5; reviewer Sonnet 5.5. Small pure module whose numbers are given below and pinned by tests.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). Small pure module whose numbers are given below and pinned by tests.
 
 **Files:**
 - Create: `sound/tuning.py`; `voicelib/temperaments.py` (and an empty `voicelib/__init__.py`) unless plan 3 Task 6 already created them
@@ -171,7 +173,7 @@ git commit -m "feat(sound): tuning reference and historical temperaments"
 
 ### Task 2: Bus modulation in Rust (swell and tremolo)
 
-**Model:** implementer Opus 5.5; reviewer Opus 5.5. Audio-thread DSP with smoothing and a borrow-shape change in the render loop; contained, but a mistake is a click or an allocation.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). Audio-thread DSP with smoothing and a borrow-shape change in the render loop; contained, but a mistake is a click or an allocation.
 
 **Files:**
 - Create: `native/organ_engine/src/svf.rs`, `native/organ_engine/tests/modulation.rs`
@@ -274,7 +276,7 @@ git commit -m "feat(engine): per-keyboard swell low-pass and tremolo on the Rust
 
 ### Task 3: Engine-side Python: protocol, expression curves, mixer and core
 
-**Model:** implementer Sonnet 5.5; reviewer Opus 5.5. Straightforward code, but the mixer-replacement order decides whether notes survive a tuning or sample-rate change.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). Straightforward code, but the mixer-replacement order decides whether notes survive a tuning or sample-rate change.
 
 **Files:**
 - Create: `sound/expression.py`
@@ -388,7 +390,7 @@ git commit -m "feat(sound): tuning, swell and tremolo messages in the engine cor
 
 ### Task 4: Engine mode in the model, migration of the global switch, profile version 3
 
-**Model:** implementer Opus 5.5; reviewer Opus 5.5. It rewrites users' profile files once; it must be idempotent and must never block start-up.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). It rewrites users' profile files once; it must be idempotent and must never block start-up.
 
 **Files:**
 - Create: `organizer/services/engine_mode_migration.py`, `organizer/services/organ_components/sound_options.py`
@@ -479,7 +481,7 @@ git commit -m "feat: per-profile engine mode and tuning, one-time migration of t
 
 ### Task 5: SoundService follows the profile's mode, tuning and modulation
 
-**Model:** implementer Sonnet 5.5; reviewer Opus 5.5. Service wiring against fixed messages, but it owns process start/stop across profile switches, which plan 1 just reshaped.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). Service wiring against fixed messages, but it owns process start/stop across profile switches, which plan 1 just reshaped.
 
 **Files:**
 - Modify: `organizer/services/sound_service.py`, `sound/settings.py` (remove `SoundSettings.enabled` and its load/save handling), `organizer/ui/panels/engine_panel.py` (remove the `engine_enabled` checkbox and its wiring only; Task 6 adds the real controls), `tests/test_sound_service.py`, `tests/test_engine_panel.py`, `tests/sound/test_settings.py`, `tests/test_sound_end_to_end.py` (any `SoundSettings(enabled=...)`)
@@ -545,7 +547,7 @@ git commit -m "feat(sound): engine process follows the profile mode; tuning and 
 
 ### Task 6: Engine tab controls and swell hook
 
-**Model:** implementer Sonnet 5.5; reviewer Sonnet 5.5. Widget wiring with existing patterns (debounce, signal blocking, themed widgets).
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). Widget wiring with existing patterns (debounce, signal blocking, themed widgets).
 
 **Files:**
 - Modify: `organizer/ui/panels/engine_panel.py`, `organizer/ui/panels/controllers_panel.py`, `tests/test_engine_options.py` (placeholder test), `tests/test_engine_panel.py`
@@ -603,7 +605,7 @@ git commit -m "feat(ui): engine mode, tuning and temperament controls"
 
 ### Task 7: Documentation
 
-**Model:** implementer Sonnet 5.5; reviewer Haiku 5.5. Text only; the reviewer checks names against the code.
+**Model:** implementer Haiku 5.5; reviewer Sonnet 5.5 (medium). Text only; the reviewer checks names against the code.
 
 **Files:**
 - Modify: `CLAUDE.md`, `README.md`, `sound/README.md`
@@ -626,9 +628,7 @@ git commit -m "docs: expression, tuning and per-profile engine mode"
 
 ## Execution models
 
-- **Controller session:** Opus 5.5.
-- **Per task:** see each task's **Model:** line (implementer; reviewer).
-- **Final whole-branch review:** Opus 5.5. Look specifically for: allocation or per-sample `tan` in `bus.rs`; the bypass being bit-exact; the mixer-replacement order in `_install_mixer`; the migration never overwriting a stored mode and never raising out of `OrganService.__init__`; two engine processes after quick profile switches.
+See `2026-12-15-engine-process.md`. Controller and per-task: Sonnet 5.5 / Haiku 5.5 as above. Final whole-branch review: Opus 5.5, high effort, writes no code. Look specifically for: allocation or per-sample `tan` in `bus.rs`; the bypass being bit-exact; the mixer-replacement order in `_install_mixer`; the migration never overwriting a stored mode and never raising out of `OrganService.__init__`; two engine processes after quick profile switches.
 
 ---
 

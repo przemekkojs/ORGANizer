@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Process (mandatory):** read `docs/superpowers/plans/2026-12-15-engine-process.md` first: models, a commit, push and summary after every task, a pull request at the end, short messages.
+
 **Goal:** Ship ORGANizer to Windows 10/11 users who have no Python or Rust: a PyInstaller one-folder build that contains the app, the prebuilt `organ_engine` extension and the two spawned child processes (sound engine, import worker), wrapped in an installer, with a repeatable build script and a smoke test of the frozen build.
 
 **Architecture:** `tools/build_dist.py` runs, in order: the Rust release build (plan 1 `tools/build_engine.py`, which always runs `maturin build --release`), PyInstaller with a committed spec file `packaging/organizer.spec` (one-folder, windowed), license collection into `THIRD-PARTY-NOTICES.txt`, and the installer compiler. The frozen executable calls `multiprocessing.freeze_support()` first thing in `main.py`, so spawned children (`sound.entry.run`, `voicelib.worker.run`) start correctly under PyInstaller. A `--smoke` mode of the frozen app starts both children headless and exits with a status code, which the build runs as its last step.
@@ -54,7 +56,7 @@
 
 ### Task 1: PyInstaller spec and bundle rules
 
-**Model:** implementer Sonnet 5.5; reviewer Opus 5.5. Packaging configuration; the reviewer checks hidden imports and data collection against the real package layout.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). Packaging configuration; the reviewer checks hidden imports and data collection against the real package layout.
 
 **Files:**
 - Create: `packaging/organizer.spec`, `packaging/version.py`, `requirements-build.txt`, `tests/test_packaging.py`
@@ -79,7 +81,7 @@ def test_bundle_manifest_rules(tmp_path)     # bundle_problems on fake trees: cl
 
 ### Task 2: Frozen-safe children and the smoke mode
 
-**Model:** implementer Opus 5.5; reviewer Opus 5.5. Multiprocessing under a frozen interpreter is easy to get subtly wrong.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). Multiprocessing under a frozen interpreter is easy to get subtly wrong.
 
 **Files:**
 - Create: `organizer/smoke.py`
@@ -99,7 +101,7 @@ def test_bundle_manifest_rules(tmp_path)     # bundle_problems on fake trees: cl
 
 ### Task 3: Build script, notices and signing hook
 
-**Model:** implementer Sonnet 5.5; reviewer Sonnet 5.5. A sequential script. Needs decisions 2 and 4.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). A sequential script. Needs decisions 2 and 4.
 
 **Files:**
 - Create: `tools/build_dist.py`, `tools/collect_notices.py`
@@ -117,7 +119,7 @@ def test_bundle_manifest_rules(tmp_path)     # bundle_problems on fake trees: cl
 
 ### Task 4: Installer (after decision 1)
 
-**Model:** implementer Sonnet 5.5; reviewer Haiku 5.5. A declarative script.
+**Model:** implementer Sonnet 5.5 (medium); reviewer Sonnet 5.5 (medium). A declarative script.
 
 **Files:**
 - Create: `packaging/installer.iss` (Inno Setup; or the WiX equivalent if the user chose MSI)
@@ -130,7 +132,7 @@ def test_bundle_manifest_rules(tmp_path)     # bundle_problems on fake trees: cl
 
 ### Task 5: Clean-machine check with the user
 
-**Model:** the controller session (Opus 5.5) with the user.
+**Model:** the controller session (Sonnet 5.5, medium) with the user.
 
 - [ ] **Step 1:** Ask the user to install the built installer on a machine (or a fresh Windows user account or VM) without Python or Rust. Checklist: install without admin rights; first start time; SmartScreen or antivirus warnings (exact text); the Engine tab plays the synth; Create from samples works from the installed Hauptwerk folder; archive import works (ZIP, when plan 9 is merged); closing leaves no stray `ORGANizer.exe` processes (Task Manager); uninstall works and keeps `~/.organizer`.
 - [ ] **Step 2:** Record the answers in the task report; open follow-up tasks for anything that failed.
@@ -139,9 +141,7 @@ def test_bundle_manifest_rules(tmp_path)     # bundle_problems on fake trees: cl
 
 ## Execution models
 
-- **Controller session:** Opus 5.5. It must get decisions 1-5 from the user before Tasks 3-4 and runs Task 5 with the user.
-- **Per task:** see each task's **Model:** line.
-- **Final whole-branch review:** Sonnet 5.5 (configuration and scripts; the risky runtime part, Task 2, already has an Opus review).
+See `2026-12-15-engine-process.md`. Controller and per-task: Sonnet 5.5 / Haiku 5.5 as above. Final whole-branch review: Opus 5.5, high effort, writes no code.
 
 ## Interfaces for later plans
 
