@@ -33,6 +33,39 @@ def test_guess_table(name, vtype, footage):
     assert (format_footage(f) if f is not None else None) == footage
 
 
+@pytest.mark.parametrize("name,vtype", [
+    ("Fagot 16'", "reed"),
+    ("Obój 8'", "reed"),
+    ("Klarnet 8'", "reed"),
+    ("Regał 8'", "reed"),
+    ("Rega\ufffd 8'", "reed"),
+    ("Clarion 4'", "reed"),
+    ("Trombone 16'", "reed"),
+    ("Krumhorn 8'", "reed"),
+    ("Salicjonał 8'", "string"),
+    ("Salcional 8'", "string"),
+    ("Wiolonczela 8'", "string"),
+    ("Skrzypce 8'", "string"),
+    ("Kwintadena 16'", "flute"),
+    ("Tercja 1 3/5'", "flute"),
+    ("Bordone 8'", "flute"),
+    ("Stopped Diapason 8'", "flute"),
+    ("Cymbale 3f", "mixture"),
+    ("Cymbał", "mixture"),
+    ("Zymbel", "mixture"),
+    ("Plein-jeu", "mixture"),
+    ("Forniture", "mixture"),
+])
+def test_more_keywords(name, vtype):
+    assert guess_voice_type(name) == vtype
+
+
+@pytest.mark.parametrize("harmonic", [0, 1e-9, -8, float("nan"), float("inf")])
+def test_bad_harmonic(harmonic):
+    with pytest.raises(ValueError):
+        footage_from_harmonic(harmonic)
+
+
 def test_voice_types_match_organizer_enum():
     from organizer.models.voice_types import VoiceType, normalize_footage
     assert VOICE_TYPES == tuple(v.value for v in VoiceType)

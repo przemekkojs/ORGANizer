@@ -18,21 +18,21 @@ _TYPES = (
         r"trompet|trumpet|tromba|posaun|bombard|contrebombard|clairon|cromorne|krummhorn|"
         r"cromhorn|basson|fagott|dulcian(?!a)|hautbois|oboe|clarinet|schalme|chalumeau|"
         r"regal|voix humaine|vox humana|cornopean|tuba|ophicleide|zink|kornett(?!.*fach)|"
-        r"trąbka|puzon|szałamaja|dulcjan|euphon|physharmonica|rankett|sordun|ranket|"
+        r"trąbka|puzon|fagot|obój|klarnet|regał|clarion|trombone|krumhorn|szałamaja|dulcjan|euphon|physharmonica|rankett|sordun|ranket|"
         r"cor anglais|english horn|clarinette")),
     ("mixture", _keywords(
-        r"mixtur|mixture|fourniture|plein\s*jeu|cymbel|cimbale|zimbel|scharf|scharff|"
+        r"mixtur|mixture|fourniture|forniture|plein[\s-]*jeu|cymbale|cymbał|zymbel|cymbel|cimbale|zimbel|scharf|scharff|"
         r"sesquialt|rauschpfeife|rauschquint|terzian|cornet|kornett|cornett|progressio|"
         r"harmonia aeth|aliquot|carillon|akuta|mikstura|oberton|"
         r"\d+\s*(?:fach|f\.?|x|rks|chör)\b|"
         r"\b(?:xii|xi|x|ix|viii|vii|vi|iv|v|iii|ii)"
         r"(?:\s*-\s*(?:xii|xi|x|ix|viii|vii|vi|iv|v|iii|ii))?\s*$")),
     ("string", _keywords(
-        r"gamb|viol|salicional|salicet|salizional|aeolin|äolin|eoline|fugara|unda maris|"
+        r"gamb|viol|salicjonał|salcional|wiolonczela|skrzypce|salicional|salicet|salizional|aeolin|äolin|eoline|fugara|unda maris|"
         r"voix c(?:e|é)leste|vox c(?:o|oe)elestis|celeste|dolce|dulciana|geigen|cello|"
         r"violon|kontrabass|contrebasse|spitzgamba|harfenprincipal|keraulophon")),
     ("flute", _keywords(
-        r"fl(?:ö|o|ô|u|a)t|flaut|flet|bourdon|bordun|burdon|gedackt|gedeckt|gedakt|"
+        r"kwintaden|tercja|bordone|stopped diapason|fl(?:ö|o|ô|u|a)t|flaut|flet|bourdon|bordun|burdon|gedackt|gedeckt|gedakt|"
         r"subba(?:ss|ß)|soubasse|quintat|quintade|rohr|röhr|hohl|nachthorn|cor de nuit|"
         r"waldfl|spitzfl|koppel|pommer|nasard|nazard|nassat|tierce|terz|l[`'’]?arigot|"
         r"piccolo|octavin|sifflet|sifflöte|portunal|doppel|lieblich|echobass|"
@@ -91,7 +91,13 @@ def format_footage(value: Fraction) -> str:
 
 
 def footage_from_harmonic(harmonic: float) -> Fraction:
-    return Fraction(64) / Fraction(harmonic).limit_denominator(64)
+    try:
+        ratio = Fraction(harmonic).limit_denominator(64)
+    except OverflowError:  # infinity; NaN already raises ValueError
+        ratio = 0
+    if ratio <= 0:
+        raise ValueError(f"bad harmonic number: {harmonic!r}")
+    return Fraction(64) / ratio
 
 
 def is_noise(name: str) -> bool:
