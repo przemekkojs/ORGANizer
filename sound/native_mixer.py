@@ -12,12 +12,23 @@ import itertools
 from collections.abc import Callable, Hashable
 from typing import Any
 
+from sound.expression import DEFAULT_TREMOLO, OPEN_SWELL, swell_params
 from sound.sources import TableData
 
 # Per-pipe gain: one 8' pipe sounds at about -33 dBFS RMS (0.02-0.04), so a
 # large chord stays below the engine's limiter.
 DEFAULT_GAIN = 0.05
 MAX_BUSES = 8  # organ_engine.MAX_BUSES
+# organ_engine.BUS_*
+BUS_GAIN = 0
+BUS_SWELL_GAIN = 1
+BUS_SWELL_CUTOFF = 2
+BUS_SWELL_WET = 3
+BUS_TREMOLO_ON = 4
+BUS_TREMOLO_RATE = 5
+BUS_TREMOLO_PITCH = 6
+BUS_TREMOLO_AMP = 7
+BUS_TREMOLO_TONE = 8
 
 Key = tuple[str, int, int]
 Uploader = Callable[[Any, object], int]  # (engine, data) -> source id
@@ -47,6 +58,9 @@ class NativeMixer:
         self._buses: dict[str, int] = {}
         engine.set_sample_rate(self.sample_rate)
         engine.set_max_polyphony(int(max_polyphony))
+        # Bus state lives in the engine and outlives a replaced mixer.
+        for bus in range(MAX_BUSES):
+            self._reset_bus(bus)
 
     def note_on(self, key: Key, pipe, gain: float = DEFAULT_GAIN) -> None:
         if not pipe.audible:
@@ -87,8 +101,39 @@ class NativeMixer:
     def bus_for(self, keyboard_id: str) -> int:
         bus = self._buses.get(keyboard_id)
         if bus is None:
-            bus = self._buses[keyboard_id] = min(len(self._buses), MAX_BUSES - 1)
+            used = set(self._buses.values())
+            # Lowest free bus; past MAX_BUSES keyboards share the last one.
+            bus = self._buses[keyboard_id] = next(
+                (i for i in range(MAX_BUSES) if i not in used), MAX_BUSES - 1)
         return bus
+
+    def release_bus(self, keyboard_id: str) -> None:
+        """Forget a removed keyboard and reset its bus for the next one."""
+        bus = self._buses.pop(keyboard_id, None)
+        if bus is not None and bus not in self._buses.values():
+            self._reset_bus(bus)
+
+    def set_modulation(self, keyboard_id: str, swell: int | None, tremolo: bool,
+                       **_extra) -> None:
+        bus = self.bus_for(keyboard_id)
+        self._set_swell(bus, swell_params(swell))
+        self._engine.set_bus_param(bus, BUS_TREMOLO_ON, float(bool(tremolo)))
+
+    def _set_swell(self, bus: int, params) -> None:
+        self._engine.set_bus_param(bus, BUS_SWELL_GAIN, params.gain)
+        self._engine.set_bus_param(bus, BUS_SWELL_CUTOFF, params.cutoff_hz)
+        self._engine.set_bus_param(bus, BUS_SWELL_WET, params.wet)
+
+    def _reset_bus(self, bus: int) -> None:
+        self._engine.set_bus_param(bus, BUS_GAIN, 1.0)
+        self._set_swell(bus, OPEN_SWELL)
+        for param, value in (
+                (BUS_TREMOLO_ON, 0.0),
+                (BUS_TREMOLO_RATE, DEFAULT_TREMOLO.rate_hz),
+                (BUS_TREMOLO_PITCH, DEFAULT_TREMOLO.pitch_cents),
+                (BUS_TREMOLO_AMP, DEFAULT_TREMOLO.amp_depth),
+                (BUS_TREMOLO_TONE, DEFAULT_TREMOLO.tone_depth)):
+            self._engine.set_bus_param(bus, param, value)
 
     def remove_sources(self, predicate: Callable[[Hashable], bool]) -> int:
         keys = [key for key in self._sources if predicate(key)]

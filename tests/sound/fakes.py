@@ -42,6 +42,12 @@ class RecordingMixer:
         self.calls.append(("close",))
         self.closed = True
 
+    def set_modulation(self, keyboard_id, swell, tremolo, **_extra) -> None:
+        self.calls.append(("set_modulation", keyboard_id, swell, tremolo))
+
+    def release_bus(self, keyboard_id) -> None:
+        self.calls.append(("release_bus", keyboard_id))
+
     def set_master(self, value: float) -> None:
         self.master = value
 

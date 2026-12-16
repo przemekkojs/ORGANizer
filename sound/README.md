@@ -8,12 +8,14 @@ is current.
 
 ## Pipes and voices
 
-- `pipes.py`: `VirtualPipe(note, footage, sample_rate, params=None)` and one
+- `pipes.py`: `VirtualPipe(note, footage, sample_rate, params=None, tuning)` and one
   subclass per voice type (`PIPE_CLASSES`: flute, string, principal, mixture,
   reed). `make_sound()` returns one band-limited period (`TABLE_SIZE` float32
   samples, peak 0.9) built with a single `np.fft.irfft`; inaudible pipes
   (above 0.45 x sample rate) return an empty array.
 - `frequency.py`: pitch from MIDI note and footage (8' = concert pitch).
+- `tuning.py`: `Tuning(a4, temperament)`; `expression.py`: swell and tremolo
+  curves (both numpy-free).
 - `voice.py`: `Voice(voice_id, name, voice_type, footage, sample_rate)` caches
   one pipe per note (`pipe(note)`); `update(...)` / `set_sample_rate(...)`
   drop the cache.
@@ -27,7 +29,8 @@ is current.
   (`NativeEngineUnavailable` otherwise); `source_hash()` detects stale builds.
 - `native_mixer.py`: `NativeMixer(engine, sample_rate, max_polyphony)` with
   `note_on(key, pipe, gain=DEFAULT_GAIN)`, `note_off`, `release_all`,
-  `set_master`, `set_max_polyphony`, `remove_sources(predicate)` and `close`.
+  `set_master`, `set_max_polyphony`, `set_modulation(keyboard_id, swell,
+  tremolo)`, `release_bus`, `remove_sources(predicate)` and `close`.
   Keys are `(keyboard_id, voice_id, note)`; each source is uploaded once.
 - `native/organ_engine`: wavetable sources, voice slots (beyond the polyphony
   limit releasing ones are stolen first, then the oldest sounding one, with a

@@ -70,6 +70,25 @@ class ReleaseAll:
 
 
 @dataclass(frozen=True)
+class TuningChanged:
+    a4: float
+    temperament: str
+
+
+@dataclass(frozen=True)
+class KeyboardModulation:
+    keyboard_id: str
+    swell: int | None  # effective value 0..127; None = open
+    tremolo: bool  # effective Tremolo.is_enabled
+
+
+@dataclass(frozen=True)
+class ModulationChanged:
+    """Every keyboard, in ``KeyboardsChanged`` order."""
+    keyboards: tuple[KeyboardModulation, ...]
+
+
+@dataclass(frozen=True)
 class Shutdown:
     pass
 
@@ -79,6 +98,9 @@ class FullSync:
     voices: tuple[VoiceAdded, ...]
     keyboards: KeyboardsChanged
     drawn: DrawnState
+    tuning: TuningChanged = TuningChanged(440.0, "equal")
+    modulation: ModulationChanged = ModulationChanged(())
+    mode: str = "synth"
 
 
 # -- engine -> app ------------------------------------------------------

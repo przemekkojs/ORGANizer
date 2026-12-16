@@ -372,3 +372,40 @@ def test_full_chord_stays_within_bounds_and_single_pipe_is_audible(native):
     assert np.abs(quiet).max() * 10 < 1.5
     alone, _ = render_pipes(native, principals(1), seed=7)
     assert rms(alone) > 0.01
+
+
+def test_bus_constants_match_the_native_module(native):
+    names = ["BUS_GAIN", "BUS_SWELL_GAIN", "BUS_SWELL_CUTOFF", "BUS_SWELL_WET",
+             "BUS_TREMOLO_ON", "BUS_TREMOLO_RATE", "BUS_TREMOLO_PITCH",
+             "BUS_TREMOLO_AMP", "BUS_TREMOLO_TONE"]
+    for name in names:
+        assert getattr(native_mixer, name) == getattr(native, name)
+
+
+def render_modulated(native, swell, tremolo):
+    """One second of a settled 220 Hz flute on keyboard GO."""
+    engine = make_engine(native, seed=5)
+    try:
+        mixer = NativeMixer(engine, RATE, 256)
+        mixer.set_modulation("GO", swell, tremolo)
+        mixer.note_on(("GO", 1, 57), FlueFlutePipe(57, EIGHT, RATE))
+        engine.render(np.zeros((RATE // 2, 2), np.float32))
+        out = np.zeros((RATE, 2), np.float32)
+        engine.render(out)
+        return out[:, 0].astype(np.float64)
+    finally:
+        engine.close()
+
+
+def test_closed_swell_is_24_db_quieter_in_the_real_engine(native):
+    closed = rms(render_modulated(native, 0, False))
+    opened = rms(render_modulated(native, None, False))
+    assert 20 * np.log10(closed / opened) == pytest.approx(-24, abs=1)
+
+
+def test_tremolo_reaches_the_real_engine(native):
+    x = render_modulated(native, None, True)
+    i = np.flatnonzero((x[:-1] < 0) & (x[1:] >= 0))
+    crossings = i - x[i] / (x[i + 1] - x[i])
+    cents = 1200 * np.log2(RATE / np.diff(crossings) / 220.0)
+    assert np.abs(cents).max() > 5
