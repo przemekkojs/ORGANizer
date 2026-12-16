@@ -2,6 +2,10 @@
 import pytest
 
 from tests.voicelib.builders import make_mini_set, make_switch_set
+from voicelib.library import Library
+from voicelib.pitch import SourceTuning
+from voicelib.voicefile import (AttackData, KeyLayers, LayerData, ReleaseData, SourceInfo,
+                                VoiceFile)
 
 
 @pytest.fixture
@@ -12,3 +16,23 @@ def mini_set(tmp_path):
 @pytest.fixture
 def switch_set(tmp_path):
     return make_switch_set(tmp_path / "switch")
+
+
+@pytest.fixture
+def sample_voice():
+    attack = AttackData("audio/000001/Montre/036.wav", 0, 900, (100, 800), 12.5)
+    release = ReleaseData("audio/000001/Montre/036-rel.wav", 10, 500, None, True, False)
+    layer = LayerData("Montre", 7, 8.0, 36, 65.41, 65.5, "definition", 2.3, -1.5,
+                      attack, release, 48000, 2, 24, False)
+    source = SourceInfo("Caen", "12", "Cavaille-Coll", "Caen", "Sonus", "3",
+                        "Caen.Organ_Hauptwerk_xml", 4, "Montre 8", "GO", "I", "front")
+    tuning = SourceTuning(440.0, (0.0,) * 12, "measured", None, 40)
+    return VoiceFile("caen:4:front", "Montre 8", "8", "principal", False, source,
+                     (36, 96), (KeyLayers(36, (layer,)),), tuning, False, ("note",))
+
+
+@pytest.fixture
+def tmp_library(tmp_path):
+    root = tmp_path / "library"
+    root.mkdir()
+    return Library(root)
