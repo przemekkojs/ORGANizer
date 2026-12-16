@@ -4,7 +4,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 
-from voicelib.odf.schema import DEFAULTS, FIELDS
+from voicelib.odf.schema import DEFAULTS, FIELDS, IGNORED
 
 _COMPACTED = "Control_FileIsCompacted_AlwaysSetThisToNIfEditingManually"
 _LETTERS = {kind: {attr: letter for letter, attr in fields.items()}
@@ -69,10 +69,12 @@ class OdfDocument:
         return self.objects.get(type, [])
 
     def unknown_fields(self) -> dict[str, set[str]]:
-        """Tags of mapped types that have no FIELDS row."""
+        """Tags of mapped types that are neither mapped nor known to be ignored."""
         result = {}
         for kind, fields in FIELDS.items():
             known = set(fields) if self.compacted else set(fields.values())
+            if self.compacted:
+                known.update(IGNORED.get(kind, "").split())
             tags = set()
             for record in self.records(kind):
                 tags.update(record.raw)
@@ -146,3 +148,34 @@ def read_general(path: Path) -> dict[str, str]:
     except (*_PARSE_ERRORS, StopIteration) as error:
         raise DefinitionError(f"{path.name}: {error}") from error
     return {}
+
+
+def read_summary(path: Path) -> tuple[str, dict[str, str], list[Record]]:
+    """(format version, `_General`, required packages), without keeping the rest."""
+    path = Path(path)
+    general: dict[str, str] = {}
+    packages: list[Record] = []
+    wanted = {"_General", "RequiredInstallationPackage"}
+    try:
+        _check_prolog(path)
+        with open(path, "rb") as file:
+            events = ET.iterparse(file, events=("start", "end"))
+            root = next(events)[1]
+            _check_root(path, root)
+            version = root.get("FileFormatVersion", "")
+            for event, element in events:
+                if event != "end" or element.tag != "ObjectList":
+                    continue
+                kind = element.get("ObjectType", "")
+                if kind == "_General":
+                    for child in element:
+                        general.update(_fields(child))
+                elif kind == "RequiredInstallationPackage":
+                    packages += [Record(kind, _fields(child)) for child in element]
+                wanted.discard(kind)
+                if not wanted:
+                    break
+                root.clear()  # nothing else is kept
+    except (*_PARSE_ERRORS, StopIteration) as error:
+        raise DefinitionError(f"{path.name}: {error}") from error
+    return version, general, packages

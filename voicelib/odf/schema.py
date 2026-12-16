@@ -41,6 +41,39 @@ FIELDS: dict[str, dict[str, str]] = {
     "RequiredInstallationPackage": {"a": "package_id", "b": "name"},
 }
 
+# Letters the Reference describes but the importer does not read; they are not "unknown".
+IGNORED: dict[str, str] = {
+    "Stop": "e f",
+    "StopRank": "f g",
+    "Rank": "c d e f h i j k",
+    "Pipe_SoundEngine01": "h i j k l m n p q r s t u v w x y z a1 b1 c1 d1 e1 f1 g1 h1 i1 j1",
+    "Pipe_SoundEngine01_Layer": "c d g i k l",
+    "Pipe_SoundEngine01_ReleaseSample": "l s",
+    "Sample": "h",
+    "Keyboard": "c d",
+    "KeyAction": "b c e h i m n",
+    "Switch": "c d e f g h i j k l m",
+    "SwitchLinkage": "d e f g h",
+    "Tremulant": "e f g",
+    "TremulantWaveformPipe": "c d",
+    "Enclosure": "c",
+    "EnclosurePipe": "c d e f g h",
+    "RequiredInstallationPackage": "c d e f",
+}
+
+# Also present in the installed sets the format was verified on; meaning unknown.
+_SEEN: dict[str, str] = {
+    "ContinuousControl": "c d e g h i j k",
+    "KeyAction": "g",
+    "Keyboard": "j k l m",
+    "Pipe_SoundEngine01_Layer": "n p s t u v x y a1 b1 c1 d1 e1 f1 g1 i1 j1 k1 m1 n1 o1 p1",
+    "Tremulant": "h i j k l m n p q r s t",
+    "TremulantWaveform": "d e f",
+    "TremulantWaveformPipe": "e",
+}
+IGNORED = {kind: f"{IGNORED.get(kind, '')} {_SEEN.get(kind, '')}"
+           for kind in {*IGNORED, *_SEEN}}
+
 # Fields equal to their default are omitted from the file.
 _SAMPLE_TYPES = {"start_type": "1", "end_type": "6"}
 

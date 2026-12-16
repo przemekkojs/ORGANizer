@@ -129,12 +129,12 @@ class OrganStructure:
         return next((p for p in _DEFAULT_PERSPECTIVES if p in found),
                     found[0] if found else None)
 
-    def filtered_keys(self, stop: StopInfo,
-                      perspective: str | None) -> dict[int, tuple[PipeRef, ...]]:
+    def filtered_keys(self, stop: StopInfo, perspective: str | None, *,
+                      keep_noise: bool = False) -> dict[int, tuple[PipeRef, ...]]:
         """The stop's keys without noise, tremmed and other-perspective ranks."""
         def wanted(pipe: PipeRef) -> bool:
             rank = self.ranks[pipe.rank_id]
-            return (not rank.noise and not rank.tremmed
+            return ((keep_noise or not rank.noise) and not rank.tremmed
                     and rank.perspective in (None, perspective))
 
         kept = {key: tuple(filter(wanted, pipes)) for key, pipes in stop.keys.items()}

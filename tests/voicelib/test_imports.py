@@ -10,7 +10,7 @@ def test_voicelib_imports_nothing_heavy():
             "voicelib.odf.schema, voicelib.names, voicelib.organ, voicelib.organ.model, "
             "voicelib.organ.structure, voicelib.organ.switches, voicelib.temperament, "
             "voicelib.temperaments, voicelib.pitch, voicelib.progress, "
-            "voicelib.voicefile, voicelib.library, sys; "
+            "voicelib.voicefile, voicelib.library, voicelib.source, voicelib.preview, sys; "
             "print(sorted(m for m in sys.modules if m.split('.')[0] in "
             "{'numpy','PySide6','organizer','midi','sound'}))")
     result = subprocess.run([sys.executable, "-c", code], cwd=ROOT,
