@@ -65,10 +65,22 @@ fn check_render_does_not_allocate(
         .map(|c| engine.add_source(sine(c)).unwrap())
         .collect();
     if modulate {
+        // Queued here, applied by the first counted render.
+        let values = [
+            (BusParam::Gain, 0.8),
+            (BusParam::SwellGain, 0.5),
+            (BusParam::SwellCutoff, 1500.0),
+            (BusParam::SwellWet, 1.0),
+            (BusParam::TremoloOn, 1.0),
+            (BusParam::TremoloRate, 7.0),
+            (BusParam::TremoloPitch, 25.0),
+            (BusParam::TremoloAmp, 0.3),
+            (BusParam::TremoloTone, 0.5),
+        ];
         for bus in 0..8 {
-            engine.set_bus_param(bus, BusParam::SwellWet, 1.0);
-            engine.set_bus_param(bus, BusParam::SwellGain, 0.5);
-            engine.set_bus_param(bus, BusParam::TremoloOn, 1.0);
+            for (param, value) in values {
+                engine.set_bus_param(bus, param, value);
+            }
         }
     }
     for h in 1..=instances {
