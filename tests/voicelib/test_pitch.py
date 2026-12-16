@@ -171,3 +171,13 @@ def test_numpy_only_imported_lazily():
     result = subprocess.run([sys.executable, "-c", code], cwd=ROOT,
                             capture_output=True, text=True, check=True)
     assert result.stdout.strip() == "False"
+
+
+@pytest.mark.parametrize("loops", [
+    [(1000, 20000), (100000, 300000)],  # the longest lies outside the data
+    [(1000, 300000)],                   # ends outside it
+])
+def test_measure_pitch_clamps_loops_to_data(tmp_path, loops):
+    p = write_wav(tmp_path / "s.wav", tone(48000, 24000, 220.0), loops=loops)
+    got = measure_pitch(p, read_wav_info(p), 221.0)
+    assert abs(1200 * math.log2(got / 220.0)) < 2.0

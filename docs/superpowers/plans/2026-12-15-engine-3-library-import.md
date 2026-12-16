@@ -921,7 +921,7 @@ See `2026-12-15-engine-process.md`. Controller and per-task: Sonnet 5.5 / Haiku 
 
 ### Package
 
-- `voicelib/` (top level, Qt-free; it imports none of `organizer`, `midi`, `sound`, PySide6; numpy only lazily in `voicelib.pitch` and `voicelib.wav.read_frames`). `sound/` (plan 4) and `organizer/` (plan 5) may both import it. Public names are re-exported from `voicelib/__init__.py`: `FORMAT_VERSION`, `Library`, `VoiceRef`, `ImportInfo`, `default_library_root`, `VoiceFile`, `KeyLayers`, `LayerData`, `AttackData`, `ReleaseData`, `SourceInfo`, `ImportManifest`, `VoiceFormatError`, `SourceTuning`, `Temperament`, `BUILTIN_TEMPERAMENTS`, `SampleSetSource`, `DefinitionEntry`, `scan_installation`, `build_preview`, `ImportPreview`, `VoicePreview`, `Problem`, `ImportChoices`, `VoiceOverride`, `ImportReport`, `run_import`, `InsufficientSpace`, `Progress`, `ProgressFn`, `CancelToken`, `ImportCancelled`, `read_wav_info`, `read_frames`, `WavInfo`, `Loop`.
+- `voicelib/` (top level, Qt-free; it imports none of `organizer`, `midi`, `sound`, PySide6; numpy only lazily in `voicelib.pitch` and `voicelib.wav.read_frames`). `sound/` (plan 4) and `organizer/` (plan 5) may both import it. Public names are re-exported from `voicelib/__init__.py`: `FORMAT_VERSION`, `Library`, `VoiceRef`, `ImportInfo`, `default_library_root`, `VoiceFile`, `KeyLayers`, `LayerData`, `AttackData`, `ReleaseData`, `SourceInfo`, `ImportManifest`, `VoiceFormatError`, `SourceTuning`, `Temperament`, `BUILTIN_TEMPERAMENTS`, `SampleSetSource`, `DefinitionEntry`, `scan_installation`, `build_preview`, `ImportPreview`, `VoicePreview`, `Problem`, `ImportChoices`, `VoiceOverride`, `ImportReport`, `run_import`, `repair_library`, `InsufficientSpace`, `DefinitionError`, `UnsupportedAudio`, `KeyboardInfo`, `TremulantInfo`, `Progress`, `ProgressFn`, `CancelToken`, `ImportCancelled`, `read_wav_info`, `read_frames`, `WavInfo`, `Loop`.
 
 ### `.voice` schema v1 (`format: "organizer-voice"`)
 
@@ -946,9 +946,11 @@ The fields are those of `VoiceFile` and its parts (Task 8; example in Task 11). 
 4. `report = run_import(preview, choices, library, progress=..., cancel=...)`. Progress phases are `"headers"` (preview), `"copy"`, `"pitch"` and `"write"`, with `bytes_done/bytes_total` set during `"copy"`. `CancelToken.cancel()` may be called from any thread; the call returns by raising `ImportCancelled` with the library unchanged. `InsufficientSpace` carries `needed`/`free`.
 5. "Create from samples" builds keyboards from `preview.keyboards` (names, `notes`), voices from `report.voices` (with `VoicePreview.keyboard_id`), swells from `enclosures`/`keyboard_enclosure`, and reports `too-many-keyboards`/`too-many-voices`.
 6. Progress callbacks are called on the importing thread; the UI marshals them.
+7. At startup plan 5 calls `repair_library(library)` (restores a replace that died between its renames, deletes old leftovers); never while an import runs.
 
 ### Plan 4 (sampler)
 
+- A replace import can change file content at an unchanged audio path (and keeps voice ids), so caches must be keyed on the import id (`import.json`) or on file size + mtime, not on the path alone.
 - Load with `Library.load_voice`, then `read_wav_info` + `read_frames` (or its own decoder) on `Library.audio_path(rel_path, layer.attack.file)`. The RAM estimate before loading is the same formula as the preview (Task 9 "RAM"); `VoicePreview.bytes_16/24` per voice and `WavInfo` give it without reading audio.
 - `ReleaseData.crossfade_ms`, `AttackData.loop_crossfade_ms`, `auto_scale` and `phase_align` are carried as found (inferred fields); plan 4 decides whether to honour them.
 

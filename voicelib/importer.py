@@ -27,6 +27,9 @@ _MANIFEST = "import.json"
 _JSON_BYTES = 1 << 20
 _SPARE_BYTES = 64 << 20
 _LEFTOVER_AGE = 3600  # seconds
+# a scanner or indexer may hold a fresh file open for a moment
+_RENAME_TRIES = 10
+_RENAME_DELAY = 0.5  # seconds
 # Same rule as the app's normalize_footage (pinned by a test).
 _FOOTAGE = re.compile(r"^\d+(\s+\d+/\d+)?'?$|^\d+/\d+'?$")
 # Problems of the preview that mean a file was left out.
@@ -118,8 +121,11 @@ def _manifest_of(folder: Path) -> ImportManifest | None:
         return None
 
 
-def _clean_leftovers(library: Library) -> None:
-    """What a crashed import left: restore a half-replaced one, delete old scraps."""
+def repair_library(library: Library) -> None:
+    """What a crashed import left: restore a half-replaced one, delete old scraps.
+
+    Not to be called while an import into this library is running.
+    """
     try:
         names = os.listdir(library.root)
     except OSError:
@@ -239,8 +245,16 @@ def _key(choice) -> FileKey:
     return choice.sample.package_id, choice.sample.path
 
 
-def _pitches(pipes: list[PipeRef], copies: _Copies, tmp: Path, progress: ProgressFn,
-             cancel: CancelToken) -> dict[int, _Pitch]:
+def _expected_hz(pipe: PipeRef, nominal: float, tuning: SourceTuning) -> float:
+    """Where to look for a pipe's pitch: its nominal one in the set's tuning."""
+    if tuning.source == "unknown":
+        return nominal
+    offset = tuning.offsets_cents[sounding_note(pipe.note, pipe.harmonic) % 12]
+    return nominal * tuning.a4_hz / 440 * 2 ** (offset / 1200)
+
+
+def _pitches(pipes: list[PipeRef], tuning: SourceTuning, copies: _Copies, tmp: Path,
+             progress: ProgressFn, cancel: CancelToken) -> dict[int, _Pitch]:
     """Layer id -> pitch of its attack; unstated ones are measured."""
     found, unknown = {}, []
     for pipe in pipes:
@@ -253,12 +267,13 @@ def _pitches(pipes: list[PipeRef], copies: _Copies, tmp: Path, progress: Progres
                                               pipe_harmonic=pipe.harmonic)
             found[layer.layer_id] = _Pitch(hz, source, nominal)
             if hz is None and nominal is not None:
-                unknown.append((layer.layer_id, _key(layer.attack)))
-    for done, (layer_id, key) in enumerate(unknown, 1):
+                unknown.append((layer.layer_id, _key(layer.attack),
+                                _expected_hz(pipe, nominal, tuning)))
+    for done, (layer_id, key, expected) in enumerate(unknown, 1):
         cancel.check()
         os.utime(tmp)
         pitch = found[layer_id]
-        hz = measure_pitch(tmp / copies.paths[key], copies.info[key], pitch.nominal)
+        hz = measure_pitch(tmp / copies.paths[key], copies.info[key], expected)
         pitch.hz, pitch.source = ((pitch.nominal, "nominal") if hz is None
                                   else (hz, "measured"))
         progress(Progress("pitch", done, len(unknown), current=key[1]))
@@ -296,11 +311,15 @@ def _deviation_cents(pipe: PipeRef) -> float | None:
 def _attack(layer, copies: _Copies) -> AttackData:
     choice, key = layer.attack, _key(layer.attack)
     info = copies.info[key]
+    start = resolve_position(choice.start, info, is_end=False)
+    end = resolve_position(choice.end, info, is_end=True)
     loops = [(loop.start, min(loop.end, info.frames)) for loop in info.loops
              if loop.start < min(loop.end, info.frames)]
+    # a loop must lie in the attack; type 6 (end of file) sets no upper limit
+    loops = [(first, last) for first, last in loops
+             if first >= start and (choice.end.type == 6 or last <= end)]
     return AttackData(
-        copies.paths[key], resolve_position(choice.start, info, is_end=False),
-        resolve_position(choice.end, info, is_end=True),
+        copies.paths[key], start, end,
         max(loops, key=lambda loop: (loop[1] - loop[0], loop[1]), default=None),
         choice.loop_crossfade_ms)
 
@@ -396,16 +415,30 @@ def _write_text(path: Path, text: str) -> None:
         os.fsync(stream.fileno())
 
 
-def _replace(library: Library, tmp: Path, folder: str) -> None:
+def _rename(source: Path, target: Path, cancel: CancelToken | None = None) -> None:
+    """os.replace, tried again while something holds a file of the folder."""
+    for attempt in range(1, _RENAME_TRIES + 1):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == _RENAME_TRIES:
+                raise
+        if cancel:
+            cancel.check()
+        time.sleep(_RENAME_DELAY)
+
+
+def _replace(library: Library, tmp: Path, folder: str, cancel: CancelToken) -> None:
     old = library.root / folder
     # the name says where it belongs, should the process die between the renames
     trash = library.root / f".trash-{uuid.uuid4().hex}~{folder}"
     try:
-        os.replace(old, trash)
-        os.replace(tmp, old)
+        _rename(old, trash, cancel)
+        _rename(tmp, old, cancel)
     except BaseException:
         if trash.exists() and not old.exists():
-            os.replace(trash, old)
+            _rename(trash, old)  # must finish even when cancelled
         raise
     try:
         garbage = library.root / f".trash-{uuid.uuid4().hex}"
@@ -424,7 +457,7 @@ def run_import(preview: ImportPreview, choices: ImportChoices, library: Library,
     cancel = cancel or CancelToken()
     cancel.check()
     overrides = {stop: _checked(o) for stop, o in choices.overrides.items()}
-    _clean_leftovers(library)
+    repair_library(library)
     old = _replaced_import(library, choices)
     chosen = [v for v in preview.voices
               if v.stop_id in choices.selected_stop_ids and v.layer_count]
@@ -444,7 +477,8 @@ def run_import(preview: ImportPreview, choices: ImportChoices, library: Library,
         # pipes are shared between keys and voices
         pipes = {p.pipe_id: p for found in keys.values()
                  for refs in found.values() for p in refs}
-        pitches = _pitches(list(pipes.values()), copies, tmp, progress, cancel)
+        pitches = _pitches(list(pipes.values()), preview.tuning, copies, tmp, progress,
+                           cancel)
         tuning = preview.tuning
         if tuning.source == "unknown":
             noise = {p.pipe_id for v in chosen if v.noise
@@ -495,10 +529,10 @@ def run_import(preview: ImportPreview, choices: ImportChoices, library: Library,
         cancel.check()
         if old:
             folder = choices.replace_folder
-            _replace(library, tmp, folder)
+            _replace(library, tmp, folder, cancel)
         else:
             folder = library.unique_folder_name(base)
-            os.replace(tmp, library.root / folder)
+            _rename(tmp, library.root / folder, cancel)
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise

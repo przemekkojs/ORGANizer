@@ -91,6 +91,8 @@ class ImportPreview:
         self.ram_16_selected, self.ram_24_selected = _ram(ranges, self.range_frames,
                                                           self.wav_info)
         self.disk_bytes_selected = sum(self.wav_info[f].file_size for f in files)
+        self.problems = [p for p in self.problems if p.code != "too-many-voices"] + [
+            p for p in _limits(self.voices) if p.code == "too-many-voices"]
 
 
 def _ram(ranges, frames: dict[RangeKey, int], infos) -> tuple[int, int]:

@@ -189,6 +189,20 @@ def test_limits_reported(tmp_path):
     assert "no-release" in _codes(pv.voices[0].problems)
 
 
+def test_recompute_totals_updates_too_many_voices(tmp_path):
+    pv = _preview(_tiny_set(tmp_path, keyboards=7, stops=260))
+    for voice in pv.voices[200:]:
+        voice.selected = False
+    pv.recompute_totals()
+    assert "too-many-voices" not in _codes(pv.problems)
+    assert "too-many-keyboards" in _codes(pv.problems)
+    for voice in pv.voices:
+        voice.selected = True
+    pv.recompute_totals()
+    pv.recompute_totals()
+    assert _codes(pv.problems).count("too-many-voices") == 1
+
+
 def test_unknown_fields_only_for_new_letters(tmp_path):
     described = _preview(_tiny_set(tmp_path / "a", stop_fields={"e": 1, "f": 2}))
     assert "unknown-fields" not in _codes(described.problems)

@@ -71,12 +71,14 @@ def measure_pitch(path: Path, info: WavInfo, expected_hz: float) -> float | None
         return None
     low, high = math.floor(period * 0.94), math.ceil(period * 1.06)
 
-    loop = max(info.loops, key=lambda item: item.end - item.start, default=None)
+    loops = [(item.start, min(item.end, info.frames), item.end <= info.frames)
+             for item in info.loops if item.start < min(item.end, info.frames)]
+    loop = max(loops, key=lambda item: item[1] - item[0], default=None)
     if loop is None:
         span = min(info.sample_rate // 2, info.frames)
         start = (info.frames - span) // 2
     else:
-        start, span = loop.start, loop.end - loop.start
+        start, span = loop[0], loop[1] - loop[0]
     try:
         frames = read_frames(path, info, start, min(span, _WINDOW))
     except (OSError, ValueError):
@@ -96,7 +98,7 @@ def measure_pitch(path: Path, info: WavInfo, expected_hz: float) -> float | None
     curve = before - 2 * peak + after
     lag = low - 1 + best + (0.5 * (before - after) / curve if curve else 0.0)
 
-    if loop is None:
+    if loop is None or not loop[2]:
         hz = info.sample_rate / lag
     else:  # a loop holds a whole number of cycles
         hz = round(span / lag) * info.sample_rate / span

@@ -4,18 +4,27 @@ import os
 import shutil
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from organizer.models.voice_types import normalize_footage
-from tests.voicelib.builders import OdfBuilder, make_mini_set, write_wav
+from tests.voicelib.builders import OdfBuilder, make_mini_set, write_temperament, write_wav
 from voicelib import importer
-from voicelib.importer import (ImportChoices, InsufficientSpace, VoiceOverride, run_import)
+from voicelib.importer import (ImportChoices, InsufficientSpace, VoiceOverride,
+                               repair_library, run_import)
 from voicelib.library import Library
+from voicelib.organ.model import AttackChoice, Position, SampleRef
 from voicelib.preview import build_preview
 from voicelib.progress import CancelToken, ImportCancelled
 from voicelib.source import SampleSetSource
 from voicelib.voicefile import load_manifest
+from voicelib.wav import read_wav_info
+
+
+@pytest.fixture(autouse=True)
+def _no_rename_delay(monkeypatch):
+    monkeypatch.setattr(importer, "_RENAME_DELAY", 0)
 
 
 def preview(made, **kwargs):
@@ -378,3 +387,104 @@ def test_replaced_import_still_marked_is_deleted(mini_set, tmp_library, monkeypa
     os.utime(stranded, (0, 0))
     run(mini_set, tmp_library)
     assert not stranded.exists() and len(tmp_library.imports()) == 2
+
+
+def _locked_times(monkeypatch, prefix, times, on_fail=lambda: None):
+    """os.replace of a source starting with `prefix` fails the first `times` calls."""
+    real = os.replace
+    failed = []
+
+    def replace(source, target):
+        if Path(source).name.startswith(prefix) and len(failed) < times:
+            failed.append(source)
+            on_fail()
+            raise PermissionError("locked")
+        real(source, target)
+
+    monkeypatch.setattr(os, "replace", replace)
+    return failed
+
+
+@pytest.mark.parametrize("mode", ["new", "replace"])
+def test_commit_rename_is_retried(mini_set, tmp_library, monkeypatch, mode):
+    first = run(mini_set, tmp_library)
+    failed = _locked_times(monkeypatch, ".tmp-", 9)
+    again = run(mini_set, tmp_library, **({} if mode == "new" else
+                {"mode": mode, "replace_folder": first.folder}))
+    assert len(failed) == 9 and len(tmp_library.imports()) == (2 if mode == "new" else 1)
+    assert (tmp_library.root / again.folder / "import.json").is_file()
+
+
+def test_failed_rollback_rename_is_retried(mini_set, tmp_library, monkeypatch):
+    first = run(mini_set, tmp_library)
+    before = snapshot(tmp_library.root)
+    real = os.replace
+    failed = []
+
+    def replace(source, target):
+        name = Path(source).name
+        if name.startswith(".tmp-") or (name.startswith(".trash-") and len(failed) < 3):
+            failed.append(name)
+            raise PermissionError("locked")
+        real(source, target)
+
+    monkeypatch.setattr(os, "replace", replace)
+    with pytest.raises(PermissionError):
+        run(mini_set, tmp_library, mode="replace", replace_folder=first.folder)
+    assert snapshot(tmp_library.root) == before
+
+
+@pytest.mark.parametrize("mode", ["new", "replace"])
+def test_cancel_between_rename_tries(mini_set, tmp_library, monkeypatch, mode):
+    first = run(mini_set, tmp_library)
+    before = snapshot(tmp_library.root)
+    token = CancelToken()
+    failed = _locked_times(monkeypatch, ".tmp-", 100, token.cancel)
+    pv = preview(mini_set)
+    extra = {} if mode == "new" else {"mode": mode, "replace_folder": first.folder}
+    with pytest.raises(ImportCancelled):
+        run_import(pv, choices(pv, **extra), tmp_library, cancel=token)
+    assert len(failed) == 1 and snapshot(tmp_library.root) == before
+
+
+def test_repair_library_restores_a_half_replaced_import(mini_set, tmp_library):
+    first = run(mini_set, tmp_library)
+    before = snapshot(tmp_library.root)
+    (tmp_library.root / first.folder).rename(
+        tmp_library.root / f".trash-abc~{first.folder}")
+    repair_library(tmp_library)
+    assert snapshot(tmp_library.root) == before
+
+
+def test_pitch_is_measured_in_the_tuning_of_the_set(tmp_path, tmp_library):
+    offsets = (0.0,) * 12
+    made = make_mini_set(tmp_path / "low", a4=415.0, with_smpl_pitch=False)
+    (made.root / "Temperaments").mkdir()
+    write_temperament(made.root / "Temperaments" / "Mini.Temperament_Hauptwerk_xml",
+                      name="Mini original", supplier_id=5, a4=415.0, offsets_cents=offsets)
+    pv = preview(made)
+    assert pv.tuning.source == "file"
+    rep = run_import(pv, choices(pv), tmp_library)
+    voice = voice_named(tmp_library, rep, "Principal 8")
+    layers = [k.layers[0] for k in voice.keys if k.key >= 48]
+    for layer in layers:
+        assert layer.pitch_source == "measured"
+        assert abs(1200 * math.log2(layer.pitch_hz / made.tone_hz(layer.sounding_note))) < 5
+        assert layer.nominal_hz == pytest.approx(
+            440 * 2 ** ((layer.sounding_note - 69) / 12))
+
+
+@pytest.mark.parametrize("end_type,end,expected", [
+    (2, 3000, (1000, 2000)),   # the longer loops leave the attack
+    (6, None, (1000, 4000)),   # end of file: only the start limits
+])
+def test_loop_lies_inside_the_attack(tmp_path, end_type, end, expected):
+    path = write_wav(tmp_path / "a.wav", [0.0] * 4800,
+                     loops=[(0, 3999), (1000, 1999), (1000, 3999)])
+    info = read_wav_info(path)
+    choice = AttackChoice(1, SampleRef(1, 901, "a.wav", None, None, None, None),
+                          Position(2, 500), Position(end_type, end), None)
+    copies = importer._Copies(paths={(901, "a.wav"): "a.wav"},
+                              info={(901, "a.wav"): info})
+    data = importer._attack(SimpleNamespace(attack=choice), copies)
+    assert data.loop == expected and data.start == 500

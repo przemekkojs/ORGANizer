@@ -16,13 +16,13 @@ Everything below is re-exported from `voicelib`.
 | Area | Names |
 |---|---|
 | Source | `SampleSetSource` (`installed(root)`, or the three folder lists), `scan_installation(source) -> list[DefinitionEntry]` |
-| Preview | `build_preview(source, definition, *, perspective=None, progress=None, cancel=None) -> ImportPreview` with `VoicePreview`, `Problem` |
-| Import | `run_import(preview, choices, library, *, progress=None, cancel=None) -> ImportReport`; `ImportChoices`, `VoiceOverride`, `InsufficientSpace` |
+| Preview | `build_preview(source, definition, *, perspective=None, progress=None, cancel=None) -> ImportPreview` with `VoicePreview`, `Problem`, `KeyboardInfo`, `TremulantInfo`, `DefinitionError` |
+| Import | `run_import(preview, choices, library, *, progress=None, cancel=None) -> ImportReport`; `ImportChoices`, `VoiceOverride`, `InsufficientSpace`; `repair_library(library)` |
 | Progress | `Progress`, `ProgressFn`, `CancelToken`, `ImportCancelled` |
 | Library | `Library`, `VoiceRef`, `ImportInfo`, `default_library_root()` |
 | Format | `FORMAT_VERSION`, `VoiceFile`, `KeyLayers`, `LayerData`, `AttackData`, `ReleaseData`, `SourceInfo`, `ImportManifest`, `VoiceFormatError` |
 | Tuning | `SourceTuning`, `Temperament`, `BUILTIN_TEMPERAMENTS` |
-| Audio | `read_wav_info(path) -> WavInfo`, `read_frames(path, info, start, count)` (float32 `(n, channels)`), `Loop` |
+| Audio | `read_wav_info(path) -> WavInfo`, `read_frames(path, info, start, count)` (float32 `(n, channels)`), `Loop`, `UnsupportedAudio` |
 
 `build_preview` raises `DefinitionError`, `ValueError` (unknown perspective) or
 `ImportCancelled`. After editing `VoicePreview.selected` call
@@ -41,7 +41,7 @@ passes another folder (in the app, `UiSettings.library_directory`).
 ```
 <root>/<import folder>/
     import.json                  # ImportManifest (format "organizer-import")
-    <voice name>.voice
+    <slug of the voice name>.voice
     audio/<package id, 6 digits>/<path inside the package>
     audio/generated/<voice_id>/<note>-<hash8>.wav
     audio/generated/<voice_id>/<note>-<hash8>-rel.wav
@@ -54,8 +54,12 @@ voice by `voice_id` and `rel_path` (`"<import folder>/<file>.voice"`).
 
 `run_import` works in `.tmp-*` inside the root and publishes the folder with one
 rename, so a failed or cancelled import leaves the library unchanged. A replace
-that was interrupted (the process died between its two renames) is repaired on
-the next `run_import` into that library; nothing repairs it at startup.
+that was interrupted (the process died between its two renames) is repaired by
+`repair_library(library)`, which also deletes old leftovers. `run_import` calls
+it first; the app should call it at startup (never while an import runs).
+Commit renames that fail with `PermissionError` are retried for a few seconds.
+A replace can change the content of a file at an unchanged audio path, so a
+cache must be keyed on the import id or on the file's size and mtime.
 Concurrent imports into one library are not coordinated: run one at a time.
 
 ## `.voice` schema, version 1
@@ -93,7 +97,8 @@ Rules for readers:
 - Several layers on a key are several pipes (mixtures, L/R components); each is
   one unit of polyphony.
 - `release` may be `null`. `generated: true` marks compass extension layers.
-- Unknown keys are kept when the file is saved again. A `version` above the
+- Unknown keys are kept when the file is saved again, except inside
+  `source_tuning`. A `version` above the
   reader's raises `VoiceFormatError` (the voice is listed as broken). The
   version changes only for a semantic change.
 
@@ -104,7 +109,7 @@ cents (C..B, relative to A). Its `source`, in order of preference:
 
 | `source` | From |
 |---|---|
-| `file` | the temperament file the set ships with (same supplier id and organ name) |
+| `file` | the temperament file the set ships with: same supplier id, name containing the first two words of the organ name (the standard supplier 1 and the placeholder temperament are excluded) |
 | `definition` | pitches stated by the definition, when at least 80% of the pipes state one |
 | `measured` | `smpl` chunks, or autocorrelation during the import |
 | `unknown` | nothing usable |

@@ -16,3 +16,11 @@ def test_voicelib_imports_nothing_heavy():
     result = subprocess.run([sys.executable, "-c", code], cwd=ROOT,
                             capture_output=True, text=True, check=True)
     assert result.stdout.strip() == "[]"
+
+
+def test_public_names_are_reexported():
+    import voicelib
+
+    for name in ("DefinitionError", "UnsupportedAudio", "KeyboardInfo", "TremulantInfo",
+                 "repair_library"):
+        assert hasattr(voicelib, name), name
