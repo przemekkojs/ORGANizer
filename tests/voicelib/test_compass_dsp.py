@@ -81,7 +81,7 @@ def test_pitch_is_exactly_one_octave_up():
 def test_ground_truth_pipe_is_matched_within_2_db():
     src, _ = pipe(72)
     truth, _ = pipe(84)
-    y = octave_shift(src, SR, hz(72), 1)
+    y = octave_shift(src, SR, hz(72), 1, ShiftParams(envelope_strength=1.0))  # full correction
     got = harmonic_db(y[:, 0], hz(84), SR, 40000)
     want = harmonic_db(truth[:, 0], hz(84), SR, 40000)
     assert np.mean(np.abs(got - want)) < 2.0
