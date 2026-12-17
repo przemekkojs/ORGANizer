@@ -7,7 +7,7 @@ ENGINE_MODES = ("synth", "sampler", "off")
 TEMPERAMENTS = (
     "equal", "original", "werckmeister3", "kirnberger3", "vallotti", "meantone4",
 )
-SELECTABLE_ENGINE_MODES = ("synth", "off")  # plan 4 adds "sampler"
+SELECTABLE_ENGINE_MODES = ("synth", "sampler", "off")
 # The synthesizer has no "original" tuning; only sample sets carry one.
 SELECTABLE_TEMPERAMENTS: dict[str, tuple[str, ...]] = {
     "synth": tuple(t for t in TEMPERAMENTS if t != "original"),

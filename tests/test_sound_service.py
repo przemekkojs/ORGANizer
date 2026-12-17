@@ -413,12 +413,11 @@ def test_toggling_the_mode_leaves_no_orphans(setup):
     assert all(not p.alive and p.closed for p in setup.processes)
 
 
-def test_sampler_profile_is_off_until_the_sampler_exists(setup):
+def test_sampler_profile_runs_the_engine(setup):
     setup.organ.state.engine_mode = "sampler"
-    assert setup.service.engine_mode == "off"
-    assert not setup.service.plays_locally()
+    assert setup.service.engine_mode == "sampler"
     setup.service.start()
-    assert setup.processes == []
+    assert len(setup.processes) == 1
 
 
 def test_full_sync_carries_tuning_modulation_and_mode(setup):

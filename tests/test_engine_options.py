@@ -79,7 +79,8 @@ def test_placeholders_are_visible_but_disabled(main_window):
 
 
 def test_effective_mode_turns_unselectable_modes_off():
-    assert effective_engine_mode("sampler") == "off"
+    assert effective_engine_mode("sampler") == "sampler"
+    assert effective_engine_mode("bogus") == "off"
     assert effective_engine_mode("synth") == "synth"
     assert effective_engine_mode("off") == "off"
     assert "original" not in SELECTABLE_TEMPERAMENTS["synth"]
@@ -109,15 +110,15 @@ def test_set_tuning_validates_and_persists(tmp_path):
     assert (state["tuning_a4"], state["temperament"]) == (432.0, "vallotti")
 
 
-def test_profile_version_is_3(tmp_path):
+def test_profile_version_is_4(tmp_path):
     service = OrganService(tmp_path / "organizer.json")
     profile_id = service.create_profile("P")
     directory = service.profile_store.directory
     paths = list(directory.glob("*.json")) + [directory / ".last-used.json"]
     assert len(paths) >= 4
     for path in paths:
-        assert json.loads(path.read_text(encoding="utf-8"))["version"] == 3
-    for version in (1, 2):
+        assert json.loads(path.read_text(encoding="utf-8"))["version"] == 4
+    for version in (1, 2, 3):
         for path in set(paths):
             data = json.loads(path.read_text(encoding="utf-8"))
             data["version"] = version

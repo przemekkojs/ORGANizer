@@ -40,6 +40,8 @@ from typing import Any, Protocol
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
+from voicelib.library import default_library_root
+
 from organizer.models.engine_options import effective_engine_mode, read_temperament, read_tuning_a4
 from sound.protocol import (
     STREAM_STOPPED,
@@ -49,10 +51,15 @@ from sound.protocol import (
     FullSync,
     KeyboardModulation,
     KeyboardsChanged,
+    LoadCancel,
+    LoadFinished,
+    LoadProgress,
     ModulationChanged,
     NoteEvent,
     Ready,
     ReleaseAll,
+    SamplerConfig,
+    SamplerStatus,
     SettingsChanged,
     Shutdown,
     Stage,
@@ -62,6 +69,7 @@ from sound.protocol import (
     VoiceAdded,
     VoiceChanged,
     VoiceRemoved,
+    VoiceSample,
 )
 from sound.settings import DRIVER_SHARED, DRIVER_WASAPI_EXCLUSIVE, SoundSettings, SoundSettingsStore, default_settings_path
 
@@ -183,7 +191,14 @@ class _Session:
 
 
 def _voice_message(cls, voice):
-    return cls(voice.voice_id, voice.name, voice.voice_type.value, voice.footage)
+    ref = voice.sample
+    sample = (VoiceSample(ref.library_voice_id, ref.rel_path, float(ref.volume_db),
+                          float(ref.cents)) if ref is not None else None)
+    return cls(voice.voice_id, voice.name, voice.voice_type.value, voice.footage, sample)
+
+
+def _default_sampler_preferences() -> tuple[Path, int]:
+    return default_library_root(), 75
 
 
 class SoundService(QObject):
@@ -193,6 +208,9 @@ class SoundService(QObject):
     stats_changed = Signal(int, int)
     driver_fallback = Signal(str)
     limiter_changed = Signal(bool)
+    load_progress = Signal(object)  # LoadProgress
+    load_finished = Signal(object)  # LoadFinished
+    sampler_status_changed = Signal()
 
     def __init__(
         self,
@@ -201,9 +219,14 @@ class SoundService(QObject):
         settings_store: SoundSettingsStore | None = None,
         process_factory: ProcessFactory | None = None,
         parent: QObject | None = None,
+        sampler_preferences: Callable[[], tuple[Path, int]] | None = None,
     ) -> None:
         super().__init__(parent)
         self._organ = organ_service
+        self._sampler_preferences = sampler_preferences or _default_sampler_preferences
+        self._sent_sampler_config: SamplerConfig | None = None
+        self._silence: dict[int, str] = {}
+        self._sampler_memory: tuple[int, bool, str | None] = (0, True, None)
         if settings_store is None:
             settings_store = SoundSettingsStore(self.default_store_path(organ_service))
         self._store = settings_store
@@ -335,6 +358,8 @@ class SoundService(QObject):
         if ((new.device, new.buffer_size, new.driver)
                 != (old.device, old.buffer_size, old.driver)):
             self._send_audio_config()
+        if new.sample_bits != old.sample_bits:
+            self.sync_sampler_config()
         if ((new.sample_rate, new.max_polyphony, new.master_volume)
                 != (old.sample_rate, old.max_polyphony, old.master_volume)):
             self._send(SettingsChanged(int(new.sample_rate), int(new.max_polyphony),
@@ -353,6 +378,8 @@ class SoundService(QObject):
         self._sent_drawn = None
         self._sent_tuning = None
         self._sent_modulation = None
+        self._sent_sampler_config = None
+        self._clear_sampler_status()
         if session is not None:
             session.close(graceful)
 
@@ -445,6 +472,14 @@ class SoundService(QObject):
                 self._note_queue = self._session.queue
         elif isinstance(msg, Failed):
             self._fail(msg.error)  # fatal: never a reason to change driver
+        elif isinstance(msg, LoadProgress):
+            self.load_progress.emit(msg)
+        elif isinstance(msg, LoadFinished):
+            self.load_finished.emit(msg)
+        elif isinstance(msg, SamplerStatus):
+            self._silence = dict(msg.voices)
+            self._sampler_memory = (int(msg.loaded_bytes), bool(msg.locked), msg.lock_warning)
+            self.sampler_status_changed.emit()
         elif isinstance(msg, Stats) and self._status == RUNNING:
             self._set_limiter(bool(msg.limiter_active))
             self._active_pipes = int(msg.active_pipes)
@@ -507,6 +542,8 @@ class SoundService(QObject):
     def sync_registry(self) -> None:
         """The profile was replaced or its mode changed: stop, start, or send
         the whole state (clears held keys)."""
+        if self.engine_mode != "sampler":
+            self._clear_sampler_status()
         if self.engine_mode == "off":
             self.stop()
             return
@@ -515,6 +552,7 @@ class SoundService(QObject):
             return
         if not self._ready:
             return
+        self.sync_sampler_config()  # the engine needs the library before the voices
         voices, keyboards = self._snapshot()
         drawn, tuning, modulation = self._drawn(), self._tuning(), self._modulation()
         self._send(FullSync(voices=tuple(voices.values()), keyboards=keyboards,
@@ -537,11 +575,51 @@ class SoundService(QObject):
                 self._send(added)
             elif previous != added:
                 self._send(VoiceChanged(added.voice_id, added.name,
-                                        added.voice_type, added.footage))
+                                        added.voice_type, added.footage, added.sample))
         self._sent_voices = voices
         if keyboards != self._sent_keyboards:
             self._send(keyboards)
             self._sent_keyboards = keyboards
+
+    def _clear_sampler_status(self) -> None:
+        had = bool(self._silence) or self._sampler_memory != (0, True, None)
+        self._silence = {}
+        self._sampler_memory = (0, True, None)
+        if had:
+            self.sampler_status_changed.emit()
+
+    def sync_sampler_config(self) -> None:
+        """Send ``SamplerConfig`` when the library, bits or RAM limit changed
+        (Sampler mode only: no other mode reads it)."""
+        if not self._ready or self.engine_mode != "sampler":
+            return
+        root, percent = self._sampler_preferences()
+        config = SamplerConfig(str(Path(root).resolve()), int(self._settings.sample_bits),
+                               int(percent))
+        if config != self._sent_sampler_config:
+            self._send(config)
+            self._sent_sampler_config = config
+
+    def cancel_load(self) -> None:
+        if self._ready:
+            self._send(LoadCancel())
+
+    def reload_samples(self) -> None:
+        """Ask the engine for the whole sample set again (a FullSync does it)."""
+        self.sync_registry()
+
+    def voice_silence(self, voice_id: int) -> str | None:
+        """Why a voice cannot sound in Sampler mode, else ``None``."""
+        if self.engine_mode != "sampler":
+            return None
+        voice = self._organ.state.voices.get(voice_id)
+        if voice is not None and voice.sample is None:
+            return "no-sample"
+        return self._silence.get(voice_id)
+
+    @property
+    def sampler_memory(self) -> tuple[int, bool, str | None]:
+        return self._sampler_memory
 
     def sync_drawn(self) -> None:
         """Send ``DrawnState`` if the effectively drawn voices changed."""

@@ -18,6 +18,7 @@ from organizer.models import (
     RegisterGeneral,
     Voice,
 )
+from organizer.models.sample_ref import SampleVoiceRef
 from organizer.models.voice_types import UNSET, VoiceType
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.controllers import ControllerManager
@@ -517,6 +518,9 @@ class OrganService:
             footage=footage,
             anches=anches,
         )
+
+    def set_voice_sample(self, voice_id: int, ref: SampleVoiceRef | None) -> None:
+        return self._voices.set_voice_sample(voice_id, ref)
 
     def set_voice_enabled(self, voice_id: int, enabled: bool) -> bool:
         return self._voices.set_voice_enabled(voice_id, enabled)

@@ -20,6 +20,7 @@ from organizer.models.organ_objects import (
     is_default_on_coupler,
     midi_control_id,
 )
+from organizer.models.sample_ref import SampleVoiceRef, read_sample_ref
 from organizer.models.voice_types import (
     VOICE_TYPE_LABELS,
     VoiceType,
@@ -47,6 +48,8 @@ __all__ = [
     "OrganKeyboard",
     "OrganState",
     "RegisterGeneral",
+    "SampleVoiceRef",
+    "read_sample_ref",
     "Tremolo",
     "Voice",
     "coupler_midi_note",

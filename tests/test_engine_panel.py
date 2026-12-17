@@ -534,16 +534,14 @@ def _item(combo, data):
     return combo.model().item(combo.findData(data))
 
 
-def test_mode_combo_is_enabled_and_sampler_is_disabled(env):
+def test_mode_combo_offers_all_three_modes(env):
     window, _ = env
     _show_engine(window)
     combo = _w(window, QComboBox, "engine-mode")
     assert combo.isEnabled()
     assert [combo.itemText(i) for i in range(combo.count())] == [
         "Synthesizer", "Sampler", "Off"]
-    assert _item(combo, "synth").isEnabled() and _item(combo, "off").isEnabled()
-    assert not _item(combo, "sampler").isEnabled()
-    assert _item(combo, "sampler").toolTip() == "Arrives with the sampler."
+    assert all(_item(combo, mode).isEnabled() for mode in ("synth", "sampler", "off"))
     assert not _w(window, QComboBox, "engine-sample-bits").isEnabled()
 
 
@@ -568,14 +566,14 @@ def test_choosing_off_stops_the_engine_and_refreshes_generals(env, monkeypatch):
     assert status.text() == "Stopped"
 
 
-def test_stored_sampler_mode_is_shown_but_not_selectable(env):
+def test_stored_sampler_mode_is_shown_and_selectable(env):
     window, _ = env
     window.organ_service.set_engine_mode("sampler")
     _show_engine(window)
     window._refresh(Panel.ENGINE)
     combo = _w(window, QComboBox, "engine-mode")
     assert combo.currentData() == "sampler"
-    assert not _item(combo, "sampler").isEnabled()
+    assert _item(combo, "sampler").isEnabled()
     assert window.organ_service.state.engine_mode == "sampler"
 
 
