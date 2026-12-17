@@ -147,3 +147,15 @@ QLabel#engine-limiter[active="true"] {
 QLabel#engine-limiter[active="false"] {
     color: {{text_secondary}};
 }
+
+QLabel#voice-silent[kind="warning"] {
+    color: {{warning}};
+}
+
+QLabel#voice-silent[kind="info"] {
+    color: {{text_secondary}};
+}
+
+QLabel#engine-samples[state="warning"] {
+    color: {{warning}};
+}

@@ -3,12 +3,14 @@
 Mixed into MainWindow; methods operate on the window's state and
 widgets so they stay callable as ``MainWindow.<method>``."""
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -143,16 +145,69 @@ class VoicesPanel:
             toggle.setChecked(enabled)
             toggle.blockSignals(False)
 
+    _SILENT_TEXT = {
+        "loading": ("Loading...", "info", "The samples of this voice are loading."),
+        "no-sample": ("No samples", "warning",
+                      "No sample voice is chosen: right-click, Sample voice..."),
+        "missing-voice": ("Silent", "warning", "The chosen library voice is missing."),
+        "broken-voice": ("Silent", "warning", "The chosen library voice cannot be read."),
+        "missing-audio": ("Silent", "warning", "The audio files of this voice are missing."),
+        "not-loaded": ("Silent", "warning", "The samples are not loaded: press Load samples."),
+        "partial": ("Partial", "warning", "Some notes of this voice have no sample."),
+    }
+
+    def _silent_marker(self, voice: Voice) -> QLabel | None:
+        reason = self.sound_service.voice_silence(voice.voice_id)
+        if reason is None:
+            return None
+        text, kind, tip = self._SILENT_TEXT.get(reason, ("Silent", "warning", reason))
+        label = QLabel(text)
+        label.setObjectName("voice-silent")
+        label.setProperty("kind", kind)
+        label.setToolTip(tip)
+        return label
+
+    def _voice_menu_actions(self, voice: Voice) -> list[str]:
+        actions = ["Assign MIDI..."]
+        if self.sound_service.engine_mode == "sampler":
+            actions.append("Sample voice...")
+        return actions
+
+    def _voice_menu(self, voice: Voice, position) -> None:
+        menu = QMenu(self)
+        menu.setObjectName("voice-menu")
+        for text in self._voice_menu_actions(voice):
+            menu.addAction(text)
+        chosen = menu.exec(position)
+        if chosen is None:
+            return
+        if chosen.text() == "Assign MIDI...":
+            self._open_midi_assignment(
+                midi_control_id("voice", voice.voice_id), voice_label(voice))
+        else:
+            self._choose_sample_voice(voice)
+
+    def _choose_sample_voice(self, voice: Voice) -> None:
+        from organizer.ui.dialogs.sample_voice_dialog import SampleVoiceDialog
+        root, _limit = self._sampler_preferences()
+        dialog = SampleVoiceDialog(root, voice.sample, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        ref = dialog.result_ref()
+        if self._perform(
+                lambda: self.organ_service.set_voice_sample(voice.voice_id, ref)):
+            self._refresh(Panel.VOICES)
+
     def _voice_row(self, keyboard: OrganKeyboard, voice: Voice) -> QWidget:
         row = QWidget()
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
         user_toggle = QCheckBox(voice_label(voice))
         user_toggle.setChecked(voice.enabled)
-        self._make_midi_assignable(
-            user_toggle,
-            midi_control_id("voice", voice.voice_id),
-            voice_label(voice),
+        user_toggle.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        user_toggle.customContextMenuRequested.connect(
+            lambda position, voice_item=voice, widget=user_toggle:
+                self._voice_menu(voice_item, widget.mapToGlobal(position))
         )
         user_toggle.toggled.connect(
             lambda enabled, voice_item=voice:
@@ -170,6 +225,9 @@ class VoicesPanel:
                 self._remove_voice(keyboard_item, voice_item)
         )
         layout.addWidget(user_toggle, 1)
+        marker = self._silent_marker(voice)
+        if marker is not None:
+            layout.addWidget(marker)
         layout.addWidget(edit)
         layout.addWidget(remove)
         return row

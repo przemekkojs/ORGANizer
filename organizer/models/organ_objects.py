@@ -11,6 +11,7 @@ from organizer.models.engine_options import (
     read_temperament,
     read_tuning_a4,
 )
+from organizer.models.sample_ref import SampleVoiceRef, read_sample_ref
 from organizer.models.voice_types import VoiceType
 
 logger = logging.getLogger(__name__)
@@ -87,6 +88,8 @@ class Voice:
     anches: bool = False
     # Runtime only: silenced by a Reed/Mixture canceler. Never persisted.
     cancelled: bool = field(default=False, repr=False, compare=False)
+    # Sampler mode: the library voice this register plays (optional, additive).
+    sample: SampleVoiceRef | None = None
 
     @property
     def drawn(self) -> bool:
@@ -293,6 +296,7 @@ class OrganState:
                     "enabled": voice.enabled,
                     "crescendo_enabled": voice.crescendo_enabled,
                     "legacy_midi_message": voice.legacy_midi_message,
+                    **({"sample": voice.sample.to_dict()} if voice.sample else {}),
                 }
                 for voice in self.voices.values()
             ],
@@ -435,6 +439,7 @@ class OrganState:
                     legacy_midi_message=_preserve_legacy_midi_message(
                         item.get("legacy_midi_message")
                     ),
+                    sample=read_sample_ref(item.get("sample")),
                 )
 
         used_legacy_ids: set[str] = set()

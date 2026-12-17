@@ -1,0 +1,195 @@
+"""Sampler mode of the engine core, against a recording loader and mixer."""
+import pytest
+
+from sound.core import SoundEngineCore
+from sound.protocol import (
+    DrawnState, FullSync, KeyboardsChanged, LoadCancel, NoteEvent, SamplerConfig,
+    SamplerStatus, SettingsChanged, TuningChanged, VoiceAdded, VoiceChanged,
+    VoiceRemoved, VoiceSample,
+)
+from sound.sample_loader import SamplesLoaded
+from sound.sampler_voice import LoadedLayer, LoadedVoice, SampledPipe
+from sound.samples import SourceRef
+from voicelib.pitch import SourceTuning
+from tests.sound.fakes import MixerFactory, RecordingLoader
+
+A = VoiceSample("lib-a", "imp/a.voice")
+SRC = SourceTuning(440.0, (0.0,) * 12, "measured", None, 10)
+
+
+def full_sync(mode="sampler", samples=None):
+    samples = {1: A} if samples is None else samples
+    voices = tuple(VoiceAdded(vid, f"V{vid}", "principal", "8", s) for vid, s in samples.items())
+    return FullSync(voices, KeyboardsChanged((("GO", 1, tuple(samples)),)),
+                    DrawnState(frozenset(samples)), mode=mode)
+
+
+def loaded_voice(source_id=7, rate=48000):
+    return LoadedVoice({60: (LoadedLayer(source_id, rate, 60, -5.0),)}, SRC)
+
+
+class Rig:
+    def __init__(self):
+        self.factory = MixerFactory()
+        self.loader = RecordingLoader()
+        self.reports = []
+        self.core = SoundEngineCore(self.factory, sampler=self.loader, report=self.reports.append)
+        self.core.handle(SamplerConfig("C:/lib", 16, 75))
+
+    def handle(self, *messages):
+        for message in messages:
+            self.core.handle(message)
+
+    def result(self, job_id=None, voices=None, reasons=None):
+        job = self.loader.jobs[-1]
+        self.core.handle(SamplesLoaded(
+            job.job_id if job_id is None else job_id,
+            {1: loaded_voice()} if voices is None else voices, reasons or {}, 1000, True, None))
+
+    @property
+    def mixer(self):
+        return self.factory.mixer
+
+    def statuses(self):
+        return [r for r in self.reports if isinstance(r, SamplerStatus)]
+
+
+@pytest.fixture
+def rig():
+    return Rig()
+
+
+def test_full_sync_in_sampler_mode_submits_one_job_after_flush(rig):
+    rig.handle(full_sync())
+    assert rig.loader.jobs == []
+    rig.core.flush_pending()
+    rig.core.flush_pending()
+    assert len(rig.loader.jobs) == 1
+    assert rig.loader.jobs[0].voices == {1: A}
+    assert rig.statuses()[-1].voices == ((1, "loading"),)
+
+
+def test_voice_is_silent_until_its_samples_arrive(rig):
+    rig.handle(full_sync(), NoteEvent(1, 60, True))
+    rig.core.flush_pending()
+    assert not [c for c in rig.mixer.calls if c[0] == "on" and c[2].audible]
+    rig.result()
+    sounding = [c for c in rig.mixer.calls if c[0] == "on" and c[2].audible]
+    assert len(sounding) == 1 and isinstance(sounding[0][2], SampledPipe)
+    assert rig.mixer.gains[("GO", 1, 60)] == 1.0
+    assert rig.statuses()[-1].voices == ()
+
+
+def test_stale_results_are_ignored(rig):
+    rig.handle(full_sync(), NoteEvent(1, 60, True))
+    rig.core.flush_pending()
+    first = rig.loader.jobs[-1].job_id
+    rig.handle(VoiceChanged(1, "V1", "principal", "8", VoiceSample("lib-b", "imp/b.voice")))
+    rig.core.flush_pending()
+    rig.result(job_id=first)
+    assert not [c for c in rig.mixer.calls if c[0] == "on" and c[2].audible]
+
+
+def test_volume_and_cents_change_needs_no_job(rig):
+    rig.handle(full_sync(), NoteEvent(1, 60, True))
+    rig.core.flush_pending()
+    rig.result()
+    jobs = len(rig.loader.jobs)
+    before = len([c for c in rig.mixer.calls if c[0] == "on"])
+    rig.handle(VoiceChanged(1, "V1", "principal", "8", VoiceSample("lib-a", "imp/a.voice", 3.0, 0.0)))
+    rig.core.flush_pending()
+    assert len(rig.loader.jobs) == jobs
+    ons = [c for c in rig.mixer.calls if c[0] == "on"]
+    assert len(ons) == before + 1
+    layer = ons[-1][2].layers()[0]
+    assert layer.gain == pytest.approx(10 ** ((-5 + 3 - 12) / 20))
+
+
+def test_ref_change_submits_a_job_and_silences_the_voice(rig):
+    rig.handle(full_sync(), NoteEvent(1, 60, True))
+    rig.core.flush_pending()
+    rig.result()
+    rig.handle(VoiceChanged(1, "V1", "principal", "8", VoiceSample("lib-b", "imp/b.voice")))
+    assert ("off", ("GO", 1, 60)) in rig.mixer.calls
+    rig.core.flush_pending()
+    assert len(rig.loader.jobs) == 2 and rig.loader.jobs[-1].voices[1].library_voice_id == "lib-b"
+    assert rig.statuses()[-1].voices == ((1, "loading"),)
+
+
+def test_tuning_change_recomputes_rates_without_a_job(rig):
+    rig.handle(full_sync(), NoteEvent(1, 60, True))
+    rig.core.flush_pending()
+    rig.result()
+    base = [c for c in rig.mixer.calls if c[0] == "on"][-1][2].layers()[0].rate
+    jobs = len(rig.loader.jobs)
+    rig.handle(TuningChanged(415.0, "equal"))
+    rig.core.flush_pending()
+    assert len(rig.loader.jobs) == jobs
+    rate = [c for c in rig.mixer.calls if c[0] == "on"][-1][2].layers()[0].rate
+    assert rate == pytest.approx(base * 415 / 440)
+
+
+def test_sample_rate_change_keeps_samples(rig):
+    rig.handle(full_sync(), NoteEvent(1, 60, True))
+    rig.core.flush_pending()
+    rig.result()
+    jobs = len(rig.loader.jobs)
+    rig.handle(SettingsChanged(96000, 256, 1.0))
+    rig.core.flush_pending()
+    assert len(rig.loader.jobs) == jobs
+    layer = [c for c in rig.mixer.calls if c[0] == "on"][-1][2].layers()[0]
+    assert layer.rate == pytest.approx(48000 / 96000)
+    assert layer.build() == SourceRef(7)
+
+
+def test_mode_switch_to_synth_frees_the_bank(rig):
+    rig.handle(full_sync())
+    rig.core.flush_pending()
+    rig.result()
+    rig.handle(full_sync(mode="synth"))
+    rig.core.flush_pending()
+    assert rig.loader.jobs[-1].voices == {}
+    assert rig.statuses()[-1] == SamplerStatus((), 0, True, None)
+    rig.result(voices={})  # its result changes nothing in synth mode
+    rig.core.flush_pending()
+    assert len(rig.loader.jobs) == 2
+
+
+def test_voices_without_ref_are_reported_no_sample(rig):
+    rig.handle(full_sync(samples={1: A, 2: None}))
+    rig.core.flush_pending()
+    assert dict(rig.statuses()[-1].voices) == {1: "loading", 2: "no-sample"}
+    assert rig.loader.jobs[-1].voices == {1: A}
+
+
+def test_config_bits_change_resubmits_and_limit_change_does_not(rig):
+    rig.handle(full_sync())
+    rig.core.flush_pending()
+    rig.handle(SamplerConfig("C:/lib", 16, 50))
+    rig.core.flush_pending()
+    assert len(rig.loader.jobs) == 1
+    rig.handle(SamplerConfig("C:/lib", 24, 50))
+    rig.core.flush_pending()
+    assert len(rig.loader.jobs) == 2 and rig.loader.jobs[-1].config.sample_bits == 24
+
+
+def test_load_cancel_reaches_the_loader(rig):
+    rig.handle(LoadCancel())
+    assert rig.loader.cancels == 1
+
+
+def test_synth_mode_ignores_sample_refs(rig):
+    rig.handle(full_sync(mode="synth"), NoteEvent(1, 60, True))
+    rig.core.flush_pending()
+    assert rig.loader.jobs == []
+    pipe = [c for c in rig.mixer.calls if c[0] == "on"][-1][2]
+    assert pipe.audible and not isinstance(pipe, SampledPipe)
+
+
+def test_removed_voice_frees_its_samples_through_a_job(rig):
+    rig.handle(full_sync(samples={1: A}))
+    rig.core.flush_pending()
+    rig.result()
+    rig.handle(VoiceRemoved(1))
+    rig.core.flush_pending()
+    assert rig.loader.jobs[-1].voices == {}

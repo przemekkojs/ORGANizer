@@ -1,5 +1,5 @@
 """Voices: add/enable/assign/remove/update and lookup."""
-from organizer.models import Voice, VoiceType, midi_control_id, voice_sort_key
+from organizer.models import SampleVoiceRef, Voice, VoiceType, midi_control_id, voice_sort_key
 from organizer.models.voice_types import UNSET, normalize_footage
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import required_name
@@ -118,6 +118,15 @@ class VoiceManager:
                 voice.anches = bool(anches)
 
         self._ctx.host._cancelers.transition(apply)
+
+    def set_voice_sample(self, voice_id: int, ref) -> None:
+        """Model change only (no MIDI request, no save), like ``update_voice``."""
+        voice = self._voice(voice_id)
+        if ref is not None and not isinstance(ref, SampleVoiceRef):
+            raise ValueError("sample must be a SampleVoiceRef or None")
+        if voice.sample == ref:
+            return
+        voice.sample = ref
 
     def set_voice_enabled(self, voice_id: int, enabled: bool) -> bool:
         voice = self._voice(voice_id)

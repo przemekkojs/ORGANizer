@@ -1,0 +1,86 @@
+import dataclasses
+
+import pytest
+
+from sound.samples import SampleSpec, plan_voice
+
+
+def _plan(mini, name="Principal 8", bits=16, **kwargs):
+    ref = mini.refs[name]
+    voice = mini.library.load_voice(ref.rel_path)
+    return voice, ref, plan_voice(voice, ref.rel_path, mini.library, bits, **kwargs)
+
+
+def test_principal_layer_spec_matches_the_voice_file(mini_library):
+    voice, ref, plan = _plan(mini_library, bits=24)
+    layer = next(k for k in voice.keys if k.key == 36).layers[0]
+    spec = plan.keys[36][0].spec
+    assert (spec.attack_end, spec.loop_end, spec.loop_start) == (4800, 4800, 1000)
+    assert spec.attack_start == 0 and spec.storage_bits == 24
+    assert spec.release_path is not None and spec.release_rate_mul == 1.0
+    assert spec.release_end == layer.release.end
+    assert spec.period == pytest.approx(48000 / layer.pitch_hz)
+    assert spec.attack_format[1] == layer.channels and spec.attack_format[5] > 0
+    assert plan.problem is None
+
+
+def test_loop_xfade_is_clamped(mini_library):
+    ref = mini_library.refs["Principal 8"]
+    voice = mini_library.library.load_voice(ref.rel_path)
+    keys = []
+    for key in voice.keys:
+        layers = tuple(dataclasses.replace(
+            l, attack=dataclasses.replace(l.attack, loop_crossfade_ms=500.0)) for l in key.layers)
+        keys.append(dataclasses.replace(key, layers=layers))
+    voice = dataclasses.replace(voice, keys=tuple(keys))
+    mini_library.library.save_voice(ref.rel_path, voice)
+    voice = mini_library.library.load_voice(ref.rel_path)
+    plan = plan_voice(voice, ref.rel_path, mini_library.library, 16)
+    # 100 ms = 4800 frames, but only 1000 frames precede the loop and half the loop is 1900
+    assert plan.keys[36][0].spec.loop_xfade == 1000
+
+
+def test_layers_shared_by_two_voices_have_equal_specs(mini_library):
+    _, _, principal = _plan(mini_library, "Principal 8")
+    _, _, octave = _plan(mini_library, "Octave 4")
+    assert octave.keys[36][0].spec == principal.keys[48][0].spec
+
+
+def _delete_attack(mini, plan, key):
+    from pathlib import Path
+    Path(plan.keys[key][0].spec.attack_path).unlink()
+
+
+def test_missing_attack_file_drops_the_layer_and_marks_partial(mini_library):
+    _, _, plan = _plan(mini_library)
+    _delete_attack(mini_library, plan, 36)
+    _, _, again = _plan(mini_library)
+    assert 36 not in again.keys and again.problem == "partial"
+    assert 37 in again.keys
+
+
+def test_all_files_missing_is_missing_audio(mini_library):
+    _, _, plan = _plan(mini_library)
+    for layers in plan.keys.values():
+        for layer in layers:
+            from pathlib import Path
+            Path(layer.spec.attack_path).unlink(missing_ok=True)
+    _, _, again = _plan(mini_library)
+    assert again.keys == {} and again.problem == "missing-audio"
+
+
+def test_estimated_bytes_layout():
+    spec = SampleSpec("a", (44, 2, 16, False, 4, 1000), 0, 1000, None, None, 0,
+                      "r", (44, 2, 16, False, 4, 500), 0, 500, 1.0, 0.0, None, 16)
+    assert spec.estimated_bytes() == 8192  # 4096-rounded (1508 * 4 + 8)
+    assert spec.estimated_bytes() == -(-((1 + 1000 + 3 + 1 + 500 + 3) * 4 + 8) // 4096) * 4096
+
+
+def test_to_native_has_every_key_the_engine_reads(mini_library):
+    _, _, plan = _plan(mini_library)
+    spec = plan.keys[36][0].spec
+    assert set(spec.to_native(True)) == {
+        "attack_path", "attack_format", "attack_start", "attack_end", "loop_start", "loop_end",
+        "loop_xfade", "release_path", "release_format", "release_start", "release_end",
+        "release_rate_mul", "release_xfade_ms", "period", "storage_bits", "lock"}
+    assert spec.to_native(True)["lock"] is True

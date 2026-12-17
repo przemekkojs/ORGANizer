@@ -7,11 +7,21 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
+class VoiceSample:
+    """The profile's sample reference, without Qt or organizer types."""
+    library_voice_id: str
+    rel_path: str
+    volume_db: float = 0.0
+    cents: float = 0.0
+
+
+@dataclass(frozen=True)
 class VoiceAdded:
     voice_id: int
     name: str
     voice_type: str
     footage: str | None
+    sample: VoiceSample | None = None
 
 
 @dataclass(frozen=True)
@@ -20,6 +30,53 @@ class VoiceChanged:
     name: str
     voice_type: str
     footage: str | None
+    sample: VoiceSample | None = None
+
+
+@dataclass(frozen=True)
+class SamplerConfig:
+    """App -> engine; sent before ``FullSync`` and on change."""
+    library_root: str  # absolute; "" = no library
+    sample_bits: int  # 16 | 24
+    memory_limit_percent: int  # 10..95
+
+
+@dataclass(frozen=True)
+class LoadCancel:
+    """App -> engine: stop the running load (user)."""
+
+
+@dataclass(frozen=True)
+class LoadProgress:
+    """Engine -> app, at most every 0.1 s, plus once at each phase start."""
+    job: int
+    phase: str  # "free" | "headers" | "samples"
+    done: int
+    total: int
+    bytes_done: int
+    bytes_total: int
+
+
+@dataclass(frozen=True)
+class LoadFinished:
+    """Engine -> app; not sent for a superseded job."""
+    job: int
+    status: str  # "ok" | "cancelled" | "refused" | "aborted" | "error"
+    message: str  # user-facing text ("" for ok/cancelled)
+
+
+@dataclass(frozen=True)
+class SamplerStatus:
+    """Engine -> app, after every installed job and on mode change.
+
+    ``voices`` lists ``(voice_id, reason)`` for every sampler voice that is not
+    fully playable. Reasons: loading, no-sample, missing-voice, broken-voice,
+    missing-audio, partial, not-loaded.
+    """
+    voices: tuple[tuple[int, str], ...]
+    loaded_bytes: int
+    locked: bool
+    lock_warning: str | None
 
 
 @dataclass(frozen=True)

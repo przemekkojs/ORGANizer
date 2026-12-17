@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import itertools
+import threading
 from types import SimpleNamespace
 
 import numpy as np
@@ -20,9 +21,11 @@ class RecordingMixer:
         self.sounding: dict = {}
         self.closed = False
         self.removed: list = []  # the predicates given to remove_sources
+        self.gains: dict = {}
 
     def note_on(self, key, pipe, gain: float = DEFAULT_GAIN) -> None:
         self.calls.append(("on", key, pipe))
+        self.gains[key] = gain
         self.sounding[key] = pipe
 
     def note_off(self, key) -> None:
@@ -75,6 +78,24 @@ class MixerFactory:
         return self.created[-1]
 
 
+class RecordingLoader:
+    """Stands in for ``SampleLoader``: records jobs and cancels."""
+
+    def __init__(self):
+        self.jobs: list = []
+        self.cancels = 0
+        self.stopped = False
+
+    def submit(self, job) -> None:
+        self.jobs.append(job)
+
+    def cancel(self) -> None:
+        self.cancels += 1
+
+    def stop(self, timeout: float = 2.0) -> None:
+        self.stopped = True
+
+
 class FakeNativeEngine:
     """The ``organ_engine.Engine`` API without Rust; records every call."""
 
@@ -88,6 +109,12 @@ class FakeNativeEngine:
         self._held: set[int] = set()
         self._source_ids = itertools.count(0)
         self._sources: set[int] = set()
+        self.lock_code: int | None = None
+        self.fail_paths: set[str] = set()
+        self.source_bytes = 0
+        self._source_sizes: dict[int, int] = {}
+        self._pending_free: list[int] = []
+        self._lock = threading.Lock()
 
     def _record(self, method: str, *args) -> None:
         self.calls.append((method, args))
@@ -101,9 +128,28 @@ class FakeNativeEngine:
         self._sources.add(source_id)
         return source_id
 
+    def add_sample(self, spec: dict) -> tuple[int, int, bool, int]:
+        self._record("add_sample", spec)
+        if spec["attack_path"] in self.fail_paths:
+            raise OSError(f"cannot read {spec['attack_path']}")
+        attack = spec["attack_end"] - spec["attack_start"]
+        release = (spec["release_end"] - spec["release_start"]) if spec["release_path"] else 0
+        channels = max(min(spec["attack_format"][1], 2),
+                       min(spec["release_format"][1], 2) if spec["release_format"] else 0)
+        raw = (1 + attack + 3 + 1 + release + 3) * channels * (spec["storage_bits"] // 8) + 8
+        size = -(-raw // 4096) * 4096
+        locked = bool(spec["lock"]) and self.lock_code is None
+        with self._lock:
+            source_id = next(self._source_ids)
+            self._sources.add(source_id)
+            self._source_sizes[source_id] = size
+            self.source_bytes += size
+        return source_id, size, locked, self.lock_code or 0
+
     def remove_source(self, source_id: int) -> None:
         self._record("remove_source", source_id)
         self._sources.discard(source_id)
+        self._pending_free.append(source_id)
 
     def start(self, handle: int, source_id: int, bus: int, rate: float,
               gain: float, pan: float = 0.0) -> None:
@@ -134,6 +180,9 @@ class FakeNativeEngine:
 
     def flush(self) -> None:
         self._record("flush")
+        for source_id in self._pending_free:
+            self.source_bytes -= self._source_sizes.pop(source_id, 0)
+        self._pending_free.clear()
 
     def render(self, out: np.ndarray) -> None:
         self._record("render", len(out))
@@ -144,7 +193,7 @@ class FakeNativeEngine:
         return SimpleNamespace(
             active=len(self._held), stolen_total=0, limiter_hits=0, rejected=0,
             render_ns_last=0, render_ns_max=0, backlog=0,
-            sources=len(self._sources), source_bytes=0, threads=1)
+            sources=len(self._sources), source_bytes=self.source_bytes, threads=1)
 
     def close(self) -> None:
         self._record("close")
@@ -154,6 +203,37 @@ class FakeNativeEngine:
 def make_fake_engine(sample_rate: int, max_polyphony: int) -> FakeNativeEngine:
     """Module-level factory, so it pickles for spawn."""
     return FakeNativeEngine(sample_rate, max_polyphony)
+
+
+def wait_for(predicate, timeout: float = 5.0) -> bool:
+    """Poll (no Qt) until ``predicate()`` is true."""
+    import time
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.005)
+    return predicate()
+
+
+class FakeProbe:
+    """A memory probe; ``available`` may be a number or a callable given the call count."""
+
+    def __init__(self, total: int = 16 << 30, available=None):
+        self._total = total
+        self._available = available if available is not None else total
+        self.available_calls = 0
+        self.log: list[str] = []
+
+    def total(self) -> int:
+        return self._total
+
+    def available(self) -> int:
+        self.available_calls += 1
+        self.log.append("available")
+        if callable(self._available):
+            return self._available(self.available_calls)
+        return self._available
 
 
 class FakeAudioBackend:

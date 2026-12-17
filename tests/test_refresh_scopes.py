@@ -516,9 +516,10 @@ CASES = [
      "active General; Registers coupler 'General' boxes"),
     (change_engine_volume, set(),
      "Engine widgets change in place; no organ data changes"),
-    (change_engine_mode, {G, E},
+    (change_engine_mode, {G, E, V},
      "Generals availability depends on whether this app plays; the Engine "
-     "tab's selectable temperaments and status"),
+     "tab's selectable temperaments and status; Registers show the "
+     "Sampler silent markers only in Sampler mode"),
     (change_temperament, set(),
      "the combo already shows the value; no other panel shows the tuning"),
     (change_tuning_a4, set(),
