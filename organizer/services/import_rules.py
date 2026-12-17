@@ -1,0 +1,91 @@
+"""Preview editing rules, limits and totals text (Qt-free)."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from organizer.models.voice_types import normalize_footage
+from voicelib.importer import ImportChoices, VoiceOverride
+from voicelib.worker_protocol import PreviewSummary, VoiceRow
+
+MAX_VOICES = 256  # organizer voice registry
+MAX_KEYBOARDS = 6
+_GIB = 2 ** 30
+_DISK_MARGIN = 64 * 2 ** 20
+
+
+@dataclass
+class RowEdit:
+    selected: bool
+    name: str
+    voice_type: str
+    footage: str | None
+    anches: bool
+    extend: bool
+
+
+def initial_edits(summary: PreviewSummary) -> dict[int, RowEdit]:
+    return {row.stop_id: RowEdit(row.selected, row.name, row.voice_type, row.footage,
+                                 row.anches, not row.partial_compass)
+            for row in summary.voices}
+
+
+def validate_footage(text: str) -> str | None:
+    """None for an empty text; ValueError for text that is not a footage."""
+    return normalize_footage(text)
+
+
+def _selected_rows(summary: PreviewSummary, edits: dict[int, RowEdit]) -> list[VoiceRow]:
+    return [row for row in summary.voices
+            if (edit := edits.get(row.stop_id)) is not None and edit.selected]
+
+
+def create_blockers(summary: PreviewSummary, edits: dict[int, RowEdit]) -> list[str]:
+    rows = _selected_rows(summary, edits)
+    blockers = []
+    if len(rows) > MAX_VOICES:
+        blockers.append(
+            f"{len(rows)} voices are selected; a profile holds at most {MAX_VOICES}.")
+    keyboards = {row.keyboard_id for row in rows if row.keyboard_id is not None}
+    if len(keyboards) > MAX_KEYBOARDS:
+        blockers.append(f"The selected voices sit on {len(keyboards)} keyboards; "
+                        f"a profile holds at most {MAX_KEYBOARDS}.")
+    return blockers
+
+
+def library_only_rows(summary: PreviewSummary,
+                      edits: dict[int, RowEdit]) -> list[VoiceRow]:
+    return [row for row in _selected_rows(summary, edits) if row.keyboard_id is None]
+
+
+def choices(summary: PreviewSummary, edits: dict[int, RowEdit], *, mode: str,
+            replace_folder: str | None) -> tuple[ImportChoices, frozenset[int]]:
+    selected = frozenset(row.stop_id for row in _selected_rows(summary, edits))
+    overrides = {}
+    for row in summary.voices:
+        edit = edits.get(row.stop_id)
+        if edit is None or row.stop_id not in selected:
+            continue
+        name = edit.name.strip()
+        override = VoiceOverride(
+            name=name if name and name != row.name else None,
+            voice_type=edit.voice_type if edit.voice_type != row.voice_type else None,
+            footage=(("" if edit.footage is None else edit.footage)
+                     if edit.footage != row.footage else None),
+            anches=edit.anches if edit.anches != row.anches else None)
+        if override != VoiceOverride():
+            overrides[row.stop_id] = override
+    extend = frozenset(stop for stop in selected if edits[stop].extend)
+    return ImportChoices(selected, overrides, mode, replace_folder), extend
+
+
+def totals_text(disk: int, ram_16: int, ram_24: int, bits: int, ram_total: int,
+                limit_percent: int, disk_free: int) -> tuple[str, str]:
+    ram = ram_24 if bits == 24 else ram_16
+    limit = ram_total * limit_percent / 100
+    text = (f"Disk: {disk / _GIB:.1f} GB (free {disk_free / _GIB:.1f} GB). "
+            f"RAM at {bits} bit: {ram / _GIB:.1f} GB of {limit / _GIB:.1f} GB allowed.")
+    if disk * 1.05 + _DISK_MARGIN > disk_free:
+        return text, "error"
+    if ram > limit:
+        return text, "warning"
+    return text, ""
