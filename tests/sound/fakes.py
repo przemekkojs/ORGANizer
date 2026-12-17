@@ -20,6 +20,7 @@ class RecordingMixer:
         self.calls: list[tuple] = []
         self.sounding: dict = {}
         self.closed = False
+        self.tremolo_rates: dict = {}
         self.removed: list = []  # the predicates given to remove_sources
         self.gains: dict = {}
 
@@ -51,8 +52,9 @@ class RecordingMixer:
     def set_param_block(self, block, values, glide: bool = True) -> None:
         self.calls.append(("set_param_block", block, tuple(values), glide))
 
-    def set_modulation(self, keyboard_id, swell, tremolo, **_extra) -> None:
+    def set_modulation(self, keyboard_id, swell, tremolo, **extra) -> None:
         self.calls.append(("set_modulation", keyboard_id, swell, tremolo))
+        self.tremolo_rates[keyboard_id] = extra.get("tremolo_rate_hz")
 
     def release_bus(self, keyboard_id) -> None:
         self.calls.append(("release_bus", keyboard_id))

@@ -411,7 +411,8 @@ class SoundEngineCore:
             self._send_block(voice, glide=False)
 
     def _apply_modulation(self, entry: KeyboardModulation) -> None:
-        self._mixer.set_modulation(entry.keyboard_id, entry.swell, entry.tremolo)
+        self._mixer.set_modulation(entry.keyboard_id, entry.swell, entry.tremolo,
+                                   tremolo_rate_hz=entry.tremolo_rate_hz)
 
     def _drop_voice_sound(self, voice_id: int) -> None:
         """Stop the voice's keys and free its sources."""

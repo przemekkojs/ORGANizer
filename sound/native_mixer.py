@@ -137,10 +137,12 @@ class NativeMixer:
             self._reset_bus(bus)
 
     def set_modulation(self, keyboard_id: str, swell: int | None, tremolo: bool,
-                       **_extra) -> None:
+                       tremolo_rate_hz: float | None = None, **_extra) -> None:
         bus = self.bus_for(keyboard_id)
         self._set_swell(bus, swell_params(swell))
         self._engine.set_bus_param(bus, BUS_TREMOLO_ON, float(bool(tremolo)))
+        rate = DEFAULT_TREMOLO.rate_hz if tremolo_rate_hz is None else tremolo_rate_hz
+        self._engine.set_bus_param(bus, BUS_TREMOLO_RATE, float(rate))
 
     def _set_swell(self, bus: int, params) -> None:
         self._engine.set_bus_param(bus, BUS_SWELL_GAIN, params.gain)
