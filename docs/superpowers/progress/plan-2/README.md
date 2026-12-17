@@ -8,7 +8,7 @@ Baseline (6042abd): 3 known failures, 1511 passed, 4 skipped.
 | 3 engine-side Python | done |
 | 4 mode, migration, profile v3 | done |
 | 5 SoundService | done |
-| 6 Engine tab | todo |
+| 6 Engine tab | done |
 | 7 docs | todo |
 
-Next step: Task 6.
+Next step: Task 7.
