@@ -1,5 +1,21 @@
 """Runtime flag: a swell's value is known only once something set it."""
+import pytest
+
 from organizer.services.organ_service import OrganService
+
+
+class _Confirmer:
+    """A change requester for which the pedal has a MIDI OUT."""
+
+    def __init__(self, requests):
+        self._requests = requests
+
+    def confirmers_of(self, _control_id):
+        return frozenset({"pedal"})
+
+    def __call__(self, control_id, value, previous):
+        self._requests.append((control_id, value, previous))
+        return True
 
 
 def _service(tmp_path):
@@ -33,6 +49,25 @@ def test_value_received_is_set_even_when_the_value_is_unchanged(tmp_path):
     service, swell = _service(tmp_path)
     assert service.update_from_midi("pedal", [0xB0, 7, 0]) == []
     assert swell.value_received
+
+
+@pytest.mark.parametrize("has_midi_out", [False, True])
+def test_unchanged_general_swell_value_marks_its_member_swells(
+    tmp_path, has_midi_out
+):
+    service, swell = _service(tmp_path)
+    other = service.add_controller("Swell", "Other", "pedal", 8)
+    master = service.add_general_swell("Master", "pedal", 11)
+    service.assign_general_swell(master.object_id, swell.object_id, True)
+    requests = []
+    if has_midi_out:
+        service.set_change_requester(_Confirmer(requests))
+
+    assert service.update_from_midi("pedal", [0xB0, 11, 0]) == []
+
+    assert master.value_received and swell.value_received
+    assert other.value_received is False
+    assert requests == []
 
 
 def test_profile_load_clears_value_received(tmp_path):

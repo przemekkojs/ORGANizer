@@ -230,6 +230,11 @@ class ControllerManager:
                     and hasattr(requester, "confirmers_of")
                     else None
                 ) or frozenset()
+                if kind == "General Swell" and item.value == value:
+                    # An equal value issues no request and no set_value, so
+                    # the members learn their value is known here.
+                    for swell_id in item.swell_ids:
+                        self._controller("Swell", swell_id).value_received = True
                 if item.device_id in confirmers:
                     # The device has a MIDI OUT: the engine turned its CC
                     # into a request; the value applies once confirmed.

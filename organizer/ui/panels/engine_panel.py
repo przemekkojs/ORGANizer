@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from organizer.models.engine_options import (
+    DEFAULT_TEMPERAMENT,
     DEFAULT_TUNING_A4,
     MAX_TUNING_A4,
     MIN_TUNING_A4,
@@ -368,9 +369,17 @@ class EnginePanel:
     def _engine_mode_changed(self, _index: int) -> None:
         mode = self.engine_mode.currentData()
         self._perform(lambda: self.organ_service.set_engine_mode(mode))
+        self._engine_replace_unselectable_temperament()
         self.sound_service.sync_registry()
         # Register availability depends on whether this app plays.
         self._refresh(Panel.GENERALS, Panel.ENGINE)
+
+    def _engine_replace_unselectable_temperament(self) -> None:
+        """After a mode change only: a stored one stays shown on profile load."""
+        self._engine_flush_tuning()
+        state = self.organ_service.state
+        if state.temperament not in SELECTABLE_TEMPERAMENTS[state.engine_mode]:
+            self._engine_set_tuning(state.tuning_a4, DEFAULT_TEMPERAMENT)
 
     def _engine_temperament_changed(self, _index: int) -> None:
         temperament = self.engine_temperament.currentData()

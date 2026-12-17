@@ -592,6 +592,30 @@ def test_original_temperament_is_disabled_in_synth_mode(env):
     assert not _item(combo, "original").toolTip()
 
 
+def test_mode_change_replaces_an_unselectable_temperament(env, monkeypatch):
+    window, _ = env
+    _show_engine(window)
+    _choose(window, "engine-mode", "off")
+    _choose(window, "engine-temperament", "original")
+    synced = _calls(monkeypatch, window.sound_service, "sync_tuning")
+    _choose(window, "engine-mode", "synth")
+    state = window.organ_service.state
+    assert state.temperament == "equal"
+    assert _w(window, QComboBox, "engine-temperament").currentData() == "equal"
+    assert synced
+    window.organ_service.load_profile(window.organ_service.active_profile_id)
+    assert window.organ_service.state.temperament == "equal"
+
+
+def test_stored_unselectable_temperament_is_shown(env):
+    window, _ = env
+    window.organ_service.set_tuning(440.0, "original")
+    _show_engine(window)
+    window._refresh(Panel.ENGINE)
+    assert _w(window, QComboBox, "engine-temperament").currentData() == "original"
+    assert window.organ_service.state.temperament == "original"
+
+
 def test_temperament_change_applies_immediately(env, monkeypatch):
     window, _ = env
     _show_engine(window)
