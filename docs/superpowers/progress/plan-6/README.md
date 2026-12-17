@@ -5,5 +5,6 @@
 | 1 | done |
 | 2 | done |
 | 3 | done |
+| 4 | done |
 
-Next step: Task 4 (extend.py).
+Next step: Task 5 (worker + UI).
