@@ -15,6 +15,7 @@ from typing import Any
 from sound.expression import DEFAULT_TREMOLO, OPEN_SWELL, swell_params
 import numpy as np
 
+from sound.samples import SourceRef
 from sound.sources import SynthData, TableData
 
 # Per-pipe gain: one 8' pipe sounds at about -33 dBFS RMS (0.02-0.04), so a
@@ -44,7 +45,12 @@ def _upload_synth(engine, data: SynthData) -> int:
     return engine.add_synth(data.tables, data.statics, data.block, data.sample_rate)
 
 
-UPLOADERS: dict[type, Uploader] = {TableData: _upload_table, SynthData: _upload_synth}
+UPLOADERS: dict[type, Uploader] = {
+    TableData: _upload_table,
+    SynthData: _upload_synth,
+    # A preloaded engine source: its owner (the sample loader) frees it.
+    SourceRef: lambda _engine, data: data.source_id,
+}
 
 
 def register_uploader(kind: type, upload: Uploader) -> None:
@@ -170,5 +176,7 @@ class NativeMixer:
             upload = UPLOADERS.get(type(data))
             if upload is None:
                 raise TypeError(f"no uploader for source data {type(data).__name__}")
-            source_id = self._sources[layer.source_key] = upload(self._engine, data)
+            source_id = upload(self._engine, data)
+            if not isinstance(data, SourceRef):  # foreign sources are never removed here
+                self._sources[layer.source_key] = source_id
         return source_id

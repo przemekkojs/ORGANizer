@@ -417,3 +417,54 @@ fn parallel_synth_render_matches_single_thread() {
     assert!(peak > 0.01, "peak {peak}");
     assert!(max_diff < 1e-5, "max |a-b| = {max_diff}");
 }
+
+#[test]
+#[ignore = "timing; run with --release -- --ignored --nocapture perf_"]
+fn perf_2000_sample_instances_with_mass_release() {
+    use organ_engine::sample::{build_sample, SampleParts, Storage};
+    let e = engine(0, 4096);
+    let n = 96000usize;
+    let mut ids = Vec::new();
+    for s in 0..200 {
+        let a: Vec<f32> = (0..n * 2)
+            .map(|i| (0.3 * (std::f64::consts::TAU * (100.0 + s as f64) * (i / 2) as f64 / 48000.0).sin()) as f32)
+            .collect();
+        let r: Vec<f32> = a[..48000 * 2].to_vec();
+        let (src, _) = build_sample(&SampleParts {
+            channels: 2,
+            attack: &a,
+            loop_range: Some((24000, 96000)),
+            loop_xfade: 0,
+            release: Some(&r),
+            release_rate_mul: 1.0,
+            release_xfade_ms: 30.0,
+            period: Some(48000.0 / (100.0 + s as f32)),
+            storage: Storage::I24,
+            lock: false,
+        })
+        .unwrap();
+        ids.push(e.add_source(Arc::new(src)).unwrap());
+    }
+    for h in 1..=2000u64 {
+        let rate = 0.9 + (h % 21) as f64 * 0.01;
+        e.start(h, ids[h as usize % 200], (h % 8) as u8, params(rate, 0.0005, 0.0));
+    }
+    let mut out = vec![0.0f32; 512 * 2];
+    for _ in 0..20 {
+        e.render(&mut out, 2);
+    }
+    let mut ns = Vec::new();
+    for block in 0..2000 {
+        if block == 1000 {
+            e.release_all();
+        }
+        e.render(&mut out, 2);
+        ns.push(e.stats().render_ns_last);
+    }
+    ns.sort_unstable();
+    let pct = |p: f64| ns[((ns.len() - 1) as f64 * p).round() as usize];
+    let period = 512u64 * 1_000_000_000 / 48000;
+    println!("perf_sample: p50={}ns p99={}ns max={}ns (period {period}ns)", pct(0.5), pct(0.99), ns[ns.len() - 1]);
+    assert!(pct(0.99) < period / 2, "p99 {} >= half the period", pct(0.99));
+    assert!(ns[ns.len() - 1] < period, "max {} >= period", ns[ns.len() - 1]);
+}

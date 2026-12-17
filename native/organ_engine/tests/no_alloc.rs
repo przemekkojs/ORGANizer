@@ -231,3 +231,66 @@ fn render_does_not_allocate_with_synth_sources() {
     assert_eq!(ALLOCS.load(Ordering::SeqCst), 0);
     assert_eq!(DEALLOCS.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn render_sample_sources_does_not_allocate_or_free() {
+    use organ_engine::sample::{build_sample, SampleParts, Storage};
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let engine = Engine::new(EngineConfig {
+        sample_rate: 48000,
+        max_polyphony: 512,
+        threads: 4,
+        seed: 7,
+    });
+    let wave = |n: usize, hz: f64| -> Vec<f32> {
+        (0..n)
+            .map(|i| (0.5 * (std::f64::consts::TAU * hz * i as f64 / 48000.0).sin()) as f32)
+            .collect()
+    };
+    let mut ids = Vec::new();
+    for (k, storage) in [Storage::I16, Storage::I24, Storage::I24, Storage::I16].into_iter().enumerate() {
+        let attack = wave(6000, 440.0 + k as f64);
+        let release = wave(3000, 440.0 + k as f64);
+        let (src, _) = build_sample(&SampleParts {
+            channels: 1,
+            attack: &attack,
+            loop_range: if k == 3 { None } else { Some((1000, 6000)) },
+            loop_xfade: 200,
+            release: if k == 2 { None } else { Some(&release) },
+            release_rate_mul: 1.0,
+            release_xfade_ms: 30.0,
+            period: Some(48000.0 / (440.0 + k as f32)),
+            storage,
+            lock: false,
+        })
+        .unwrap();
+        ids.push(engine.add_source(Arc::new(src)).unwrap());
+    }
+    for h in 1..=300u64 {
+        let rate = 0.9 + (h % 21) as f64 * 0.01;
+        engine.start(h, ids[h as usize % 4], (h % 8) as u8, StartParams { rate, gain: 0.01, pan: 0.0 });
+    }
+    let mut out = vec![0.0f32; 512 * 2];
+    for _ in 0..4 {
+        engine.render(&mut out, 2); // commands applied, instances running
+    }
+    ALLOCS.store(0, Ordering::SeqCst);
+    DEALLOCS.store(0, Ordering::SeqCst);
+    COUNTING.store(true, Ordering::SeqCst);
+    for block in 0..80 {
+        if block == 10 {
+            for h in (1..=300u64).step_by(2) {
+                engine.release(h); // 150 key ups inside the counted window
+            }
+        }
+        if block == 40 {
+            engine.release_all();
+        }
+        engine.render(&mut out, 2);
+    }
+    COUNTING.store(false, Ordering::SeqCst);
+    assert_eq!(ALLOCS.load(Ordering::SeqCst), 0);
+    assert_eq!(DEALLOCS.load(Ordering::SeqCst), 0);
+    assert_eq!(engine.stats().active, 0, "everything ended");
+    engine.flush();
+}

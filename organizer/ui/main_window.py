@@ -78,7 +78,8 @@ class MainWindow(
         self.organ_service = organ_service or OrganService()
         self.midi_service = midi_service or MidiService(self.organ_service)
         self.sound_service = sound_service or SoundService(
-            self.organ_service, self.midi_service, parent=self
+            self.organ_service, self.midi_service, parent=self,
+            sampler_preferences=self._sampler_preferences,
         )
         # With the built-in engine playing, registers work without Hauptwerk.
         self.midi_service.set_local_sound(self.sound_service.plays_locally)
@@ -334,11 +335,18 @@ class MainWindow(
         """Panic: Note Off on every keyboard channel and note."""
         self.midi_service.panic_keyboards()
 
+    def _sampler_preferences(self):
+        """(library folder, RAM limit percent) for the sound service."""
+        if self._ui_settings is None:
+            self._ui_settings = UiSettings()
+        return self._ui_settings.library_directory, self._ui_settings.memory_limit_percent
+
     def _open_preferences(self) -> None:
         if self._ui_settings is None:
             self._ui_settings = UiSettings()
         before = self._ui_settings.register_button_size
         PreferencesDialog(current_theme_manager(), self._ui_settings, self).exec()
+        self.sound_service.sync_sampler_config()  # library folder / RAM limit
         if self._ui_settings.register_button_size is not before:
             self._apply_register_button_size()
 
@@ -369,6 +377,8 @@ class MainWindow(
         self.sound_service.error_occurred.connect(self._sound_error)
         self._connect_engine()
         self.sound_service.driver_fallback.connect(self._driver_fallback)
+        self.sound_service.sampler_status_changed.connect(
+            lambda: self._refresh(Panel.VOICES, Panel.ENGINE))
 
     def _make_section(self, title: str, add_callback=None):
         section = QGroupBox()

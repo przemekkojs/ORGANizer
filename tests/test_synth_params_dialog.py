@@ -40,9 +40,9 @@ def _slider(dialog, name):
 def test_context_menu_offers_parameters_only_in_synth_mode(env):
     window, organ, voice, *_ = env
     window.organ_service.state.engine_mode = "off"
-    assert [t for t, _ in window._voice_menu_actions(voice)] == ["Assign MIDI..."]
+    assert window._voice_menu_actions(voice) == ["Assign MIDI..."]
     window.organ_service.state.engine_mode = "synth"
-    assert [t for t, _ in window._voice_menu_actions(voice)] == ["Assign MIDI...", "Parameters..."]
+    assert window._voice_menu_actions(voice) == ["Assign MIDI...", "Parameters..."]
 
 
 def test_dialog_shows_stored_values(env):

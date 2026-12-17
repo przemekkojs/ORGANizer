@@ -13,7 +13,7 @@ use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use pyo3::buffer::PyBuffer;
-use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use pyo3::exceptions::{PyMemoryError, PyOSError, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 
 use crate::bus::BusParam;
@@ -22,11 +22,50 @@ use crate::params::{MAX_PARAM_BLOCKS, PARAM_BLOCK_LEN};
 use crate::source::{SourceId, StartParams};
 use crate::stats::StatsSnapshot;
 use crate::synth::{SynthSource, STATIC_LEN, LIVE_LEN, SYNTH_BANDS, SYNTH_TABLE_LEN};
+use crate::sample::{build_sample, to_channels, SampleParts, Storage};
+use crate::sample_load::{read_interleaved, PcmFormat, SampleError};
+use crate::sample_mem::{force_lock_failure, locked_bytes, LockOutcome};
 use crate::table::TableSource;
 use crate::{MAX_BUSES, MAX_POLYPHONY, MAX_SOURCES, SLOT_CAPACITY};
 
 /// Bumped on every incompatible change; `sound/native.py` checks it.
-const API_VERSION: u32 = 4;
+const API_VERSION: u32 = 5;
+
+type Format = (u64, u16, u16, bool, u16, u64);
+
+/// The dict `Engine.add_sample` takes (see `sound/samples.py`).
+#[derive(FromPyObject)]
+#[pyo3(from_item_all)]
+struct SampleSpecIn {
+    attack_path: String,
+    attack_format: Format,
+    attack_start: u64,
+    attack_end: u64,
+    loop_start: Option<u64>,
+    loop_end: Option<u64>,
+    loop_xfade: usize,
+    release_path: Option<String>,
+    release_format: Option<Format>,
+    release_start: u64,
+    release_end: u64,
+    release_rate_mul: f32,
+    release_xfade_ms: f32,
+    period: Option<f32>,
+    storage_bits: u32,
+    lock: bool,
+}
+
+fn pcm(f: Format) -> PcmFormat {
+    PcmFormat { data_offset: f.0, channels: f.1, bits: f.2, float: f.3, block_align: f.4, frames: f.5 }
+}
+
+fn sample_err(e: SampleError) -> PyErr {
+    match e {
+        SampleError::Io(m) => PyOSError::new_err(m),
+        SampleError::Format(m) => PyValueError::new_err(m),
+        SampleError::Alloc(n) => PyMemoryError::new_err(format!("cannot allocate {n} bytes")),
+    }
+}
 
 fn closed_error() -> PyErr {
     PyRuntimeError::new_err("engine closed")
@@ -246,6 +285,102 @@ impl PyEngine {
         }
     }
 
+    /// Load a sample source from file ranges (reading, conversion and the
+    /// registration run with the GIL released). Returns
+    /// `(source_id, bytes, locked, lock_error_code)`.
+    fn add_sample(&self, py: Python<'_>, spec: SampleSpecIn) -> PyResult<(u32, usize, bool, u32)> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(closed_error());
+        }
+        py.detach(|| -> PyResult<(u32, usize, bool, u32)> {
+            let storage = match spec.storage_bits {
+                16 => Storage::I16,
+                24 => Storage::I24,
+                n => return Err(PyValueError::new_err(format!("storage_bits {n} must be 16 or 24"))),
+            };
+            let afmt = pcm(spec.attack_format);
+            if afmt.channels == 0 {
+                return Err(PyValueError::new_err("attack has zero channels"));
+            }
+            if spec.attack_end <= spec.attack_start {
+                return Err(PyValueError::new_err("empty attack range"));
+            }
+            let loop_range = match (spec.loop_start, spec.loop_end) {
+                (None, None) => None,
+                (Some(ls), Some(le)) => {
+                    if le <= ls || ls < spec.attack_start || le > spec.attack_end {
+                        return Err(PyValueError::new_err("loop outside the attack range"));
+                    }
+                    Some(((ls - spec.attack_start) as usize, (le - spec.attack_start) as usize))
+                }
+                _ => return Err(PyValueError::new_err("loop_start and loop_end go together")),
+            };
+            let mut attack = read_interleaved(
+                std::path::Path::new(&spec.attack_path), &afmt, spec.attack_start, spec.attack_end,
+            ).map_err(sample_err)?;
+            let a_ch = (afmt.channels as usize).min(2);
+            let mut release = None;
+            let mut r_ch = 0usize;
+            if let Some(path) = &spec.release_path {
+                let rf = spec
+                    .release_format
+                    .ok_or_else(|| PyValueError::new_err("release_format missing"))?;
+                let rfmt = pcm(rf);
+                if rfmt.channels == 0 {
+                    return Err(PyValueError::new_err("release has zero channels"));
+                }
+                if spec.release_end > spec.release_start {
+                    release = Some(
+                        read_interleaved(std::path::Path::new(path), &rfmt, spec.release_start, spec.release_end)
+                            .map_err(sample_err)?,
+                    );
+                    r_ch = (rfmt.channels as usize).min(2);
+                }
+            }
+            let channels = a_ch.max(r_ch);
+            if a_ch != channels {
+                attack = to_channels(&attack, a_ch, channels);
+            }
+            if let Some(r) = release.as_mut() {
+                if r_ch != channels {
+                    *r = to_channels(r, r_ch, channels);
+                }
+            }
+            if let Some((_, le)) = loop_range {
+                if le > attack.len() / channels {
+                    return Err(PyValueError::new_err("loop beyond the end of the file"));
+                }
+            }
+            let (src, outcome) = build_sample(&SampleParts {
+                channels,
+                attack: &attack,
+                loop_range,
+                loop_xfade: spec.loop_xfade,
+                release: release.as_deref(),
+                release_rate_mul: spec.release_rate_mul,
+                release_xfade_ms: spec.release_xfade_ms,
+                period: spec.period,
+                storage,
+                lock: spec.lock,
+            })
+            .map_err(sample_err)?;
+            drop(attack);
+            drop(release);
+            use crate::source::Source;
+            let bytes = src.bytes();
+            let (locked, code) = match outcome {
+                LockOutcome::Locked => (true, 0),
+                LockOutcome::NotLocked(c) => (false, c),
+                LockOutcome::NotRequested => (false, 0),
+            };
+            let added = self.with(|e| e.add_source(Arc::new(src)))?;
+            match added {
+                Ok(SourceId(id)) => Ok((id, bytes, locked, code)),
+                Err(EngineError::TooManySources) => Err(PyRuntimeError::new_err("too many sources")),
+            }
+        })
+    }
+
     /// Fade out every instance of the source; the id may be reused afterwards.
     fn remove_source(&self, source_id: u32) -> PyResult<()> {
         self.with(|e| e.remove_source(SourceId(source_id)))
@@ -408,8 +543,23 @@ impl PyEngine {
     }
 }
 
+/// Bytes of sample memory currently locked in RAM.
+#[pyfunction(name = "locked_bytes")]
+fn py_locked_bytes() -> u64 {
+    locked_bytes()
+}
+
+/// Test hook: make every lock request fail with `code` (None = off).
+#[pyfunction(name = "_force_lock_failure")]
+fn py_force_lock_failure(code: Option<u32>) {
+    force_lock_failure(code)
+}
+
 #[pymodule]
 fn organ_engine(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add("SAMPLE_STORAGE_BITS", (16u32, 24u32))?;
+    module.add_function(wrap_pyfunction!(py_locked_bytes, module)?)?;
+    module.add_function(wrap_pyfunction!(py_force_lock_failure, module)?)?;
     module.add("API_VERSION", API_VERSION)?;
     module.add("SOURCE_HASH", env!("ORGAN_ENGINE_SOURCE_HASH"))?;
     module.add("MAX_POLYPHONY", MAX_POLYPHONY)?;

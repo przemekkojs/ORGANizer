@@ -274,3 +274,16 @@ def test_synth_keys_follow_the_plan_1_convention():
     mixer.note_on(("GO", 5, 62), synth_pipe(note=62, voice_id=5))
     assert mixer.remove_sources(lambda k: k[1] == 4) == 1
     assert len(engine.named("remove_source")) == 1
+
+
+def test_source_refs_are_neither_uploaded_nor_removed():
+    from sound.samples import SourceRef
+    from sound.sampler_voice import SampledPipe
+    engine, mixer = make()
+    layer = Layer(("sample", 41), lambda: SourceRef(41), 1.25, 0.5)
+    mixer.note_on(KEY, SampledPipe(60, (layer,)))
+    assert engine.named("add_table") == []
+    start = engine.named("start")[-1]
+    assert start[1] == 41 and start[3] == 1.25
+    mixer.close()
+    assert engine.named("remove_source") == []

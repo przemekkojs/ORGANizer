@@ -11,13 +11,16 @@ from collections import deque
 from collections.abc import Callable, Iterable
 from fractions import Fraction
 
-from sound.native_mixer import NativeMixer
+from sound.native_mixer import DEFAULT_GAIN, NativeMixer
 from sound.protocol import (
-    DrawnState, FullSync, KeyboardModulation, KeyboardsChanged,
-    ModulationChanged, NoteEvent, ReleaseAll, SettingsChanged, Shutdown,
-    TuningChanged, VoiceAdded, VoiceChanged, VoiceRemoved,
+    DrawnState, FullSync, KeyboardModulation, KeyboardsChanged, LoadCancel,
+    ModulationChanged, NoteEvent, ReleaseAll, SamplerConfig, SamplerStatus,
+    SettingsChanged, Shutdown, TuningChanged, VoiceAdded, VoiceChanged,
+    VoiceRemoved, VoiceSample,
 )
 from sound.synth.params import live_block
+from sound.sample_loader import LoadJob, SamplesLoaded
+from sound.sampler_voice import SamplerVoice, SilentVoice
 from sound.tuning import EQUAL_440, Tuning
 from sound.voice import Voice
 
@@ -42,15 +45,33 @@ def parse_footage(text: str | None) -> Fraction | None:
         return None
 
 
+def _ref(sample: VoiceSample | None) -> tuple[str, str] | None:
+    """What identifies the library voice (volume and cents do not)."""
+    return None if sample is None else (sample.library_voice_id, sample.rel_path)
+
+
 class SoundEngineCore:
     def __init__(self, mixer_factory: Callable[[int, int], NativeMixer],
                  clock: Callable[[], float] = time.monotonic,
-                 voice_factory: Callable[..., Voice] = Voice):
+                 voice_factory: Callable[..., Voice] = Voice,
+                 sampler=None, report: Callable[[object], None] | None = None):
         self._mixer_factory = mixer_factory
         self._clock = clock
         self._voice_factory = voice_factory
         self._prewarm: deque[tuple[int, int]] = deque()
         self._prepared: set[tuple[int, int]] = set()
+        self._sampler = sampler
+        self._report = report or (lambda _msg: None)
+        # Sampler mode (see flush_pending): refs are kept in every mode.
+        self._samples: dict[int, VoiceSample | None] = {}
+        self._config = SamplerConfig("", 16, 75)
+        self._job_counter = 0
+        self._job_id = 0  # the job whose result is accepted (0 = none)
+        self._job_refs: dict[int, tuple[str, str]] = {}
+        self._pending_job = False
+        self._loading = False
+        self._bank_used = False
+        self._reasons: dict[int, str] = {}
         self._sample_rate = DEFAULT_SAMPLE_RATE
         self._max_polyphony = DEFAULT_MAX_POLYPHONY
         self._master = 1.0
@@ -78,6 +99,9 @@ class SoundEngineCore:
             FullSync: self._full_sync,
             TuningChanged: self._tuning_changed,
             ModulationChanged: self._modulation_changed,
+            SamplerConfig: self._sampler_config,
+            LoadCancel: self._load_cancel,
+            SamplesLoaded: self._samples_loaded,
         }
 
     # -- public API -----------------------------------------------------
@@ -98,10 +122,16 @@ class SoundEngineCore:
         if msg.voice_id in self._voices:
             self._voice_changed(msg)
             return
-        voice = self._voices[msg.voice_id] = self._voice_factory(
-            msg.voice_id, msg.name, msg.voice_type, parse_footage(msg.footage),
-            self._sample_rate, tuning=self.tuning, synth=dict(msg.synth))
-        self._send_block(voice, glide=False)
+        self._samples[msg.voice_id] = msg.sample
+        if self.mode == "sampler":
+            self._voices[msg.voice_id] = SilentVoice(msg.voice_id, msg.name)
+            if msg.sample is not None:
+                self._pending_job = True
+        else:
+            voice = self._voices[msg.voice_id] = self._voice_factory(
+                msg.voice_id, msg.name, msg.voice_type, parse_footage(msg.footage),
+                self._sample_rate, tuning=self.tuning, synth=dict(msg.synth))
+            self._send_block(voice, glide=False)
         self._sync()
         self._requeue_prewarm()
 
@@ -109,7 +139,12 @@ class SoundEngineCore:
         voice = self._voices.get(msg.voice_id)
         if voice is None:
             self._voice_added(VoiceAdded(msg.voice_id, msg.name, msg.voice_type,
-                                         msg.footage, msg.synth))
+                                         msg.footage, msg.sample, msg.synth))
+            return
+        old_sample = self._samples.get(msg.voice_id)
+        self._samples[msg.voice_id] = msg.sample
+        if self.mode == "sampler":
+            self._sampler_voice_changed(voice, msg, old_sample)
             return
         footage = parse_footage(msg.footage)
         synth = dict(msg.synth)
@@ -132,15 +167,35 @@ class SoundEngineCore:
         else:  # live: heard on held notes, nothing restarts
             self._send_block(voice, glide=True)
 
-    def _send_block(self, voice: Voice, glide: bool) -> None:
+    def _send_block(self, voice, glide: bool) -> None:
+        if not hasattr(voice, "synth"):  # sampler voices have no live block
+            return
         self._mixer.set_param_block(
             voice.voice_id, live_block(voice.voice_type, voice.synth), glide)
 
+    def _sampler_voice_changed(self, voice, msg, old_sample) -> None:
+        voice.name = msg.name
+        new = msg.sample
+        if _ref(old_sample) != _ref(new):
+            self._drop_voice_sound(msg.voice_id)
+            self._voices[msg.voice_id] = SilentVoice(msg.voice_id, msg.name)
+            self._pending_job = True  # also when cleared: the bank frees its samples
+            self._sync()
+        elif (new is not None and isinstance(voice, SamplerVoice)
+              and (new.volume_db, new.cents) != (voice.sample.volume_db, voice.sample.cents)):
+            self._drop_voice_sound(msg.voice_id)
+            voice.set_adjust(new.volume_db, new.cents)
+            self._sync()
+
     def _voice_removed(self, msg: VoiceRemoved) -> None:
         if self._voices.pop(msg.voice_id, None) is not None:
+            if self._samples.pop(msg.voice_id, None) is not None and self.mode == "sampler":
+                self._pending_job = True
             self._drop_voice_sound(msg.voice_id)
             self._sync()
             self._requeue_prewarm()
+        else:
+            self._samples.pop(msg.voice_id, None)
 
     def _keyboards_changed(self, msg: KeyboardsChanged) -> None:
         new = {kb_id: (int(ch), tuple(ids)) for kb_id, ch, ids in msg.keyboards}
@@ -231,6 +286,12 @@ class SoundEngineCore:
     def _full_sync(self, msg: FullSync) -> None:
         self._held.clear()
         self._voices.clear()
+        self._samples.clear()
+        self._reasons = {}
+        self._job_refs = {}
+        self._job_id = 0  # a result of an earlier job belongs to another profile
+        self._loading = False
+        self._pending_job = False
         self._keyboards = {}
         self._channel_kb = {}
         self._drawn = frozenset()
@@ -238,11 +299,90 @@ class SoundEngineCore:
         self.tuning = Tuning(msg.tuning.a4, msg.tuning.temperament)
         self.mode = msg.mode
         self._install_mixer()  # frees the previous profile's sources
+        if self.mode == "sampler":
+            self._pending_job = True
+        elif self._bank_used:
+            self._pending_job = True  # leaving sampler mode: free the bank
         for voice in msg.voices:
             self._voice_added(voice)
         self._keyboards_changed(msg.keyboards)
         self._modulation_changed(msg.modulation)
         self._drawn_state(msg.drawn)
+
+    # -- sampler --------------------------------------------------------
+
+    def _sampler_config(self, msg: SamplerConfig) -> None:
+        old, self._config = self._config, msg
+        if self.mode == "sampler" and (old.library_root, old.sample_bits) != (
+                msg.library_root, msg.sample_bits):
+            self._pending_job = True
+
+    def _load_cancel(self, _msg: LoadCancel) -> None:
+        if self._sampler is not None:
+            self._sampler.cancel()
+
+    def flush_pending(self) -> None:
+        """Submit the wanted sample set if it changed (call when the inbox is idle)."""
+        if not self._pending_job or self._sampler is None:
+            return
+        self._pending_job = False
+        self._job_counter += 1
+        if self.mode != "sampler":
+            self._job_id = self._job_counter
+            self._bank_used = False
+            self._sampler.submit(LoadJob(self._job_id, {}, self._config))
+            self._report(SamplerStatus((), 0, True, None))
+            return
+        self._job_id = self._job_counter
+        wanted = {vid: sample for vid, sample in self._samples.items()
+                  if sample is not None and vid in self._voices}
+        self._job_refs = {vid: _ref(sample) for vid, sample in wanted.items()}
+        self._loading = True
+        self._bank_used = True
+        self._sampler.submit(LoadJob(self._job_id, wanted, self._config))
+        self._report(self._status())
+
+    def _status(self, loaded: SamplesLoaded | None = None) -> SamplerStatus:
+        voices = []
+        for vid in sorted(self._voices):
+            voice = self._voices[vid]
+            if self._samples.get(vid) is None:
+                voices.append((vid, "no-sample"))
+            elif isinstance(voice, SamplerVoice):
+                if vid in self._reasons:
+                    voices.append((vid, self._reasons[vid]))
+            elif self._loading:
+                voices.append((vid, "loading"))
+            else:
+                voices.append((vid, self._reasons.get(vid, "not-loaded")))
+        if loaded is None:
+            return SamplerStatus(tuple(voices), 0, True, None)
+        return SamplerStatus(tuple(voices), loaded.loaded_bytes, loaded.locked,
+                             loaded.lock_warning)
+
+    def _samples_loaded(self, msg: SamplesLoaded) -> None:
+        if msg.job_id != self._job_id:
+            return
+        self._loading = False
+        if self.mode != "sampler":
+            return
+        self._reasons = dict(msg.reasons)
+        for vid, voice in list(self._voices.items()):
+            sample = self._samples.get(vid)
+            loaded = msg.voices.get(vid)
+            if (sample is not None and loaded is not None
+                    and self._job_refs.get(vid) == _ref(sample)):
+                if (isinstance(voice, SamplerVoice) and voice.loaded == loaded
+                        and voice.sample == sample):
+                    continue
+                self._drop_voice_sound(vid)
+                self._voices[vid] = SamplerVoice(vid, voice.name, loaded, sample,
+                                                 self._sample_rate, self.tuning)
+            elif not isinstance(voice, SilentVoice):
+                self._drop_voice_sound(vid)
+                self._voices[vid] = SilentVoice(vid, voice.name)
+        self._sync()
+        self._report(self._status(msg))
 
     # -- sounding -------------------------------------------------------
 
@@ -293,7 +433,8 @@ class SoundEngineCore:
         self._prewarm = deque(
             (voice_id, note)
             for voice_id in sorted(self._drawn)
-            if voice_id in self._voices and self._on_a_keyboard(voice_id)
+            if hasattr(self._voices.get(voice_id), "synth")
+            and self._on_a_keyboard(voice_id)
             for note in PREWARM_NOTES
             if (voice_id, note) not in self._prepared)
 
@@ -304,7 +445,8 @@ class SoundEngineCore:
         while self._prewarm:
             voice_id, note = self._prewarm.popleft()
             voice = self._voices.get(voice_id)
-            if voice is None or voice_id not in self._drawn:
+            if (voice is None or voice_id not in self._drawn
+                    or not hasattr(voice, "synth")):
                 continue
             self._mixer.prepare(voice.pipe(note))
             self._prepared.add((voice_id, note))
@@ -340,7 +482,7 @@ class SoundEngineCore:
 
     def _start(self, key: Key) -> None:
         pipe = self._voices[key[1]].pipe(key[2])
-        self._mixer.note_on(key, pipe)
+        self._mixer.note_on(key, pipe, getattr(pipe, "mixer_gain", DEFAULT_GAIN))
         self._sounding[key] = pipe
 
     def _stop(self, key: Key) -> None:

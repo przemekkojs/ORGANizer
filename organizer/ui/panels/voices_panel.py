@@ -3,8 +3,6 @@
 Mixed into MainWindow; methods operate on the window's state and
 widgets so they stay callable as ``MainWindow.<method>``."""
 
-from collections.abc import Callable
-
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -148,23 +146,62 @@ class VoicesPanel:
             toggle.setChecked(enabled)
             toggle.blockSignals(False)
 
-    def _voice_menu_actions(self, voice: Voice) -> list[tuple[str, Callable[[], None]]]:
-        """Items of the register's context menu (other plans add theirs here)."""
-        actions: list[tuple[str, Callable[[], None]]] = [(
-            "Assign MIDI...",
-            lambda: self._open_midi_assignment(
-                midi_control_id("voice", voice.voice_id), voice_label(voice)),
-        )]
-        if self.sound_service.engine_mode == "synth":
-            actions.append(("Parameters...", lambda: self._open_synth_params(voice)))
+    _SILENT_TEXT = {
+        "loading": ("Loading...", "info", "The samples of this voice are loading."),
+        "no-sample": ("No samples", "warning",
+                      "No sample voice is chosen: right-click, Sample voice..."),
+        "missing-voice": ("Silent", "warning", "The chosen library voice is missing."),
+        "broken-voice": ("Silent", "warning", "The chosen library voice cannot be read."),
+        "missing-audio": ("Silent", "warning", "The audio files of this voice are missing."),
+        "not-loaded": ("Silent", "warning", "The samples are not loaded: press Load samples."),
+        "partial": ("Partial", "warning", "Some notes of this voice have no sample."),
+    }
+
+    def _silent_marker(self, voice: Voice) -> QLabel | None:
+        reason = self.sound_service.voice_silence(voice.voice_id)
+        if reason is None:
+            return None
+        text, kind, tip = self._SILENT_TEXT.get(reason, ("Silent", "warning", reason))
+        label = QLabel(text)
+        label.setObjectName("voice-silent")
+        label.setProperty("kind", kind)
+        label.setToolTip(tip)
+        return label
+
+    def _voice_menu_actions(self, voice: Voice) -> list[str]:
+        actions = ["Assign MIDI..."]
+        if self.sound_service.engine_mode == "sampler":
+            actions.append("Sample voice...")
+        elif self.sound_service.engine_mode == "synth":
+            actions.append("Parameters...")
         return actions
 
-    def _show_voice_menu(self, voice: Voice, widget: QWidget, position) -> None:
-        menu = QMenu(widget)
+    def _voice_menu(self, voice: Voice, position) -> None:
+        menu = QMenu(self)
         menu.setObjectName("voice-menu")
-        for text, callback in self._voice_menu_actions(voice):
-            menu.addAction(text, callback)
-        menu.exec(widget.mapToGlobal(position))
+        for text in self._voice_menu_actions(voice):
+            menu.addAction(text)
+        chosen = menu.exec(position)
+        if chosen is None:
+            return
+        if chosen.text() == "Assign MIDI...":
+            self._open_midi_assignment(
+                midi_control_id("voice", voice.voice_id), voice_label(voice))
+        elif chosen.text() == "Parameters...":
+            self._open_synth_params(voice)
+        else:
+            self._choose_sample_voice(voice)
+
+    def _choose_sample_voice(self, voice: Voice) -> None:
+        from organizer.ui.dialogs.sample_voice_dialog import SampleVoiceDialog
+        root, _limit = self._sampler_preferences()
+        dialog = SampleVoiceDialog(root, voice.sample, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        ref = dialog.result_ref()
+        if self._perform(
+                lambda: self.organ_service.set_voice_sample(voice.voice_id, ref)):
+            self._refresh(Panel.VOICES)
 
     def _open_synth_params(self, voice: Voice) -> None:
         """One modeless dialog per voice; a second request raises the open one."""
@@ -196,7 +233,7 @@ class VoicesPanel:
         user_toggle.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         user_toggle.customContextMenuRequested.connect(
             lambda position, voice_item=voice, widget=user_toggle:
-                self._show_voice_menu(voice_item, widget, position)
+                self._voice_menu(voice_item, widget.mapToGlobal(position))
         )
         user_toggle.toggled.connect(
             lambda enabled, voice_item=voice:
@@ -214,6 +251,9 @@ class VoicesPanel:
                 self._remove_voice(keyboard_item, voice_item)
         )
         layout.addWidget(user_toggle, 1)
+        marker = self._silent_marker(voice)
+        if marker is not None:
+            layout.addWidget(marker)
         layout.addWidget(edit)
         layout.addWidget(remove)
         return row

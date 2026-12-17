@@ -10,8 +10,9 @@ from sound.entry import run as entry_run
 from sound.native import NativeEngineUnavailable
 from sound.process import run_sound_process
 from sound.protocol import (
-    AudioConfigChanged, DrawnState, Failed, FullSync, KeyboardsChanged, NoteEvent,
-    Ready, SettingsChanged, Shutdown, Stage, Stats, StreamStatus, VoiceAdded,
+    AudioConfigChanged, DrawnState, Failed, FullSync, KeyboardsChanged, LoadFinished,
+    NoteEvent, Ready, SamplerConfig, SamplerStatus, SettingsChanged, Shutdown, Stage,
+    Stats, StreamStatus, VoiceAdded, VoiceSample,
 )
 from sound.settings import DRIVER_WASAPI_EXCLUSIVE, SoundSettings
 from tests.sound.fakes import (
@@ -709,3 +710,80 @@ def test_control_thread_waits_when_idle_has_no_work(harness, monkeypatch):
     # One pass per 0.05 s wait, never a busy loop.
     assert 1 <= count[0] <= 14
     h.stop()
+
+
+def _sampler_sync(sample, mode="sampler"):
+    return FullSync(
+        voices=(VoiceAdded(1, "Principal", "principal", "8", sample),),
+        keyboards=KeyboardsChanged((("GO", 1, (1,)),)),
+        drawn=DrawnState(frozenset({1})), mode=mode)
+
+
+def _wait_message(h, kind, timeout=10.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if h.from_engine.poll(0.05):
+            msg = h.from_engine.recv()
+            if isinstance(msg, kind):
+                return msg
+    raise AssertionError(f"no {kind.__name__} from the sound process")
+
+
+def test_loader_reports_reach_the_outbox(harness):
+    h = harness()
+    h.ready()
+    h.send(SamplerConfig("", 16, 75))
+    h.send(_sampler_sync(VoiceSample("nope", "imp/nope.voice")))
+    assert _wait_message(h, LoadFinished) == LoadFinished(1, "ok", "")
+    status = _wait_message(h, SamplerStatus)
+    assert status.voices == ((1, "loading"),) or status.voices == ((1, "missing-voice"),)
+    h.stop()
+
+
+def test_idle_pump_frees_loader_sources_while_the_stream_is_closed(harness, mini_library,
+                                                                   monkeypatch):
+    from sound import sample_loader
+    from tests.sound.fakes import FakeProbe
+    monkeypatch.setattr(sample_loader, "PsutilProbe", lambda: FakeProbe())  # not this machine's RAM
+    h = harness(FakeAudioBackend(fail_on_open=RuntimeError("no such device")))
+    h.ready(StreamStatus(False, "no such device", "shared"))
+    ref = mini_library.refs["Principal 8"]
+    h.send(SamplerConfig(str(mini_library.library.root), 16, 75))
+    h.send(_sampler_sync(VoiceSample(ref.voice_id, ref.rel_path)))
+    assert _wait_message(h, LoadFinished).status == "ok"
+    engine = h.engine
+    assert engine.named("add_sample")
+    mark = len(engine.calls)
+    h.send(_sampler_sync(None, mode="synth"))  # leaving sampler mode frees the bank
+    assert wait_until(lambda: [c for c, _ in engine.calls[mark:]].count("remove_source")
+                      >= len(engine.named("add_sample")), timeout=2.0)
+
+    def freed():
+        names = [c for c, _ in engine.calls[mark:]]
+        last_remove = max(i for i, n in enumerate(names) if n == "remove_source")
+        return "render" in names[last_remove:] and "flush" in names[last_remove:]
+
+    assert wait_until(freed, timeout=0.5)
+    assert engine.source_bytes == 0
+    h.stop()
+
+
+def test_shutdown_stops_the_loader_before_closing_the_engine(harness, monkeypatch):
+    order = []
+    from sound import process as process_module
+
+    class RecordingSampleLoader(process_module.SampleLoader):
+        def stop(self, timeout=2.0):
+            order.append("loader.stop")
+            super().stop(timeout)
+
+    class RecordingEngine(FakeNativeEngine):
+        def close(self):
+            order.append("engine.close")
+            super().close()
+
+    monkeypatch.setattr(process_module, "SampleLoader", RecordingSampleLoader)
+    h = harness(engine_class=RecordingEngine)
+    h.ready()
+    h.stop()
+    assert order == ["loader.stop", "engine.close"]

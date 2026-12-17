@@ -114,6 +114,26 @@ audio thread, so changes are heard on held notes without a rebuild.
 - Exclusive mode: a WASAPI exclusive stream. If it fails to open, the app saves
   shared and sends `AudioConfigChanged`.
 
+## Sampler
+
+- `sample_pitch.py`: playback rate and layer gain (`SAMPLER_GAIN_DB`), numpy-free.
+- `samples.py`: `SampleSpec` (hashable: one loaded source = one bank entry),
+  `SourceRef`, `plan_voice` (a `.voice` file -> layers).
+- `sampler_voice.py`: `SamplerVoice` / `SilentVoice` / `SampledPipe`.
+- `sample_loader.py`: `SampleLoader` thread plus worker pool. A job is the
+  full desired set of sampler voices, diffed against the bank: free first,
+  RAM estimate (refuse), load with abort / cancel / supersede, and a sticky
+  lock warning. Results come back as `SamplesLoaded` events to the control
+  thread; `LoadProgress` / `LoadFinished` / `SamplerStatus` go to the app.
+- Protocol: `VoiceSample` on `VoiceAdded`/`VoiceChanged`, `SamplerConfig`,
+  `LoadCancel`, `LoadProgress`, `LoadFinished`, `SamplerStatus`.
+- Rust (`native/organ_engine`): `sample.rs` (packed 16/24 bit, cubic
+  interpolation, loop crossfade baked at load, phase-aligned release),
+  `sample_load.rs` (WAV range reader), `sample_mem.rs` (`VirtualAlloc`,
+  `VirtualLock` with working-set growth); `Engine.add_sample`, `API_VERSION` 3.
+- The idle pump in `process.py` keeps commands (and source frees) draining
+  while no stream is open.
+
 ## Measurements
 
 2026-12-16, Intel Core i7-9700KF (8 cores, 8 threads), Windows 10 19045,
