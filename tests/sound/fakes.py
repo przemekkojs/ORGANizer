@@ -88,6 +88,11 @@ class FakeNativeEngine:
         self._held: set[int] = set()
         self._source_ids = itertools.count(0)
         self._sources: set[int] = set()
+        self.lock_code: int | None = None
+        self.fail_paths: set[str] = set()
+        self.source_bytes = 0
+        self._source_sizes: dict[int, int] = {}
+        self._pending_free: list[int] = []
 
     def _record(self, method: str, *args) -> None:
         self.calls.append((method, args))
@@ -101,9 +106,27 @@ class FakeNativeEngine:
         self._sources.add(source_id)
         return source_id
 
+    def add_sample(self, spec: dict) -> tuple[int, int, bool, int]:
+        self._record("add_sample", spec)
+        if spec["attack_path"] in self.fail_paths:
+            raise OSError(f"cannot read {spec['attack_path']}")
+        source_id = next(self._source_ids)
+        self._sources.add(source_id)
+        attack = spec["attack_end"] - spec["attack_start"]
+        release = (spec["release_end"] - spec["release_start"]) if spec["release_path"] else 0
+        channels = max(min(spec["attack_format"][1], 2),
+                       min(spec["release_format"][1], 2) if spec["release_format"] else 0)
+        raw = (1 + attack + 3 + 1 + release + 3) * channels * (spec["storage_bits"] // 8) + 8
+        size = -(-raw // 4096) * 4096
+        locked = bool(spec["lock"]) and self.lock_code is None
+        self._source_sizes[source_id] = size
+        self.source_bytes += size
+        return source_id, size, locked, self.lock_code or 0
+
     def remove_source(self, source_id: int) -> None:
         self._record("remove_source", source_id)
         self._sources.discard(source_id)
+        self._pending_free.append(source_id)
 
     def start(self, handle: int, source_id: int, bus: int, rate: float,
               gain: float, pan: float = 0.0) -> None:
@@ -134,6 +157,9 @@ class FakeNativeEngine:
 
     def flush(self) -> None:
         self._record("flush")
+        for source_id in self._pending_free:
+            self.source_bytes -= self._source_sizes.pop(source_id, 0)
+        self._pending_free.clear()
 
     def render(self, out: np.ndarray) -> None:
         self._record("render", len(out))
@@ -144,7 +170,7 @@ class FakeNativeEngine:
         return SimpleNamespace(
             active=len(self._held), stolen_total=0, limiter_hits=0, rejected=0,
             render_ns_last=0, render_ns_max=0, backlog=0,
-            sources=len(self._sources), source_bytes=0, threads=1)
+            sources=len(self._sources), source_bytes=self.source_bytes, threads=1)
 
     def close(self) -> None:
         self._record("close")

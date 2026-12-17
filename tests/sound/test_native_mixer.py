@@ -237,3 +237,16 @@ def test_shared_last_bus_is_not_reset_while_in_use():
     start = len(engine.named("set_bus_param"))
     mixer.release_bus("kb8")
     assert engine.named("set_bus_param")[start:] == []
+
+
+def test_source_refs_are_neither_uploaded_nor_removed():
+    from sound.samples import SourceRef
+    from sound.sampler_voice import SampledPipe
+    engine, mixer = make()
+    layer = Layer(("sample", 41), lambda: SourceRef(41), 1.25, 0.5)
+    mixer.note_on(KEY, SampledPipe(60, (layer,)))
+    assert engine.named("add_table") == []
+    start = engine.named("start")[-1]
+    assert start[1] == 41 and start[3] == 1.25
+    mixer.close()
+    assert engine.named("remove_source") == []
