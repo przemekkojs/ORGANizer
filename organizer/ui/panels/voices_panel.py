@@ -3,12 +3,16 @@
 Mixed into MainWindow; methods operate on the window's state and
 widgets so they stay callable as ``MainWindow.<method>``."""
 
+from collections.abc import Callable
+
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -23,6 +27,7 @@ from organizer.models import (
     voice_label,
 )
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
+from organizer.ui.dialogs.synth_params_dialog import SynthParamsDialog
 from organizer.ui.dialogs.voice_dialog import VoiceDialog
 from organizer.ui.widgets.console_toggle import SWITCHES, GroupSwitchTile
 
@@ -143,16 +148,55 @@ class VoicesPanel:
             toggle.setChecked(enabled)
             toggle.blockSignals(False)
 
+    def _voice_menu_actions(self, voice: Voice) -> list[tuple[str, Callable[[], None]]]:
+        """Items of the register's context menu (other plans add theirs here)."""
+        actions: list[tuple[str, Callable[[], None]]] = [(
+            "Assign MIDI...",
+            lambda: self._open_midi_assignment(
+                midi_control_id("voice", voice.voice_id), voice_label(voice)),
+        )]
+        if self.sound_service.engine_mode == "synth":
+            actions.append(("Parameters...", lambda: self._open_synth_params(voice)))
+        return actions
+
+    def _show_voice_menu(self, voice: Voice, widget: QWidget, position) -> None:
+        menu = QMenu(widget)
+        menu.setObjectName("voice-menu")
+        for text, callback in self._voice_menu_actions(voice):
+            menu.addAction(text, callback)
+        menu.exec(widget.mapToGlobal(position))
+
+    def _open_synth_params(self, voice: Voice) -> None:
+        """One modeless dialog per voice; a second request raises the open one."""
+        dialog = self._synth_dialogs.get(voice.voice_id)
+        if dialog is None:
+            dialog = SynthParamsDialog(voice, self.organ_service, self.sound_service, self)
+            self._synth_dialogs[voice.voice_id] = dialog
+            dialog.finished.connect(
+                lambda _result, voice_id=voice.voice_id:
+                    self._synth_dialogs.pop(voice_id, None)
+            )
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def _close_stale_synth_dialogs(self) -> None:
+        """Close dialogs whose voice is gone (removed, or the profile replaced)."""
+        for voice_id in list(self._synth_dialogs):
+            if voice_id not in self.organ_service.state.voices:
+                dialog = self._synth_dialogs.pop(voice_id)
+                dialog.close()
+
     def _voice_row(self, keyboard: OrganKeyboard, voice: Voice) -> QWidget:
         row = QWidget()
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
         user_toggle = QCheckBox(voice_label(voice))
         user_toggle.setChecked(voice.enabled)
-        self._make_midi_assignable(
-            user_toggle,
-            midi_control_id("voice", voice.voice_id),
-            voice_label(voice),
+        user_toggle.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        user_toggle.customContextMenuRequested.connect(
+            lambda position, voice_item=voice, widget=user_toggle:
+                self._show_voice_menu(voice_item, widget, position)
         )
         user_toggle.toggled.connect(
             lambda enabled, voice_item=voice:
