@@ -32,10 +32,11 @@ def pipe(note=60, voice_id=1):
 
 def test_init_configures_the_engine():
     engine, mixer = make(64)
-    assert engine.calls == [("set_sample_rate", (SR,)), ("set_max_polyphony", (64,))]
+    assert engine.calls[:2] == [("set_sample_rate", (SR,)), ("set_max_polyphony", (64,))]
+    start = len(engine.calls)
     mixer.set_master(0.5)
     mixer.set_max_polyphony(8)
-    assert engine.calls[2:] == [("set_master", (0.5,)), ("set_max_polyphony", (8,))]
+    assert engine.calls[start:] == [("set_master", (0.5,)), ("set_max_polyphony", (8,))]
     assert mixer.active_count == 0
 
 
@@ -188,3 +189,51 @@ def test_remove_sources_removes_only_matching_keys():
     mixer.note_on(("GO", 2, 60), two)
     assert len(engine.named("add_table")) == 3
     assert engine.named("start")[-2][1] == 2  # re-uploaded under a new id
+
+
+DEFAULTS = {0: 1.0, 1: 1.0, 2: 20000.0, 3: 0.0, 4: 0.0, 5: 5.6, 6: 10.0, 7: 0.18, 8: 0.15}
+
+
+def bus_params(calls):
+    return {(bus, param): value for bus, param, value in calls}
+
+
+def test_new_mixer_resets_every_bus():
+    engine, _ = make()
+    calls = engine.named("set_bus_param")
+    assert len(calls) == MAX_BUSES * 9
+    assert bus_params(calls) == {(bus, param): value for bus in range(MAX_BUSES)
+                                 for param, value in DEFAULTS.items()}
+
+
+def test_set_modulation_sends_swell_and_tremolo_for_the_keyboard_bus():
+    engine, mixer = make()
+    assert mixer.bus_for("GO") == 0 and mixer.bus_for("SW") == 1
+    start = len(engine.named("set_bus_param"))
+    mixer.set_modulation("SW", 0, True, tremolo_rate_hz=6.0)
+    assert engine.named("set_bus_param")[start:] == [
+        (1, 1, pytest.approx(10 ** (-24 / 20))), (1, 2, 1500.0), (1, 3, 1.0), (1, 4, 1.0)]
+
+
+def test_released_bus_is_reset_and_reused_lowest_first():
+    engine, mixer = make()
+    for i in range(MAX_BUSES):
+        assert mixer.bus_for(f"kb{i}") == i
+    mixer.set_modulation("kb2", 0, True)
+    mixer.set_modulation("kb5", 0, True)
+    start = len(engine.named("set_bus_param"))
+    mixer.release_bus("kb5")
+    mixer.release_bus("kb2")
+    mixer.release_bus("unknown")
+    assert bus_params(engine.named("set_bus_param")[start:]) == {
+        (bus, param): value for bus in (2, 5) for param, value in DEFAULTS.items()}
+    assert mixer.bus_for("new") == 2 and mixer.bus_for("newer") == 5
+
+
+def test_shared_last_bus_is_not_reset_while_in_use():
+    engine, mixer = make()
+    for i in range(MAX_BUSES + 1):
+        mixer.bus_for(f"kb{i}")
+    start = len(engine.named("set_bus_param"))
+    mixer.release_bus("kb8")
+    assert engine.named("set_bus_param")[start:] == []

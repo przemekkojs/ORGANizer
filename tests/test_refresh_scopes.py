@@ -373,6 +373,21 @@ def change_engine_volume(w, o, mp, _t):
     w.engine_volume.setValue(w.engine_volume.value() // 2)
 
 
+def change_engine_mode(w, o, mp, _t):
+    w.engine_mode.setCurrentIndex(w.engine_mode.findData("off"))
+
+
+def change_temperament(w, o, mp, _t):
+    w.engine_temperament.setCurrentIndex(
+        w.engine_temperament.findData("vallotti")
+    )
+
+
+def change_tuning_a4(w, o, mp, _t):
+    w.engine_tuning.setValue(442.0)
+    w._engine_tuning_debounce.timeout.emit()
+
+
 def rename_profile(w, o, mp, _t):
     mp.setattr(PANELS + "profiles_panel.ask_text", _text("Renamed"))
     w._rename_profile()
@@ -501,6 +516,13 @@ CASES = [
      "active General; Registers coupler 'General' boxes"),
     (change_engine_volume, set(),
      "Engine widgets change in place; no organ data changes"),
+    (change_engine_mode, {G, E},
+     "Generals availability depends on whether this app plays; the Engine "
+     "tab's selectable temperaments and status"),
+    (change_temperament, set(),
+     "the combo already shows the value; no other panel shows the tuning"),
+    (change_tuning_a4, set(),
+     "the spin box already shows the value; no other panel shows the tuning"),
     (rename_profile, {P}, "profile selector and active profile label"),
     (create_profile, ALL, "profile switch"),
     (create_empty_profile, ALL, "profile switch"),

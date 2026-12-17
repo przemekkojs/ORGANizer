@@ -11,9 +11,11 @@ from fractions import Fraction
 
 from sound.native_mixer import NativeMixer
 from sound.protocol import (
-    DrawnState, FullSync, KeyboardsChanged, NoteEvent, ReleaseAll,
-    SettingsChanged, Shutdown, VoiceAdded, VoiceChanged, VoiceRemoved,
+    DrawnState, FullSync, KeyboardModulation, KeyboardsChanged,
+    ModulationChanged, NoteEvent, ReleaseAll, SettingsChanged, Shutdown,
+    TuningChanged, VoiceAdded, VoiceChanged, VoiceRemoved,
 )
+from sound.tuning import EQUAL_440, Tuning
 from sound.voice import Voice
 
 DEFAULT_SAMPLE_RATE = 44100
@@ -41,6 +43,9 @@ class SoundEngineCore:
         self._sample_rate = DEFAULT_SAMPLE_RATE
         self._max_polyphony = DEFAULT_MAX_POLYPHONY
         self._master = 1.0
+        self.tuning: Tuning = EQUAL_440
+        self.mode = "synth"
+        self._modulation: dict[str, KeyboardModulation] = {}
         self._mixer = self._new_mixer()
         self._voices: dict[int, Voice] = {}
         self._keyboards: dict[str, tuple[int, tuple[int, ...]]] = {}
@@ -60,6 +65,8 @@ class SoundEngineCore:
             Shutdown: self._shutdown,
             ReleaseAll: lambda _msg: self._release_all(),
             FullSync: self._full_sync,
+            TuningChanged: self._tuning_changed,
+            ModulationChanged: self._modulation_changed,
         }
 
     # -- public API -----------------------------------------------------
@@ -82,7 +89,7 @@ class SoundEngineCore:
             return
         self._voices[msg.voice_id] = Voice(
             msg.voice_id, msg.name, msg.voice_type, parse_footage(msg.footage),
-            self._sample_rate)
+            self._sample_rate, tuning=self.tuning)
         self._sync()
 
     def _voice_changed(self, msg: VoiceChanged | VoiceAdded) -> None:
@@ -108,7 +115,19 @@ class SoundEngineCore:
         new = {kb_id: (int(ch), tuple(ids)) for kb_id, ch, ids in msg.keyboards}
         changed = {kb_id for kb_id, spec in new.items()
                    if self._keyboards.get(kb_id) != spec}
+        removed = self._keyboards.keys() - new.keys()
+        added = new.keys() - self._keyboards.keys()
+        # Free removed keyboards' buses before any new one asks for a bus.
+        for key in list(self._sounding):
+            if key[0] in removed:
+                self._stop(key)
+        for kb_id in sorted(removed):
+            self._modulation.pop(kb_id, None)
+            self._mixer.release_bus(kb_id)
         self._keyboards = new
+        for kb_id in new:
+            if kb_id in added and kb_id in self._modulation:
+                self._apply_modulation(self._modulation[kb_id])
         self._channel_kb = {ch: kb_id for kb_id, (ch, _) in new.items()}
         for channel in list(self._held):
             if channel not in self._channel_kb:
@@ -146,25 +165,48 @@ class SoundEngineCore:
             self._mixer.set_master(self._master)
             return
         self._sample_rate = int(msg.sample_rate)
-        self._replace_mixer()
+        self._install_mixer()
         for voice in self._voices.values():
             voice.set_sample_rate(self._sample_rate)
         self._sync()  # restart held notes on the new mixer
+
+    def _tuning_changed(self, msg: TuningChanged) -> None:
+        tuning = Tuning(msg.a4, msg.temperament)
+        if tuning == self.tuning:
+            return
+        self.tuning = tuning
+        self._install_mixer()
+        for voice in self._voices.values():
+            voice.set_tuning(tuning)
+        self._sync()
+
+    def _modulation_changed(self, msg: ModulationChanged) -> None:
+        old = self._modulation
+        self._modulation = {m.keyboard_id: m for m in msg.keyboards}
+        for kb_id in self._keyboards:
+            entry = self._modulation.get(kb_id)
+            if entry != old.get(kb_id):
+                self._apply_modulation(
+                    entry or KeyboardModulation(kb_id, None, False))
 
     def _shutdown(self, msg: Shutdown) -> None:
         self._release_all()
         self.shut_down = True
 
     def _full_sync(self, msg: FullSync) -> None:
-        self._release_all()
-        self._replace_mixer()  # frees the previous profile's sources
+        self._held.clear()
         self._voices.clear()
         self._keyboards = {}
         self._channel_kb = {}
         self._drawn = frozenset()
+        self._modulation = {}
+        self.tuning = Tuning(msg.tuning.a4, msg.tuning.temperament)
+        self.mode = msg.mode
+        self._install_mixer()  # frees the previous profile's sources
         for voice in msg.voices:
             self._voice_added(voice)
         self._keyboards_changed(msg.keyboards)
+        self._modulation_changed(msg.modulation)
         self._drawn_state(msg.drawn)
 
     # -- sounding -------------------------------------------------------
@@ -174,13 +216,21 @@ class SoundEngineCore:
         mixer.set_master(self._master)
         return mixer
 
-    def _replace_mixer(self) -> None:
-        self._mixer.release_all()
+    def _install_mixer(self) -> None:
+        """Replace the mixer; the caller rebuilds voices and calls ``_sync``."""
+        old = self._mixer
+        old.release_all()
         self._sounding.clear()
-        close = getattr(self._mixer, "close", None)
+        close = getattr(old, "close", None)
         if close is not None:
             close()
         self._mixer = self._new_mixer()
+        for kb_id in self._keyboards:
+            if kb_id in self._modulation:
+                self._apply_modulation(self._modulation[kb_id])
+
+    def _apply_modulation(self, entry: KeyboardModulation) -> None:
+        self._mixer.set_modulation(entry.keyboard_id, entry.swell, entry.tremolo)
 
     def _drop_voice_sound(self, voice_id: int) -> None:
         """Stop the voice's keys and free its sources."""

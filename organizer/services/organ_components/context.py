@@ -25,7 +25,7 @@ attributes exposed as properties here, components rely on the host providing:
   ``set_coupler``, ``set_general_active``, ``update_controller``, ``load_profile``;
 - private profile bookkeeping attributes: ``_combination_configs``,
   ``_crescendo_configs``, ``_profile_storage_errors``,
-  ``_startup_profile_error``.
+  ``_startup_profile_error``, ``_migration_errors``.
 
 A ``typing.Protocol`` was not used: the attribute set is large and partly
 mutable, so a docstring documents it instead without affecting behaviour.

@@ -8,12 +8,16 @@ is current.
 
 ## Pipes and voices
 
-- `pipes.py`: `VirtualPipe(note, footage, sample_rate, params=None)` and one
+- `pipes.py`: `VirtualPipe(note, footage, sample_rate, params=None, tuning)` and one
   subclass per voice type (`PIPE_CLASSES`: flute, string, principal, mixture,
   reed). `make_sound()` returns one band-limited period (`TABLE_SIZE` float32
   samples, peak 0.9) built with a single `np.fft.irfft`; inaudible pipes
   (above 0.45 x sample rate) return an empty array.
 - `frequency.py`: pitch from MIDI note and footage (8' = concert pitch).
+- `tuning.py`: `Tuning(a4, temperament)` is frozen; `key_cents` is 0 on every A,
+  `pipe_frequency(note, footage)` scales the tempered key to the footage.
+  `expression.py`: `swell_params(value)` (`None` = open) and `DEFAULT_TREMOLO`
+  (both numpy-free).
 - `voice.py`: `Voice(voice_id, name, voice_type, footage, sample_rate)` caches
   one pipe per note (`pipe(note)`); `update(...)` / `set_sample_rate(...)`
   drop the cache.
@@ -23,11 +27,14 @@ is current.
 - `sources.py`: `TableData` (table, attack, release) and `Layer` (source key,
   builder, rate, gain, pan); a pipe's `layers()` returns what it plays.
 - `native.py`: `load_native()` / `create_engine()` import the build from
-  `native/organ_engine/build/site` and check `API_VERSION`
+  `native/organ_engine/build/site` and check `API_VERSION` (2)
   (`NativeEngineUnavailable` otherwise); `source_hash()` detects stale builds.
 - `native_mixer.py`: `NativeMixer(engine, sample_rate, max_polyphony)` with
   `note_on(key, pipe, gain=DEFAULT_GAIN)`, `note_off`, `release_all`,
-  `set_master`, `set_max_polyphony`, `remove_sources(predicate)` and `close`.
+  `set_master`, `set_max_polyphony`, `set_modulation(keyboard_id, swell,
+  tremolo)`, `release_bus`, `remove_sources(predicate)` and `close`. Each
+  keyboard gets the lowest free bus; `release_bus` on a removed keyboard resets
+  it and frees it for reuse.
   Keys are `(keyboard_id, voice_id, note)`; each source is uploaded once.
 - `native/organ_engine`: wavetable sources, voice slots (beyond the polyphony
   limit releasing ones are stolen first, then the oldest sounding one, with a
@@ -44,11 +51,17 @@ is current.
   `NoteEvent`, `SettingsChanged` (sample rate, polyphony, master),
   `AudioConfigChanged` (device, buffer size, driver), `ReleaseAll` (release
   every pipe and forget held notes; voices, keyboards and the drawn state
-  stay), `Shutdown`, `FullSync`. Engine -> app: `Stage`, `Ready`, `Failed`
+  stay), `TuningChanged` (A4, temperament), `ModulationChanged` (per keyboard
+  `KeyboardModulation`: swell, `None` = open; tremolo), `Shutdown`, `FullSync`
+  (also `tuning`, `modulation`, `mode`). Engine -> app: `Stage`, `Ready`, `Failed`
   (fatal), `StreamStatus(open, error, driver)`,
   `Stats(active_pipes, underruns, limiter_active)`.
 - `core.py`: `SoundEngineCore(mixer_factory)` with `handle(message)`; what
-  sounds is held notes x drawn voices of the keyboard on that channel.
+  sounds is held notes x drawn voices of the keyboard on that channel. It holds
+  the current `tuning` and passes it to every `Voice`. `_install_mixer()` is the
+  only place that replaces the mixer (sample-rate change, tuning change,
+  `FullSync`); it frees the
+  old sources and reapplies the modulation.
 
 ## Process
 
@@ -69,7 +82,7 @@ is current.
   PortAudio index.
 - `settings.py`: `SoundSettings` / `SoundSettingsStore` (JSON, clamped);
   `driver` is `"shared"` or `"wasapi-exclusive"`; `max_polyphony` defaults to
-  2048.
+  2048. `save` keeps a legacy `"enabled"` key until the app's migration drops it.
 - Exclusive mode: a WASAPI exclusive stream. If it fails to open, the app saves
   shared and sends `AudioConfigChanged`.
 

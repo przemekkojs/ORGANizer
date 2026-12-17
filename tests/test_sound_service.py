@@ -18,6 +18,7 @@ from sound.protocol import (  # noqa: E402
     DrawnState, Failed, FullSync, KeyboardsChanged, NoteEvent, Ready,
     AudioConfigChanged, ReleaseAll, STREAM_STOPPED, SettingsChanged, Shutdown, Stage,
     Stats, StreamStatus, VoiceAdded, VoiceChanged, VoiceRemoved,
+    KeyboardModulation, ModulationChanged, TuningChanged,
 )
 from sound.settings import SoundSettings, SoundSettingsStore  # noqa: E402
 
@@ -101,7 +102,7 @@ def wait_for(condition, timeout=2.0):
 
 
 class Setup:
-    def __init__(self, tmp_path, enabled=True, exits_on_shutdown=True):
+    def __init__(self, tmp_path, mode="synth", exits_on_shutdown=True):
         _app()
         self.organ = OrganService(tmp_path / "organizer.json")
         self.organ.create_empty_profile("Sound")
@@ -110,10 +111,11 @@ class Setup:
             self.great.object_id, "Principal", VoiceType.PRINCIPAL, "8'")
         self.v2 = self.organ.add_voice(
             self.great.object_id, "Quint", VoiceType.FLUTE, "2 2/3'")
+        self.organ.state.engine_mode = mode
         self.driver = FakeDriver()
         self.midi = SimpleNamespace(driver=self.driver)
         self.store = SoundSettingsStore(tmp_path / "sound-engine.json")
-        self.store.save(SoundSettings(enabled=enabled))
+        self.store.save(SoundSettings())
         self.processes: list[FakeProcess] = []
         self.exits_on_shutdown = exits_on_shutdown
 
@@ -143,6 +145,11 @@ class Setup:
         self.process.started(self.service.settings.driver)
         self.service.poll()
 
+    def set_mode(self, mode):
+        """What a profile switch or a mode change does."""
+        self.organ.state.engine_mode = mode
+        self.service.sync_registry()
+
     def tap(self, channel, note, on):
         for listener in list(self.driver.listeners):
             listener(channel, note, on)
@@ -156,7 +163,7 @@ def setup(tmp_path):
 
 
 def test_settings_path_and_load(setup):
-    assert setup.service.settings.enabled is True
+    assert setup.service.settings == SoundSettings()
 
 
 def test_start_reports_running_after_stream_status_and_ready(setup):
@@ -353,34 +360,149 @@ def test_tap_drops_notes_when_not_running(setup):
     assert setup.process.messages(NoteEvent) == [NoteEvent(1, 62, True)]
 
 
-def test_disabling_stops_and_sends_shutdown(setup):
+def test_off_mode_stops_and_sends_shutdown(setup):
     setup.run()
     process = setup.process
-    setup.service.apply_settings(SoundSettings(enabled=False))
+    setup.set_mode("off")
     assert process.messages(Shutdown) == [Shutdown()]
     assert process.joined and process.closed and not process.terminated
     assert setup.statuses[-1] == "stopped"
-    assert setup.store.load().enabled is False
 
 
-def test_enabling_starts(tmp_path):
-    s = Setup(tmp_path, enabled=False)
+def test_off_mode_never_starts_the_process(tmp_path):
+    s = Setup(tmp_path, mode="off")
     try:
         s.service.start()
+        s.service.apply_settings(SoundSettings(device="Other"))
         assert s.processes == []
-        s.service.apply_settings(SoundSettings(enabled=True))
-        assert len(s.processes) == 1
-        assert s.statuses == ["starting"]
+        assert s.statuses == []
     finally:
         s.service.shutdown()
 
 
-def test_toggling_enabled_leaves_no_orphans(setup):
+def test_profile_switch_applies_the_mode(setup):
+    setup.run()
+    first = setup.process
+    setup.set_mode("off")
+    assert setup.service.status == "stopped"
+    assert first.closed and not first.alive
+    setup.set_mode("synth")
+    assert len(setup.processes) == 2
+    assert not first.alive
+    setup.process.started()
+    setup.service.poll()
+    assert wait_for(lambda: setup.process.messages(FullSync))
+    assert len(setup.process.messages(FullSync)) == 1
+
+
+def test_mode_off_before_ready_stops_the_process(setup):
+    setup.service.start()
+    setup.organ.state.engine_mode = "off"
+    setup.process.started()
+    setup.service.poll()
+    assert setup.service.status == "stopped"
+    assert setup.process.closed
+    assert setup.process.messages(FullSync) == []
+
+
+def test_toggling_the_mode_leaves_no_orphans(setup):
     for _ in range(3):
-        setup.service.apply_settings(SoundSettings(enabled=True))
-        setup.service.apply_settings(SoundSettings(enabled=False))
+        setup.set_mode("synth")
+        setup.set_mode("off")
     assert len(setup.processes) == 3
     assert all(not p.alive and p.closed for p in setup.processes)
+
+
+def test_sampler_profile_is_off_until_the_sampler_exists(setup):
+    setup.organ.state.engine_mode = "sampler"
+    assert setup.service.engine_mode == "off"
+    assert not setup.service.plays_locally()
+    setup.service.start()
+    assert setup.processes == []
+
+
+def test_full_sync_carries_tuning_modulation_and_mode(setup):
+    kb = setup.great.object_id
+    swell = setup.organ.add_controller("Swell", "Pedal", "dev", 11)
+    setup.organ.set_keyboard_swell(kb, swell.object_id)
+    swell.value, swell.value_received = 40, True
+    setup.organ.set_tuning(432.0, "vallotti")
+    setup.organ.set_tremolo_enabled(kb, True)
+    setup.run()
+    assert wait_for(lambda: setup.process.messages(FullSync))
+    sync = setup.process.messages(FullSync)[0]
+    assert sync.tuning == TuningChanged(432.0, "vallotti")
+    assert sync.modulation == ModulationChanged((KeyboardModulation(kb, 40, True),))
+    assert sync.mode == "synth"
+    setup.service.sync()
+    time.sleep(0.05)
+    assert setup.process.messages(TuningChanged) == []
+    assert setup.process.messages(ModulationChanged) == []
+
+
+def _swell_setup(setup, **attributes):
+    swell = setup.organ.add_controller("Swell", "Pedal", "dev", 11)
+    setup.organ.set_keyboard_swell(setup.great.object_id, swell.object_id)
+    for name, value in attributes.items():
+        setattr(swell, name, value)
+    return swell
+
+
+def _swell_of(setup):
+    return setup.service._modulation().keyboards[0].swell
+
+
+def test_swell_is_open_until_a_value_arrives(setup):
+    swell = _swell_setup(setup)
+    assert _swell_of(setup) is None
+    setup.organ.set_value("Swell", swell.object_id, 0)
+    assert _swell_of(setup) == 0
+
+
+def test_inactive_swell_is_open(setup):
+    _swell_setup(setup, value=40, value_received=True, active=False)
+    assert _swell_of(setup) is None
+
+
+def test_tuning_change_sends_tuning_changed_once(setup):
+    setup.run()
+    setup.organ.set_tuning(415.0, "meantone4")
+    setup.service.sync()
+    setup.service.sync()
+    assert wait_for(lambda: setup.process.messages(TuningChanged))
+    time.sleep(0.05)
+    assert setup.process.messages(TuningChanged) == [TuningChanged(415.0, "meantone4")]
+
+
+def test_tremolo_listener_sends_modulation(setup):
+    setup.run()
+    kb = setup.great.object_id
+    setup.organ.set_tremolo_enabled(kb, True)
+    assert wait_for(lambda: setup.process.messages(ModulationChanged))
+    assert setup.process.messages(ModulationChanged) == [
+        ModulationChanged((KeyboardModulation(kb, None, True),))]
+
+
+def test_shutdown_removes_the_tremolo_listener(setup, monkeypatch):
+    calls = []
+    monkeypatch.setattr(setup.service, "sync_modulation", lambda: calls.append(1))
+    setup.organ.set_tremolo_enabled(setup.great.object_id, True)
+    assert calls == [1]
+    setup.service.shutdown()
+    setup.organ.set_tremolo_enabled(setup.great.object_id, False)
+    assert calls == [1]
+
+
+def test_general_swell_moves_the_assigned_swell_in_the_engine(setup):
+    swell = _swell_setup(setup)
+    general = setup.organ.add_general_swell("All", "dev", 7)
+    setup.organ.assign_general_swell(general.object_id, swell.object_id, True)
+    setup.run()
+    setup.organ.set_value("General Swell", general.object_id, 90)
+    setup.service.poll()
+    assert wait_for(lambda: setup.process.messages(ModulationChanged))
+    assert setup.process.messages(ModulationChanged) == [ModulationChanged((
+        KeyboardModulation(setup.great.object_id, 90, False),))]
 
 
 def _fail_start(s):
@@ -409,11 +531,11 @@ def test_restart_class_change_in_error_state_retries(setup, change):
     assert setup.statuses == ["starting", "error", "starting"]
 
 
-def test_enabling_in_error_state_retries(setup):
+def test_mode_off_and_on_in_error_state_retries(setup):
     _fail_start(setup)
-    setup.service.apply_settings(SoundSettings(enabled=False))
+    setup.set_mode("off")
     assert setup.statuses[-1] == "stopped"
-    setup.service.apply_settings(SoundSettings(enabled=True))
+    setup.set_mode("synth")
     assert len(setup.processes) == 2
 
 
@@ -527,7 +649,7 @@ def test_disable_env_blocks_real_spawn(tmp_path, monkeypatch):
 # -- audio driver: restart and fallback to shared ---------------------------
 
 def _exclusive(s, factory=None):
-    s.store.save(SoundSettings(enabled=True, driver="wasapi-exclusive"))
+    s.store.save(SoundSettings(driver="wasapi-exclusive"))
     s.service._settings = s.store.load()
     if factory is not None:
         s.service._factory = factory
@@ -644,7 +766,7 @@ def test_limiter_clears_when_the_engine_stops(setup):
     assert changes == [True, False]
 
 
-def test_plays_locally_follows_enabled_and_disable_env(tmp_path, monkeypatch):
+def test_plays_locally_follows_the_mode_and_the_disable_env(tmp_path, monkeypatch):
     monkeypatch.setenv("ORGANIZER_DISABLE_SOUND", "1")
     s = Setup(tmp_path)
     try:
@@ -653,7 +775,7 @@ def test_plays_locally_follows_enabled_and_disable_env(tmp_path, monkeypatch):
         assert not s.service.plays_locally()
         monkeypatch.delenv("ORGANIZER_DISABLE_SOUND")
         assert s.service.plays_locally()
-        s.service._settings = SoundSettings(enabled=False)
+        s.organ.state.engine_mode = "off"
         assert not s.service.plays_locally()
     finally:
         s.service.shutdown()

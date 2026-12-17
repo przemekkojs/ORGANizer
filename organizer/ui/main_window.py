@@ -749,6 +749,7 @@ class MainWindow(
         self.sound_service.shutdown()
         # Persist a debounced Engine edit; after shutdown it cannot spawn.
         self._engine_flush()
+        self._engine_flush_tuning()
         self._perform(self.organ_service.flush)
         super().closeEvent(event)
 

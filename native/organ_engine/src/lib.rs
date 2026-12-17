@@ -9,6 +9,7 @@ pub mod limiter;
 pub mod pool;
 pub mod source;
 pub mod stats;
+pub mod svf;
 pub mod table;
 pub mod voices;
 

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use organ_engine::source::{Source, StartParams};
 use organ_engine::table::TableSource;
-use organ_engine::{Engine, EngineConfig};
+use organ_engine::{BusParam, Engine, EngineConfig};
 
 static COUNTING: AtomicBool = AtomicBool::new(false);
 static ALLOCS: AtomicUsize = AtomicUsize::new(0);
@@ -48,7 +48,12 @@ fn sine(cycles: usize) -> Arc<dyn Source> {
 /// Starts `instances` (more than the limit, so some are stolen), releases a
 /// third, removes one source and releases everything; then renders 50 blocks
 /// of 512 while counting and checks nothing was allocated or freed.
-fn check_render_does_not_allocate(threads: usize, instances: u64, limit: u32) -> (usize, u64) {
+fn check_render_does_not_allocate(
+    threads: usize,
+    instances: u64,
+    limit: u32,
+    modulate: bool,
+) -> (usize, u64) {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let engine = Engine::new(EngineConfig {
         sample_rate: 48000,
@@ -59,6 +64,25 @@ fn check_render_does_not_allocate(threads: usize, instances: u64, limit: u32) ->
     let ids: Vec<_> = (1..=4)
         .map(|c| engine.add_source(sine(c)).unwrap())
         .collect();
+    if modulate {
+        // Queued here, applied by the first counted render.
+        let values = [
+            (BusParam::Gain, 0.8),
+            (BusParam::SwellGain, 0.5),
+            (BusParam::SwellCutoff, 1500.0),
+            (BusParam::SwellWet, 1.0),
+            (BusParam::TremoloOn, 1.0),
+            (BusParam::TremoloRate, 7.0),
+            (BusParam::TremoloPitch, 25.0),
+            (BusParam::TremoloAmp, 0.3),
+            (BusParam::TremoloTone, 0.5),
+        ];
+        for bus in 0..8 {
+            for (param, value) in values {
+                engine.set_bus_param(bus, param, value);
+            }
+        }
+    }
     for h in 1..=instances {
         let params = StartParams {
             rate: 440.0 / 48000.0,
@@ -95,14 +119,19 @@ fn check_render_does_not_allocate(threads: usize, instances: u64, limit: u32) ->
 
 #[test]
 fn render_does_not_allocate_or_free() {
-    let (threads, _) = check_render_does_not_allocate(1, 300, 256);
+    let (threads, _) = check_render_does_not_allocate(1, 300, 256, false);
     assert_eq!(threads, 1);
 }
 
 #[test]
 fn render_does_not_allocate_with_workers() {
-    let (threads, worker_jobs) = check_render_does_not_allocate(4, 600, 512);
+    let (threads, worker_jobs) = check_render_does_not_allocate(4, 600, 512, false);
     let expected = 4.min(organ_engine::pool::usable_cpus());
     assert_eq!(threads, expected);
     assert_eq!(worker_jobs > 0, expected > 1, "the workers rendered");
+}
+
+#[test]
+fn render_does_not_allocate_with_swell_and_tremolo() {
+    check_render_does_not_allocate(4, 300, 256, true);
 }

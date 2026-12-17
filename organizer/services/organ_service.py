@@ -32,6 +32,8 @@ from organizer.services.organ_components.midi_assignments import MidiAssignmentM
 from organizer.services.organ_components.requests import ChangeRequestManager
 from organizer.services.organ_components.tremolos import TremoloManager
 from organizer.services.organ_components.panic import PanicManager
+from organizer.services.organ_components.sound_options import SoundOptionsManager
+from organizer.services.engine_mode_migration import migrate_legacy_engine_switch
 from organizer.services.profile_store import ProfileStorageError, ProfileStore
 
 logger = logging.getLogger(__name__)
@@ -52,9 +54,23 @@ class OrganService:
         self._requests = ChangeRequestManager(self._organ_ctx)
         self._tremolos = TremoloManager(self._organ_ctx)
         self._panic = PanicManager(self._organ_ctx)
+        self._sound_options = SoundOptionsManager(self._organ_ctx)
         if config_path is None:
             config_path = Path.home() / ".organizer" / "organizer.json"
         self._store = ConfigStore(config_path)
+        # Before anything is read: it rewrites the files loaded below.
+        self._migration_errors: list[str] = []
+        if self._store.path is not None:
+            directory = self._store.path.parent
+            try:
+                self._migration_errors = migrate_legacy_engine_switch(
+                    directory / "profiles",
+                    self._store.path,
+                    directory / "sound-engine.json",
+                )
+            except Exception as exc:  # must never block start-up
+                logger.exception("Engine mode migration failed")
+                self._migration_errors = [str(exc)]
         data = self._store.load()
         state = data.get("organizer", {})
         if not isinstance(state, dict):
@@ -89,6 +105,7 @@ class OrganService:
             self._profile_storage_errors.append(self._startup_profile_error)
             # LOG: logger.warning("Could not load the last-used instrument profile: %s", exc)
         self._profile_storage_errors.extend(self.profile_store.last_errors)
+        self._profile_storage_errors.extend(self._migration_errors)
 
     @property
     def config_path(self) -> Path | None:
@@ -171,6 +188,12 @@ class OrganService:
         channel: int | None = None,
     ) -> OrganKeyboard:
         return self._keyboards.add_keyboard(name, keyboard_type, device_id, channel)
+
+    def set_engine_mode(self, mode: str) -> None:
+        return self._sound_options.set_engine_mode(mode)
+
+    def set_tuning(self, a4: float, temperament: str) -> None:
+        return self._sound_options.set_tuning(a4, temperament)
 
     def console_keyboard_order(self) -> list[str]:
         return self._keyboards.console_keyboard_order()

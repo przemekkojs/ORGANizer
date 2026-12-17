@@ -1,14 +1,50 @@
-//! Output buses (one per keyboard later): gain now, the plan 2 modulation hook.
+//! Output buses (one per keyboard): tremolo, swell and gain.
 
+use crate::svf::{Svf, SvfCoefs};
 use crate::BLOCK;
 
 /// Gain smoothing time.
 pub const GAIN_RAMP_MS: f32 = 10.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[repr(u8)]
+#[repr(u32)]
 pub enum BusParam {
+    /// Linear, 0..=4.
     Gain = 0,
+    /// Linear, 0..=1.
+    SwellGain = 1,
+    /// Hz, 20..=0.49 * sample rate.
+    SwellCutoff = 2,
+    /// 0..=1, mix of the low-pass into the bus (0 = bypass).
+    SwellWet = 3,
+    /// On from 0.5.
+    TremoloOn = 4,
+    /// Hz, 0.5..=15.
+    TremoloRate = 5,
+    /// Peak pitch deviation in cents, 0..=100.
+    TremoloPitch = 6,
+    /// Peak amplitude deviation, 0..=0.9.
+    TremoloAmp = 7,
+    /// 0..=1, depth of the tone dip.
+    TremoloTone = 8,
+}
+
+impl BusParam {
+    pub fn from_index(i: u32) -> Option<BusParam> {
+        use BusParam::*;
+        const ALL: [BusParam; 9] = [
+            Gain,
+            SwellGain,
+            SwellCutoff,
+            SwellWet,
+            TremoloOn,
+            TremoloRate,
+            TremoloPitch,
+            TremoloAmp,
+            TremoloTone,
+        ];
+        ALL.get(i as usize).copied()
+    }
 }
 
 /// A stereo gain that moves to a new value linearly over `GAIN_RAMP_MS`, so
@@ -77,51 +113,231 @@ impl SmoothedGain {
     }
 }
 
+/// One-pole time constant of the swell gain, cutoff and wet mix.
+pub const SWELL_SMOOTH_MS: f32 = 30.0;
+/// Linear tremolo depth ramps.
+pub const TREMOLO_ON_MS: f32 = 250.0;
+pub const TREMOLO_OFF_MS: f32 = 150.0;
+/// Low-pass of the tremolo tone dip.
+pub const TREMOLO_TONE_HZ: f32 = 2500.0;
+/// No resonance peak.
+pub const SWELL_Q: f32 = 0.5;
+/// Frames between recomputations of the swell filter coefficients.
+pub const COEF_CHUNK: usize = 32;
+
+/// One step of a one-pole smoother, snapping once within `eps`. The state is
+/// `f64` so that small steps near the target do not round away.
+fn approach(value: &mut f64, target: f64, k: f64, eps: f64) {
+    *value += (target - *value) * k;
+    if (target - *value).abs() < eps {
+        *value = target;
+    }
+}
+
+/// Swell low-pass mix and gain.
+struct Swell {
+    gain: f64,
+    gain_target: f64,
+    cutoff: f64,
+    cutoff_target: f64,
+    wet: f64,
+    wet_target: f64,
+    /// Per-sample smoothing coefficient.
+    k: f64,
+    l: Svf,
+    r: Svf,
+}
+
+impl Swell {
+    fn process(&mut self, l: &mut [f32], r: &mut [f32], sample_rate: f32) {
+        let k = self.k;
+        // k for a whole chunk of `n` samples.
+        let chunk_k = |n: usize| 1.0 - (1.0 - k).powi(n as i32);
+        if self.wet == 0.0 && self.wet_target == 0.0 {
+            approach(&mut self.cutoff, self.cutoff_target, chunk_k(l.len()), 0.01);
+        } else {
+            if self.wet == 0.0 {
+                self.l.reset();
+                self.r.reset();
+            }
+            for (l, r) in l.chunks_mut(COEF_CHUNK).zip(r.chunks_mut(COEF_CHUNK)) {
+                approach(&mut self.cutoff, self.cutoff_target, chunk_k(l.len()), 0.01);
+                let c = SvfCoefs::new(self.cutoff as f32, SWELL_Q, sample_rate);
+                for (a, b) in l.iter_mut().zip(r.iter_mut()) {
+                    approach(&mut self.wet, self.wet_target, k, 1e-6);
+                    let w = self.wet as f32;
+                    *a += w * (self.l.low(&c, *a) - *a);
+                    *b += w * (self.r.low(&c, *b) - *b);
+                }
+            }
+        }
+        if self.gain != 1.0 || self.gain_target != 1.0 {
+            for (a, b) in l.iter_mut().zip(r.iter_mut()) {
+                approach(&mut self.gain, self.gain_target, k, 1e-6);
+                let g = self.gain as f32;
+                *a *= g;
+                *b *= g;
+            }
+        }
+    }
+}
+
+/// Tremolo: one LFO moving pitch, amplitude and tone together.
+struct Tremolo {
+    on: bool,
+    /// Ramps between 0 and 1.
+    depth: f32,
+    rate: f32,
+    pitch_cents: f32,
+    amp: f32,
+    tone: f32,
+    phase: f64,
+    /// Depth and depth * LFO of each frame of the prepared block.
+    depths: Box<[f32; BLOCK]>,
+    wave: Box<[f32; BLOCK]>,
+    /// One-pole coefficient and state of the tone low-pass.
+    lp_k: f32,
+    lp_l: f32,
+    lp_r: f32,
+}
+
 pub struct Bus {
     gain: SmoothedGain,
-    /// Per-frame pitch factor for `BlockCtx.pitch`; filled by `prepare` once a
-    /// bus modulates pitch (plan 2). Nothing does in plan 1.
+    swell: Swell,
+    tremolo: Tremolo,
+    /// Per-frame pitch factor for `BlockCtx.pitch`, filled by `prepare`.
     pitch: Box<[f32; BLOCK]>,
     pitch_active: bool,
+    sample_rate: f32,
 }
 
 impl Bus {
     pub fn new(sample_rate: f32) -> Bus {
-        Bus {
+        let mut bus = Bus {
             gain: SmoothedGain::new(1.0, sample_rate),
+            swell: Swell {
+                gain: 1.0,
+                gain_target: 1.0,
+                cutoff: 20000.0,
+                cutoff_target: 20000.0,
+                wet: 0.0,
+                wet_target: 0.0,
+                k: 0.0,
+                l: Svf::default(),
+                r: Svf::default(),
+            },
+            tremolo: Tremolo {
+                on: false,
+                depth: 0.0,
+                rate: 5.6,
+                pitch_cents: 10.0,
+                amp: 0.18,
+                tone: 0.15,
+                phase: 0.0,
+                depths: Box::new([0.0; BLOCK]),
+                wave: Box::new([0.0; BLOCK]),
+                lp_k: 0.0,
+                lp_l: 0.0,
+                lp_r: 0.0,
+            },
             pitch: Box::new([1.0; BLOCK]),
             pitch_active: false,
-        }
+            sample_rate: 1.0,
+        };
+        bus.set_sample_rate(sample_rate);
+        bus
     }
 
-    /// Non-finite values are ignored; gain is at least 0.
+    /// Non-finite values are ignored; the rest are clamped to the range of
+    /// the parameter (`BusParam`).
     pub fn set_param(&mut self, param: BusParam, value: f32) {
         if !value.is_finite() {
             return;
         }
+        let unit = value.clamp(0.0, 1.0);
         match param {
-            BusParam::Gain => self.gain.set(value.max(0.0)),
+            BusParam::Gain => self.gain.set(value.clamp(0.0, 4.0)),
+            BusParam::SwellGain => self.swell.gain_target = unit as f64,
+            BusParam::SwellCutoff => {
+                let top = (0.49 * self.sample_rate).max(20.0);
+                self.swell.cutoff_target = value.clamp(20.0, top) as f64;
+            }
+            BusParam::SwellWet => self.swell.wet_target = unit as f64,
+            BusParam::TremoloOn => self.tremolo.on = value >= 0.5,
+            BusParam::TremoloRate => self.tremolo.rate = value.clamp(0.5, 15.0),
+            BusParam::TremoloPitch => self.tremolo.pitch_cents = value.clamp(0.0, 100.0),
+            BusParam::TremoloAmp => self.tremolo.amp = value.clamp(0.0, 0.9),
+            BusParam::TremoloTone => self.tremolo.tone = unit,
         }
     }
 
-    /// A ramp in progress keeps its remaining time in milliseconds.
+    /// Recompute every coefficient, keeping the filter state. A ramp in
+    /// progress keeps its remaining time in milliseconds.
     pub fn set_sample_rate(&mut self, sample_rate: f32) {
+        let sample_rate = sample_rate.max(1.0);
+        self.sample_rate = sample_rate;
         self.gain.set_sample_rate(sample_rate);
+        self.swell.k = 1.0 - (-1.0 / (SWELL_SMOOTH_MS as f64 * 0.001 * sample_rate as f64)).exp();
+        self.tremolo.lp_k = 1.0 - (-std::f32::consts::TAU * TREMOLO_TONE_HZ / sample_rate).exp();
     }
 
-    /// Fill the per-frame modulation for the next `frames` (≤ `BLOCK`).
+    /// Advance the tremolo over the next `frames` (≤ `BLOCK`) and fill the
+    /// pitch buffer.
     pub fn prepare(&mut self, frames: usize) {
         debug_assert!(frames <= BLOCK);
+        let t = &mut self.tremolo;
+        self.pitch_active = t.on || t.depth > 0.0;
+        if !self.pitch_active {
+            return;
+        }
+        let ms = if t.on { TREMOLO_ON_MS } else { -TREMOLO_OFF_MS };
+        let step = 1.0 / (ms * 0.001 * self.sample_rate);
+        let advance = t.rate as f64 / self.sample_rate as f64;
+        let octaves = t.pitch_cents / 1200.0;
+        for i in 0..frames {
+            t.depth = (t.depth + step).clamp(0.0, 1.0);
+            // Snap within half a step, so rounding never stretches a ramp.
+            if t.depth < -0.5 * step {
+                t.depth = 0.0;
+            }
+            let wave = t.depth * (std::f64::consts::TAU * t.phase).sin() as f32;
+            t.depths[i] = t.depth;
+            t.wave[i] = wave;
+            self.pitch[i] = (octaves * wave).exp2();
+            t.phase = (t.phase + advance).fract();
+            if !t.on && t.depth == 0.0 {
+                t.phase = 0.0;
+            }
+        }
     }
 
-    /// The pitch buffer for `BlockCtx.pitch`, `None` when the bus does not
-    /// modulate pitch (always in plan 1).
+    /// The pitch buffer for `BlockCtx.pitch`, `None` while the tremolo depth
+    /// is 0 and not ramping.
     pub fn pitch(&self, frames: usize) -> Option<&[f32]> {
         self.pitch_active.then(|| &self.pitch[..frames])
     }
 
-    /// Apply the bus to its stereo sum in place.
+    /// Apply tremolo, swell and gain to the bus sum in place. While the
+    /// tremolo runs, `l`/`r` are the frames of the last `prepare`.
     pub fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
+        let t = &mut self.tremolo;
+        if self.pitch_active {
+            let frames = t.wave.iter().zip(t.depths.iter());
+            for ((a, b), (&wave, &depth)) in l.iter_mut().zip(r.iter_mut()).zip(frames) {
+                let amp = 1.0 + t.amp * wave;
+                *a *= amp;
+                *b *= amp;
+                // Darkest at the trough of the LFO.
+                let dip = t.tone * 0.5 * (depth - wave);
+                t.lp_l += t.lp_k * (*a - t.lp_l);
+                t.lp_r += t.lp_k * (*b - t.lp_r);
+                *a += dip * (t.lp_l - *a);
+                *b += dip * (t.lp_r - *b);
+            }
+        } else {
+            (t.lp_l, t.lp_r) = (0.0, 0.0);
+        }
+        self.swell.process(l, r, self.sample_rate);
         self.gain.process(l, r);
     }
 }
@@ -177,5 +393,22 @@ mod tests {
         bus.process(&mut l, &mut r); // 5 ms left = 480 frames
         assert!(l[478] > 0.0);
         assert_eq!(l[480], 0.0);
+    }
+
+    #[test]
+    fn table_source_follows_the_pitch_buffer() {
+        let mut bus = Bus::new(48000.0);
+        bus.set_param(BusParam::TremoloPitch, 100.0);
+        bus.set_param(BusParam::TremoloOn, 1.0);
+        let mut top = 1.0f32;
+        for block in 0..100 {
+            bus.prepare(BLOCK);
+            let pitch = bus.pitch(BLOCK).unwrap();
+            // Past the 250 ms ramp (12000 frames).
+            if block >= 12 {
+                top = pitch.iter().fold(top, |m, &p| m.max(p));
+            }
+        }
+        assert!((top - (100.0f32 / 1200.0).exp2()).abs() < 1e-5, "{top}");
     }
 }

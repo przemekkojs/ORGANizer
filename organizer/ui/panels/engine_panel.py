@@ -16,7 +16,6 @@ from dataclasses import replace
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -29,9 +28,12 @@ from PySide6.QtWidgets import (
 )
 
 from organizer.models.engine_options import (
+    DEFAULT_TEMPERAMENT,
     DEFAULT_TUNING_A4,
     MAX_TUNING_A4,
     MIN_TUNING_A4,
+    SELECTABLE_ENGINE_MODES,
+    SELECTABLE_TEMPERAMENTS,
 )
 from organizer.ui.dialogs.engine_startup_dialog import EngineStartupDialog
 from organizer.ui.render_scope import Panel
@@ -48,6 +50,8 @@ from sound.settings import (
 DEFAULT_DEVICE = "Default"
 _NOT_YET = "Not available yet: arrives with the new sound engine."
 _MODE_LABELS = (("Synthesizer", "synth"), ("Sampler", "sampler"), ("Off", "off"))
+_SAMPLER_LATER = "Arrives with the sampler."
+_SAMPLED_ONLY = "Only for sampled voices."
 _TEMPERAMENT_LABELS = (
     ("Equal", "equal"),
     ("Original (from samples)", "original"),
@@ -76,6 +80,12 @@ class EnginePanel:
         self._engine_debounce.setSingleShot(True)
         self._engine_debounce.setInterval(self.ENGINE_DEBOUNCE_MS)
         self._engine_debounce.timeout.connect(self._engine_flush)
+        # (active profile id,) of a pending A4 edit, else None.
+        self._engine_tuning_pending: tuple[str | None] | None = None
+        self._engine_tuning_debounce = QTimer(self)
+        self._engine_tuning_debounce.setSingleShot(True)
+        self._engine_tuning_debounce.setInterval(self.ENGINE_DEBOUNCE_MS)
+        self._engine_tuning_debounce.timeout.connect(self._engine_flush_tuning)
         self._engine_devices_listed = False
         self._engine_error_text = ""
         self._engine_last_status = self.sound_service.status
@@ -85,11 +95,6 @@ class EnginePanel:
         form_host = QWidget()
         form = QFormLayout(form_host)
         form.setContentsMargins(0, 0, 0, 0)
-
-        self.engine_enabled = QCheckBox("Enable sound engine")
-        self.engine_enabled.setObjectName("engine-enabled")
-        self.engine_enabled.setChecked(True)
-        form.addRow("", self.engine_enabled)
 
         self._engine_all_devices: list[str] = []
         self.engine_driver = QComboBox()
@@ -138,7 +143,7 @@ class EnginePanel:
         volume_row.addWidget(self.engine_volume_label)
         form.addRow("Master volume:", volume_row)
 
-        self._build_engine_placeholders(form)
+        self._build_engine_profile_options(form)
 
         self.engine_status = QLabel()
         self.engine_status.setObjectName("engine-status")
@@ -155,7 +160,6 @@ class EnginePanel:
         form.addRow("Activity:", self.engine_stats)
         self.engine_body.addWidget(form_host)
 
-        self.engine_enabled.toggled.connect(self._engine_enabled_toggled)
         self.engine_driver.currentIndexChanged.connect(self._engine_driver_changed)
         self.engine_device.currentIndexChanged.connect(
             lambda _i: self._engine_defer(device=self.engine_device.currentData()))
@@ -168,9 +172,13 @@ class EnginePanel:
             lambda value: self._engine_apply(max_polyphony=int(value)))
         self.engine_volume.valueChanged.connect(self._engine_volume_changed)
         self.engine_volume.sliderReleased.connect(self._engine_volume_released)
+        self.engine_mode.currentIndexChanged.connect(self._engine_mode_changed)
+        self.engine_temperament.currentIndexChanged.connect(
+            self._engine_temperament_changed)
+        self.engine_tuning.valueChanged.connect(self._engine_tuning_edited)
 
-    def _build_engine_placeholders(self, form: QFormLayout) -> None:
-        """Options the new engine will use; shown but disabled until then."""
+    def _build_engine_profile_options(self, form: QFormLayout) -> None:
+        """Per-profile engine mode and tuning (sample memory: not yet)."""
         self.engine_mode = QComboBox()
         self.engine_mode.setObjectName("engine-mode")
         for label, value in _MODE_LABELS:
@@ -182,6 +190,7 @@ class EnginePanel:
         self.engine_tuning.setRange(MIN_TUNING_A4, MAX_TUNING_A4)
         self.engine_tuning.setDecimals(1)
         self.engine_tuning.setSuffix(" Hz")
+        self.engine_tuning.setKeyboardTracking(False)
         self.engine_tuning.setValue(DEFAULT_TUNING_A4)
         form.addRow("Tuning (A4):", self.engine_tuning)
 
@@ -197,20 +206,39 @@ class EnginePanel:
             self.engine_sample_bits.addItem(f"{bits} bit", bits)
         form.addRow("Sample memory:", self.engine_sample_bits)
 
-        for widget in (self.engine_mode, self.engine_tuning,
-                       self.engine_temperament, self.engine_sample_bits):
-            widget.setEnabled(False)
-            widget.setToolTip(_NOT_YET)
+        self.engine_sample_bits.setEnabled(False)
+        self.engine_sample_bits.setToolTip(_NOT_YET)
 
-    def _render_engine_placeholders(self, settings) -> None:
+    def _render_engine_profile_options(self, settings) -> None:
         state = self.organ_service.state
-        self.engine_mode.setCurrentIndex(
-            max(self.engine_mode.findData(state.engine_mode), 0))
-        self.engine_tuning.setValue(state.tuning_a4)
-        self.engine_temperament.setCurrentIndex(
-            max(self.engine_temperament.findData(state.temperament), 0))
+        widgets = (self.engine_mode, self.engine_tuning, self.engine_temperament)
+        for widget in widgets:
+            widget.blockSignals(True)
+        try:
+            self._engine_enable_items(
+                self.engine_mode, SELECTABLE_ENGINE_MODES, _SAMPLER_LATER)
+            self._engine_enable_items(
+                self.engine_temperament,
+                SELECTABLE_TEMPERAMENTS[state.engine_mode], _SAMPLED_ONLY)
+            self.engine_mode.setCurrentIndex(
+                max(self.engine_mode.findData(state.engine_mode), 0))
+            self.engine_tuning.setValue(state.tuning_a4)
+            self.engine_temperament.setCurrentIndex(
+                max(self.engine_temperament.findData(state.temperament), 0))
+        finally:
+            for widget in widgets:
+                widget.blockSignals(False)
         self.engine_sample_bits.setCurrentIndex(
             max(self.engine_sample_bits.findData(settings.sample_bits), 0))
+
+    @staticmethod
+    def _engine_enable_items(combo: QComboBox, selectable, tooltip: str) -> None:
+        """Grey out the items not in ``selectable`` (still shown if current)."""
+        for index in range(combo.count()):
+            enabled = combo.itemData(index) in selectable
+            combo.model().item(index).setEnabled(enabled)
+            combo.setItemData(index, None if enabled else tooltip,
+                              Qt.ItemDataRole.ToolTipRole)
 
     def _connect_engine(self) -> None:
         service = self.sound_service
@@ -223,16 +251,16 @@ class EnginePanel:
     # ---- render (sync widgets from settings) -----------------------------
     def _render_engine(self) -> None:
         self._engine_flush()  # widgets must not revert a pending edit
+        self._engine_flush_tuning()
         settings = self.sound_service.settings
-        self._render_engine_placeholders(settings)
+        self._render_engine_profile_options(settings)
         widgets = (
-            self.engine_enabled, self.engine_driver, self.engine_device, self.engine_buffer,
+            self.engine_driver, self.engine_device, self.engine_buffer,
             self.engine_rate, self.engine_polyphony, self.engine_volume,
         )
         for widget in widgets:
             widget.blockSignals(True)
         try:
-            self.engine_enabled.setChecked(settings.enabled)
             self.engine_driver.setCurrentIndex(
                 max(self.engine_driver.findData(settings.driver), 0))
             self._engine_fill_devices()
@@ -308,12 +336,6 @@ class EnginePanel:
         self._engine_defer(driver=driver, device=device)
 
     # ---- widget -> settings ----------------------------------------------
-    def _engine_enabled_toggled(self, on: bool) -> None:
-        """A user edit (not a status slot): whether the engine plays decides
-        whether registers are available without the host port."""
-        self._engine_apply(enabled=bool(on))
-        self._refresh(Panel.GENERALS)
-
     def _engine_apply(self, **changes) -> None:
         current = self.sound_service.settings
         updated = replace(current, **changes)
@@ -343,11 +365,51 @@ class EnginePanel:
     def _engine_volume_label_update(self) -> None:
         self.engine_volume_label.setText(f"{self.engine_volume.value()}%")
 
+    # ---- widget -> profile -----------------------------------------------
+    def _engine_mode_changed(self, _index: int) -> None:
+        mode = self.engine_mode.currentData()
+        self._perform(lambda: self.organ_service.set_engine_mode(mode))
+        self._engine_replace_unselectable_temperament()
+        self.sound_service.sync_registry()
+        # Register availability depends on whether this app plays.
+        self._refresh(Panel.GENERALS, Panel.ENGINE)
+
+    def _engine_replace_unselectable_temperament(self) -> None:
+        """After a mode change only: a stored one stays shown on profile load."""
+        self._engine_flush_tuning()
+        state = self.organ_service.state
+        if state.temperament not in SELECTABLE_TEMPERAMENTS[state.engine_mode]:
+            self._engine_set_tuning(state.tuning_a4, DEFAULT_TEMPERAMENT)
+
+    def _engine_temperament_changed(self, _index: int) -> None:
+        temperament = self.engine_temperament.currentData()
+        self._engine_flush_tuning()
+        self._engine_set_tuning(self.organ_service.state.tuning_a4, temperament)
+
+    def _engine_tuning_edited(self, _value: float) -> None:
+        self._engine_tuning_pending = (self.organ_service.active_profile_id,)
+        self._engine_tuning_debounce.start()
+
+    def _engine_flush_tuning(self) -> None:
+        """Apply a pending A4 edit now (timer, render, close). An edit made
+        in a profile that is no longer the active one is dropped."""
+        self._engine_tuning_debounce.stop()
+        pending, self._engine_tuning_pending = self._engine_tuning_pending, None
+        if pending == (self.organ_service.active_profile_id,):
+            self._engine_set_tuning(
+                self.engine_tuning.value(), self.organ_service.state.temperament)
+
+    def _engine_set_tuning(self, a4: float, temperament: str) -> None:
+        self._perform(lambda: self.organ_service.set_tuning(a4, temperament))
+        self.sound_service.sync_tuning()
+
     # ---- service -> widgets ----------------------------------------------
     def _engine_show_status(self, status: str) -> None:
         text = _STATUS_TEXT.get(status, status)
         if status == "error" and self._engine_error_text:
             text = f"Error: {self._engine_error_text}"
+        if self.sound_service.engine_mode == "off":
+            text = "Off for this profile"
         self.engine_status.setText(text)
         self.engine_status.setProperty("state", status)
         style = self.engine_status.style()

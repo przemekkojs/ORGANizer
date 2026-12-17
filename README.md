@@ -36,7 +36,7 @@ On/Off or Control Change from ORGANizer it must send exactly the same message
 made inside Hauptwerk are sent on the same port and update ORGANizer. If a port
 is missing the app starts anyway, reports which port is unavailable, and changes
 that need Hauptwerk are refused with an error (unless the built-in sound engine
-is enabled, see [Engine tab](#engine-tab-built-in-sound-engine)). An old configuration naming the
+has a Simulation other than Off, see [Engine tab](#engine-tab-built-in-sound-engine)). An old configuration naming the
 single `ORGANizer` port is migrated to the two new names; there is no
 single-port fallback.
 
@@ -320,29 +320,39 @@ every keyboard note (after channel couplers) still goes to Hauptwerk on
 keyboard here. Each voice sounds at its footage pitch (8' = concert pitch,
 4' an octave up, 2 2/3' a twelfth up) with a simple timbre from its voice type
 (flute, string, principal, mixture, reed). Generals, Swells and other control
-messages never sound; registers drawn by a General, Crescendo or combination
-sound like hand-drawn ones, and cancelled voices are silent.
+messages never sound themselves; registers drawn by a General, Crescendo or
+combination sound like hand-drawn ones, and cancelled voices are silent. A keyboard's
+**Swell** (the one assigned to it on the Keyboards tab) opens and closes its
+sound; it stays open while the swell is inactive or has not received a value
+in this session (slider, MIDI or General Swell) and its **Tremolo** switch adds a pitch, amplitude and tone wobble.
+
+The sound is chosen per profile in **Simulation** (Synthesizer, or Off; Sampler
+is listed and arrives later). A4 (380-480 Hz) and the temperament tune the keys.
 
 It also works without Hauptwerk: while the loopMIDI ports are missing and the
-engine is enabled, registers, Generals and Crescendo change in the app at once,
+Simulation is not Off, registers, Generals and Crescendo change in the app at once,
 and nothing is sent to or awaited from Hauptwerk (assigned devices still
-confirm). If the engine is enabled but failed, they still change, silently.
+confirm). If the Simulation is on but the engine failed, they still change, silently.
 
 The engine runs in its own process. At startup a progress dialog shows its
 stages (starting, loading the sound engine and opening the audio device) and
 closes when it is ready; if it fails, the dialog shows the error.
 The **Engine** tab has:
 
-- **Enable sound engine**: uncheck it to stop the engine completely (Hauptwerk
-  is unaffected); check it to start it again.
+- **Simulation**: *Synthesizer* plays the drawn voices; *Off* stops the engine
+  completely (Hauptwerk is unaffected); back to *Synthesizer* starts it again.
+  It is saved in the profile.
+- **Tuning (A4)** (380-480 Hz, default 440) and **Temperament**: the keys follow
+  them, and both are saved in the profile with the Simulation. *Original* (from
+  samples) is only selectable with Off until the sampler arrives.
 - **Audio device** (Default or a listed output, shown as
   `name, host API` - for example `Speakers, Windows WASAPI` - because the same
   device appears once per Windows audio API; **Refresh** relists them),
   **Buffer size** and **Sample rate**: changing these reopens the audio stream
   inside the running engine (a short gap). A device saved by bare name in older
   settings opens as its first match. If a stream cannot open, or stops by
-  itself (device unplugged), change the buffer size or device, or switch the
-  engine off and on, to try again.
+  itself (device unplugged), change the buffer size or device, or set the
+  Simulation to Off and back, to try again.
 - **Driver**: *Windows default (shared)* (the normal Windows mixer) or *WASAPI
   exclusive* (lowest latency; takes the device for itself and lists WASAPI
   devices only). If the exclusive stream fails to open (for example another app

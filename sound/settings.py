@@ -19,7 +19,6 @@ SAMPLE_BITS = (16, 24)
 
 @dataclass
 class SoundSettings:
-    enabled: bool = True
     device: str | None = None
     buffer_size: int = 512
     sample_rate: int = 48000
@@ -44,6 +43,42 @@ def _is_num(v) -> bool:
         return False
 
 
+def _write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _read_object(path: Path) -> dict:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def read_legacy_enabled(path: Path) -> bool | None:
+    """The stored global engine switch, or None if the file has none."""
+    value = _read_object(path).get("enabled")
+    return value if isinstance(value, bool) else None
+
+
+def drop_legacy_enabled(path: Path) -> None:
+    data = _read_object(path)
+    if "enabled" in data:
+        del data["enabled"]
+        _write_json(Path(path), data)
+
+
 class SoundSettingsStore:
     def __init__(self, path: Path):
         self.path = Path(path)
@@ -56,8 +91,6 @@ class SoundSettingsStore:
             return s
         if not isinstance(data, dict):
             return s
-        if isinstance(data.get("enabled"), bool):
-            s.enabled = data["enabled"]
         if isinstance(data.get("device"), str):
             s.device = data["device"]
         if _is_num(data.get("buffer_size")):
@@ -77,15 +110,10 @@ class SoundSettingsStore:
         return s
 
     def save(self, settings: SoundSettings) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=self.path.parent, suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(asdict(settings), f, indent=2)
-            os.replace(tmp, self.path)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+        data = asdict(settings)
+        # A legacy "enabled" marks a pending migration: keep it until
+        # drop_legacy_enabled removes it.
+        stored = _read_object(self.path)
+        if "enabled" in stored:
+            data["enabled"] = stored["enabled"]
+        _write_json(self.path, data)

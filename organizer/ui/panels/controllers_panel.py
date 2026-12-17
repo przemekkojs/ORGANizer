@@ -444,6 +444,7 @@ class ControllersPanel:
             label.setText(
                 self._controller_value_text(self._controller_kind(item), item)
             )
+        self.sound_service.sync_modulation()  # swells drive the engine
 
     def _controller_value_text(
         self, kind: str, controller: ControllerObject

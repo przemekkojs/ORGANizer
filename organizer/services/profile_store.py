@@ -15,8 +15,8 @@ from organizer.services.profile_validation import (
 
 
 class ProfileStore:
-    VERSION = 2
-    SUPPORTED_VERSIONS = (1, 2)
+    VERSION = 3  # 3: may carry engine options
+    SUPPORTED_VERSIONS = (1, 2, 3)
     COMBINATION_COUNT = 10_000
 
     def __init__(self, directory: str | Path) -> None:

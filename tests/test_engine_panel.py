@@ -2,7 +2,6 @@
 import os
 import sys
 import types
-from dataclasses import replace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -10,8 +9,8 @@ import pytest  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication,
-    QCheckBox,
     QComboBox,
+    QDoubleSpinBox,
     QLabel,
     QProgressBar,
     QPushButton,
@@ -71,7 +70,7 @@ def env(tmp_path, monkeypatch):
 @pytest.fixture
 def loaded(tmp_path):
     window, midi, lister = _make(tmp_path, SoundSettings(
-        enabled=True, device="Headphones", buffer_size=1024,
+        device="Headphones", buffer_size=1024,
         sample_rate=96000, max_polyphony=128, master_volume=0.5,
     ))
     yield window, lister
@@ -113,9 +112,8 @@ def test_engine_tab_exists_and_is_owned_by_engine_panel(env):
     assert PANEL_TAB_KEYS[Panel.ENGINE] == "Engine"
 
 
-def test_widgets_have_object_names_and_enabled_by_default(env):
+def test_widgets_have_object_names(env):
     window, _ = env
-    assert _w(window, QCheckBox, "engine-enabled").isChecked()
     _w(window, QComboBox, "engine-device")
     buffer = _w(window, QSpinBox, "engine-buffer")
     assert (buffer.minimum(), buffer.maximum()) == (64, 4096)
@@ -127,15 +125,6 @@ def test_widgets_have_object_names_and_enabled_by_default(env):
     assert (volume.minimum(), volume.maximum()) == (0, 100)
     _w(window, QLabel, "engine-status")
     _w(window, QLabel, "engine-stats")
-
-
-def test_unchecking_enabled_applies_disabled_settings(env, monkeypatch):
-    window, _ = env
-    calls = _spy(window, monkeypatch)
-    _w(window, QCheckBox, "engine-enabled").setChecked(False)
-    assert len(calls) == 1
-    assert calls[0] == replace(SoundSettings(), enabled=False)
-    assert window.sound_service.settings.enabled is False
 
 
 def test_widgets_reflect_loaded_settings(loaded):
@@ -219,21 +208,6 @@ def test_non_restart_changes_apply_immediately(env, monkeypatch):
     assert calls[-1].max_polyphony == 2049
     _w(window, QSlider, "engine-volume").setValue(10)
     assert calls[-1].master_volume == pytest.approx(0.1)
-
-
-def test_enabled_toggle_refreshes_generals(env, monkeypatch):
-    # Whether the engine plays decides register availability without the host.
-    window, _ = env
-    calls = _spy(window, monkeypatch)
-    refreshed = []
-    original = window._refresh
-    monkeypatch.setattr(
-        window, "_refresh", lambda *panels: (refreshed.append(panels), original(*panels))
-    )
-    enabled = _w(window, QCheckBox, "engine-enabled")
-    enabled.setChecked(not enabled.isChecked())
-    assert calls[-1].enabled is enabled.isChecked()
-    assert (Panel.GENERALS,) in refreshed
 
 
 def test_pending_change_is_flushed_on_close(tmp_path):
@@ -534,3 +508,183 @@ def test_driver_fallback_shows_warning_and_updates_combo(env, monkeypatch):
     QApplication.processEvents()
     assert len(shown) == 1 and "busy" in shown[0]
     assert _driver_combo(window).currentData() == "shared"
+
+
+# ---- profile sound options -------------------------------------------------
+
+def _calls(monkeypatch, target, name):
+    """Record the calls of ``target.name`` and pass them through."""
+    calls = []
+    original = getattr(target, name)
+
+    def spy(*args):
+        calls.append(args)
+        return original(*args)
+
+    monkeypatch.setattr(target, name, spy)
+    return calls
+
+
+def _choose(window, name, data):
+    combo = _w(window, QComboBox, name)
+    combo.setCurrentIndex(combo.findData(data))
+
+
+def _item(combo, data):
+    return combo.model().item(combo.findData(data))
+
+
+def test_mode_combo_is_enabled_and_sampler_is_disabled(env):
+    window, _ = env
+    _show_engine(window)
+    combo = _w(window, QComboBox, "engine-mode")
+    assert combo.isEnabled()
+    assert [combo.itemText(i) for i in range(combo.count())] == [
+        "Synthesizer", "Sampler", "Off"]
+    assert _item(combo, "synth").isEnabled() and _item(combo, "off").isEnabled()
+    assert not _item(combo, "sampler").isEnabled()
+    assert _item(combo, "sampler").toolTip() == "Arrives with the sampler."
+    assert not _w(window, QComboBox, "engine-sample-bits").isEnabled()
+
+
+def test_choosing_off_stops_the_engine_and_refreshes_generals(env, monkeypatch):
+    window, _ = env
+    _show_engine(window)
+    synced = _calls(monkeypatch, window.sound_service, "sync_registry")
+    refreshed = _calls(monkeypatch, window, "_refresh")
+    _choose(window, "engine-mode", "off")
+    assert window.organ_service.state.engine_mode == "off"
+    assert len(synced) == 1
+    assert (Panel.GENERALS, Panel.ENGINE) in refreshed
+    status = _w(window, QLabel, "engine-status")
+    assert status.text() == "Off for this profile"
+    generals = window.render_stats[Panel.GENERALS.name]
+    window.tab_widget.setCurrentIndex(
+        next(i for i in range(window.tab_widget.count())
+             if window.tab_widget.tabText(i) == PANEL_TAB_KEYS[Panel.GENERALS]))
+    assert window.render_stats[Panel.GENERALS.name] > generals
+    _show_engine(window)
+    _choose(window, "engine-mode", "synth")
+    assert status.text() == "Stopped"
+
+
+def test_stored_sampler_mode_is_shown_but_not_selectable(env):
+    window, _ = env
+    window.organ_service.set_engine_mode("sampler")
+    _show_engine(window)
+    window._refresh(Panel.ENGINE)
+    combo = _w(window, QComboBox, "engine-mode")
+    assert combo.currentData() == "sampler"
+    assert not _item(combo, "sampler").isEnabled()
+    assert window.organ_service.state.engine_mode == "sampler"
+
+
+def test_original_temperament_is_disabled_in_synth_mode(env):
+    window, _ = env
+    _show_engine(window)
+    combo = _w(window, QComboBox, "engine-temperament")
+    assert combo.isEnabled()
+    assert not _item(combo, "original").isEnabled()
+    assert _item(combo, "original").toolTip() == "Only for sampled voices."
+    assert _item(combo, "vallotti").isEnabled()
+    _choose(window, "engine-mode", "off")
+    assert _item(combo, "original").isEnabled()
+    assert not _item(combo, "original").toolTip()
+
+
+def test_mode_change_replaces_an_unselectable_temperament(env, monkeypatch):
+    window, _ = env
+    _show_engine(window)
+    _choose(window, "engine-mode", "off")
+    _choose(window, "engine-temperament", "original")
+    synced = _calls(monkeypatch, window.sound_service, "sync_tuning")
+    _choose(window, "engine-mode", "synth")
+    state = window.organ_service.state
+    assert state.temperament == "equal"
+    assert _w(window, QComboBox, "engine-temperament").currentData() == "equal"
+    assert synced
+    window.organ_service.load_profile(window.organ_service.active_profile_id)
+    assert window.organ_service.state.temperament == "equal"
+
+
+def test_stored_unselectable_temperament_is_shown(env):
+    window, _ = env
+    window.organ_service.set_tuning(440.0, "original")
+    _show_engine(window)
+    window._refresh(Panel.ENGINE)
+    assert _w(window, QComboBox, "engine-temperament").currentData() == "original"
+    assert window.organ_service.state.temperament == "original"
+
+
+def test_temperament_change_applies_immediately(env, monkeypatch):
+    window, _ = env
+    _show_engine(window)
+    synced = _calls(monkeypatch, window.sound_service, "sync_tuning")
+    _choose(window, "engine-temperament", "vallotti")
+    assert window.organ_service.state.temperament == "vallotti"
+    assert synced
+
+
+def test_tuning_edits_are_debounced(env, monkeypatch):
+    window, _ = env
+    _show_engine(window)
+    calls = _calls(monkeypatch, window.organ_service, "set_tuning")
+    synced = _calls(monkeypatch, window.sound_service, "sync_tuning")
+    spin = _w(window, QDoubleSpinBox, "engine-tuning")
+    assert spin.isEnabled()
+    for value in (441, 442, 443):
+        spin.setValue(value)
+    assert calls == [] and window._engine_tuning_debounce.isActive()
+    window._engine_tuning_debounce.timeout.emit()
+    assert calls == [(443.0, "equal")]
+    assert synced
+    window._engine_tuning_debounce.setInterval(1)  # the real timer too
+    spin.setValue(444)
+    QTest.qWait(50)
+    assert calls[-1] == (444.0, "equal")
+
+
+def test_pending_tuning_is_flushed_by_a_render_and_on_close(env):
+    window, _ = env
+    _show_engine(window)
+    spin = _w(window, QDoubleSpinBox, "engine-tuning")
+    spin.setValue(442)
+    window._refresh(Panel.ENGINE)
+    assert window.organ_service.state.tuning_a4 == spin.value() == 442
+    spin.setValue(415)
+    window.close()
+    assert window.organ_service.state.tuning_a4 == 415
+
+
+def test_profile_load_resyncs_the_controls(env):
+    window, _ = env
+    _show_engine(window)
+    organ = window.organ_service
+    spin = _w(window, QDoubleSpinBox, "engine-tuning")
+    other = organ.active_profile_id
+    organ.set_tuning(432.0, "vallotti")
+    organ.set_engine_mode("off")
+    organ.create_empty_profile("Second")
+    window._render_all()
+    assert spin.value() == 440
+    spin.setValue(450)  # still pending: must not leak into the loaded profile
+    organ.load_profile(other)
+    window._render_all()
+    assert (organ.state.tuning_a4, spin.value()) == (432, 432)
+    assert _w(window, QComboBox, "engine-temperament").currentData() == "vallotti"
+    assert _w(window, QComboBox, "engine-mode").currentData() == "off"
+
+
+def test_swell_slider_sends_modulation(env, monkeypatch):
+    window, _ = env
+    window.organ_service.add_controller("Swell", "Swell", "Device")
+    window._refresh(Panel.CONTROLLERS)
+    window.tab_widget.setCurrentIndex(
+        next(i for i in range(window.tab_widget.count())
+             if window.tab_widget.tabText(i) == PANEL_TAB_KEYS[Panel.CONTROLLERS]))
+    synced = _calls(monkeypatch, window.sound_service, "sync_modulation")
+    swell = window.organ_service.state.swells[0]
+    slider, _label = window._controller_views[swell.object_id]
+    slider.setValue(40)
+    assert swell.value == 40
+    assert synced

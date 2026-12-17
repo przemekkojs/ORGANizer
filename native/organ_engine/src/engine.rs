@@ -306,6 +306,17 @@ impl Engine {
         self.audio.busy.store(busy, Ordering::SeqCst);
     }
 
+    /// Test hook: did the bus modulate pitch in the last block? `false` while
+    /// a render is in progress.
+    #[doc(hidden)]
+    pub fn debug_bus_pitch_active(&self, bus: u8) -> bool {
+        self.audio.try_enter().is_some_and(|a| {
+            a.buses
+                .get(bus as usize)
+                .is_some_and(|b| b.pitch(0).is_some())
+        })
+    }
+
     /// Test hook: render jobs run on worker threads (not the audio thread)
     /// since the engine was made.
     #[doc(hidden)]

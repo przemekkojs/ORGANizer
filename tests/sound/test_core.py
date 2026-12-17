@@ -4,12 +4,14 @@ from fractions import Fraction
 import pytest
 
 from sound.core import SoundEngineCore, parse_footage
+from sound.native_mixer import NativeMixer
 from sound.protocol import (
-    DrawnState, Failed, FullSync, KeyboardsChanged, NoteEvent, Ready,
-    ReleaseAll, SettingsChanged, Shutdown, Stage, Stats, VoiceAdded, VoiceChanged,
-    VoiceRemoved,
+    DrawnState, Failed, FullSync, KeyboardModulation, KeyboardsChanged,
+    ModulationChanged, NoteEvent, Ready, ReleaseAll, SettingsChanged, Shutdown,
+    Stage, Stats, TuningChanged, VoiceAdded, VoiceChanged, VoiceRemoved,
 )
-from tests.sound.fakes import MixerFactory
+from sound.tuning import EQUAL_440, Tuning
+from tests.sound.fakes import FakeNativeEngine, MixerFactory
 
 PRINCIPAL = VoiceAdded(1, "Principal", "principal", "8")
 QUINT = VoiceAdded(2, "Quint", "flute", "2 2/3")
@@ -41,7 +43,9 @@ def test_messages_are_frozen_and_picklable():
             KeyboardsChanged((("GO", 1, (1, 2)),)), DrawnState(frozenset({1})),
             NoteEvent(1, 60, True), SettingsChanged(48000, 128, 0.5), Shutdown(),
             FullSync((PRINCIPAL,), KeyboardsChanged(()), DrawnState(frozenset())),
-            Stage("compiling", 0.5), Ready(), Failed("x"), Stats(3, 0)]
+            Stage("compiling", 0.5), Ready(), Failed("x"), Stats(3, 0),
+            TuningChanged(415.0, "equal"),
+            ModulationChanged((KeyboardModulation("GO", 64, True),))]
     for m in msgs:
         assert pickle.loads(pickle.dumps(m)) == m
     with pytest.raises(Exception):
@@ -287,3 +291,113 @@ def test_shutdown_releases_all():
     core.handle(Shutdown())
     assert f.mixer.sounding == {}
     assert core.shut_down
+
+
+TWO = (("GO", 1, (1,)), ("SW", 2, (1,)))
+
+
+def modulation(*entries):
+    return ModulationChanged(tuple(KeyboardModulation(*e) for e in entries))
+
+
+def modulation_calls(mixer):
+    return [c[1:] for c in mixer.calls if c[0] == "set_modulation"]
+
+
+def test_tuning_change_closes_the_old_mixer_and_restarts_held_notes():
+    core, f = make_core()
+    core.handle(NoteEvent(1, 69, True))
+    core.handle(TuningChanged(415.0, "equal"))
+    assert len(f.created) == 2 and f.created[-2].closed
+    assert f.mixer.frequency(("GO", 1, 69)) == pytest.approx(415.0)
+    assert core.tuning == Tuning(415.0, "equal")
+
+
+def test_same_tuning_is_a_noop():
+    core, f = make_core()
+    core.handle(TuningChanged(440.0, "equal"))
+    assert len(f.created) == 1 and core.tuning == EQUAL_440
+
+
+def test_temperament_reaches_pipe_frequencies():
+    core, f = make_core()
+    core.handle(NoteEvent(1, 60, True))
+    core.handle(TuningChanged(440.0, "meantone4"))
+    expected = Tuning(440.0, "meantone4").key_frequency(60)
+    assert f.mixer.frequency(("GO", 1, 60)) == pytest.approx(expected)
+    # A voice added later is built with the tuning too.
+    core.handle(VoiceAdded(3, "Gamba", "string", "8"))
+    core.handle(DrawnState(frozenset({3})))
+    assert f.mixer.frequency(("GO", 3, 60)) == pytest.approx(expected)
+
+
+def test_modulation_changes_only_send_differences():
+    core, f = make_core(keyboards=TWO)
+    core.handle(modulation(("GO", None, False), ("SW", 10, False)))
+    before = len(modulation_calls(f.mixer))
+    core.handle(modulation(("GO", None, False), ("SW", 20, False)))
+    assert modulation_calls(f.mixer)[before:] == [("SW", 20, False)]
+
+
+def test_new_mixer_reapplies_modulation_before_notes():
+    core, f = make_core(keyboards=TWO)
+    core.handle(modulation(("GO", None, False), ("SW", 0, True)))
+    core.handle(NoteEvent(2, 60, True))
+    core.handle(SettingsChanged(48000, 64, 0.5))
+    kinds = [c[0] for c in f.mixer.calls]
+    assert ("set_modulation", "SW", 0, True) in f.mixer.calls[:kinds.index("on")]
+    assert kinds[:2] == ["set_modulation", "set_modulation"]
+
+
+def test_full_sync_applies_tuning_mode_and_modulation():
+    core, f = make_core()
+    core.handle(modulation(("GO", 1, True)))
+    core.handle(FullSync(
+        voices=(PRINCIPAL,), keyboards=KeyboardsChanged((("GO", 1, (1,)),)),
+        drawn=DrawnState(frozenset({1})),
+        tuning=TuningChanged(432.0, "vallotti"),
+        modulation=modulation(("GO", 64, False)), mode="synth"))
+    assert core.tuning == Tuning(432.0, "vallotti")
+    assert core.mode == "synth"
+    assert modulation_calls(f.mixer) == [("GO", 64, False)]  # no stale entry
+    core.handle(NoteEvent(1, 69, True))
+    assert f.mixer.frequency(("GO", 1, 69)) == pytest.approx(432.0)
+
+
+def test_modulation_sent_before_its_keyboard_is_applied_when_it_appears():
+    core, f = make_core(keyboards=(("GO", 1, (1,)),))
+    core.handle(NoteEvent(2, 60, True))
+    core.handle(modulation(("GO", None, False), ("SW", 5, False)))
+    assert modulation_calls(f.mixer) == [("GO", None, False)]
+    core.handle(KeyboardsChanged(TWO))
+    assert modulation_calls(f.mixer)[-1] == ("SW", 5, False)
+
+
+def test_removed_keyboard_releases_its_bus_after_its_notes_and_drops_modulation():
+    core, f = make_core(keyboards=TWO)
+    core.handle(modulation(("GO", None, False), ("SW", 0, True)))
+    core.handle(NoteEvent(2, 60, True))
+    core.handle(KeyboardsChanged((TWO[0],)))
+    calls = f.mixer.calls
+    assert calls.index(("off", ("SW", 1, 60))) < calls.index(("release_bus", "SW"))
+    core.handle(SettingsChanged(48000, 64, 0.5))
+    assert [c[0] for c in modulation_calls(f.mixer)] == ["GO"]
+
+
+def test_keyboard_churn_reuses_the_freed_bus():
+    engine = FakeNativeEngine()
+    core = SoundEngineCore(lambda rate, poly: NativeMixer(engine, rate, poly))
+    core.handle(PRINCIPAL)
+    core.handle(DrawnState(frozenset({1})))
+    boards = [(f"kb{i}", i + 1, (1,)) for i in range(8)]
+    core.handle(KeyboardsChanged(tuple(boards)))
+    core.handle(modulation(*[(b[0], 0, True) for b in boards]))
+    core.handle(NoteEvent(4, 60, True))
+    # kb3 is replaced by a new keyboard on its channel, in one message.
+    boards[3] = ("new", 4, (1,))
+    start = len(engine.named("set_bus_param"))
+    core.handle(KeyboardsChanged(tuple(boards)))
+    assert engine.named("start")[-1][2] == 3
+    reset = {(b, p): v for b, p, v in engine.named("set_bus_param")[start:]}
+    assert {b for b, _ in reset} == {3}
+    assert (reset[3, 1], reset[3, 3], reset[3, 4]) == (1.0, 0.0, 0.0)

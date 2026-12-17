@@ -1,7 +1,14 @@
 """Foundations for the new engine: stored options and their placeholders."""
+import json
+
 import pytest
 from PySide6.QtWidgets import QApplication
 
+from organizer.models.engine_options import (
+    SELECTABLE_TEMPERAMENTS,
+    TEMPERAMENTS,
+    effective_engine_mode,
+)
 from organizer.models.organ_objects import OrganState
 from organizer.ui.theming.settings import UiSettings
 from organizer.services.midi_service import MidiService  # noqa: E402
@@ -64,9 +71,56 @@ def main_window(tmp_path):
 
 
 def test_placeholders_are_visible_but_disabled(main_window):
-    for widget in (main_window.engine_mode, main_window.engine_tuning,
-                   main_window.engine_temperament, main_window.engine_sample_bits,
+    for widget in (main_window.engine_sample_bits,
                    main_window.create_from_samples_button,
                    main_window.import_library_button):
         assert not widget.isEnabled()
         assert widget.toolTip()
+
+
+def test_effective_mode_turns_unselectable_modes_off():
+    assert effective_engine_mode("sampler") == "off"
+    assert effective_engine_mode("synth") == "synth"
+    assert effective_engine_mode("off") == "off"
+    assert "original" not in SELECTABLE_TEMPERAMENTS["synth"]
+    assert SELECTABLE_TEMPERAMENTS["off"] == TEMPERAMENTS
+
+
+def test_set_engine_mode_persists_into_the_active_profile(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    profile_id = service.create_profile("P")
+    with pytest.raises(ValueError):
+        service.set_engine_mode("both")
+    service.set_engine_mode("off")
+    stored = service.profile_store.load_profile(profile_id)
+    assert stored["state"]["engine_mode"] == "off"
+    assert OrganService(tmp_path / "organizer.json").state.engine_mode == "off"
+
+
+def test_set_tuning_validates_and_persists(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    for a4, temperament in ((379.0, "equal"), (481, "equal"), (True, "equal"),
+                            (440.0, "x")):
+        with pytest.raises(ValueError):
+            service.set_tuning(a4, temperament)
+    profile_id = service.create_profile("P")
+    service.set_tuning(432.0, "vallotti")
+    state = service.profile_store.load_profile(profile_id)["state"]
+    assert (state["tuning_a4"], state["temperament"]) == (432.0, "vallotti")
+
+
+def test_profile_version_is_3(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    profile_id = service.create_profile("P")
+    directory = service.profile_store.directory
+    paths = list(directory.glob("*.json")) + [directory / ".last-used.json"]
+    assert len(paths) >= 4
+    for path in paths:
+        assert json.loads(path.read_text(encoding="utf-8"))["version"] == 3
+    for version in (1, 2):
+        for path in set(paths):
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data["version"] = version
+            path.write_text(json.dumps(data), encoding="utf-8")
+        reloaded = OrganService(tmp_path / "organizer.json")
+        assert reloaded.active_profile_id == profile_id
