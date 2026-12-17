@@ -120,6 +120,8 @@ def test_voice_menu_actions_follow_the_mode(win):
     voice = win._voice
     assert win._voice_menu_actions(voice) == ["Assign MIDI...", "Sample voice..."]
     win.organ_service.set_engine_mode("synth")
+    assert win._voice_menu_actions(voice) == ["Assign MIDI...", "Parameters..."]
+    win.organ_service.set_engine_mode("off")
     assert win._voice_menu_actions(voice) == ["Assign MIDI..."]
 
 

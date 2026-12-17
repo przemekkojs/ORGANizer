@@ -278,8 +278,8 @@ def test_type_change_frees_the_old_sources_and_restarts_held_notes():
     before = len(f.mixer.calls)
     core.handle(VoiceChanged(1, "Principal", "flute", "8"))
     calls = f.mixer.calls[before:]
-    assert [c[0] for c in calls] == ["off", "remove_sources", "on"]
-    assert calls[0][1] == calls[2][1] == ("GO", 1, 60)
+    assert [c[0] for c in calls] == ["off", "remove_sources", "set_param_block", "on"]
+    assert calls[0][1] == calls[3][1] == ("GO", 1, 60)
     (predicate,) = f.mixer.removed
     assert predicate(("table", 1, 60, object()))
     assert not predicate(("table", 2, 60, object()))
@@ -401,3 +401,100 @@ def test_keyboard_churn_reuses_the_freed_bus():
     reset = {(b, p): v for b, p, v in engine.named("set_bus_param")[start:]}
     assert {b for b, _ in reset} == {3}
     assert (reset[3, 1], reset[3, 3], reset[3, 4]) == (1.0, 0.0, 0.0)
+
+
+# -- synth voices, live blocks, removal, prewarm ---------------------------
+
+from sound.synth.params import live_block  # noqa: E402
+
+
+def calls_named(f, name):
+    return [c for c in f.mixer.calls if c[0] == name]
+
+
+def test_voice_added_sends_its_live_block_without_glide():
+    core, f = make_core(voices=(), keyboards=(), drawn=())
+    core.handle(VoiceAdded(1, "P", "principal", "8", synth=(("brightness", 0.9),)))
+    (call,) = calls_named(f, "set_param_block")
+    assert call[1] == 1 and call[3] is False
+    assert call[2] == pytest.approx(live_block("principal", {"brightness": 0.9}))
+
+
+def test_param_only_change_updates_the_block_without_restarting():
+    core, f = make_core()
+    core.handle(NoteEvent(1, 60, True))
+    before = len(f.mixer.calls)
+    core.handle(VoiceChanged(1, "Principal", "principal", "8", synth=(("brightness", 0.9),)))
+    calls = f.mixer.calls[before:]
+    assert [c[0] for c in calls] == ["set_param_block"]
+    assert calls[0][3] is True
+    assert calls[0][2] == pytest.approx(live_block("principal", {"brightness": 0.9}))
+
+
+def test_rebuild_removes_the_voice_sources():
+    mix = VoiceAdded(1, "Mix", "mixture", "2")
+    core, f = make_core(voices=(mix, QUINT), drawn=(1, 2))
+    core.handle(NoteEvent(1, 60, True))
+    before = len(f.mixer.calls)
+    core.handle(VoiceChanged(1, "Mix", "mixture", "2", synth=(("choruses", 5),)))
+    calls = f.mixer.calls[before:]
+    names = [c[0] for c in calls]
+    assert names[:3] == ["off", "remove_sources", "set_param_block"]
+    assert calls[2][3] is False and names[3] == "on"
+    pred = f.mixer.removed[-1]
+    assert pred(("synth", 1, 60, 4)) and pred(("table", 1, 60, object()))
+    assert not pred(("synth", 2, 60, 0))
+    assert len(calls[3][2].ranks) == 5
+
+
+def test_voice_removed_frees_its_sources():
+    core, f = make_core()
+    core.handle(NoteEvent(1, 60, True))
+    core.handle(VoiceRemoved(1))
+    pred = f.mixer.removed[-1]
+    assert pred(("synth", 1, 60, 0)) and not pred(("synth", 2, 60, 0))
+
+
+def test_new_mixer_resends_blocks_after_modulation():
+    core, f = make_core()
+    core.handle(ModulationChanged((KeyboardModulation("GO", 64, True),)))
+    core.handle(NoteEvent(1, 60, True))
+    core.handle(SettingsChanged(48000, 256, 1.0))
+    names = [c[0] for c in f.mixer.calls]  # the new mixer's calls
+    assert names.index("set_modulation") < names.index("set_param_block") < names.index("on")
+    assert [c[3] for c in calls_named(f, "set_param_block")] == [False] * 3
+
+
+def test_drawn_voices_are_prewarmed_in_idle_time():
+    core, f = make_core(drawn=())
+    core.handle(DrawnState(frozenset({1})))
+    assert core.idle(10.0) is False
+    prepared = calls_named(f, "prepare")
+    assert len(prepared) == 61
+    assert sorted(p[1].note for p in prepared) == list(range(36, 97))
+    assert core.idle(10.0) is False and len(calls_named(f, "prepare")) == 61
+
+
+def test_idle_never_exceeds_its_budget():
+    clock = [0.0]
+    factory = MixerFactory()
+    core = SoundEngineCore(factory, clock=lambda: clock[0])
+    core.handle(PRINCIPAL)
+    core.handle(KeyboardsChanged((("GO", 1, (1,)),)))
+    core.handle(DrawnState(frozenset({1})))
+    orig = factory.mixer.prepare
+
+    def slow(pipe):
+        clock[0] += 0.001
+        orig(pipe)
+
+    factory.mixer.prepare = slow
+    assert core.idle(0.004) is True
+    assert len([c for c in factory.mixer.calls if c[0] == "prepare"]) <= 5
+
+
+def test_undrawn_voice_leaves_the_prewarm_queue():
+    core, f = make_core(drawn=(1,))
+    core.handle(DrawnState(frozenset()))
+    assert core.idle(10.0) is False
+    assert calls_named(f, "prepare") == []

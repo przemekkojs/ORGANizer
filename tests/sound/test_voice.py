@@ -2,7 +2,6 @@ from fractions import Fraction
 
 import pytest
 
-from sound.pipes import MixturePipe, FluePrincipalPipe
 from sound.voice import Voice
 
 
@@ -28,5 +27,18 @@ def test_make_pipes_and_cache():
 
 
 def test_types():
-    assert isinstance(Voice(1, "M", "mixture", None, 44100).pipe(60), MixturePipe)
-    assert isinstance(Voice(1, "X", "bogus", Fraction(8), 44100).pipe(60), FluePrincipalPipe)
+    mix = Voice(1, "M", "mixture", None, 44100).pipe(60)
+    assert len(mix.ranks) == 4  # default IV
+    assert len(Voice(1, "P", "principal", Fraction(8), 44100).pipe(60).ranks) == 1
+    assert len(Voice(1, "X", "bogus", Fraction(8), 44100).pipe(60).ranks) == 1  # plays as principal
+
+
+def test_set_synth_reports_chorus_changes_only_for_mixtures():
+    mix = Voice(1, "M", "mixture", Fraction(2), 44100)
+    a = mix.pipe(48)
+    assert mix.set_synth({"brightness": 0.9}) is False
+    assert mix.pipe(48) is a  # live parameters keep the pipes
+    assert mix.set_synth({"choruses": 5}) is True
+    assert len(mix.pipe(48).ranks) == 5
+    p = Voice(2, "P", "principal", Fraction(8), 44100)
+    assert p.set_synth({"choruses": 5}) is False

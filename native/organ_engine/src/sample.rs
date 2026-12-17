@@ -475,7 +475,7 @@ mod tests {
     }
 
     fn ctx(frames: usize, pitch: Option<&[f32]>) -> BlockCtx<'_> {
-        BlockCtx { sample_rate: 48000.0, frames, pitch }
+        BlockCtx { sample_rate: 48000.0, frames, pitch, params: &*Box::leak(Box::new(crate::params::ParamTable::new())) }
     }
 
     #[test]

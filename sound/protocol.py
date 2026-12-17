@@ -22,6 +22,7 @@ class VoiceAdded:
     voice_type: str
     footage: str | None
     sample: VoiceSample | None = None
+    synth: tuple[tuple[str, float], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,7 @@ class VoiceChanged:
     voice_type: str
     footage: str | None
     sample: VoiceSample | None = None
+    synth: tuple[tuple[str, float], ...] = ()
 
 
 @dataclass(frozen=True)

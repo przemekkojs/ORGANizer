@@ -519,6 +519,9 @@ class OrganService:
             anches=anches,
         )
 
+    def set_voice_synth(self, voice_id: int, params) -> None:
+        return self._voices.set_voice_synth(voice_id, params)
+
     def set_voice_sample(self, voice_id: int, ref: SampleVoiceRef | None) -> None:
         return self._voices.set_voice_sample(voice_id, ref)
 

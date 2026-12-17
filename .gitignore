@@ -32,3 +32,4 @@ native/midi/pybind11.sln
 native/midi/cmake_install.cmake
 .superpowers/
 native/organ_engine/target/
+renders/

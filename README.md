@@ -380,6 +380,20 @@ Settings are saved in `~/.organizer/sound-engine.json`. Requirements: `numpy`,
 [Run](#run)) and a working audio output device. Without one the engine reports an error and the rest of the app works
 as before.
 
+### Voice parameters (synth mode)
+
+With the Simulation set to **synth**, right-click a voice's toggle in the
+Registers tab and choose **Parameters...**. The dialog (one per voice, it stays
+open beside the app) has sliders for **Aggression** (attack, chiff,
+sharpness), **Brightness** (share of the upper harmonics), **Width** (stereo
+spread, slight detune, undulation) and **Volume**; **Advanced** adds noise,
+attack and release times, the bass-treble progression and, for mixtures, the
+number of choruses (Auto = by footage). Changes are heard at once, also on held
+notes, and are stored in the profile. **Reset to defaults** clears them,
+**Revert** restores the values the dialog opened with.
+`python -m tools.render_synth --type principal --notes 36,60` renders WAV
+files of the current sound for listening.
+
 ## Voice library
 
 The `voicelib` package (see `voicelib/README.md`) imports voices from installed

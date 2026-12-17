@@ -6,6 +6,7 @@ pub mod denormal;
 pub mod engine;
 pub mod handles;
 pub mod limiter;
+pub mod params;
 pub mod pool;
 pub mod sample;
 pub mod sample_load;
@@ -13,6 +14,7 @@ pub mod sample_mem;
 pub mod source;
 pub mod stats;
 pub mod svf;
+pub mod synth;
 pub mod table;
 pub mod voices;
 

@@ -1,0 +1,95 @@
+from fractions import Fraction
+
+import numpy as np
+import pytest
+
+from sound.synth import layout as L
+from sound.synth.pipe import SynthPipe, build_pipe_data, harmonic_weight
+from sound.synth.voicing import HEADROOM_CENTS, TARGET_RMS, VOICINGS, voicing_for
+from sound.tuning import EQUAL_440, Tuning
+
+TYPES = list(VOICINGS)
+
+
+@pytest.mark.parametrize("sr", [44100, 48000, 96000])
+def test_no_harmonic_reaches_nyquist_with_modulation_headroom(sr):
+    for voice_type in TYPES:
+        footages = [Fraction(16), Fraction(8), Fraction(2), Fraction(1)]
+        for footage in footages:
+            for note in range(128):
+                pipe = SynthPipe(1, voice_type, footage, note, EQUAL_440, sr, 4)
+                for layer in pipe.layers():
+                    data = layer.build()
+                    f0 = layer.rate * sr
+                    spectrum = np.abs(np.fft.rfft(data.tables, axis=1))
+                    assert spectrum[:, 33:].max() < 1e-3 * max(spectrum.max(), 1e-9)
+                    for b in range(4):
+                        for n in np.nonzero(spectrum[b] > 1e-4 * spectrum.max())[0]:
+                            assert n * f0 * 2 ** (HEADROOM_CENTS / 1200) <= 0.45 * sr + 1e-6
+
+
+def build(voice=7, voice_type="principal", note=60, freq=261.63, rank=0, gain=1.0, sr=48000):
+    return build_pipe_data(voice, voice_type, note, freq, rank, gain, sr)
+
+
+def test_tables_are_deterministic():
+    a, b = build(), build()
+    assert a.tables.tobytes() == b.tables.tobytes()
+    assert a.statics.tobytes() == b.statics.tobytes()
+    assert build(note=61, freq=277.18).tables.tobytes() != a.tables.tobytes()
+
+
+def test_different_voices_differ():
+    assert build(voice=7).tables.tobytes() != build(voice=8).tables.tobytes()
+
+
+@pytest.mark.parametrize("voice_type", TYPES)
+def test_steady_rms_matches_the_type_level(voice_type):
+    data = build(voice_type=voice_type, gain=0.8)
+    rms = float(np.sqrt(np.mean(data.tables.sum(axis=0) ** 2)))
+    assert rms == pytest.approx(TARGET_RMS * voicing_for(voice_type).level * 0.8, rel=0.01)
+
+
+def test_statics_follow_the_layout():
+    v = voicing_for("principal")
+    for note in range(24, 96):
+        s = build(note=note, freq=440 * 2 ** ((note - 69) / 12)).statics
+        assert s[L.S_OCTAVE_POS] == pytest.approx((note - 60) / 12)
+        assert (s[L.S_PAN] >= 0) == (note % 2 == 0) or s[L.S_PAN] == 0
+        assert abs(s[L.S_PAN]) <= v.pan_spread + 1e-6
+    low = build(note=36, freq=65.41).statics
+    high = build(note=84, freq=1046.5).statics
+    assert low[L.S_TAU0] > high[L.S_TAU0]
+    assert build(note=20, freq=25.96).statics[L.S_PAN] == 0.0
+
+
+def test_inaudible_pipe_has_no_layers():
+    pipe = SynthPipe(1, "flute", Fraction(1), 127, EQUAL_440, 44100, 4)
+    assert not pipe.audible and pipe.layers() == ()
+    assert build(freq=30000.0, sr=44100) is None
+    assert harmonic_weight(1, 30000.0, 44100) == 0.0
+
+
+def test_mixture_pipe_has_one_layer_per_rank():
+    pipe = SynthPipe(5, "mixture", Fraction(2), 36, EQUAL_440, 48000, 4)
+    layers = pipe.layers()
+    assert len(layers) == 4
+    key = EQUAL_440.key_frequency(36)
+    assert [l.rate for l in layers] == pytest.approx([key * h / 48000 for h in (4, 6, 8, 12)])
+    assert [l.source_key for l in layers] == [("synth", 5, 36, h) for h in (4, 6, 8, 12)]
+    assert all(l.gain == 1.0 for l in layers)
+    assert [r[0] for r in pipe.ranks] == [4, 6, 8, 12]
+
+
+def test_non_mixture_has_one_layer_with_rank_zero():
+    pipe = SynthPipe(2, "reed", Fraction(8), 60, EQUAL_440, 48000, 4)
+    (layer,) = pipe.layers()
+    assert layer.source_key == ("synth", 2, 60, 0)
+    assert layer.rate == pytest.approx(EQUAL_440.pipe_frequency(60, Fraction(8)) / 48000)
+
+
+def test_tuning_moves_every_rank():
+    a = SynthPipe(5, "mixture", Fraction(2), 48, EQUAL_440, 48000, 4)
+    b = SynthPipe(5, "mixture", Fraction(2), 48, Tuning(415.0), 48000, 4)
+    for ra, rb in zip(a.ranks, b.ranks):
+        assert rb[1] / ra[1] == pytest.approx(415.0 / 440.0)

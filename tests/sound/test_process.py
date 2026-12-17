@@ -669,6 +669,49 @@ def test_backend_callback_counts_underflow_and_render_errors(monkeypatch):
     assert backend.underruns == 2
 
 
+def test_control_thread_runs_idle_when_the_inbox_is_empty(harness, monkeypatch):
+    import sound.process as process_module
+
+    seen = []
+
+    class IdleCore(process_module.SoundEngineCore):
+        def handle(self, message):
+            seen.append(("handle", type(message).__name__))
+            super().handle(message)
+
+        def idle(self, budget_s):
+            seen.append(("idle", budget_s))
+            return False
+
+    monkeypatch.setattr(process_module, "SoundEngineCore", IdleCore)
+    h = harness()
+    h.ready()
+    h.send(SYNC)
+    assert wait_until(lambda: ("handle", "FullSync") in seen)
+    assert wait_until(lambda: seen.index(("handle", "FullSync")) < len(seen) - 1
+                      and ("idle", process_module.IDLE_BUDGET_S) in seen[seen.index(("handle", "FullSync")):])
+    h.stop()
+
+
+def test_control_thread_waits_when_idle_has_no_work(harness, monkeypatch):
+    import sound.process as process_module
+
+    count = [0]
+
+    class NoWorkCore(process_module.SoundEngineCore):
+        def idle(self, budget_s):
+            count[0] += 1
+            return False
+
+    monkeypatch.setattr(process_module, "SoundEngineCore", NoWorkCore)
+    h = harness()
+    h.ready()
+    time.sleep(0.5)
+    # One pass per 0.05 s wait, never a busy loop.
+    assert 1 <= count[0] <= 14
+    h.stop()
+
+
 def _sampler_sync(sample, mode="sampler"):
     return FullSync(
         voices=(VoiceAdded(1, "Principal", "principal", "8", sample),),

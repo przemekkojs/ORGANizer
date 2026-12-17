@@ -1,6 +1,8 @@
 //! The sound-source extension point: what an instance plays, independent of
 //! envelope, gain, pan and bus, which the engine applies around it.
 
+use crate::params::ParamTable;
+
 /// Index of a source registered with the engine.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct SourceId(pub u32);
@@ -22,18 +24,20 @@ pub struct VoiceState {
     /// Second playhead (a sample source's release).
     pub pos2: f64,
     pub rate: f64,
-    pub aux: [f32; 8],
+    pub aux: [f32; 16],
     pub aux_i: [u32; 4],
     pub released: bool,
 }
 
 /// What a render call sees of the current block.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct BlockCtx<'a> {
     pub sample_rate: f32,
     pub frames: usize,
     /// Optional per-frame pitch factor (at least `frames` long).
     pub pitch: Option<&'a [f32]>,
+    /// Live per-voice parameter blocks (read-only during a render).
+    pub params: &'a ParamTable,
 }
 
 /// How an instance ends after key up.
@@ -69,7 +73,7 @@ mod tests {
         assert_eq!(v.pos, 0.0);
         assert_eq!(v.pos2, 0.0);
         assert_eq!(v.rate, 0.0);
-        assert_eq!(v.aux, [0.0; 8]);
+        assert_eq!(v.aux, [0.0; 16]);
         assert_eq!(v.aux_i, [0; 4]);
         assert!(!v.released);
     }

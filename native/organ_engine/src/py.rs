@@ -18,8 +18,10 @@ use pyo3::prelude::*;
 
 use crate::bus::BusParam;
 use crate::engine::{Engine, EngineConfig, EngineError};
+use crate::params::{MAX_PARAM_BLOCKS, PARAM_BLOCK_LEN};
 use crate::source::{SourceId, StartParams};
 use crate::stats::StatsSnapshot;
+use crate::synth::{SynthSource, STATIC_LEN, LIVE_LEN, SYNTH_BANDS, SYNTH_TABLE_LEN};
 use crate::sample::{build_sample, to_channels, SampleParts, Storage};
 use crate::sample_load::{read_interleaved, PcmFormat, SampleError};
 use crate::sample_mem::{force_lock_failure, locked_bytes, LockOutcome};
@@ -27,7 +29,7 @@ use crate::table::TableSource;
 use crate::{MAX_BUSES, MAX_POLYPHONY, MAX_SOURCES, SLOT_CAPACITY};
 
 /// Bumped on every incompatible change; `sound/native.py` checks it.
-const API_VERSION: u32 = 3;
+const API_VERSION: u32 = 5;
 
 type Format = (u64, u16, u16, bool, u16, u64);
 
@@ -225,6 +227,64 @@ impl PyEngine {
         }
     }
 
+    /// Add a synth pipe: `tables` float32 `(4, 2048)` C-contiguous, `statics`
+    /// float32 `(23,)`, `block` the voice's live parameter block. The copy is
+    /// made with the GIL released.
+    fn add_synth(
+        &self,
+        py: Python<'_>,
+        tables: &Bound<'_, PyAny>,
+        statics: &Bound<'_, PyAny>,
+        block: usize,
+        sample_rate: u32,
+    ) -> PyResult<u32> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(closed_error());
+        }
+        if block >= MAX_PARAM_BLOCKS {
+            return Err(PyValueError::new_err(format!(
+                "block {block} out of range (0..{MAX_PARAM_BLOCKS})"
+            )));
+        }
+        if sample_rate == 0 {
+            return Err(PyValueError::new_err("sample_rate must be positive"));
+        }
+        let tb = f32_buffer(tables, "tables")?;
+        let sb = f32_buffer(statics, "statics")?;
+        if tb.dimensions() != 2
+            || tb.shape() != [SYNTH_BANDS, SYNTH_TABLE_LEN]
+            || !tb.is_c_contiguous()
+        {
+            return Err(PyValueError::new_err(format!(
+                "tables must be C-contiguous with shape ({SYNTH_BANDS}, {SYNTH_TABLE_LEN})"
+            )));
+        }
+        if sb.dimensions() != 1 || sb.item_count() != STATIC_LEN || !sb.is_c_contiguous() {
+            return Err(PyValueError::new_err(format!(
+                "statics must be 1-D with {STATIC_LEN} items"
+            )));
+        }
+        let (tp, sp) = (tb.buf_ptr() as usize, sb.buf_ptr() as usize);
+        let tlen = SYNTH_BANDS * SYNTH_TABLE_LEN;
+        let added = py.detach(|| {
+            // SAFETY: both buffers are C-contiguous, aligned f32 exports of
+            // the checked lengths that stay alive until after this closure.
+            let t = unsafe { std::slice::from_raw_parts(tp as *const f32, tlen) };
+            let st = unsafe { std::slice::from_raw_parts(sp as *const f32, STATIC_LEN) };
+            let mut fixed = [0.0f32; STATIC_LEN];
+            fixed.copy_from_slice(st);
+            let src = SynthSource::new(t.into(), fixed, block as u16, sample_rate as f32)
+                .map_err(PyValueError::new_err)?;
+            self.with(|engine| engine.add_source(Arc::new(src)))
+        })?;
+        drop(tb);
+        drop(sb);
+        match added {
+            Ok(SourceId(id)) => Ok(id),
+            Err(EngineError::TooManySources) => Err(PyRuntimeError::new_err("too many sources")),
+        }
+    }
+
     /// Load a sample source from file ranges (reading, conversion and the
     /// registration run with the GIL released). Returns
     /// `(source_id, bytes, locked, lock_error_code)`.
@@ -381,6 +441,25 @@ impl PyEngine {
         self.with(|e| e.set_bus_param(bus, param, value))
     }
 
+    /// Live parameter block of a voice: float32 buffer of at most
+    /// `PARAM_BLOCK_LEN` values; `glide` moves there over about 20 ms.
+    #[pyo3(signature = (block, values, glide = true))]
+    fn set_param_block(&self, block: usize, values: &Bound<'_, PyAny>, glide: bool) -> PyResult<()> {
+        if block >= MAX_PARAM_BLOCKS {
+            return Err(PyValueError::new_err(format!(
+                "block {block} out of range (0..{MAX_PARAM_BLOCKS})"
+            )));
+        }
+        let buf = f32_buffer(values, "values")?;
+        if buf.dimensions() != 1 || buf.item_count() > PARAM_BLOCK_LEN {
+            return Err(PyValueError::new_err(format!(
+                "values must be 1-D with at most {PARAM_BLOCK_LEN} items"
+            )));
+        }
+        let v = buf.to_vec(values.py())?;
+        self.with(|e| e.set_param_block(block as u16, &v, glide))
+    }
+
     /// Push waiting commands into the ring and drop collected sources; call it
     /// regularly, since the backlog only moves on control calls.
     fn flush(&self, py: Python<'_>) -> PyResult<()> {
@@ -487,6 +566,12 @@ fn organ_engine(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("SLOT_CAPACITY", SLOT_CAPACITY)?;
     module.add("MAX_SOURCES", MAX_SOURCES)?;
     module.add("MAX_BUSES", MAX_BUSES)?;
+    module.add("PARAM_BLOCK_LEN", PARAM_BLOCK_LEN)?;
+    module.add("SYNTH_BANDS", SYNTH_BANDS)?;
+    module.add("SYNTH_TABLE_LEN", SYNTH_TABLE_LEN)?;
+    module.add("SYNTH_STATIC_LEN", STATIC_LEN)?;
+    module.add("SYNTH_LIVE_LEN", LIVE_LEN)?;
+    module.add("MAX_PARAM_BLOCKS", MAX_PARAM_BLOCKS)?;
     module.add("BUS_GAIN", BusParam::Gain as u32)?;
     module.add("BUS_SWELL_GAIN", BusParam::SwellGain as u32)?;
     module.add("BUS_SWELL_CUTOFF", BusParam::SwellCutoff as u32)?;

@@ -15,6 +15,14 @@ class TableData:
 
 
 @dataclass(frozen=True)
+class SynthData:
+    tables: np.ndarray    # float32 (4, 2048)
+    statics: np.ndarray   # float32 (23,)
+    block: int            # voice id: the live parameter block it reads
+    sample_rate: int
+
+
+@dataclass(frozen=True)
 class Layer:
     source_key: Hashable          # one engine source per key (cached)
     build: Callable[[], object]   # returns source data (TableData now)

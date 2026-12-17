@@ -25,6 +25,7 @@ from organizer.models import (
     voice_label,
 )
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
+from organizer.ui.dialogs.synth_params_dialog import SynthParamsDialog
 from organizer.ui.dialogs.voice_dialog import VoiceDialog
 from organizer.ui.widgets.console_toggle import SWITCHES, GroupSwitchTile
 
@@ -171,6 +172,8 @@ class VoicesPanel:
         actions = ["Assign MIDI..."]
         if self.sound_service.engine_mode == "sampler":
             actions.append("Sample voice...")
+        elif self.sound_service.engine_mode == "synth":
+            actions.append("Parameters...")
         return actions
 
     def _voice_menu(self, voice: Voice, position) -> None:
@@ -184,6 +187,8 @@ class VoicesPanel:
         if chosen.text() == "Assign MIDI...":
             self._open_midi_assignment(
                 midi_control_id("voice", voice.voice_id), voice_label(voice))
+        elif chosen.text() == "Parameters...":
+            self._open_synth_params(voice)
         else:
             self._choose_sample_voice(voice)
 
@@ -197,6 +202,27 @@ class VoicesPanel:
         if self._perform(
                 lambda: self.organ_service.set_voice_sample(voice.voice_id, ref)):
             self._refresh(Panel.VOICES)
+
+    def _open_synth_params(self, voice: Voice) -> None:
+        """One modeless dialog per voice; a second request raises the open one."""
+        dialog = self._synth_dialogs.get(voice.voice_id)
+        if dialog is None:
+            dialog = SynthParamsDialog(voice, self.organ_service, self.sound_service, self)
+            self._synth_dialogs[voice.voice_id] = dialog
+            dialog.finished.connect(
+                lambda _result, voice_id=voice.voice_id:
+                    self._synth_dialogs.pop(voice_id, None)
+            )
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def _close_stale_synth_dialogs(self) -> None:
+        """Close dialogs whose voice is gone (removed, or the profile replaced)."""
+        for voice_id in list(self._synth_dialogs):
+            if voice_id not in self.organ_service.state.voices:
+                dialog = self._synth_dialogs.pop(voice_id)
+                dialog.close()
 
     def _voice_row(self, keyboard: OrganKeyboard, voice: Voice) -> QWidget:
         row = QWidget()

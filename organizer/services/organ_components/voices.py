@@ -3,6 +3,7 @@ from organizer.models import SampleVoiceRef, Voice, VoiceType, midi_control_id, 
 from organizer.models.voice_types import UNSET, normalize_footage
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import required_name
+from sound.synth.params import clean_params
 
 
 class VoiceManager:
@@ -118,6 +119,15 @@ class VoiceManager:
                 voice.anches = bool(anches)
 
         self._ctx.host._cancelers.transition(apply)
+
+    def set_voice_synth(self, voice_id: int, params) -> None:
+        """Store the cleaned synth parameters; the write is deferred (slider edits)."""
+        voice = self._voice(voice_id)
+        cleaned = clean_params(params)
+        if cleaned == voice.synth:
+            return
+        voice.synth = cleaned
+        self._ctx.host.save_deferred()
 
     def set_voice_sample(self, voice_id: int, ref) -> None:
         """Model change only (no MIDI request, no save), like ``update_voice``."""

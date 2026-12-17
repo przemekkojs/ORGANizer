@@ -59,6 +59,7 @@ SWITCH_INTERVAL = 0.001  # the control thread must not hold the GIL for 5 ms
 _LOOP_INTERVAL = 0.05    # at most one main-loop turn (pump, flush) per 50 ms
 _POLL_INTERVAL = 0.1
 _CONTROL_POLL = 0.05    # the control thread also drains sampler events
+IDLE_BUDGET_S = 0.004  # one prewarm pass; messages always come first
 ENGINE_CRASHED = "sound engine crashed (render panic); see the engine log"
 
 Render = Callable[[np.ndarray], None]
@@ -349,11 +350,14 @@ class _SoundProcess:
 
     def _control(self) -> None:
         core = self._core
+        more = False  # the last idle pass left prewarm work
         try:
             while not self._stop.is_set():
-                if not self._inbox.poll(_CONTROL_POLL):
+                if not self._inbox.poll(0 if more else _CONTROL_POLL):
                     self._drain_events(core)
-                    self._flush_pending(core)
+                    if not self._inbox.poll(0):
+                        self._flush_pending(core)
+                    more = self._idle_pass(core)
                     continue
                 msg = self._inbox.recv()
                 if isinstance(msg, Shutdown):
@@ -375,10 +379,21 @@ class _SoundProcess:
                 self._drain_events(core)
                 if not self._inbox.poll(0):
                     self._flush_pending(core)
+                more = self._idle_pass(core)
         except (OSError, EOFError):
             pass  # the app closed its end: shut down
         self._stop.set()
         self._wake.set()
+
+    def _idle_pass(self, core) -> bool:
+        """Prewarm work on an empty inbox; True when more is left."""
+        if self._inbox.poll(0):
+            return False
+        try:
+            return bool(core.idle(IDLE_BUDGET_S))
+        except Exception:  # noqa: BLE001 - prewarm is best effort
+            traceback.print_exc()
+            return False
 
     def _drain_events(self, core) -> None:
         while True:

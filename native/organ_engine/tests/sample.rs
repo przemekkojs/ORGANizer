@@ -53,7 +53,7 @@ fn run(src: &SampleSource, v: &mut VoiceState, n: usize) -> Vec<f32> {
     let (mut l, mut r) = (vec![0.0f32; 256], vec![0.0f32; 256]);
     while out.len() < n {
         let f = (n - out.len()).min(256);
-        let ctx = BlockCtx { sample_rate: SR, frames: f, pitch: None };
+        let ctx = BlockCtx { sample_rate: SR, frames: f, pitch: None, params: &*Box::leak(Box::new(organ_engine::params::ParamTable::new())) };
         let got = src.render(v, &ctx, &mut l, &mut r);
         out.extend_from_slice(&l[..got]);
         if got < f {
@@ -221,11 +221,11 @@ fn mono_release_with_stereo_attack_is_duplicated() {
     let (src, _) = build_sample(&p).unwrap();
     let mut v = started(&src, 1.0);
     let (mut l, mut rr) = (vec![0.0f32; 4800], vec![0.0f32; 4800]);
-    let ctx = BlockCtx { sample_rate: SR, frames: 100, pitch: None };
+    let ctx = BlockCtx { sample_rate: SR, frames: 100, pitch: None, params: &*Box::leak(Box::new(organ_engine::params::ParamTable::new())) };
     src.render(&mut v, &ctx, &mut l, &mut rr);
     src.release(&mut v);
     v.aux_i = [2, 0, 0, 0]; // RELEASE
-    let ctx = BlockCtx { sample_rate: SR, frames: 1000, pitch: None };
+    let ctx = BlockCtx { sample_rate: SR, frames: 1000, pitch: None, params: &*Box::leak(Box::new(organ_engine::params::ParamTable::new())) };
     src.render(&mut v, &ctx, &mut l, &mut rr);
     assert_eq!(&l[..1000], &rr[..1000]);
     assert!(rms(&l[..1000]) > 0.1);

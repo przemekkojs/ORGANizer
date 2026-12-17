@@ -12,6 +12,7 @@ use std::sync::Arc;
 use rtrb::{Consumer, Producer, PushError, RingBuffer};
 
 use crate::bus::BusParam;
+use crate::params::PARAM_BLOCK_LEN;
 use crate::source::{Source, SourceId, StartParams};
 use crate::MAX_SOURCES;
 
@@ -43,6 +44,11 @@ pub enum Command {
         bus: u8,
         param: BusParam,
         value: f32,
+    },
+    SetParams {
+        block: u16,
+        values: [f32; PARAM_BLOCK_LEN],
+        glide: bool,
     },
 }
 

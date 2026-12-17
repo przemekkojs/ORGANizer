@@ -112,10 +112,12 @@ mod tests {
             },
             0.0,
         );
+        let params = crate::params::ParamTable::new();
         let ctx = BlockCtx {
             sample_rate: 48000.0,
             frames,
             pitch,
+            params: &params,
         };
         let mut l = vec![9.0; frames];
         let mut r = vec![9.0; frames];

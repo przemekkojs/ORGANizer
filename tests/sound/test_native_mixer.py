@@ -239,6 +239,43 @@ def test_shared_last_bus_is_not_reset_while_in_use():
     assert engine.named("set_bus_param")[start:] == []
 
 
+def synth_pipe(note=60, voice_id=1):
+    from sound.synth.pipe import SynthPipe
+    from sound.tuning import EQUAL_440
+    return SynthPipe(voice_id, "principal", Fraction(8), note, EQUAL_440, SR, 4)
+
+
+def test_synth_data_is_uploaded_with_add_synth():
+    engine, mixer = make()
+    mixer.note_on(KEY, synth_pipe(voice_id=7))
+    ((tables, statics, block, rate),) = engine.named("add_synth")
+    assert tables.shape == (4, 2048) and statics.shape == (23,)
+    assert (block, rate) == (7, SR)
+    assert len(engine.named("start")) == 1
+
+
+def test_prepare_uploads_without_starting():
+    engine, mixer = make()
+    p = synth_pipe()
+    mixer.prepare(p)
+    assert len(engine.named("add_synth")) == 1 and engine.named("start") == []
+    mixer.note_on(KEY, p)
+    assert len(engine.named("add_synth")) == 1  # cached, not uploaded twice
+    assert len(engine.named("start")) == 1
+    mixer.set_param_block(3, [1.0, 2.0], glide=False)
+    assert engine.named("set_param_block")[-1] == (3, (1.0, 2.0), False)
+
+
+def test_synth_keys_follow_the_plan_1_convention():
+    engine, mixer = make()
+    (layer,) = synth_pipe(note=62, voice_id=4).layers()
+    assert layer.source_key[:3] == ("synth", 4, 62)
+    mixer.note_on(("GO", 4, 62), synth_pipe(note=62, voice_id=4))
+    mixer.note_on(("GO", 5, 62), synth_pipe(note=62, voice_id=5))
+    assert mixer.remove_sources(lambda k: k[1] == 4) == 1
+    assert len(engine.named("remove_source")) == 1
+
+
 def test_source_refs_are_neither_uploaded_nor_removed():
     from sound.samples import SourceRef
     from sound.sampler_voice import SampledPipe

@@ -1,0 +1,142 @@
+"""Live synth parameters of one voice: heard at once, also on held notes."""
+from __future__ import annotations
+
+import math
+from collections.abc import Callable
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QComboBox,
+    QGridLayout,
+    QLabel,
+    QPushButton,
+    QSlider,
+    QWidget,
+)
+
+from organizer.models.voice_types import voice_label
+from organizer.ui.dialogs.base_dialog import BaseDialog
+from sound.synth.params import PARAM_SPECS, resolved
+
+# name -> (minimum, maximum, slider value -> parameter, parameter -> slider value, label text)
+_SLIDERS: dict[str, tuple[int, int, Callable[[int], float], Callable[[float], int],
+                          Callable[[float], str]]] = {
+    "aggression": (0, 100, lambda v: v / 100, lambda x: round(x * 100), lambda x: f"{x * 100:.0f} %"),
+    "brightness": (0, 100, lambda v: v / 100, lambda x: round(x * 100), lambda x: f"{x * 100:.0f} %"),
+    "width": (0, 100, lambda v: v / 100, lambda x: round(x * 100), lambda x: f"{x * 100:.0f} %"),
+    "volume_db": (-48, 12, lambda v: v / 2, lambda x: round(x * 2), lambda x: f"{x:+.1f} dB"),
+    "noise": (0, 100, lambda v: v / 100, lambda x: round(x * 100), lambda x: f"{x * 100:.0f} %"),
+    "attack": (-200, 200, lambda v: 2 ** (v / 100), lambda x: round(100 * math.log2(x)),
+               lambda x: f"x{x:.2f}"),
+    "release": (-200, 200, lambda v: 2 ** (v / 100), lambda x: round(100 * math.log2(x)),
+                lambda x: f"x{x:.2f}"),
+    "progression": (-100, 100, lambda v: v / 100, lambda x: round(x * 100), lambda x: f"{x * 100:+.0f} %"),
+}
+_MAIN = ("aggression", "brightness", "width", "volume_db")
+_ADVANCED = ("noise", "attack", "release", "progression")
+
+
+class SynthParamsDialog(BaseDialog):
+    def __init__(self, voice, organ_service, sound_service, parent=None) -> None:
+        super().__init__(f"Parameters: {voice_label(voice)}", parent, modal=False)
+        self.voice_id = voice.voice_id
+        self._organ = organ_service
+        self._sound = sound_service
+        self._opening = dict(voice.synth)
+        self._sliders: dict[str, QSlider] = {}
+        self._labels: dict[str, QLabel] = {}
+        self.choruses: QComboBox | None = None
+
+        grid = QGridLayout()
+        grid.setColumnStretch(1, 1)
+        self.content_layout.addLayout(grid)
+        row = 0
+        for name in _MAIN:
+            self._add_slider(grid, row, name)
+            row += 1
+
+        self.advanced_toggle = QPushButton("Advanced")
+        self.advanced_toggle.setObjectName("synth-advanced")
+        self.advanced_toggle.setCheckable(True)
+        self.content_layout.addWidget(self.advanced_toggle)
+        self.advanced = QWidget()
+        self.advanced.setObjectName("synth-advanced-section")
+        advanced_grid = QGridLayout(self.advanced)
+        advanced_grid.setContentsMargins(0, 0, 0, 0)
+        advanced_grid.setColumnStretch(1, 1)
+        row = 0
+        for name in _ADVANCED:
+            self._add_slider(advanced_grid, row, name)
+            row += 1
+        if voice.voice_type.value == "mixture":
+            advanced_grid.addWidget(QLabel(PARAM_SPECS["choruses"].label), row, 0)
+            self.choruses = QComboBox()
+            self.choruses.setObjectName("synth-choruses")
+            self.choruses.addItem("Auto", 0)
+            for count in range(2, 7):
+                self.choruses.addItem(str(count), count)
+            self.choruses.currentIndexChanged.connect(self._changed)
+            advanced_grid.addWidget(self.choruses, row, 1, 1, 2)
+        self.advanced.setVisible(False)
+        self.content_layout.addWidget(self.advanced)
+        self.advanced_toggle.toggled.connect(self.advanced.setVisible)
+
+        self.reset_button = self.add_button("Reset to defaults")
+        self.reset_button.setObjectName("synth-reset")
+        self.reset_button.clicked.connect(lambda: self._apply({}))
+        self.revert_button = self.add_button("Revert")
+        self.revert_button.setObjectName("synth-revert")
+        self.revert_button.clicked.connect(lambda: self._apply(self._opening))
+        self.add_button("Close", result=BaseDialog.DialogCode.Rejected, default=True)
+        self._load(self._opening)
+
+    # -- building --------------------------------------------------------
+    def _add_slider(self, grid: QGridLayout, row: int, name: str) -> None:
+        low, high, _to_param, _to_slider, _text = _SLIDERS[name]
+        slider = QSlider(Qt.Orientation.Horizontal)
+        slider.setObjectName(f"synth-{name.removesuffix('_db')}")
+        slider.setRange(low, high)
+        label = QLabel()
+        label.setMinimumWidth(64)
+        slider.valueChanged.connect(self._changed)
+        grid.addWidget(QLabel(PARAM_SPECS[name].label), row, 0)
+        grid.addWidget(slider, row, 1)
+        grid.addWidget(label, row, 2)
+        self._sliders[name] = slider
+        self._labels[name] = label
+
+    # -- values ----------------------------------------------------------
+    def values(self) -> dict[str, float]:
+        out = {name: _SLIDERS[name][2](slider.value()) for name, slider in self._sliders.items()}
+        if self.choruses is not None:
+            out["choruses"] = float(self.choruses.currentData())
+        return out
+
+    def _load(self, params) -> None:
+        """Show ``params`` without sending anything."""
+        full = resolved(params)
+        for name, slider in self._sliders.items():
+            slider.blockSignals(True)
+            slider.setValue(_SLIDERS[name][3](full[name]))
+            slider.blockSignals(False)
+        if self.choruses is not None:
+            self.choruses.blockSignals(True)
+            self.choruses.setCurrentIndex(max(0, self.choruses.findData(int(full["choruses"]))))
+            self.choruses.blockSignals(False)
+        self._update_labels()
+
+    def _update_labels(self) -> None:
+        for name, slider in self._sliders.items():
+            self._labels[name].setText(_SLIDERS[name][4](_SLIDERS[name][2](slider.value())))
+
+    def _changed(self, *_args) -> None:
+        self._update_labels()
+        self._commit(self.values())
+
+    def _apply(self, params) -> None:
+        self._load(params)
+        self._commit(dict(params))
+
+    def _commit(self, values: dict[str, float]) -> None:
+        self._organ.set_voice_synth(self.voice_id, values)
+        self._sound.sync_structure()

@@ -57,7 +57,7 @@ impl Slot {
             pos: 0.0,
             pos2: 0.0,
             rate: 0.0,
-            aux: [0.0; 8],
+            aux: [0.0; 16],
             aux_i: [0; 4],
             released: false,
         },

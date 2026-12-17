@@ -194,7 +194,8 @@ def _voice_message(cls, voice):
     ref = voice.sample
     sample = (VoiceSample(ref.library_voice_id, ref.rel_path, float(ref.volume_db),
                           float(ref.cents)) if ref is not None else None)
-    return cls(voice.voice_id, voice.name, voice.voice_type.value, voice.footage, sample)
+    return cls(voice.voice_id, voice.name, voice.voice_type.value, voice.footage,
+               synth=tuple(sorted(voice.synth.items())), sample=sample)
 
 
 def _default_sampler_preferences() -> tuple[Path, int]:
@@ -575,7 +576,8 @@ class SoundService(QObject):
                 self._send(added)
             elif previous != added:
                 self._send(VoiceChanged(added.voice_id, added.name,
-                                        added.voice_type, added.footage, added.sample))
+                                        added.voice_type, added.footage,
+                                        synth=added.synth, sample=added.sample))
         self._sent_voices = voices
         if keyboards != self._sent_keyboards:
             self._send(keyboards)

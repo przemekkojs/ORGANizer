@@ -18,20 +18,48 @@ is current.
   `pipe_frequency(note, footage)` scales the tempered key to the footage.
   `expression.py`: `swell_params(value)` (`None` = open) and `DEFAULT_TREMOLO`
   (both numpy-free).
-- `voice.py`: `Voice(voice_id, name, voice_type, footage, sample_rate)` caches
-  one pipe per note (`pipe(note)`); `update(...)` / `set_sample_rate(...)`
-  drop the cache.
+- `voice.py`: `Voice(voice_id, name, voice_type, footage, sample_rate, synth=None)`
+  caches one `SynthPipe` per note (`pipe(note)`); `update(...)`, `set_tuning`,
+  `set_sample_rate` drop the cache; `set_synth(params)` returns `True` only when
+  a mixture's chorus count changed (the pipes must be rebuilt). `pipes.py` (the
+  old single-table pipes) stays for `tools/render_synth.py --legacy`.
+
+## Synthesizer (`synth/`)
+
+A pipe is four band tables (harmonics 1 | 2-4 | 5-10 | 11-32, 2048 samples)
+plus a static vector of 23 per-pipe constants (type voicing x pitch scaling x
+deterministic jitter), rendered by the Rust `SynthSource` (one phase, four
+interpolated table reads, per-band envelopes with attack overshoot, band-passed
+noise and chiff, drift, panning). Everything the user can change is a per-voice
+live block of 12 floats (`ParamTable`, block index = voice id), glided on the
+audio thread, so changes are heard on held notes without a rebuild.
+
+- `layout.py` (indices, mirrors `synth.rs`), `voicing.py` (per-type constants
+  and spectra; the file voicing edits go to), `params.py` (`PARAM_SPECS`,
+  `clean_params`, `live_block`, `choruses_for`), `mixture.py` (composition and
+  breaks), `variation.py` (`pipe_random(voice, rank, note)`): numpy-free, so the
+  app can import them. `pipe.py` (numpy): `build_pipe_data`, `SynthPipe`.
+- Changing type, footage or a mixture's chorus count rebuilds the voice's
+  sources (`NativeMixer.remove_sources`; held notes restart); everything else is
+  a live block update. `SoundEngineCore.idle(budget_s)` builds and uploads the
+  pipes of drawn voices (notes 36..96) ahead of the first key, 4 ms at most per
+  pass, only while the inbox is empty.
+- `tools/render_synth.py`: offline 24-bit WAV renderer through the same core,
+  mixer and engine (`--type principal --notes 36,60 --vary brightness=0.2,0.8`,
+  `--legacy` for the old tables); `index.txt` records the commit and the SHA-256
+  of `voicing.py`.
 
 ## Mixing
 
-- `sources.py`: `TableData` (table, attack, release) and `Layer` (source key,
+- `sources.py`: `TableData` (table, attack, release), `SynthData` (tables, statics, block, sample rate) and `Layer` (source key,
   builder, rate, gain, pan); a pipe's `layers()` returns what it plays.
 - `native.py`: `load_native()` / `create_engine()` import the build from
-  `native/organ_engine/build/site` and check `API_VERSION` (2)
+  `native/organ_engine/build/site` and check `API_VERSION` (4)
   (`NativeEngineUnavailable` otherwise); `source_hash()` detects stale builds.
 - `native_mixer.py`: `NativeMixer(engine, sample_rate, max_polyphony)` with
   `note_on(key, pipe, gain=DEFAULT_GAIN)`, `note_off`, `release_all`,
-  `set_master`, `set_max_polyphony`, `set_modulation(keyboard_id, swell,
+  `set_master`, `set_max_polyphony`, `prepare(pipe)` (upload without starting),
+  `set_param_block(block, values, glide=True)`, `set_modulation(keyboard_id, swell,
   tremolo)`, `release_bus`, `remove_sources(predicate)` and `close`. Each
   keyboard gets the lowest free bus; `release_bus` on a removed keyboard resets
   it and frees it for reuse.
@@ -134,3 +162,10 @@ audio CODEC" output chosen with `--device` (shared: MME; exclusive: WASAPI).
 
 No underruns at 512 / 2000 in shared mode, so the default `max_polyphony` is
 2048 (saved settings keep their value).
+
+Synth pipes (plan 7), 48000 Hz, 512 frames, 1000 sounding pipes of mixed types
+with noise and chiff, auto threads (same machine, other programs running):
+Rust test `perf_1000_synth_instances_512_frames`: p50 1.446 ms, p99 2.478 ms
+(23 % of the 10.7 ms period), max 6.987 ms; `tests/sound/test_synth_perf.py`
+(`ORGANIZER_PERF=1`, through Python): p50 2.253 ms, p99 3.970 ms (37 %), max
+6.071 ms.
