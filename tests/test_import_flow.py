@@ -272,11 +272,13 @@ def test_failed_creation_rerenders_and_restores_state_without_a_previous_profile
     organ.add_keyboard("Legacy", "Manual", UNASSIGNED_DEVICE)  # no active profile
     script = Script()
     install(monkeypatch, main_window, script)
+    shown = []
+    monkeypatch.setattr(main_window, "_show_error", shown.append)  # no modal in tests
     renders = []
     monkeypatch.setattr(main_window, "_render_all", lambda: renders.append(1))
     monkeypatch.setattr(organ, "set_engine_mode",
                         lambda mode: (_ for _ in ()).throw(RuntimeError("boom")))
     main_window.create_from_samples_button.click()
-    assert renders == [1]
+    assert renders == [1] and shown == ["boom"]
     assert [k.name for k in organ.state.keyboards] == ["Legacy"]
     assert organ.state.voices == {}
