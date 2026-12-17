@@ -12,6 +12,7 @@ from organizer.models.engine_options import (
     read_tuning_a4,
 )
 from organizer.models.voice_types import VoiceType
+from sound.synth.params import clean_params
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +86,8 @@ class Voice:
     voice_type: VoiceType = VoiceType.PRINCIPAL
     footage: str | None = None
     anches: bool = False
+    # Synth parameters (sound.synth.params); only non-default values are stored.
+    synth: dict[str, float] = field(default_factory=dict)
     # Runtime only: silenced by a Reed/Mixture canceler. Never persisted.
     cancelled: bool = field(default=False, repr=False, compare=False)
 
@@ -290,6 +293,7 @@ class OrganState:
                     "type": voice.voice_type.value,
                     "footage": voice.footage,
                     "anches": voice.anches,
+                    **({"synth": dict(voice.synth)} if voice.synth else {}),
                     "enabled": voice.enabled,
                     "crescendo_enabled": voice.crescendo_enabled,
                     "legacy_midi_message": voice.legacy_midi_message,
@@ -428,6 +432,7 @@ class OrganState:
                     voice_type=_voice_type(item.get("type")),
                     footage=_footage(item.get("footage")),
                     anches=_boolean(item, "anches", False),
+                    synth=clean_params(item.get("synth")),
                     enabled=_boolean(item, "enabled", False),
                     crescendo_enabled=_boolean(
                         item, "crescendo_enabled", False

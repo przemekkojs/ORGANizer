@@ -518,6 +518,9 @@ class OrganService:
             anches=anches,
         )
 
+    def set_voice_synth(self, voice_id: int, params) -> None:
+        return self._voices.set_voice_synth(voice_id, params)
+
     def set_voice_enabled(self, voice_id: int, enabled: bool) -> bool:
         return self._voices.set_voice_enabled(voice_id, enabled)
 

@@ -183,7 +183,8 @@ class _Session:
 
 
 def _voice_message(cls, voice):
-    return cls(voice.voice_id, voice.name, voice.voice_type.value, voice.footage)
+    return cls(voice.voice_id, voice.name, voice.voice_type.value, voice.footage,
+               synth=tuple(sorted(voice.synth.items())))
 
 
 class SoundService(QObject):
@@ -537,7 +538,8 @@ class SoundService(QObject):
                 self._send(added)
             elif previous != added:
                 self._send(VoiceChanged(added.voice_id, added.name,
-                                        added.voice_type, added.footage))
+                                        added.voice_type, added.footage,
+                                        synth=added.synth))
         self._sent_voices = voices
         if keyboards != self._sent_keyboards:
             self._send(keyboards)

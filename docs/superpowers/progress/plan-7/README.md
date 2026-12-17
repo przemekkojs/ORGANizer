@@ -7,9 +7,9 @@ Base: engine/plan-2 (plan 2 not yet in main; plan 4 branches from it too). Plan 
 | 1 ParamTable | done |
 | 2 SynthSource | done |
 | 3 Python synth package | done |
-| 4 Engine integration | pending |
-| 5 Model/persistence | pending |
+| 4 Engine integration | done |
+| 5 Model/persistence | done |
 | 6 Parameters dialog | pending |
 | 7 Renderer/perf/docs | pending |
 
-Next step: Task 4.
+Next step: Task 6.
