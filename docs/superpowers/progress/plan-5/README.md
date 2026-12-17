@@ -6,6 +6,7 @@
 | 2 Tremolo rate to engine | done |
 | 3 Import worker | done |
 | 4 ImportSession | done |
+| 5 Source picker | done |
 
-Next step: Task 5.
+Next step: Task 6.
 Note: tests/test_engine_panel.py::test_rapid_restart_class_changes_apply_once_after_debounce is timing-flaky under a full run (passes alone).
