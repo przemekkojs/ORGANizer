@@ -101,3 +101,13 @@ def test_cancel_load_sends_load_cancel(setup):
     setup.run()
     setup.service.cancel_load()
     assert wait_for(lambda: setup.process.messages(LoadCancel))
+
+
+def test_teardown_clears_silence_and_memory(setup):
+    setup.run()
+    setup.process.outbox.append(SamplerStatus(((setup.v1.voice_id, "partial"),), 99, True, None))
+    setup.service.poll()
+    assert setup.service.voice_silence(setup.v1.voice_id) == "partial"
+    setup.service.stop()
+    assert setup.service.voice_silence(setup.v1.voice_id) is None
+    assert setup.service.sampler_memory == (0, True, None)

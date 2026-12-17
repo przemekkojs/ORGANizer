@@ -542,7 +542,7 @@ def test_mode_combo_offers_all_three_modes(env):
     assert [combo.itemText(i) for i in range(combo.count())] == [
         "Synthesizer", "Sampler", "Off"]
     assert all(_item(combo, mode).isEnabled() for mode in ("synth", "sampler", "off"))
-    assert not _w(window, QComboBox, "engine-sample-bits").isEnabled()
+    assert _w(window, QComboBox, "engine-sample-bits").isEnabled()
 
 
 def test_choosing_off_stops_the_engine_and_refreshes_generals(env, monkeypatch):
@@ -553,7 +553,7 @@ def test_choosing_off_stops_the_engine_and_refreshes_generals(env, monkeypatch):
     _choose(window, "engine-mode", "off")
     assert window.organ_service.state.engine_mode == "off"
     assert len(synced) == 1
-    assert (Panel.GENERALS, Panel.ENGINE) in refreshed
+    assert (Panel.GENERALS, Panel.ENGINE, Panel.VOICES) in refreshed
     status = _w(window, QLabel, "engine-status")
     assert status.text() == "Off for this profile"
     generals = window.render_stats[Panel.GENERALS.name]

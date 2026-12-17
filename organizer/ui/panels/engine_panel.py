@@ -72,6 +72,7 @@ class EnginePanel:
     # Device, buffer size and sample rate reopen the audio stream, so
     # their edits are collected and applied once after this quiet period.
     ENGINE_DEBOUNCE_MS = 400
+    SAMPLE_DIALOG_DELAY_MS = 300
 
     # ---- construction (once, from _build_ui) -----------------------------
     def _build_engine_section(self) -> None:
@@ -206,8 +207,29 @@ class EnginePanel:
             self.engine_sample_bits.addItem(f"{bits} bit", bits)
         form.addRow("Sample memory:", self.engine_sample_bits)
 
-        self.engine_sample_bits.setEnabled(False)
-        self.engine_sample_bits.setToolTip(_NOT_YET)
+        self.engine_sample_bits.setToolTip("Changing it reloads every sample.")
+        self.engine_sample_bits.currentIndexChanged.connect(
+            lambda _i: self._engine_apply(
+                sample_bits=int(self.engine_sample_bits.currentData())))
+
+        self.engine_samples = QLabel()
+        self.engine_samples.setObjectName("engine-samples")
+        self.engine_load_samples = QPushButton("Load samples")
+        self.engine_load_samples.setObjectName("engine-load-samples")
+        self.engine_load_samples.clicked.connect(
+            lambda: self.sound_service.reload_samples())
+        samples_row = QHBoxLayout()
+        samples_row.addWidget(self.engine_samples, 1)
+        samples_row.addWidget(self.engine_load_samples)
+        form.addRow("Samples:", samples_row)
+        self._sample_dialog = None
+        self._sample_job: int | None = None
+        self._sample_job_finished = False
+        self._sample_timer = QTimer(self)
+        self._sample_timer.setSingleShot(True)
+        self._sample_timer.setInterval(self.SAMPLE_DIALOG_DELAY_MS)
+        self._sample_timer.timeout.connect(self._sample_dialog_open)
+        self._sample_update()
 
     def _render_engine_profile_options(self, settings) -> None:
         state = self.organ_service.state
@@ -228,8 +250,71 @@ class EnginePanel:
         finally:
             for widget in widgets:
                 widget.blockSignals(False)
+        self.engine_sample_bits.blockSignals(True)
         self.engine_sample_bits.setCurrentIndex(
             max(self.engine_sample_bits.findData(settings.sample_bits), 0))
+        self.engine_sample_bits.blockSignals(False)
+        self._sample_update()
+
+    # ---- samples (Sampler mode) ------------------------------------------
+    def _sample_update(self) -> None:
+        sampler = self.sound_service.engine_mode == "sampler"
+        self.engine_samples.setVisible(sampler)
+        self.engine_load_samples.setVisible(sampler)
+        if not sampler:
+            return
+        loaded, locked, warning = self.sound_service.sampler_memory
+        text = f"{loaded / 2 ** 30:.1f} GB in RAM, " + (
+            "locked" if locked else "not locked")
+        bad = loaded > 0 and not locked
+        self.engine_samples.setText(text)
+        self.engine_samples.setProperty("state", "warning" if bad else "ok")
+        self.engine_samples.setToolTip(warning or "")
+        style = self.engine_samples.style()
+        style.unpolish(self.engine_samples)
+        style.polish(self.engine_samples)
+
+    def _sample_progress(self, progress) -> None:
+        if progress.job != self._sample_job:
+            self._sample_job = progress.job
+            self._sample_job_finished = False
+            if self._sample_dialog is not None:
+                self._sample_dialog.reset()
+            self._sample_timer.start()
+        if self._sample_dialog is not None:
+            self._sample_dialog.set_progress(progress)
+        self._sample_last = progress
+
+    def _sample_ensure_dialog(self):
+        if self._sample_dialog is None:
+            from organizer.ui.dialogs.sample_load_dialog import SampleLoadDialog
+            dialog = SampleLoadDialog(self)
+            dialog.load_cancel_button.clicked.connect(
+                lambda: self.sound_service.cancel_load())
+            self._sample_dialog = dialog
+        return self._sample_dialog
+
+    def _sample_dialog_open(self) -> None:
+        if self._sample_job_finished:
+            return
+        dialog = self._sample_ensure_dialog()
+        last = getattr(self, "_sample_last", None)
+        if last is not None:
+            dialog.set_progress(last)
+        dialog.show()
+        dialog.raise_()
+
+    def _sample_finished(self, finished) -> None:
+        self._sample_timer.stop()
+        self._sample_job_finished = True
+        if finished.status in ("ok", "cancelled"):
+            if self._sample_dialog is not None:
+                self._sample_dialog.show_result(finished)
+            return
+        dialog = self._sample_ensure_dialog()
+        dialog.show_result(finished)
+        dialog.show()
+        dialog.raise_()
 
     @staticmethod
     def _engine_enable_items(combo: QComboBox, selectable, tooltip: str) -> None:
@@ -247,6 +332,9 @@ class EnginePanel:
         service.error_occurred.connect(self._engine_error)
         service.stats_changed.connect(self._engine_stats_changed)
         service.limiter_changed.connect(self._engine_limiter_changed)
+        service.load_progress.connect(self._sample_progress)
+        service.load_finished.connect(self._sample_finished)
+        service.sampler_status_changed.connect(self._sample_update)
 
     # ---- render (sync widgets from settings) -----------------------------
     def _render_engine(self) -> None:
@@ -372,7 +460,7 @@ class EnginePanel:
         self._engine_replace_unselectable_temperament()
         self.sound_service.sync_registry()
         # Register availability depends on whether this app plays.
-        self._refresh(Panel.GENERALS, Panel.ENGINE)
+        self._refresh(Panel.GENERALS, Panel.ENGINE, Panel.VOICES)
 
     def _engine_replace_unselectable_temperament(self) -> None:
         """After a mode change only: a stored one stays shown on profile load."""

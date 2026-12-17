@@ -71,8 +71,8 @@ def main_window(tmp_path):
 
 
 def test_placeholders_are_visible_but_disabled(main_window):
-    for widget in (main_window.engine_sample_bits,
-                   main_window.create_from_samples_button,
+    assert main_window.engine_sample_bits.isEnabled()
+    for widget in (main_window.create_from_samples_button,
                    main_window.import_library_button):
         assert not widget.isEnabled()
         assert widget.toolTip()
