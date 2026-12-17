@@ -10,6 +10,6 @@ Base: engine/plan-2 (plan 2 not yet in main; plan 4 branches from it too). Plan 
 | 4 Engine integration | done |
 | 5 Model/persistence | done |
 | 6 Parameters dialog | done |
-| 7 Renderer/perf/docs | pending |
+| 7 Renderer/perf/docs | done |
 
-Next step: Task 7.
+Next step: final review, gate, PR.
