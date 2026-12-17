@@ -169,3 +169,65 @@ fn render_does_not_allocate_with_param_changes() {
     COUNTING.store(false, Ordering::SeqCst);
     assert_eq!(DEALLOCS.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn render_does_not_allocate_with_synth_sources() {
+    use organ_engine::synth::*;
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let engine = Engine::new(EngineConfig {
+        sample_rate: 48000,
+        max_polyphony: 400,
+        threads: 4,
+        seed: 5,
+    });
+    let mut tables = vec![0.0f32; SYNTH_BANDS * SYNTH_TABLE_LEN];
+    for (i, t) in tables.iter_mut().enumerate() {
+        *t = 0.2 * ((i % SYNTH_TABLE_LEN) as f32 * 0.01).sin();
+    }
+    let mut st = [0.0f32; STATIC_LEN];
+    for b in 0..4 {
+        st[S_TAU0 + b] = 0.01;
+        st[S_OVER0 + b] = 0.5;
+    }
+    st[S_OVER_TAU] = 0.02;
+    st[S_REL_TAU] = 0.05;
+    st[S_CHIFF_GAIN] = 0.1;
+    st[S_CHIFF_FREQ] = 800.0;
+    st[S_CHIFF_Q] = 5.0;
+    st[S_CHIFF_TAU] = 0.02;
+    st[S_NOISE_GAIN] = 0.01;
+    st[S_NOISE_FREQ] = 1200.0;
+    st[S_NOISE_Q] = 1.5;
+    st[S_PAN] = 0.4;
+    st[S_DETUNE] = 2.0;
+    st[S_DRIFT_RATE] = 0.5;
+    st[S_DRIFT_PITCH] = 0.4;
+    st[S_DRIFT_AMP] = 0.02;
+    let id = engine
+        .add_source(Arc::new(SynthSource::new(tables.into(), st, 1, 48000.0).unwrap()))
+        .unwrap();
+    engine.set_param_block(1, &[1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], false);
+    for h in 1..=300u64 {
+        engine.start(h, id, (h % 4) as u8, StartParams { rate: 0.01, gain: 0.002, pan: 0.0 });
+    }
+    let mut out = vec![0.0f32; 512 * 2];
+    engine.render(&mut out, 2);
+    engine.flush();
+    ALLOCS.store(0, Ordering::SeqCst);
+    DEALLOCS.store(0, Ordering::SeqCst);
+    COUNTING.store(true, Ordering::SeqCst);
+    for i in 0..60u32 {
+        if i % 10 == 5 {
+            for h in 1..=300u64 {
+                if h % 3 == i as u64 % 3 {
+                    engine.release(h);
+                }
+            }
+        }
+        engine.set_param_block(1, &[1.0, 0.5 + (i % 3) as f32 * 0.2, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, (i % 2) as f32], true);
+        engine.render(&mut out, 2);
+    }
+    COUNTING.store(false, Ordering::SeqCst);
+    assert_eq!(ALLOCS.load(Ordering::SeqCst), 0);
+    assert_eq!(DEALLOCS.load(Ordering::SeqCst), 0);
+}

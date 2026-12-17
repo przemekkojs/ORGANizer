@@ -424,3 +424,62 @@ def test_param_block_constants_and_validation(native):
             engine.set_param_block(256, array.array("f", [1.0]))
     finally:
         engine.close()
+
+
+def _synth_args(native, value=0.1):
+    import numpy as np
+    tables = np.full((native.SYNTH_BANDS, native.SYNTH_TABLE_LEN), 0.0, dtype=np.float32)
+    k = np.arange(native.SYNTH_TABLE_LEN)
+    tables[0] = (0.5 * np.sin(2 * np.pi * k / native.SYNTH_TABLE_LEN)).astype(np.float32)
+    statics = np.zeros(native.SYNTH_STATIC_LEN, dtype=np.float32)
+    statics[0:4] = 0.005
+    statics[9] = 0.05
+    statics[11], statics[12] = 660.0, 6.0
+    statics[13] = 0.02
+    statics[15], statics[16] = 880.0, 1.5
+    return tables, statics
+
+
+def test_synth_constants(native):
+    assert native.SYNTH_BANDS == 4
+    assert native.SYNTH_TABLE_LEN == 2048
+    assert native.SYNTH_STATIC_LEN == 23
+    assert native.SYNTH_LIVE_LEN == 12
+
+
+def test_add_synth_validates_shapes(native):
+    import numpy as np
+    engine = make_engine(native)
+    try:
+        tables, statics = _synth_args(native)
+        with pytest.raises(ValueError):
+            engine.add_synth(tables[:3], statics, 0, 48000)
+        with pytest.raises(ValueError):
+            engine.add_synth(tables, statics[:22], 0, 48000)
+        with pytest.raises(ValueError):
+            engine.add_synth(tables, statics, native.MAX_PARAM_BLOCKS, 48000)
+        bad = statics.copy()
+        bad[0] = np.nan
+        with pytest.raises(ValueError):
+            engine.add_synth(tables, bad, 0, 48000)
+        with pytest.raises(ValueError):
+            engine.add_synth(np.asfortranarray(tables), statics, 0, 48000)
+        assert engine.add_synth(tables, statics, 0, 48000) >= 0
+    finally:
+        engine.close()
+
+
+def test_add_synth_renders_stereo(native):
+    import numpy as np
+    engine = make_engine(native)
+    try:
+        tables, statics = _synth_args(native)
+        sid = engine.add_synth(tables, statics, 5, 48000)
+        engine.set_param_block(5, np.array([1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1], dtype=np.float32), False)
+        engine.start(1, sid, 0, 220.0 / RATE, 0.5)
+        out = np.zeros((4800, 2), dtype=np.float32)
+        engine.render(out)
+        assert np.isfinite(out).all() and np.abs(out).max() > 0.01
+        assert engine.stats().active == 1
+    finally:
+        engine.close()

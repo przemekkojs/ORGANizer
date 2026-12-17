@@ -364,3 +364,56 @@ fn one_cpu_affinity_means_no_workers_and_no_stall() {
     println!("one_cpu: 1 forced worker, 1 ms blocked share: p50={p50}ns p99={p99}ns max={max}ns");
     assert!(p99 < 20_000_000, "the caller is not stalled for a quantum");
 }
+
+#[test]
+fn parallel_synth_render_matches_single_thread() {
+    use organ_engine::synth::*;
+    let single = engine(1, 2048);
+    let parallel = engine(4, 2048);
+    let mut tables = vec![0.0f32; SYNTH_BANDS * SYNTH_TABLE_LEN];
+    for (i, t) in tables.iter_mut().enumerate() {
+        let b = i / SYNTH_TABLE_LEN;
+        let k = i % SYNTH_TABLE_LEN;
+        *t = 0.3 * (std::f64::consts::TAU * ((b + 1) * k) as f64 / SYNTH_TABLE_LEN as f64).sin() as f32;
+    }
+    let mut st = [0.0f32; STATIC_LEN];
+    for b in 0..4 {
+        st[S_TAU0 + b] = 0.01;
+    }
+    st[S_REL_TAU] = 0.02;
+    st[S_OVER_TAU] = 0.02;
+    st[S_NOISE_GAIN] = 0.01;
+    st[S_NOISE_FREQ] = 900.0;
+    st[S_NOISE_Q] = 2.0;
+    st[S_PAN] = 0.5;
+    st[S_DRIFT_RATE] = 0.4;
+    st[S_DRIFT_PITCH] = 0.3;
+    for e in [&single, &parallel] {
+        let id = e
+            .add_source(Arc::new(SynthSource::new(tables.clone().into(), st, 2, SR as f32).unwrap()))
+            .unwrap();
+        e.set_param_block(2, &[1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], false);
+        for h in 1..=800u64 {
+            e.start(h, id, (h % 6) as u8, params(55.0 + (h % 97) as f64 * 7.0, 0.001, 0.0));
+        }
+    }
+    let mut max_diff = 0.0f32;
+    let mut peak = 0.0f32;
+    for block in 0..20 {
+        if block == 8 {
+            for e in [&single, &parallel] {
+                for h in (1..=800u64).step_by(3) {
+                    e.release(h);
+                }
+            }
+        }
+        let a = render_block(&single, 512);
+        let b = render_block(&parallel, 512);
+        for (x, y) in a.iter().zip(&b) {
+            max_diff = max_diff.max((x - y).abs());
+            peak = peak.max(x.abs());
+        }
+    }
+    assert!(peak > 0.01, "peak {peak}");
+    assert!(max_diff < 1e-5, "max |a-b| = {max_diff}");
+}
