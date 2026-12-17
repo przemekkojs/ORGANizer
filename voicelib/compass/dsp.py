@@ -11,7 +11,7 @@ ALGORITHM_VERSION = 1
 
 @dataclass(frozen=True)
 class ShiftParams:
-    envelope_strength: float = 0.75
+    envelope_strength: float = 0.9
     gain_floor_db: float = -24.0
     gain_ceiling_db: float = 6.0
     peak_floor_db: float = -70.0
