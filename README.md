@@ -326,8 +326,7 @@ combination sound like hand-drawn ones, and cancelled voices are silent. A keybo
 sound; it stays open while the swell is inactive or has not received a value
 in this session (slider, MIDI or General Swell) and its **Tremolo** switch adds a pitch, amplitude and tone wobble.
 
-The sound is chosen per profile in **Simulation** (Synthesizer, or Off; Sampler
-is listed and arrives later). A4 (380-480 Hz) and the temperament tune the keys.
+The sound is chosen per profile in **Simulation** (Synthesizer, Sampler or Off). A4 (380-480 Hz) and the temperament tune the keys.
 
 It also works without Hauptwerk: while the loopMIDI ports are missing and the
 Simulation is not Off, registers, Generals and Crescendo change in the app at once,
@@ -339,12 +338,13 @@ stages (starting, loading the sound engine and opening the audio device) and
 closes when it is ready; if it fails, the dialog shows the error.
 The **Engine** tab has:
 
-- **Simulation**: *Synthesizer* plays the drawn voices; *Off* stops the engine
-  completely (Hauptwerk is unaffected); back to *Synthesizer* starts it again.
-  It is saved in the profile.
+- **Simulation**: *Synthesizer* plays the drawn voices; *Sampler* plays
+  recorded library voices (see below); *Off* stops the engine completely
+  (Hauptwerk is unaffected); back to *Synthesizer* starts it again. It is saved
+  in the profile.
 - **Tuning (A4)** (380-480 Hz, default 440) and **Temperament**: the keys follow
   them, and both are saved in the profile with the Simulation. *Original* (from
-  samples) is only selectable with Off until the sampler arrives.
+  samples) is only selectable with Off until sample sets can be imported in the app.
 - **Audio device** (Default or a listed output, shown as
   `name, host API` - for example `Speakers, Windows WASAPI` - because the same
   device appears once per Windows audio API; **Refresh** relists them),
@@ -386,8 +386,20 @@ The `voicelib` package (see `voicelib/README.md`) imports voices from installed
 Hauptwerk sample sets into a voice library folder: `~/.organizer/library`, or
 the folder chosen in Preferences. An import copies the sample files there; the
 installed set is only read. Copying samples is your own responsibility under the
-license of the sample set. The app does not yet offer an import dialog or play
-the library.
+license of the sample set. The app has no import dialog yet; use
+`python -m tools.sampler_import --definition NAME [--stops "Principal 8,..."]`.
+
+### Sampler mode
+
+With **Simulation: Sampler**, right-click a voice in Registers and choose
+**Sample voice...** to pick a library voice, with its own volume (dB) and
+tuning (cents). A voice without one shows *No samples*. Samples are loaded into
+RAM in the background (a progress dialog with **Stop loading** appears for
+longer loads; **Load samples** on the Engine tab loads again). Loading is
+refused, or aborted and freed, when it would pass the RAM limit set in
+Preferences (default 75 %). The Engine tab shows how many GB are loaded and
+whether they are locked in RAM (an unlocked set can be paged out and stutter).
+**Sample memory** stores 16 or 24 bit; changing it reloads every sample.
 
 ## Theming and dialogs
 
