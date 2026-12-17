@@ -55,6 +55,7 @@ impl Slot {
         gain_r: 0.0,
         voice: VoiceState {
             pos: 0.0,
+            pos2: 0.0,
             rate: 0.0,
             aux: [0.0; 8],
             aux_i: [0; 4],

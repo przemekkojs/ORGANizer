@@ -19,6 +19,8 @@ pub struct StartParams {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct VoiceState {
     pub pos: f64,
+    /// Second playhead (a sample source's release).
+    pub pos2: f64,
     pub rate: f64,
     pub aux: [f32; 8],
     pub aux_i: [u32; 4],
@@ -65,6 +67,7 @@ mod tests {
     fn voice_state_default_is_zeroed() {
         let v = VoiceState::default();
         assert_eq!(v.pos, 0.0);
+        assert_eq!(v.pos2, 0.0);
         assert_eq!(v.rate, 0.0);
         assert_eq!(v.aux, [0.0; 8]);
         assert_eq!(v.aux_i, [0; 4]);
