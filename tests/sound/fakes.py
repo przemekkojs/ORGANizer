@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import itertools
+import threading
 from types import SimpleNamespace
 
 import numpy as np
@@ -93,6 +94,7 @@ class FakeNativeEngine:
         self.source_bytes = 0
         self._source_sizes: dict[int, int] = {}
         self._pending_free: list[int] = []
+        self._lock = threading.Lock()
 
     def _record(self, method: str, *args) -> None:
         self.calls.append((method, args))
@@ -110,8 +112,6 @@ class FakeNativeEngine:
         self._record("add_sample", spec)
         if spec["attack_path"] in self.fail_paths:
             raise OSError(f"cannot read {spec['attack_path']}")
-        source_id = next(self._source_ids)
-        self._sources.add(source_id)
         attack = spec["attack_end"] - spec["attack_start"]
         release = (spec["release_end"] - spec["release_start"]) if spec["release_path"] else 0
         channels = max(min(spec["attack_format"][1], 2),
@@ -119,8 +119,11 @@ class FakeNativeEngine:
         raw = (1 + attack + 3 + 1 + release + 3) * channels * (spec["storage_bits"] // 8) + 8
         size = -(-raw // 4096) * 4096
         locked = bool(spec["lock"]) and self.lock_code is None
-        self._source_sizes[source_id] = size
-        self.source_bytes += size
+        with self._lock:
+            source_id = next(self._source_ids)
+            self._sources.add(source_id)
+            self._source_sizes[source_id] = size
+            self.source_bytes += size
         return source_id, size, locked, self.lock_code or 0
 
     def remove_source(self, source_id: int) -> None:
@@ -180,6 +183,37 @@ class FakeNativeEngine:
 def make_fake_engine(sample_rate: int, max_polyphony: int) -> FakeNativeEngine:
     """Module-level factory, so it pickles for spawn."""
     return FakeNativeEngine(sample_rate, max_polyphony)
+
+
+def wait_for(predicate, timeout: float = 5.0) -> bool:
+    """Poll (no Qt) until ``predicate()`` is true."""
+    import time
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.005)
+    return predicate()
+
+
+class FakeProbe:
+    """A memory probe; ``available`` may be a number or a callable given the call count."""
+
+    def __init__(self, total: int = 16 << 30, available=None):
+        self._total = total
+        self._available = available if available is not None else total
+        self.available_calls = 0
+        self.log: list[str] = []
+
+    def total(self) -> int:
+        return self._total
+
+    def available(self) -> int:
+        self.available_calls += 1
+        self.log.append("available")
+        if callable(self._available):
+            return self._available(self.available_calls)
+        return self._available
 
 
 class FakeAudioBackend:
