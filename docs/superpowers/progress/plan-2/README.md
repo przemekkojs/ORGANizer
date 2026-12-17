@@ -9,6 +9,6 @@ Baseline (6042abd): 3 known failures, 1511 passed, 4 skipped.
 | 4 mode, migration, profile v3 | done |
 | 5 SoundService | done |
 | 6 Engine tab | done |
-| 7 docs | todo |
+| 7 docs | done |
 
-Next step: Task 7.
+Next step: final review, test gate, PR.
