@@ -39,6 +39,7 @@ from organizer.ui.about_page import AboutPage
 from organizer.ui.render_scope import PANEL_TAB_KEYS, DirtyTracker, Panel
 from organizer.ui.dialogs.midi_assignment_dialog import MidiAssignmentDialog
 from organizer.ui.dialogs.synth_params_dialog import SynthParamsDialog
+from organizer.ui.panels.import_flow import ImportFlow
 from organizer.ui.panels.voices_panel import VoicesPanel
 from organizer.ui.panels.console_panel import ConsolePanel
 from organizer.ui.panels.generals_panel import GeneralsPanel
@@ -52,6 +53,7 @@ from sound.devices import list_output_devices
 
 
 class MainWindow(
+    ImportFlow,
     EnginePanel,
     ProfilesPanel,
     CombinationsPanel,
@@ -223,10 +225,19 @@ class MainWindow(
         self.create_from_samples_button.setObjectName("create-from-samples")
         self.import_library_button = QPushButton("Import library")
         self.import_library_button.setObjectName("import-library")
+        self.create_from_samples_button.setToolTip(
+            "Import a sample set and create a Sampler profile from it."
+        )
+        self.import_library_button.setToolTip(
+            "Import a sample set into the voice library only."
+        )
+        self.create_from_samples_button.clicked.connect(
+            lambda: self._start_import("create")
+        )
+        self.import_library_button.clicked.connect(
+            lambda: self._start_import("library")
+        )
         for button in (self.create_from_samples_button, self.import_library_button):
-            # Placeholders until the sample importer exists.
-            button.setEnabled(False)
-            button.setToolTip("Not available yet: arrives with the sample importer.")
             sample_actions.addWidget(button)
         sample_actions.addStretch(1)
         instrument_layout.addLayout(sample_actions)
@@ -319,6 +330,9 @@ class MainWindow(
         preferences_action = QAction("Preferences...", self)
         preferences_action.triggered.connect(self._open_preferences)
         settings_menu.addAction(preferences_action)
+        library_action = QAction("Sample library...", self)
+        library_action.triggered.connect(self._open_library)
+        settings_menu.addAction(library_action)
         self._chrome = WindowChrome(
             self, self.sound_service,
             on_panic_registers=self._panic_registers,
@@ -340,6 +354,13 @@ class MainWindow(
         if self._ui_settings is None:
             self._ui_settings = UiSettings()
         return self._ui_settings.library_directory, self._ui_settings.memory_limit_percent
+
+    def _open_library(self) -> None:
+        from organizer.ui.dialogs.library_dialog import LibraryDialog
+
+        LibraryDialog(
+            self._library_root(), self.organ_service.profile_store.directory, self
+        ).exec()
 
     def _open_preferences(self) -> None:
         if self._ui_settings is None:
@@ -758,6 +779,7 @@ class MainWindow(
 
     def closeEvent(self, event) -> None:
         self._message_timer.stop()
+        self._shutdown_import()
         self.midi_service.shutdown()
         self.sound_service.shutdown()
         # Persist a debounced Engine edit; after shutdown it cannot spawn.

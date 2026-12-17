@@ -139,6 +139,7 @@ class KeyboardModulation:
     keyboard_id: str
     swell: int | None  # effective value 0..127; None = open
     tremolo: bool  # effective Tremolo.is_enabled
+    tremolo_rate_hz: float | None = None  # None = the default rate
 
 
 @dataclass(frozen=True)

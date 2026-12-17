@@ -292,6 +292,12 @@ class OrganService:
     def create_empty_profile(self, name: str) -> str:
         return self._profiles.create_empty_profile(name)
 
+    def create_profile_from_plan(self, name: str, plan) -> str:
+        """A Sampler profile from an import; rolled back as a whole on failure."""
+        from organizer.services.organ_components.instrument_import import InstrumentImporter
+
+        return InstrumentImporter(self).create(name, plan)
+
     def save_profile(self) -> None:
         return self._profiles.save_profile()
 
@@ -482,6 +488,9 @@ class OrganService:
     def set_tremolo_enabled(self, keyboard_id: str, enabled: bool) -> bool:
         """Model-only: applies at once; listeners send assignment feedback."""
         return self._tremolos.set_tremolo_enabled(keyboard_id, enabled)
+
+    def set_tremolo_rate(self, keyboard_id: str, rate_hz: float | None) -> None:
+        self._tremolos.set_tremolo_rate(keyboard_id, rate_hz)
 
     def add_tremolo_listener(self, listener) -> Any:
         """``listener(control_id)`` after a tremolo change; returns a remover."""

@@ -537,7 +537,9 @@ class SoundService(QObject):
                 # Open while the box is inactive or its position is unknown.
                 swell=(swell.value if swell is not None and swell.active
                        and swell.value_received else None),
-                tremolo=tremolo is not None and bool(tremolo.is_enabled)))
+                tremolo=tremolo is not None and bool(tremolo.is_enabled),
+                tremolo_rate_hz=(tremolo.rate_hz if tremolo is not None
+                                 else None)))
         return ModulationChanged(keyboards=tuple(entries))
 
     def sync_registry(self) -> None:

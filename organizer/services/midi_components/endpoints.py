@@ -12,7 +12,7 @@ from midi import (
 )
 from midi.constants import COMBINATION_LOGICAL_CHANNEL, RESERVED_LOGICAL_CHANNELS
 from midi.exceptions import InvalidChannelAssignment, MissingDeviceError
-from organizer.models import OrganState
+from organizer.models import OrganState, is_assigned
 from organizer.services.midi_components.context import MidiContext
 from organizer.services.midi_components.helpers import (
     make_device as _make_device,
@@ -347,7 +347,7 @@ class EndpointManager:
                     if device_id in claimed
                     else self._owning_profile_id(device_id)
                 )
-        return assigned
+        return {item for item in assigned if is_assigned(item)}
 
     def _clear_reserved_channel_reservations(self) -> None:
         combination = self.organ_service.state.combinations

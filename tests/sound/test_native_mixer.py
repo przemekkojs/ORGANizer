@@ -212,7 +212,23 @@ def test_set_modulation_sends_swell_and_tremolo_for_the_keyboard_bus():
     start = len(engine.named("set_bus_param"))
     mixer.set_modulation("SW", 0, True, tremolo_rate_hz=6.0)
     assert engine.named("set_bus_param")[start:] == [
-        (1, 1, pytest.approx(10 ** (-24 / 20))), (1, 2, 1500.0), (1, 3, 1.0), (1, 4, 1.0)]
+        (1, 1, pytest.approx(10 ** (-24 / 20))), (1, 2, 1500.0), (1, 3, 1.0), (1, 4, 1.0),
+        (1, 5, 6.0)]
+
+
+def test_tremolo_rate_is_sent_with_the_modulation():
+    engine, mixer = make()
+    start = len(engine.named("set_bus_param"))
+    mixer.set_modulation("SW", None, True, 6.5)
+    assert (0, 5, 6.5) in engine.named("set_bus_param")[start:]
+
+
+def test_missing_rate_sends_the_default():
+    from sound.expression import DEFAULT_TREMOLO
+    engine, mixer = make()
+    start = len(engine.named("set_bus_param"))
+    mixer.set_modulation("SW", None, True)
+    assert (0, 5, DEFAULT_TREMOLO.rate_hz) in engine.named("set_bus_param")[start:]
 
 
 def test_released_bus_is_reset_and_reused_lowest_first():

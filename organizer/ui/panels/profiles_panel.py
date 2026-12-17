@@ -58,6 +58,8 @@ class ProfilesPanel:
         MidiDevicesDialog(self.midi_service, self).exec()
 
     def _endpoint_status_text(self, device_id: str) -> str:
+        if not device_id:
+            return "No MIDI device"
         input_status, output_status = self.midi_service.endpoint_status(device_id)
         return f"Input: {input_status} | Output: {output_status}"
 

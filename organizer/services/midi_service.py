@@ -19,7 +19,12 @@ from midi.constants import (
     VOICE_LOGICAL_CHANNELS,
 )
 from midi.exceptions import InvalidChannelAssignment
-from organizer.models import OrganState, combination_controls, midi_control_id
+from organizer.models import (
+    OrganState,
+    combination_controls,
+    is_assigned,
+    midi_control_id,
+)
 from organizer.services.midi_components.assignments import AssignmentFeedback
 from organizer.services.midi_components.channels import ChannelPlanner
 from organizer.services.midi_components.context import MidiContext
@@ -581,6 +586,8 @@ class MidiService(QObject):
             self._engine_adapter.invalidate()
 
     def send_cc(self, device_id: str, cc: int, value: int) -> None:
+        if not is_assigned(device_id):
+            return  # a swell created from samples has no device yet
         self._send_queue.put((device_id, cc, value))
 
     def release_voice(self, voice_id: int) -> None:

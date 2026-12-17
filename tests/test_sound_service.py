@@ -482,6 +482,16 @@ def test_tremolo_listener_sends_modulation(setup):
         ModulationChanged((KeyboardModulation(kb, None, True),))]
 
 
+def test_modulation_carries_the_keyboard_tremolo_rate(setup):
+    setup.run()
+    kb = setup.great.object_id
+    setup.organ.set_tremolo_rate(kb, 6.2)
+    setup.service.sync()
+    assert wait_for(lambda: setup.process.messages(ModulationChanged))
+    assert setup.process.messages(ModulationChanged)[-1] == ModulationChanged(
+        (KeyboardModulation(kb, None, False, tremolo_rate_hz=6.2),))
+
+
 def test_shutdown_removes_the_tremolo_listener(setup, monkeypatch):
     calls = []
     monkeypatch.setattr(setup.service, "sync_modulation", lambda: calls.append(1))

@@ -7,6 +7,7 @@ from midi.constants import (
     RESERVED_LOGICAL_CHANNELS,
 )
 from midi.exceptions import InvalidChannelAssignment
+from organizer.models import is_assigned
 from organizer.services.midi_components.context import MidiContext
 
 logger = logging.getLogger("organizer.services.midi_service")
@@ -31,7 +32,8 @@ class ChannelPlanner:
             (
                 item.channel
                 for item in self.organ_service.state.keyboards
-                if item.device_id == device_id
+                if is_assigned(device_id)
+                and item.device_id == device_id
                 and item.object_id != excluding_keyboard_id
             ),
             None,
@@ -39,7 +41,7 @@ class ChannelPlanner:
         if same_device is not None:
             return same_device
         reservations = self.driver.reserved_channels
-        if device_id in reservations:
+        if is_assigned(device_id) and device_id in reservations:
             reserved = reservations[device_id]
             if reserved in RESERVED_LOGICAL_CHANNELS:
                 raise ValueError(
@@ -88,7 +90,7 @@ class ChannelPlanner:
         devices.update(item.device_id for item in state.general_swells)
         if state.crescendo is not None:
             devices.add(state.crescendo.device_id)
-        return devices
+        return {item for item in devices if is_assigned(item)}
 
     def _preferred_channel(self, device_id: str) -> int | None:
         keyboard = next(

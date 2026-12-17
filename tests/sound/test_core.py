@@ -339,6 +339,15 @@ def test_modulation_changes_only_send_differences():
     assert modulation_calls(f.mixer)[before:] == [("SW", 20, False)]
 
 
+def test_rate_only_change_is_a_modulation_change():
+    core, f = make_core(keyboards=TWO)
+    core.handle(modulation(("GO", None, True, None), ("SW", None, True, None)))
+    before = len(modulation_calls(f.mixer))
+    core.handle(modulation(("GO", None, True, 6.5), ("SW", None, True, None)))
+    assert modulation_calls(f.mixer)[before:] == [("GO", None, True)]
+    assert f.mixer.tremolo_rates["GO"] == 6.5
+
+
 def test_new_mixer_reapplies_modulation_before_notes():
     core, f = make_core(keyboards=TWO)
     core.handle(modulation(("GO", None, False), ("SW", 0, True)))

@@ -11,10 +11,11 @@ class DeviceComboBox(QComboBox):
         devices: tuple[MidiDeviceInfo, ...],
         device_status: Callable[[str], str],
         selected_id: str | None,
+        placeholder: str = "Select MIDI device…",
     ) -> None:
         self.blockSignals(True)
         self.clear()
-        self.addItem("Select MIDI device…", "")
+        self.addItem(placeholder, "")
         found = False
         for device in sorted(devices, key=lambda item: item.name.casefold()):
             status = device_status(device.device_id)

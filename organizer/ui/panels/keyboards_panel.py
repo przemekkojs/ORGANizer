@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from midi.device import MidiDeviceInfo
 from organizer.ui.render_scope import Panel
+from organizer.models import is_assigned
 from organizer.ui.dialogs.messages import ask_text
 from organizer.models import (
     Coupler,
@@ -63,6 +64,13 @@ class KeyboardsPanel:
             top.addWidget(rename)
             top.addWidget(remove)
             layout.addLayout(top)
+            if not is_assigned(keyboard.device_id):
+                warning = QLabel(
+                    "No MIDI device: this keyboard is silent until you assign one."
+                )
+                warning.setObjectName("keyboard-unassigned")
+                warning.setWordWrap(True)
+                layout.addWidget(warning)
 
             form = QFormLayout()
             device_combo = DeviceComboBox()
@@ -70,6 +78,11 @@ class KeyboardsPanel:
                 self.midi_service.device_infos,
                 self.midi_service.device_status,
                 keyboard.device_id,
+                placeholder=(
+                    "(no device)"
+                    if not is_assigned(keyboard.device_id)
+                    else "Select MIDI device…"
+                ),
             )
             form.addRow("Assigned MIDI device", device_combo)
             swell_combo = QComboBox()
@@ -267,7 +280,17 @@ class KeyboardsPanel:
     def _change_keyboard_device(
         self, keyboard: OrganKeyboard, device_id: str
     ) -> None:
-        self._assign_keyboard(keyboard, device_id, keyboard.channel)
+        channel = keyboard.channel
+        if device_id and not is_assigned(keyboard.device_id):
+            # From "no device": take the device's channel when it plays another
+            # keyboard already, else the first free channel.
+            try:
+                channel = self.midi_service.suggested_channel(
+                    device_id, keyboard.object_id
+                )
+            except ValueError:
+                channel = keyboard.channel
+        self._assign_keyboard(keyboard, device_id, channel)
 
     def _toggle_coupler(self, coupler: Coupler, enabled: bool) -> None:
         previous = self.organ_service.effective_state_snapshot()

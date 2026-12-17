@@ -18,6 +18,13 @@ from sound.synth.params import clean_params
 logger = logging.getLogger(__name__)
 
 MAX_ORGAN_KEYBOARDS = 6
+# A keyboard or swell created from samples has no MIDI device yet.
+UNASSIGNED_DEVICE = ""
+TREMOLO_RATE_RANGE = (0.5, 15.0)
+
+
+def is_assigned(device_id: str) -> bool:
+    return bool(device_id) and device_id != UNASSIGNED_DEVICE
 MAX_COMBINATIONS = 10000
 COUPLER_NOTES_PER_DESTINATION = 21
 _COUPLER_SHIFT_NOTE_OFFSETS = {0: 0, 12: 1, -12: 2}
@@ -162,6 +169,8 @@ class Tremolo:
     # Runtime only: the effective state last announced to the tremolo
     # listeners (assignment feedback), so a difference is sent once.
     announced: bool | None = field(default=None, repr=False, compare=False)
+    # Optional tremulant rate (Hz) taken from a sample set; None = default.
+    rate_hz: float | None = None
 
     @property
     def drawn(self) -> bool:
@@ -393,6 +402,11 @@ class OrganState:
                     "keyboard_id": keyboard.object_id,
                     "enabled": tremolo.enabled,
                     "crescendo_enabled": tremolo.crescendo_enabled,
+                    **(
+                        {"rate_hz": tremolo.rate_hz}
+                        if tremolo.rate_hz is not None
+                        else {}
+                    ),
                 }
                 for keyboard in self.keyboards
                 if (tremolo := self.tremolos.get(keyboard.object_id)) is not None
@@ -509,7 +523,7 @@ class OrganState:
                     object_id=_required_string(item, "id"),
                     name=_required_string(item, "name"),
                     keyboard_type=_required_string(item, "type"),
-                    device_id=_required_string(item, "device_id"),
+                    device_id=_device_string(item, "device_id"),
                     channel=_integer(item, "channel", minimum=1, maximum=16),
                     voice_ids=voice_ids,
                     coupler_slot=coupler_slot,
@@ -543,7 +557,7 @@ class OrganState:
         )
         crescendo = _read_controller(data.get("crescendo"))
         swells = [
-            _read_controller(item)
+            _read_controller(item, allow_unassigned=True)
             for item in _list_of_dicts(data.get("swells", []), "swells")
         ]
         swell_ids = {item.object_id for item in swells if item is not None}
@@ -738,6 +752,7 @@ from organizer.models.serialization import (  # noqa: E402
     _preserve_legacy_midi_message,
     _read_combination_presets,
     _read_controller,
+    _device_string,
     _read_crescendo_stages,
     _read_generals,
     _read_midi_assignments,

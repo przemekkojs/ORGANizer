@@ -159,3 +159,15 @@ QLabel#voice-silent[kind="info"] {
 QLabel#engine-samples[state="warning"] {
     color: {{warning}};
 }
+
+QLabel#import-totals[state="warning"] {
+    color: {{warning}};
+}
+
+QLabel#import-totals[state="error"] {
+    color: {{error}};
+}
+
+QLabel#keyboard-unassigned {
+    color: {{warning}};
+}
