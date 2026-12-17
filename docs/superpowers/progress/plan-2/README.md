@@ -11,4 +11,4 @@ Baseline (6042abd): 3 known failures, 1511 passed, 4 skipped.
 | 6 Engine tab | done |
 | 7 docs | done |
 
-Next step: final review, test gate, PR.
+Next step: none. Final review (Opus) done, fixes in 00332fc; full suite 1600 passed, 4 skipped, 3 known failures. PR to main open.
