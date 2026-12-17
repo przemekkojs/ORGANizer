@@ -2,12 +2,11 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
 from fractions import Fraction
 
 import numpy as np
 
-from sound.sources import Layer
+from sound.sources import Layer, SynthData
 from sound.synth import layout as L
 from sound.synth import mixture
 from sound.synth.variation import pipe_random
@@ -17,14 +16,6 @@ from sound.tuning import Tuning
 _HEADROOM = 2.0 ** (HEADROOM_CENTS / 1200.0)
 _TAPER_START = 0.38
 _TAPER_END = 0.45
-
-
-@dataclass(frozen=True)
-class SynthData:
-    tables: np.ndarray    # float32 (4, 2048)
-    statics: np.ndarray   # float32 (23,)
-    block: int            # voice id
-    sample_rate: int
 
 
 def harmonic_weight(n: int, f0: float, sample_rate: int) -> float:
@@ -112,6 +103,11 @@ class SynthPipe:
         self._audible = tuple(r for r in self.ranks
                               if harmonic_weight(1, r[1], sample_rate) > 0.0)
         self.audible = bool(self._audible)
+
+    @property
+    def frequency(self) -> float:
+        """Pitch of the lowest rank (for display and tests)."""
+        return self.ranks[0][1]
 
     def layers(self) -> tuple[Layer, ...]:
         out = []

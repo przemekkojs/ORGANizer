@@ -6,6 +6,8 @@ or threads (the mixer's engine renders on its own). Mixer keys are
 """
 from __future__ import annotations
 
+import time
+from collections import deque
 from collections.abc import Callable, Iterable
 from fractions import Fraction
 
@@ -15,11 +17,14 @@ from sound.protocol import (
     ModulationChanged, NoteEvent, ReleaseAll, SettingsChanged, Shutdown,
     TuningChanged, VoiceAdded, VoiceChanged, VoiceRemoved,
 )
+from sound.synth.params import live_block
 from sound.tuning import EQUAL_440, Tuning
 from sound.voice import Voice
 
 DEFAULT_SAMPLE_RATE = 44100
 DEFAULT_MAX_POLYPHONY = 256
+# Notes whose pipes are built ahead of the first key press, in idle time.
+PREWARM_NOTES = range(36, 97)
 
 Key = tuple[str, int, int]
 
@@ -38,8 +43,14 @@ def parse_footage(text: str | None) -> Fraction | None:
 
 
 class SoundEngineCore:
-    def __init__(self, mixer_factory: Callable[[int, int], NativeMixer]):
+    def __init__(self, mixer_factory: Callable[[int, int], NativeMixer],
+                 clock: Callable[[], float] = time.monotonic,
+                 voice_factory: Callable[..., Voice] = Voice):
         self._mixer_factory = mixer_factory
+        self._clock = clock
+        self._voice_factory = voice_factory
+        self._prewarm: deque[tuple[int, int]] = deque()
+        self._prepared: set[tuple[int, int]] = set()
         self._sample_rate = DEFAULT_SAMPLE_RATE
         self._max_polyphony = DEFAULT_MAX_POLYPHONY
         self._master = 1.0
@@ -87,29 +98,49 @@ class SoundEngineCore:
         if msg.voice_id in self._voices:
             self._voice_changed(msg)
             return
-        self._voices[msg.voice_id] = Voice(
+        voice = self._voices[msg.voice_id] = self._voice_factory(
             msg.voice_id, msg.name, msg.voice_type, parse_footage(msg.footage),
-            self._sample_rate, tuning=self.tuning)
+            self._sample_rate, tuning=self.tuning, synth=dict(msg.synth))
+        self._send_block(voice, glide=False)
         self._sync()
+        self._requeue_prewarm()
 
     def _voice_changed(self, msg: VoiceChanged | VoiceAdded) -> None:
         voice = self._voices.get(msg.voice_id)
         if voice is None:
             self._voice_added(VoiceAdded(msg.voice_id, msg.name, msg.voice_type,
-                                         msg.footage))
+                                         msg.footage, msg.synth))
             return
         footage = parse_footage(msg.footage)
-        if voice.voice_type == msg.voice_type and voice.footage == footage:
-            voice.name = msg.name  # pipes unchanged: nothing to restart
+        synth = dict(msg.synth)
+        if voice.voice_type != msg.voice_type or voice.footage != footage:
+            self._drop_voice_sound(msg.voice_id)  # its pipes are rebuilt
+            voice.set_synth(synth)
+            voice.update(name=msg.name, voice_type=msg.voice_type, footage=footage)
+            self._send_block(voice, glide=False)
+            self._sync()  # restarts held keys on the new pipes
+            self._requeue_prewarm()
             return
-        self._drop_voice_sound(msg.voice_id)  # its pipes are rebuilt
-        voice.update(name=msg.name, voice_type=msg.voice_type, footage=footage)
-        self._sync()  # restarts held keys on the new pipes
+        voice.name = msg.name
+        if synth == voice.synth:
+            return
+        if voice.set_synth(synth):  # the chorus count changed: new pipes
+            self._drop_voice_sound(msg.voice_id)
+            self._send_block(voice, glide=False)
+            self._sync()
+            self._requeue_prewarm()
+        else:  # live: heard on held notes, nothing restarts
+            self._send_block(voice, glide=True)
+
+    def _send_block(self, voice: Voice, glide: bool) -> None:
+        self._mixer.set_param_block(
+            voice.voice_id, live_block(voice.voice_type, voice.synth), glide)
 
     def _voice_removed(self, msg: VoiceRemoved) -> None:
         if self._voices.pop(msg.voice_id, None) is not None:
             self._drop_voice_sound(msg.voice_id)
             self._sync()
+            self._requeue_prewarm()
 
     def _keyboards_changed(self, msg: KeyboardsChanged) -> None:
         new = {kb_id: (int(ch), tuple(ids)) for kb_id, ch, ids in msg.keyboards}
@@ -133,10 +164,12 @@ class SoundEngineCore:
             if channel not in self._channel_kb:
                 del self._held[channel]
         self._sync(restart=lambda key: key[0] in changed)
+        self._requeue_prewarm()
 
     def _drawn_state(self, msg: DrawnState) -> None:
         self._drawn = frozenset(msg.drawn_voice_ids)
         self._sync()
+        self._requeue_prewarm()
 
     def _note_event(self, msg: NoteEvent) -> None:
         kb_id = self._channel_kb.get(msg.channel)
@@ -169,6 +202,7 @@ class SoundEngineCore:
         for voice in self._voices.values():
             voice.set_sample_rate(self._sample_rate)
         self._sync()  # restart held notes on the new mixer
+        self._requeue_prewarm()
 
     def _tuning_changed(self, msg: TuningChanged) -> None:
         tuning = Tuning(msg.a4, msg.temperament)
@@ -179,6 +213,7 @@ class SoundEngineCore:
         for voice in self._voices.values():
             voice.set_tuning(tuning)
         self._sync()
+        self._requeue_prewarm()
 
     def _modulation_changed(self, msg: ModulationChanged) -> None:
         old = self._modulation
@@ -225,9 +260,15 @@ class SoundEngineCore:
         if close is not None:
             close()
         self._mixer = self._new_mixer()
+        self._prepared.clear()
         for kb_id in self._keyboards:
             if kb_id in self._modulation:
                 self._apply_modulation(self._modulation[kb_id])
+        self._resend_blocks()
+
+    def _resend_blocks(self) -> None:
+        for voice in self._voices.values():
+            self._send_block(voice, glide=False)
 
     def _apply_modulation(self, entry: KeyboardModulation) -> None:
         self._mixer.set_modulation(entry.keyboard_id, entry.swell, entry.tremolo)
@@ -240,6 +281,36 @@ class SoundEngineCore:
         remove = getattr(self._mixer, "remove_sources", None)
         if remove is not None:
             remove(lambda source_key: source_key[1] == voice_id)
+        self._prepared = {item for item in self._prepared if item[0] != voice_id}
+
+    # -- idle-time prewarm ------------------------------------------------
+
+    def _on_a_keyboard(self, voice_id: int) -> bool:
+        return any(voice_id in ids for _ch, ids in self._keyboards.values())
+
+    def _requeue_prewarm(self) -> None:
+        """Pipes still to build: drawn voices on a keyboard, in voice order."""
+        self._prewarm = deque(
+            (voice_id, note)
+            for voice_id in sorted(self._drawn)
+            if voice_id in self._voices and self._on_a_keyboard(voice_id)
+            for note in PREWARM_NOTES
+            if (voice_id, note) not in self._prepared)
+
+    def idle(self, budget_s: float) -> bool:
+        """Build and upload queued pipes until the queue is empty or the budget
+        has passed (checked after each pipe). Returns whether work remains."""
+        start = self._clock()
+        while self._prewarm:
+            voice_id, note = self._prewarm.popleft()
+            voice = self._voices.get(voice_id)
+            if voice is None or voice_id not in self._drawn:
+                continue
+            self._mixer.prepare(voice.pipe(note))
+            self._prepared.add((voice_id, note))
+            if self._clock() - start >= budget_s:
+                break
+        return bool(self._prewarm)
 
     def _release_all(self) -> None:
         self._mixer.release_all()

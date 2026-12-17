@@ -55,7 +55,8 @@ STATS_INTERVAL = 0.25
 IDLE_PUMP_FRAMES = 256
 SWITCH_INTERVAL = 0.001  # the control thread must not hold the GIL for 5 ms
 _LOOP_INTERVAL = 0.05    # at most one main-loop turn (pump, flush) per 50 ms
-_POLL_INTERVAL = 0.1
+_POLL_INTERVAL = 0.05
+IDLE_BUDGET_S = 0.004  # one prewarm pass; messages always come first
 ENGINE_CRASHED = "sound engine crashed (render panic); see the engine log"
 
 Render = Callable[[np.ndarray], None]
@@ -317,27 +318,34 @@ class _SoundProcess:
 
     def _control(self) -> None:
         core = self._core
+        more = False  # the last idle pass left prewarm work
         try:
             while not self._stop.is_set():
-                if not self._inbox.poll(_POLL_INTERVAL):
-                    continue
-                msg = self._inbox.recv()
-                if isinstance(msg, Shutdown):
-                    break
-                if isinstance(msg, AudioConfigChanged):
-                    self._request_reopen(device=msg.device,
-                                         buffer_size=int(msg.buffer_size),
-                                         driver=msg.driver)
-                    continue
-                try:
-                    core.handle(msg)
-                except Exception:  # noqa: BLE001 - one bad message, keep going
-                    traceback.print_exc()
-                if isinstance(msg, SettingsChanged):
-                    with self._lock:
-                        rate_changed = int(msg.sample_rate) != self._config.sample_rate
-                    if rate_changed:
-                        self._request_reopen(sample_rate=int(msg.sample_rate))
+                if self._inbox.poll(0 if more else _POLL_INTERVAL):
+                    msg = self._inbox.recv()
+                    if isinstance(msg, Shutdown):
+                        break
+                    if isinstance(msg, AudioConfigChanged):
+                        self._request_reopen(device=msg.device,
+                                             buffer_size=int(msg.buffer_size),
+                                             driver=msg.driver)
+                        continue
+                    try:
+                        core.handle(msg)
+                    except Exception:  # noqa: BLE001 - one bad message, keep going
+                        traceback.print_exc()
+                    if isinstance(msg, SettingsChanged):
+                        with self._lock:
+                            rate_changed = int(msg.sample_rate) != self._config.sample_rate
+                        if rate_changed:
+                            self._request_reopen(sample_rate=int(msg.sample_rate))
+                # Messages always come first: idle work runs only on an empty inbox.
+                more = False
+                if not self._inbox.poll(0):
+                    try:
+                        more = bool(core.idle(IDLE_BUDGET_S))
+                    except Exception:  # noqa: BLE001 - prewarm is best effort
+                        traceback.print_exc()
         except (OSError, EOFError):
             pass  # the app closed its end: shut down
         self._stop.set()

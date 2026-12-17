@@ -42,6 +42,12 @@ class RecordingMixer:
         self.calls.append(("close",))
         self.closed = True
 
+    def prepare(self, pipe) -> None:
+        self.calls.append(("prepare", pipe))
+
+    def set_param_block(self, block, values, glide: bool = True) -> None:
+        self.calls.append(("set_param_block", block, tuple(values), glide))
+
     def set_modulation(self, keyboard_id, swell, tremolo, **_extra) -> None:
         self.calls.append(("set_modulation", keyboard_id, swell, tremolo))
 
@@ -100,6 +106,15 @@ class FakeNativeEngine:
         source_id = next(self._source_ids)
         self._sources.add(source_id)
         return source_id
+
+    def add_synth(self, tables, statics, block: int, sample_rate: int) -> int:
+        self._record("add_synth", tables, statics, block, sample_rate)
+        source_id = next(self._source_ids)
+        self._sources.add(source_id)
+        return source_id
+
+    def set_param_block(self, block: int, values, glide: bool = True) -> None:
+        self._record("set_param_block", block, tuple(float(v) for v in values), glide)
 
     def remove_source(self, source_id: int) -> None:
         self._record("remove_source", source_id)

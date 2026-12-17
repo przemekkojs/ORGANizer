@@ -107,7 +107,7 @@ class Rig:
         self.great = self.organ.add_keyboard("Great", "Manual", "great", 1)
         self.swell = self.organ.add_keyboard("Swell", "Manual", "swell", 2)
         self.principal = self.organ.add_voice(
-            self.great.object_id, "Principal 8'", VoiceType.PRINCIPAL, "8")
+            self.great.object_id, "Principal 8'", VoiceType.FLUTE, "8")
         self.quint = self.organ.add_voice(
             self.great.object_id, "Quinte 2 2/3'", VoiceType.FLUTE, "2 2/3")
         self.flute = self.organ.add_voice(
@@ -170,7 +170,8 @@ class Rig:
         return out
 
     def spectrum(self):
-        self.render(RATE // 10)  # past attack/release ramps
+        # Past the attack and the synth release tails (about 1 s to -80 dB).
+        self.render(2 * RATE)
         audio = np.array(self.render(FRAMES)[:, 0], dtype=np.float64)
         return np.abs(np.fft.rfft(audio * np.hanning(audio.size))) / audio.size
 
@@ -203,11 +204,14 @@ def test_key_sounds_both_drawn_voices_at_their_footage(rig):
     assert rig.peak(rig.spectrum(), C4) < 1e-6
 
 
-def test_left_and_right_are_identical_for_centred_pipes(rig):
+def test_synth_pipes_are_placed_within_the_stereo_field(rig):
+    # Synth pipes are placed slightly off centre (plan 7), so L and R differ;
+    # the placement stays moderate and both channels carry sound.
     rig.play("Great")
-    out = rig.render(RATE // 10)
+    out = rig.render(RATE // 2)[RATE // 10:]
     assert np.abs(out).max() > 0.01
-    assert np.array_equal(out[:, 0], out[:, 1])
+    left, right = float(np.sqrt(np.mean(out[:, 0] ** 2))), float(np.sqrt(np.mean(out[:, 1] ** 2)))
+    assert 0.25 < left / right < 4.0
 
 
 def test_toggling_a_voice_off_removes_its_peak(rig):

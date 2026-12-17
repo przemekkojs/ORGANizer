@@ -483,3 +483,104 @@ def test_add_synth_renders_stereo(native):
         assert engine.stats().active == 1
     finally:
         engine.close()
+
+
+# -- synth voices through the real engine ----------------------------------
+
+def _synth_core(native, voices, keyboards=(("K", 1, (1,)),), rate=48000):
+    import numpy as np
+    from sound.core import SoundEngineCore
+    from sound.native_mixer import NativeMixer
+    from sound.protocol import DrawnState, KeyboardsChanged, SettingsChanged
+    engine = native.Engine(rate, 512, threads=1, seed=3)
+    core = SoundEngineCore(lambda r, p: NativeMixer(engine, r, p))
+    core.handle(SettingsChanged(rate, 512, 1.0))
+    for v in voices:
+        core.handle(v)
+    core.handle(KeyboardsChanged(tuple(keyboards)))
+    core.handle(DrawnState(frozenset(v.voice_id for v in voices)))
+    return engine, core
+
+
+def _render(engine, seconds, rate=48000):
+    import numpy as np
+    out = np.zeros((int(seconds * rate), 2), dtype=np.float32)
+    for i in range(0, len(out), 512):
+        engine.render(out[i:i + 512])
+    return out
+
+
+def _peak_hz(x, lo, hi, rate=48000):
+    import numpy as np
+    spec = np.abs(np.fft.rfft(x * np.hanning(len(x))))
+    freqs = np.fft.rfftfreq(len(x), 1 / rate)
+    sel = (freqs >= lo) & (freqs <= hi)
+    return freqs[sel][np.argmax(spec[sel])]
+
+
+def test_principal_sounds_at_the_tempered_pitch(native):
+    from sound.protocol import NoteEvent, VoiceAdded
+    engine, core = _synth_core(native, [VoiceAdded(1, "P", "principal", "8", synth=(("width", 0.0),))])
+    try:
+        core.handle(NoteEvent(1, 69, True))
+        _render(engine, 0.5)
+        x = _render(engine, 1.0)[:, 0]
+        assert _peak_hz(x, 400, 480) == pytest.approx(440.0, abs=0.5)
+    finally:
+        engine.close()
+
+
+def _band_energy(x, lo, rate=48000):
+    import numpy as np
+    spec = np.abs(np.fft.rfft(x)) ** 2
+    freqs = np.fft.rfftfreq(len(x), 1 / rate)
+    return float(spec[freqs > lo].sum())
+
+
+def test_brightness_raises_upper_energy(native):
+    import numpy as np
+    from sound.protocol import NoteEvent, VoiceAdded
+    results = {}
+    for b in (0.0, 1.0):
+        engine, core = _synth_core(
+            native, [VoiceAdded(1, "P", "principal", "8", synth=(("brightness", b), ("noise", 0.0)))])
+        try:
+            core.handle(NoteEvent(1, 48, True))
+            _render(engine, 0.5)
+            x = _render(engine, 1.0)[:, 0]
+            results[b] = (_band_energy(x, 2000), float(np.sqrt(np.mean(x ** 2))))
+        finally:
+            engine.close()
+    db = 10 * np.log10(results[1.0][0] / results[0.0][0])
+    assert db > 10, db
+    assert abs(20 * np.log10(results[1.0][1] / results[0.0][1])) < 1.5
+
+
+def test_mixture_sounds_its_ranks(native):
+    from sound.protocol import NoteEvent, VoiceAdded
+    engine, core = _synth_core(native, [VoiceAdded(1, "M", "mixture", "2", synth=(("width", 0.0),))])
+    try:
+        core.handle(NoteEvent(1, 48, True))
+        _render(engine, 0.5)
+        x = _render(engine, 1.0)[:, 0]
+        for h in (4, 6, 8, 12):
+            want = 130.81 * h
+            assert _peak_hz(x, want * 0.98, want * 1.02) == pytest.approx(want, rel=0.01)
+    finally:
+        engine.close()
+
+
+def test_live_change_on_a_held_note_does_not_retrigger(native):
+    from sound.protocol import NoteEvent, VoiceAdded, VoiceChanged
+    engine, core = _synth_core(native, [VoiceAdded(1, "P", "principal", "8")])
+    try:
+        core.handle(NoteEvent(1, 60, True))
+        _render(engine, 0.3)
+        before = engine.stats()
+        core.handle(VoiceChanged(1, "P", "principal", "8", synth=(("brightness", 0.9),)))
+        _render(engine, 0.2)
+        after = engine.stats()
+        assert after.active == before.active == 1
+        assert after.sources == before.sources
+    finally:
+        engine.close()

@@ -1,9 +1,11 @@
-"""A mirror voice: a base pipe plus lazily derived pipes per note."""
+"""A mirror voice: its type, footage and synth parameters, and lazily built pipes."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from fractions import Fraction
 
-from sound.pipes import PIPE_CLASSES, FluePrincipalPipe, VirtualPipe
+from sound.synth.params import choruses_for, clean_params
+from sound.synth.pipe import SynthPipe
 from sound.tuning import EQUAL_440, Tuning
 
 _UNSET = object()
@@ -12,7 +14,7 @@ _UNSET = object()
 class Voice:
     def __init__(self, voice_id: int, name: str, voice_type: str,
                  footage: Fraction | None, sample_rate: int, base_note: int = 60,
-                 tuning: Tuning = EQUAL_440):
+                 tuning: Tuning = EQUAL_440, synth: Mapping[str, float] | None = None):
         self.voice_id = voice_id
         self.name = name
         self.voice_type = voice_type
@@ -20,27 +22,19 @@ class Voice:
         self.sample_rate = sample_rate
         self.base_note = base_note
         self.tuning = tuning
-        self._cache: dict[int, VirtualPipe] = {}
-        self.base_pipe = self._build(base_note, None)
+        self.synth: dict[str, float] = clean_params(synth or {})
+        self.choruses = choruses_for(footage, self.synth)
+        self._cache: dict[int, SynthPipe] = {}
 
-    def _build(self, note: int, params: dict | None) -> VirtualPipe:
-        cls = PIPE_CLASSES.get(self.voice_type, FluePrincipalPipe)
-        return cls(note, self.footage, self.sample_rate, params, self.tuning,
-                   voice_id=self.voice_id)
-
-    def _rebuild_base(self) -> None:
-        params = getattr(self, "base_pipe", None) and self.base_pipe.params
-        self.base_pipe = self._build(self.base_note, params)
-        self._cache.clear()
-
-    def make_pipes(self, notes: range = range(0, 128)) -> dict[int, VirtualPipe]:
+    def make_pipes(self, notes: range = range(0, 128)) -> dict[int, SynthPipe]:
         return {n: self.pipe(n) for n in notes}
 
-    def pipe(self, note: int) -> VirtualPipe:
+    def pipe(self, note: int) -> SynthPipe:
         p = self._cache.get(note)
         if p is None:
-            p = self._build(note, self.base_pipe.params)
-            self._cache[note] = p
+            p = self._cache[note] = SynthPipe(
+                self.voice_id, self.voice_type, self.footage, note, self.tuning,
+                self.sample_rate, self.choruses)
         return p
 
     def update(self, name=_UNSET, voice_type=_UNSET, footage=_UNSET) -> None:
@@ -50,12 +44,24 @@ class Voice:
             self.voice_type = voice_type
         if footage is not _UNSET:
             self.footage = footage
-        self._rebuild_base()
+        self.choruses = choruses_for(self.footage, self.synth)
+        self._cache.clear()
+
+    def set_synth(self, params: Mapping[str, float] | None) -> bool:
+        """Store the parameters; ``True`` when the pipes must be rebuilt (a mixture
+        whose chorus count changed). Other parameters are live and need no rebuild."""
+        self.synth = clean_params(params or {})
+        choruses = choruses_for(self.footage, self.synth)
+        rebuild = choruses != self.choruses and self.voice_type == "mixture"
+        if choruses != self.choruses:
+            self._cache.clear()
+        self.choruses = choruses
+        return rebuild
 
     def set_tuning(self, tuning: Tuning) -> None:
         self.tuning = tuning
-        self._rebuild_base()
+        self._cache.clear()
 
     def set_sample_rate(self, rate: int) -> None:
         self.sample_rate = rate
-        self._rebuild_base()
+        self._cache.clear()

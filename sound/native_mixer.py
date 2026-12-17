@@ -13,7 +13,9 @@ from collections.abc import Callable, Hashable
 from typing import Any
 
 from sound.expression import DEFAULT_TREMOLO, OPEN_SWELL, swell_params
-from sound.sources import TableData
+import numpy as np
+
+from sound.sources import SynthData, TableData
 
 # Per-pipe gain: one 8' pipe sounds at about -33 dBFS RMS (0.02-0.04), so a
 # large chord stays below the engine's limiter.
@@ -38,7 +40,11 @@ def _upload_table(engine, data: TableData) -> int:
     return engine.add_table(data.table, data.attack_ms, data.release_ms)
 
 
-UPLOADERS: dict[type, Uploader] = {TableData: _upload_table}
+def _upload_synth(engine, data: SynthData) -> int:
+    return engine.add_synth(data.tables, data.statics, data.block, data.sample_rate)
+
+
+UPLOADERS: dict[type, Uploader] = {TableData: _upload_table, SynthData: _upload_synth}
 
 
 def register_uploader(kind: type, upload: Uploader) -> None:
@@ -76,6 +82,17 @@ class NativeMixer:
                                gain * layer.gain, layer.pan)
             handles.append(handle)
         self._held[key] = tuple(handles)
+
+    def prepare(self, pipe) -> None:
+        """Upload every layer's source without starting it."""
+        if not pipe.audible:
+            return
+        for layer in pipe.layers():
+            self._source(layer)
+
+    def set_param_block(self, block: int, values, glide: bool = True) -> None:
+        self._engine.set_param_block(int(block), np.asarray(values, dtype=np.float32),
+                                     bool(glide))
 
     def note_off(self, key: Key) -> None:
         for handle in self._held.pop(key, ()):
