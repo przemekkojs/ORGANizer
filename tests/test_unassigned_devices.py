@@ -135,3 +135,13 @@ def test_migration_accepts_v5_and_never_downgrades(tmp_path):
         for p in profiles_dir.glob("*.json")
     }
     assert 5 in versions and not versions & {3, 4}
+
+
+def test_send_cc_to_an_unassigned_swell_is_ignored(tmp_path):
+    organ = _service(tmp_path)
+    service = MidiService(organ, rtmidi_module=FakeRtMidi(["Keys"]))
+    try:
+        service.send_cc(UNASSIGNED_DEVICE, 11, 64)
+        assert service._send_queue.empty()
+    finally:
+        service.shutdown()
