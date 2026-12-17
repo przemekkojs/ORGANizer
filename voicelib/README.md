@@ -150,6 +150,31 @@ called from any thread; the running call raises `ImportCancelled`.
 `InsufficientSpace` carries `needed` and `free`. Changing the perspective needs
 a new preview.
 
+## Import worker (for an app that must stay numpy-free)
+
+`voicelib.worker.run(inbox, outbox)` is the spawn target of a separate process
+(`multiprocessing` spawn, two one-way pipes). Messages are frozen picklable
+dataclasses in `voicelib.worker_protocol`; every request has a `request_id` and
+gets exactly one final reply.
+
+| App -> worker | Final reply |
+|---|---|
+| `OpenSource(spec)` (`ImportSourceSpec("installed", root)`) | `SourceOpened(entries)` |
+| `BuildPreview(definition, perspective, library_root)` | `PreviewReady(PreviewSummary)` |
+| `Recompute(selected)` | `TotalsReady(disk, ram_16, ram_24)` |
+| `RunImport(choices, library_root, extend_compass)` | `ImportDone(ReportSummary)` |
+| `Cancel(request_id)`, `Shutdown` | - |
+
+Any request may instead end in `Cancelled` or `Failed(kind, message)` with kind
+`space`, `source` or `error`. `ProgressReport` messages come in between (at most
+every 0.1 s). The worker keeps the heavy `ImportPreview`; the app only sees
+summaries. A reader thread turns `Cancel` into `CancelToken.cancel()`. If the
+worker does not stop in time, the app terminates it and calls
+`worker_repair.repair_after_kill(root, before, replace_folder)`, which removes
+new `.tmp-*` folders and renames a lone new `.trash-*` back when a replaced
+import's folder is missing. `voicelib.features` (`COMPASS_EXTENSION`,
+`ARCHIVES`) are switches later plans turn on.
+
 ## Survey of an installation
 
 ```powershell

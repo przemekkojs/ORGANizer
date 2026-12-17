@@ -330,6 +330,9 @@ class MainWindow(
         preferences_action = QAction("Preferences...", self)
         preferences_action.triggered.connect(self._open_preferences)
         settings_menu.addAction(preferences_action)
+        library_action = QAction("Sample library...", self)
+        library_action.triggered.connect(self._open_library)
+        settings_menu.addAction(library_action)
         self._chrome = WindowChrome(
             self, self.sound_service,
             on_panic_registers=self._panic_registers,
@@ -351,6 +354,13 @@ class MainWindow(
         if self._ui_settings is None:
             self._ui_settings = UiSettings()
         return self._ui_settings.library_directory, self._ui_settings.memory_limit_percent
+
+    def _open_library(self) -> None:
+        from organizer.ui.dialogs.library_dialog import LibraryDialog
+
+        LibraryDialog(
+            self._library_root(), self.organ_service.profile_store.directory, self
+        ).exec()
 
     def _open_preferences(self) -> None:
         if self._ui_settings is None:

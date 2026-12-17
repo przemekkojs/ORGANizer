@@ -400,8 +400,35 @@ The `voicelib` package (see `voicelib/README.md`) imports voices from installed
 Hauptwerk sample sets into a voice library folder: `~/.organizer/library`, or
 the folder chosen in Preferences. An import copies the sample files there; the
 installed set is only read. Copying samples is your own responsibility under the
-license of the sample set. The app has no import dialog yet; use
-`python -m tools.sampler_import --definition NAME [--stops "Principal 8,..."]`.
+license of the sample set. The command line tool
+`python -m tools.sampler_import --definition NAME [--stops "Principal 8,..."]`
+still works too.
+
+### Create an instrument from a sample set
+
+On the Profiles tab, **Create from samples** imports a Hauptwerk sample set and
+builds a new Sampler profile from it; **Import library** only fills the library.
+
+1. Pick the sample set folder. The installed Hauptwerk folder
+   (`HauptwerkSampleSetsAndComponents`) is found on its own; use *Browse for a
+   folder...* for another one. RAR archives must be unpacked first.
+2. Choose the organ, then check the preview: voices are checked unless they look
+   like noise; edit name, type, footage and Anches; pick the microphone
+   perspective. The totals show disk and RAM (at the sample memory setting)
+   and warn when they would not fit. A profile holds at most 256 voices on 6
+   keyboards, so **Create profile** is blocked above that (**Import** is not).
+   If the set was imported before, choose a new version or replace it.
+3. The import shows its progress and can be stopped at any time; a stopped
+   import leaves the library as it was. A report lists skipped files.
+4. For a new profile, enter its name. The keyboards have **no MIDI device
+   yet**, so the instrument is silent until you assign devices in the prompt
+   that follows (or later on the Keyboards tab). Swells are created from the
+   definition; the tremulant rate becomes the keyboard's Tremolo rate. Couplers
+   are not copied (the default unison coupler works as usual). The tuning is set
+   to the set's own pitch, temperament *original*; change it on the Engine tab.
+
+**Settings > Sample library...** lists the imports, opens the folder and deletes
+an import, warning first which profiles would go silent.
 
 ### Sampler mode
 
