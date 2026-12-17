@@ -7,6 +7,8 @@ pub mod engine;
 pub mod handles;
 pub mod limiter;
 pub mod pool;
+pub mod sample_load;
+pub mod sample_mem;
 pub mod source;
 pub mod stats;
 pub mod svf;
