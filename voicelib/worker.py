@@ -2,6 +2,7 @@
 
 
 def run(inbox, outbox) -> None:
+    from voicelib.compass.extend import worker_hook
     from voicelib.worker_session import WorkerSession
 
-    WorkerSession(inbox, outbox).serve()
+    WorkerSession(inbox, outbox, compass_hook=worker_hook).serve()

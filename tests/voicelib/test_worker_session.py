@@ -9,7 +9,7 @@ from voicelib import importer
 from voicelib.importer import ImportChoices, InsufficientSpace
 from voicelib.library import Library
 from voicelib.worker_protocol import (
-    BuildPreview, Cancel, Cancelled, Failed, ImportDone, ImportSourceSpec, OpenSource,
+    BuildPreview, Cancel, Cancelled, CompassDone, CompassJob, Failed, ImportDone, ImportSourceSpec, OpenSource,
     PreviewReady, ProgressReport, Recompute, RunImport, Shutdown, SourceOpened,
     TotalsReady)
 from voicelib.worker_session import WorkerSession
@@ -232,3 +232,60 @@ def test_compass_hook_runs_only_for_a_non_empty_selection(harness, mini_set, tmp
                      frozenset(list(selected)[:1])))
     assert isinstance(h.until_final(4)[-1], ImportDone)
     assert len(calls) == 1
+
+
+def _principal(summary):
+    return next(v for v in summary.voices if v.name.startswith("Principal"))
+
+
+def test_import_with_extension_adds_keys(harness, mini_set_short, tmp_library):
+    from voicelib.compass.extend import worker_hook
+
+    h = harness(compass_hook=worker_hook)
+    _, got = open_and_preview(h, mini_set_short, tmp_library)
+    summary = got[-1].summary
+    principal = _principal(summary)
+    assert principal.compass == (36, 89)
+    h.send(RunImport(3, ImportChoices(frozenset({principal.stop_id})),
+                     str(tmp_library.root), frozenset({principal.stop_id})))
+    messages = h.until_final(3)
+    done = messages[-1]
+    assert isinstance(done, ImportDone)
+    voice = tmp_library.load_voice(done.report.voices[0].rel_path)
+    assert [k.key for k in voice.keys][-7:] == list(range(90, 97))
+    assert any(m.progress.phase == "extend" for m in messages
+               if isinstance(m, ProgressReport))
+
+
+def test_compass_job_extends_and_removes(harness, mini_set_short, tmp_library):
+    h = harness()
+    _, got = open_and_preview(h, mini_set_short, tmp_library)
+    principal = _principal(got[-1].summary)
+    h.send(RunImport(3, ImportChoices(frozenset({principal.stop_id})),
+                     str(tmp_library.root), frozenset()))
+    rel_path = h.until_final(3)[-1].report.voices[0].rel_path
+    before = tmp_library.load_voice(rel_path)
+    assert before.keys[-1].key == 89
+    h.send(CompassJob(4, str(tmp_library.root), ((rel_path, True),)))
+    done = h.until_final(4)[-1]
+    assert isinstance(done, CompassDone) and done.changed == (before.voice_id,)
+    assert tmp_library.load_voice(rel_path).keys[-1].key == 96
+    h.send(CompassJob(5, str(tmp_library.root), ((rel_path, False),)))
+    done = h.until_final(5)[-1]
+    assert done.changed == (before.voice_id,)
+    assert tmp_library.load_voice(rel_path).keys[-1].key == 89
+    h.send(CompassJob(6, str(tmp_library.root), ((rel_path, False),)))
+    assert h.until_final(6)[-1].changed == ()
+
+
+def test_recompute_reports_extension_ram(harness, mini_set_short, tmp_library):
+    h = harness()
+    _, got = open_and_preview(h, mini_set_short, tmp_library)
+    summary = got[-1].summary
+    principal = _principal(summary)
+    selected = frozenset(v.stop_id for v in summary.voices if v.selected)
+    h.send(Recompute(3, selected))
+    assert h.until_final(3)[-1].extension_ram_24 == 0
+    h.send(Recompute(4, selected, frozenset({principal.stop_id})))
+    totals = h.until_final(4)[-1]
+    assert totals.extension_ram_16 > 0 and totals.extension_ram_24 > totals.extension_ram_16

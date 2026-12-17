@@ -9,6 +9,7 @@ PEDAL_TOP = 65
 PEDAL_MAX_SPAN = 32
 MAX_OCTAVES = 2
 MAX_PIPE_HZ = 8372.0
+EXTENSION_KEY = "compass_extension"  # VoiceFile.extra key of the extension record
 
 
 def target_top(compass: tuple[int, int]) -> int:
@@ -71,3 +72,17 @@ def plan_extension(voice: VoiceFile) -> ExtensionPlan:
         else:
             skipped.append(target)
     return ExtensionPlan(tuple(plans), tuple(skipped))
+
+
+def real_keys(voice: VoiceFile) -> tuple[int, ...]:
+    return tuple(k.key for k in voice.keys if any(not l.generated for l in k.layers))
+
+
+def missing_real_keys(voice: VoiceFile) -> tuple[int, ...]:
+    """Keys an extension would add to the voice as imported (generated ones ignored)."""
+    return missing_top_keys(real_keys(voice), voice.compass)
+
+
+def is_extended(voice: VoiceFile) -> bool:
+    return EXTENSION_KEY in voice.extra or any(
+        l.generated for k in voice.keys for l in k.layers)

@@ -22,8 +22,9 @@ class FakeSession(QObject):
         self.recomputed = []
         self.previews = []
 
-    def recompute(self, selected):
+    def recompute(self, selected, extend=frozenset()):
         self.recomputed.append(selected)
+        self.extended = extend
         return len(self.recomputed)
 
     def build_preview(self, definition, perspective, root):
@@ -116,17 +117,35 @@ def test_replace_choice_sets_the_mode(tmp_path):
     dialog.deleteLater()
 
 
-def test_extend_column_disabled_until_the_feature_exists(tmp_path, monkeypatch):
-    dialog, _ = make(tmp_path)
+def test_extend_column_enabled_with_missing_keys_tooltip(tmp_path, monkeypatch):
+    dialog, session = make(tmp_path, summ=summary(
+        [row(1, "Principal"), row(2, "Celeste", partial=True),
+         row(3, "Full", keys=(36, 96)), row(4, "Top")]))
     item = dialog.table.item(0, 7)
-    assert not item.flags() & Qt.ItemFlag.ItemIsEnabled
-    assert item.toolTip() == "Arrives with compass extension."
-    monkeypatch.setattr(features, "COMPASS_EXTENSION", True)
-    dialog2, _ = make(tmp_path)
-    assert dialog2.table.item(0, 7).flags() & Qt.ItemFlag.ItemIsEnabled
-    assert dialog2.table.item(1, 7).checkState() == Qt.CheckState.Unchecked  # partial
+    assert item.flags() & Qt.ItemFlag.ItemIsEnabled
+    assert item.checkState() == Qt.CheckState.Checked
+    assert item.toolTip() == "Adds keys 61-96 from the octave below."
+    assert dialog.table.item(1, 7).checkState() == Qt.CheckState.Unchecked  # partial
+    assert dialog.table.item(1, 7).flags() & Qt.ItemFlag.ItemIsEnabled
+    item.setCheckState(Qt.CheckState.Unchecked)
+    assert session.extended == frozenset({4})
+    assert not dialog.table.item(2, 7).flags() & Qt.ItemFlag.ItemIsEnabled
+    monkeypatch.setattr(features, "COMPASS_EXTENSION", False)
+    off, _ = make(tmp_path)
+    assert not off.table.item(0, 7).flags() & Qt.ItemFlag.ItemIsEnabled
+    assert off.table.item(0, 7).toolTip() == "Arrives with compass extension."
     dialog.deleteLater()
-    dialog2.deleteLater()
+    off.deleteLater()
+
+
+def test_extension_ram_is_added_to_the_totals_text(tmp_path):
+    dialog, session = make(tmp_path)
+    session.totals_ready.emit(TotalsReady(1, 2 * GIB, 3 * GIB, 4 * GIB, 0, GIB // 2))
+    assert "(+0.50 GB for extended compasses)" not in dialog.totals_label.text()  # 16 bit
+    dialog._bits = 24
+    session.totals_ready.emit(TotalsReady(2, 2 * GIB, 3 * GIB, 4 * GIB, 0, GIB // 2))
+    assert "(+0.50 GB for extended compasses)" in dialog.totals_label.text()
+    dialog.deleteLater()
 
 
 def test_limits_block_create_but_not_library_import(tmp_path):

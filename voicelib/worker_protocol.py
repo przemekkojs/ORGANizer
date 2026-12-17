@@ -36,6 +36,7 @@ class BuildPreview:
 class Recompute:
     request_id: int
     selected: frozenset[int]
+    extend: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,13 @@ class RunImport:
     choices: ImportChoices
     library_root: str
     extend_compass: frozenset[int]
+
+
+@dataclass(frozen=True)
+class CompassJob:
+    request_id: int
+    library_root: str
+    items: tuple[tuple[str, bool], ...]  # (rel_path, True = extend/regenerate, False = remove)
 
 
 @dataclass(frozen=True)
@@ -81,6 +89,15 @@ class TotalsReady:
     disk_bytes: int
     ram_16: int
     ram_24: int
+    extension_ram_16: int = 0
+    extension_ram_24: int = 0
+
+
+@dataclass(frozen=True)
+class CompassDone:
+    request_id: int
+    notes: tuple[str, ...]
+    changed: tuple[str, ...]  # voice ids
 
 
 @dataclass(frozen=True)
@@ -120,6 +137,7 @@ class VoiceRow:
     bytes_16: int
     bytes_24: int
     problems: tuple[Problem, ...]
+    compass: tuple[int, int] = (0, 0)  # as the importer stores it: first and last key
 
 
 @dataclass(frozen=True)
@@ -174,7 +192,7 @@ def summarize(preview: ImportPreview, existing: list[ImportInfo]) -> PreviewSumm
         VoiceRow(v.stop_id, v.name, v.raw_name, v.voice_type, v.footage, v.anches,
                  v.selected, v.noise, v.keyboard_id, v.division, tuple(v.keys),
                  v.partial_compass, v.layer_count, v.bytes_16, v.bytes_24,
-                 tuple(v.problems))
+                 tuple(v.problems), (v.keys[0], v.keys[-1]) if v.keys else (0, 0))
         for v in preview.voices)
     return PreviewSummary(
         str(preview.definition), preview.organ, preview.organ_id, preview.builder,

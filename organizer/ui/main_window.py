@@ -359,8 +359,16 @@ class MainWindow(
         from organizer.ui.dialogs.library_dialog import LibraryDialog
 
         LibraryDialog(
-            self._library_root(), self.organ_service.profile_store.directory, self
+            self._library_root(), self.organ_service.profile_store.directory, self,
+            on_voices_changed=self._library_voices_changed,
         ).exec()
+
+    def _library_voices_changed(self, voice_ids: set[str]) -> None:
+        """Generated pipes changed: reload the samples when the active profile uses them."""
+        used = {voice.sample.library_voice_id for voice in self.organ_service.state.voices.values()
+                if getattr(voice, "sample", None) is not None}
+        if used & voice_ids:
+            self.sound_service.reload_samples()
 
     def _open_preferences(self) -> None:
         if self._ui_settings is None:

@@ -47,8 +47,8 @@ passes another folder (in the app, `UiSettings.library_directory`).
     audio/generated/<voice_id>/<note>-<hash8>-rel.wav
 ```
 
-The `generated` files belong to the compass extension (not yet written by
-this package). The hash covers the sources, the algorithm version and the
+The `generated` files belong to the compass extension (`voicelib.compass`; the
+folder is named after the `.voice` file's stem, because voice ids contain `:`). The hash covers the sources, the algorithm version and the
 parameters, so a regenerated file always has a new path. A profile refers to a
 voice by `voice_id` and `rel_path` (`"<import folder>/<file>.voice"`).
 
@@ -161,8 +161,9 @@ gets exactly one final reply.
 |---|---|
 | `OpenSource(spec)` (`ImportSourceSpec("installed", root)`) | `SourceOpened(entries)` |
 | `BuildPreview(definition, perspective, library_root)` | `PreviewReady(PreviewSummary)` |
-| `Recompute(selected)` | `TotalsReady(disk, ram_16, ram_24)` |
+| `Recompute(selected, extend)` | `TotalsReady(disk, ram_16, ram_24, extension_ram_16, extension_ram_24)` |
 | `RunImport(choices, library_root, extend_compass)` | `ImportDone(ReportSummary)` |
+| `CompassJob(library_root, items)` (rel_path, True = extend/regenerate, False = remove) | `CompassDone(notes, changed voice ids)` |
 | `Cancel(request_id)`, `Shutdown` | - |
 
 Any request may instead end in `Cancelled` or `Failed(kind, message)` with kind
@@ -173,7 +174,30 @@ worker does not stop in time, the app terminates it and calls
 `worker_repair.repair_after_kill(root, before, replace_folder)`, which removes
 new `.tmp-*` folders and renames a lone new `.trash-*` back when a replaced
 import's folder is missing. `voicelib.features` (`COMPASS_EXTENSION`,
-`ARCHIVES`) are switches later plans turn on.
+`ARCHIVES`) are switches; `COMPASS_EXTENSION` is on.
+
+## Compass extension
+
+`voicelib.compass` makes the missing top keys of a voice (up to c4 = 96 on manuals,
+f1 = 65 on the pedal; `target_top`) from the pipe an octave lower (two octaves when
+that key is missing too). Only `targets` (plan: `plan_extension`, `missing_top_keys`) is
+numpy-free; `dsp`, `render` and `extend` run in the import worker.
+
+- `dsp.octave_shift`: peak-locked phase vocoder (frame 4096 at 48 kHz, hop a quarter), each
+  spectral peak region rotated by its own instantaneous frequency, so partials land at
+  exactly twice the frequency and every duration (attack, release) is kept; a static
+  cepstral envelope (running maximum of the sustain spectrum, smoothed) gives the gain
+  curve `(E(f) / E(f / 2)) ** envelope_strength`, clamped to -24..+6 dB (`ShiftParams`).
+- `render.render_layer`: shifts attack and release, sets the level from the trend of the
+  top 12 real keys (-1.0..+0.5 dB per semitone), rebuilds a loop of whole new periods with a
+  baked crossfade (so the layer has `loop_crossfade_ms = None`), writes 24-bit files named
+  `<note>-<hash8>.wav` and `-rel.wav`, peak limited to -0.1 dBFS.
+- `extend.extend_voice / remove_extension / regenerate`: renders into a `.tmp-*` folder,
+  moves the files, saves the voice atomically, deletes unreferenced files. The record is
+  `VoiceFile.extra["compass_extension"]` (`algorithm`, `params`, `target_top`, `keys`,
+  `skipped`). Layers without a pitch are reused; layers whose shifted pitch would pass
+  8372 Hz are reused unshifted (a break back). Originals are never modified.
+- `python -m tools.compass_listen <voice> --out <folder>` writes real/generated pairs.
 
 ## Survey of an installation
 

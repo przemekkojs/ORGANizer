@@ -11,13 +11,14 @@ from pathlib import Path
 
 from voicelib.compass.dsp import ALGORITHM_VERSION, ShiftParams
 from voicelib.compass.render import level_slope, render_layer, sustain_db
-from voicelib.compass.targets import plan_extension, target_top
+from voicelib.compass.targets import (EXTENSION_KEY, is_extended, plan_extension,
+                                      target_top)
 from voicelib.library import Library
 from voicelib.progress import CancelToken, ImportCancelled, Progress, ProgressFn
 from voicelib.voicefile import KeyLayers, VoiceFile
 from voicelib.worker_protocol import ReportSummary
 
-RECORD = "compass_extension"
+RECORD = EXTENSION_KEY
 _NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 
 
@@ -49,13 +50,9 @@ def _strip(voice: VoiceFile) -> VoiceFile:
     return replace(voice, keys=tuple(keys), extra=extra)
 
 
-def _has_extension(voice: VoiceFile) -> bool:
-    return RECORD in voice.extra or any(l.generated for k in voice.keys for l in k.layers)
-
-
 def remove_extension(library: Library, rel_path: str) -> bool:
     voice = library.load_voice(rel_path)
-    if not _has_extension(voice):
+    if not is_extended(voice):
         return False
     library.save_voice(rel_path, _strip(voice))
     folder, stem = _folder(rel_path)

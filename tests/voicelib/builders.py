@@ -209,7 +209,7 @@ _MINI_STOPS = {
 
 
 def make_mini_set(root: Path, *, a4=440.0, offsets=(0.0,) * 12,
-                  with_smpl_pitch=True) -> MiniSet:
+                  with_smpl_pitch=True, principal_notes=None, manual_top=59) -> MiniSet:
     """A small organ: definition plus generated WAVs in packages 000901 and 000902."""
     root = Path(root)
     (root / "OrganDefinitions").mkdir(parents=True, exist_ok=True)
@@ -227,13 +227,13 @@ def make_mini_set(root: Path, *, a4=440.0, offsets=(0.0,) * 12,
     odf.add("Keyboard", keyboard_id=1, name="Pedal", generate_keys="N", division_id=1)
     for note in range(36, 41):
         odf.add("KeyboardKey", keyboard_id=1, switch_id=1000 + note, note=note)
-    odf.add("Keyboard", keyboard_id=2, name="Manual", key_count=24, first_note=36,
+    odf.add("Keyboard", keyboard_id=2, name="Manual", key_count=manual_top - 35, first_note=36,
             division_id=2)
     odf.add("KeyAction", source_keyboard_id=2, dest_division_id=3)
     odf.add("KeyAction", source_keyboard_id=1, dest_division_id=2, condition_switch_id=999)
     for name, division_id in mini.divisions.items():
         odf.add("Division", division_id=division_id, name=name)
-        for note in range(36, 41 if division_id == 1 else 60):
+        for note in range(36, 41 if division_id == 1 else manual_top + 1):
             odf.add("DivisionInput", division_id=division_id,
                     switch_id=division_id * 1000 + 100 + note, note=note)
 
@@ -265,6 +265,8 @@ def make_mini_set(root: Path, *, a4=440.0, offsets=(0.0,) * 12,
         mini.ranks[rank_name] = rank_id
         odf.add("Rank", rank_id=rank_id, name=rank_name)
         principal = rank_id in _PRINCIPAL_RANKS
+        if rank_id == 1 and principal_notes is not None:
+            notes = principal_notes
         for note in notes:
             pipe_id = layer_id = new_id("pipe")
             pipe = {"pipe_id": pipe_id, "rank_id": rank_id, "note": note}

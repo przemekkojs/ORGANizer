@@ -430,6 +430,17 @@ builds a new Sampler profile from it; **Import library** only fills the library.
 **Settings > Sample library...** lists the imports, opens the folder and deletes
 an import, warning first which profiles would go silent.
 
+### Compass extension
+
+Recorded ranks often stop short of the top key. In the import preview, the **Extend
+compass** column (on by default for complete voices, off for partial ones) adds the
+missing keys up to c4 (pedal: f1), made once by shifting the pipe an octave lower up,
+keeping its tone colour, attack and release. The new files sit beside the originals
+(`audio/generated/`) and are marked as generated. Later, **Sample library... >
+Extend compass...** turns it on or off per voice (and regenerates), and **Remove
+generated pipes** deletes them all. Profiles playing a changed voice reload their
+samples. The recorded pipes are never changed.
+
 ### Sampler mode
 
 With **Simulation: Sampler**, right-click a voice in Registers and choose
