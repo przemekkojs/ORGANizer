@@ -1,9 +1,11 @@
+import math
 import subprocess
 import sys
 
 import pytest
 
-from sound.sample_pitch import SAMPLER_GAIN_DB, layer_gain, playback_rate
+from sound.sample_pitch import (MISMATCH_CENTS, SAMPLER_GAIN_DB, layer_gain, playback_rate,
+                                retune_cents)
 from sound.tuning import Tuning
 from voicelib.pitch import SourceTuning
 
@@ -68,3 +70,50 @@ def test_layer_gain():
 def test_module_is_numpy_free():
     code = "import sys, sound.sample_pitch; sys.exit(1 if 'numpy' in sys.modules else 0)"
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
+
+
+SRC = SourceTuning(444.74, (0.0,) * 12, "measured", None, 10)
+A4_CENTS = 1200 * math.log2(444.74 / 440)
+
+
+def _hz(note, cents=0.0, a4_cents=A4_CENTS):
+    return 440.0 * 2 ** ((note - 69) / 12) * 2 ** ((a4_cents + cents) / 1200)
+
+
+def _retune(note, cents, src=SRC, a4_cents=A4_CENTS):
+    nominal = 440.0 * 2 ** ((note - 69) / 12)
+    return retune_cents(note, nominal, _hz(note, cents, a4_cents), src)
+
+
+def test_natural_deviation_is_kept():
+    assert _retune(56, 35.0) == 0.0 and _retune(56, -35.0) == 0.0
+
+
+def test_mismatch_is_corrected_fully():
+    assert _retune(56, -83.0) == pytest.approx(83.0, abs=1e-6)  # G#2 recorded as G2
+    assert _retune(60, -380.0) == pytest.approx(380.0, abs=1e-6)
+    assert _retune(60, 120.0) == pytest.approx(-120.0, abs=1e-6)
+
+
+def test_threshold_is_inclusive_at_50_cents():
+    assert MISMATCH_CENTS == 50.0
+    assert _retune(60, 49.9) == 0.0
+    assert _retune(60, 50.1) == pytest.approx(-50.1, abs=1e-6)
+
+
+def test_source_a4_and_temperament_are_removed_first():
+    offsets = tuple(12.0 if i == 0 else 0.0 for i in range(12))
+    src = SourceTuning(444.74, offsets, "measured", None, 10)
+    assert _retune(60, 12.0, src) == 0.0  # C carries +12 cents of temperament
+    assert _retune(60, 12.0 - 80.0, src) == pytest.approx(80.0, abs=1e-6)
+
+
+def test_unknown_source_tuning_is_not_retuned():
+    unknown = SourceTuning(440.0, (0.0,) * 12, "unknown", None, 0)
+    assert retune_cents(60, 261.63, 261.63 * 2 ** (-300 / 1200), unknown) == 0.0
+
+
+def test_missing_data_gives_no_retune():
+    assert retune_cents(60, 261.63, None, SRC) == 0.0
+    assert retune_cents(60, None, 200.0, SRC) == 0.0
+    assert retune_cents(None, 261.63, 200.0, SRC) == 0.0
