@@ -28,6 +28,7 @@ stream stops calling ``render``) before ``engine.close()``.
 """
 from __future__ import annotations
 
+import queue
 import sys
 import threading
 import time
@@ -45,6 +46,7 @@ from sound.devices import (
 )
 from sound.native import create_engine
 from sound.native_mixer import NativeMixer
+from sound.sample_loader import SampleLoader
 from sound.protocol import (
     STREAM_STOPPED, AudioConfigChanged, Failed, Ready, SettingsChanged, Shutdown,
     Stage, Stats, StreamStatus,
@@ -56,6 +58,7 @@ IDLE_PUMP_FRAMES = 256
 SWITCH_INTERVAL = 0.001  # the control thread must not hold the GIL for 5 ms
 _LOOP_INTERVAL = 0.05    # at most one main-loop turn (pump, flush) per 50 ms
 _POLL_INTERVAL = 0.1
+_CONTROL_POLL = 0.05    # the control thread also drains sampler events
 ENGINE_CRASHED = "sound engine crashed (render panic); see the engine log"
 
 Render = Callable[[np.ndarray], None]
@@ -176,6 +179,11 @@ class _SoundProcess:
         self._engine_factory = engine_factory
         self._engine = None
         self._core: SoundEngineCore | None = None
+        self._loader: SampleLoader | None = None
+        # Loader/core -> outbox (the main thread is the only outbox writer) and
+        # loader -> core (drained by the control thread).
+        self._reports: queue.SimpleQueue = queue.SimpleQueue()
+        self._events: queue.SimpleQueue = queue.SimpleQueue()
         # The wanted stream: written by the control thread, read by the main.
         self._lock = threading.Lock()
         self._config = _StreamConfig(settings.device, int(settings.sample_rate),
@@ -202,8 +210,10 @@ class _SoundProcess:
             self._engine = engine = self._engine_factory(int(s.sample_rate),
                                                          int(s.max_polyphony))
             self._send(Stage("Loading sound engine", 0.3))
+            self._loader = SampleLoader(engine, self._events.put, self._report)
             self._core = SoundEngineCore(
-                lambda rate, polyphony: NativeMixer(engine, rate, polyphony))
+                lambda rate, polyphony: NativeMixer(engine, rate, polyphony),
+                sampler=self._loader, report=self._report)
             # The core defaults differ from the settings.
             self._core.handle(SettingsChanged(int(s.sample_rate), int(s.max_polyphony),
                                               float(s.master_volume)))
@@ -225,6 +235,11 @@ class _SoundProcess:
                 self._backend.close()  # the stream stops rendering first
             except Exception:  # noqa: BLE001
                 pass
+            if self._loader is not None:
+                try:
+                    self._loader.stop()  # after the stream, before the engine frees sources
+                except Exception:  # noqa: BLE001
+                    pass
             if self._engine is not None:
                 try:
                     self._engine.close()
@@ -252,6 +267,10 @@ class _SoundProcess:
                 engine.flush()
             except Exception:  # noqa: BLE001
                 pass
+            try:
+                self._forward_reports()
+            except (OSError, EOFError):
+                return  # the app is gone
             now = time.monotonic()
             if now >= next_stats:
                 try:
@@ -313,13 +332,28 @@ class _SoundProcess:
     def _send(self, msg) -> None:
         self._outbox.send(msg)
 
+    def _report(self, msg) -> None:
+        """Any thread: queue ``msg`` for the main thread to send."""
+        self._reports.put(msg)
+        self._wake.set()
+
+    def _forward_reports(self) -> None:
+        while True:
+            try:
+                msg = self._reports.get_nowait()
+            except queue.Empty:
+                return
+            self._send(msg)
+
     # -- control thread -------------------------------------------------
 
     def _control(self) -> None:
         core = self._core
         try:
             while not self._stop.is_set():
-                if not self._inbox.poll(_POLL_INTERVAL):
+                if not self._inbox.poll(_CONTROL_POLL):
+                    self._drain_events(core)
+                    self._flush_pending(core)
                     continue
                 msg = self._inbox.recv()
                 if isinstance(msg, Shutdown):
@@ -338,10 +372,31 @@ class _SoundProcess:
                         rate_changed = int(msg.sample_rate) != self._config.sample_rate
                     if rate_changed:
                         self._request_reopen(sample_rate=int(msg.sample_rate))
+                self._drain_events(core)
+                if not self._inbox.poll(0):
+                    self._flush_pending(core)
         except (OSError, EOFError):
             pass  # the app closed its end: shut down
         self._stop.set()
         self._wake.set()
+
+    def _drain_events(self, core) -> None:
+        while True:
+            try:
+                event = self._events.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                core.handle(event)
+            except Exception:  # noqa: BLE001 - one bad event, keep going
+                traceback.print_exc()
+
+    @staticmethod
+    def _flush_pending(core) -> None:
+        try:
+            core.flush_pending()
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
 
     def _request_reopen(self, **changes) -> None:
         with self._lock:

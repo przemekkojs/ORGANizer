@@ -21,9 +21,11 @@ class RecordingMixer:
         self.sounding: dict = {}
         self.closed = False
         self.removed: list = []  # the predicates given to remove_sources
+        self.gains: dict = {}
 
     def note_on(self, key, pipe, gain: float = DEFAULT_GAIN) -> None:
         self.calls.append(("on", key, pipe))
+        self.gains[key] = gain
         self.sounding[key] = pipe
 
     def note_off(self, key) -> None:
@@ -74,6 +76,24 @@ class MixerFactory:
     @property
     def mixer(self) -> RecordingMixer:
         return self.created[-1]
+
+
+class RecordingLoader:
+    """Stands in for ``SampleLoader``: records jobs and cancels."""
+
+    def __init__(self):
+        self.jobs: list = []
+        self.cancels = 0
+        self.stopped = False
+
+    def submit(self, job) -> None:
+        self.jobs.append(job)
+
+    def cancel(self) -> None:
+        self.cancels += 1
+
+    def stop(self, timeout: float = 2.0) -> None:
+        self.stopped = True
 
 
 class FakeNativeEngine:
