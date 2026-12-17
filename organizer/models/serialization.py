@@ -9,6 +9,7 @@ organ_objects to the top of that module.
 """
 
 import logging
+import math
 from typing import Any
 
 from organizer.models.voice_types import VoiceType, normalize_footage
@@ -21,6 +22,7 @@ from organizer.models.organ_objects import (
     MidiControlAssignment,
     default_host_confirms,
     RegisterGeneral,
+    TREMOLO_RATE_RANGE,
     Tremolo,
     Voice,
     is_default_on_coupler,
@@ -49,8 +51,16 @@ def _controller_to_dict(
     return result
 
 
+def _device_string(data: dict[str, Any], key: str) -> str:
+    """A device id; the empty string means "no device yet"."""
+    value = data.get(key)
+    if not isinstance(value, str):
+        raise ValueError(f"Invalid {key} value")
+    return value
+
+
 def _read_controller(
-    data: Any, *, combination: bool = False
+    data: Any, *, combination: bool = False, allow_unassigned: bool = False
 ) -> ControllerObject | None:
     if data is None:
         return None
@@ -60,7 +70,11 @@ def _read_controller(
     return ControllerObject(
         object_id=_required_string(data, "id"),
         name=_required_string(data, "name"),
-        device_id=_required_string(data, "device_id"),
+        device_id=(
+            _device_string(data, "device_id")
+            if allow_unassigned
+            else _required_string(data, "device_id")
+        ),
         cc=cc,
         value=_integer(data, "value", minimum=0, maximum=127),
         active=_boolean(data, "active", True),
@@ -295,6 +309,15 @@ def _read_midi_assignments(
     return assignments
 
 
+def _tremolo_rate(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value):
+        return None
+    low, high = TREMOLO_RATE_RANGE
+    return float(min(high, max(low, value)))
+
+
 def _read_tremolos(value: Any, keyboard_ids: set[str]) -> dict[str, Tremolo]:
     """Stored tremolos of known keyboards (missing list = none stored)."""
     tremolos: dict[str, Tremolo] = {}
@@ -308,6 +331,7 @@ def _read_tremolos(value: Any, keyboard_ids: set[str]) -> dict[str, Tremolo]:
             keyboard_id=keyboard_id,
             enabled=_boolean(item, "enabled", False),
             crescendo_enabled=_boolean(item, "crescendo_enabled", False),
+            rate_hz=_tremolo_rate(item.get("rate_hz")),
         )
     return tremolos
 

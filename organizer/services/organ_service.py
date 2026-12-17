@@ -483,6 +483,9 @@ class OrganService:
         """Model-only: applies at once; listeners send assignment feedback."""
         return self._tremolos.set_tremolo_enabled(keyboard_id, enabled)
 
+    def set_tremolo_rate(self, keyboard_id: str, rate_hz: float | None) -> None:
+        self._tremolos.set_tremolo_rate(keyboard_id, rate_hz)
+
     def add_tremolo_listener(self, listener) -> Any:
         """``listener(control_id)`` after a tremolo change; returns a remover."""
         return self._tremolos.add_listener(listener)

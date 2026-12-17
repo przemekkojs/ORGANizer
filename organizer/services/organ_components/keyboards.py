@@ -4,6 +4,7 @@ from organizer.models import (
     Coupler,
     MAX_ORGAN_KEYBOARDS,
     OrganKeyboard,
+    is_assigned,
     is_default_on_coupler,
     midi_control_id,
 )
@@ -141,6 +142,8 @@ class KeyboardManager:
                 f"Logical channels {', '.join(map(str, sorted(RESERVED_LOGICAL_CHANNELS)))} "
                 "are reserved"
             )
+        if not is_assigned(device_id):
+            raise ValueError("A keyboard cannot be unassigned from its device")
         self._validate_keyboard_device(device_id)
         self._validate_channel_assignment(device_id, channel, object_id)
         keyboard = self._keyboard(object_id)
@@ -155,7 +158,8 @@ class KeyboardManager:
             (
                 item.channel
                 for item in self._ctx.state.keyboards
-                if item.device_id == device_id
+                if is_assigned(device_id)
+                and item.device_id == device_id
                 and item.object_id != excluding_keyboard_id
             ),
             None,
@@ -244,7 +248,11 @@ class KeyboardManager:
 
     def _validate_keyboard_device(self, device_id: str) -> None:
         combination = self._ctx.state.combinations
-        if combination is not None and combination.device_id == device_id:
+        if (
+            is_assigned(device_id)
+            and combination is not None
+            and combination.device_id == device_id
+        ):
             raise ValueError(
                 "A keyboard cannot share a MIDI endpoint with the Combinations device"
             )
@@ -258,11 +266,14 @@ class KeyboardManager:
         for keyboard in self._ctx.state.keyboards:
             if keyboard.object_id == excluding_keyboard_id:
                 continue
-            if keyboard.device_id == device_id and keyboard.channel != channel:
+            same_device = (
+                is_assigned(device_id) and keyboard.device_id == device_id
+            )
+            if same_device and keyboard.channel != channel:
                 raise ValueError(
                     "Keyboards assigned to the same MIDI device must share a channel"
                 )
-            if keyboard.device_id != device_id and keyboard.channel == channel:
+            if not same_device and keyboard.channel == channel:
                 raise ValueError(f"Logical channel {channel} is already assigned")
 
     def _regenerate_couplers(self) -> None:

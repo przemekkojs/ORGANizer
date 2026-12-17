@@ -5,7 +5,7 @@ import threading
 from collections.abc import Callable
 
 from midi import DeviceConnectionError
-from organizer.models import OrganState
+from organizer.models import OrganState, is_assigned
 from organizer.services.midi_components.context import MidiContext
 
 logger = logging.getLogger("organizer.services.midi_service")
@@ -65,6 +65,10 @@ class OrganOutput:
             source = keyboards.get(coupler.source_id)
             destination = keyboards.get(coupler.destination_id)
             if source is None or destination is None:
+                continue
+            if not (
+                is_assigned(source.device_id) and is_assigned(destination.device_id)
+            ):
                 continue
             if (
                 source.device_id not in registered_ids

@@ -14,9 +14,10 @@ model-only, and Crescendo/General/recall differences are announced from
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable
 
-from organizer.models import Tremolo, midi_control_id
+from organizer.models import TREMOLO_RATE_RANGE, Tremolo, midi_control_id
 from organizer.services.organ_components.context import OrganContext
 
 logger = logging.getLogger(__name__)
@@ -53,6 +54,25 @@ class TremoloManager:
         self._ctx.host.save()
         self._announce(tremolo, before)
         return True
+
+    def set_tremolo_rate(self, keyboard_id: str, rate_hz: float | None) -> None:
+        tremolo = self.tremolo(keyboard_id)
+        if rate_hz is not None:
+            low, high = TREMOLO_RATE_RANGE
+            if (
+                isinstance(rate_hz, bool)
+                or not isinstance(rate_hz, (int, float))
+                or not math.isfinite(rate_hz)
+                or not low <= rate_hz <= high
+            ):
+                raise ValueError(f"Tremolo rate must be between {low} and {high} Hz")
+            rate_hz = float(rate_hz)
+        if tremolo.rate_hz == rate_hz:
+            return
+        tremolo.rate_hz = rate_hz
+        # No listener call: the rate is not a register state (no MIDI feedback);
+        # the sound service picks it up on its next sync.
+        self._ctx.host.save()
 
     def effective_snapshot(self) -> dict[str, bool]:
         return {
