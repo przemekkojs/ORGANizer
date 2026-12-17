@@ -143,6 +143,9 @@ class ControllersPanel:
             self.midi_service.device_infos,
             self.midi_service.device_status,
             controller.device_id,
+            placeholder=(
+                "(no device)" if not controller.device_id else "Select MIDI device…"
+            ),
         )
         device_combo.currentIndexChanged.connect(
             lambda _index, item=controller, item_kind=kind, combo=device_combo:

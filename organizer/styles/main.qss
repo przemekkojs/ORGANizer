@@ -167,3 +167,7 @@ QLabel#import-totals[state="warning"] {
 QLabel#import-totals[state="error"] {
     color: {{error}};
 }
+
+QLabel#keyboard-unassigned {
+    color: {{warning}};
+}

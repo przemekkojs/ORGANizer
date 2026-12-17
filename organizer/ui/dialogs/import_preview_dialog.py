@@ -353,6 +353,10 @@ class ImportPreviewDialog(BaseDialog):
         self.error_label.setText("\n".join(messages))
         self.action_button.setEnabled(not blocking)
 
+    @property
+    def summary(self) -> PreviewSummary:
+        return self._summary
+
     def result_choices(self):
         replace = not self.replace_radio.isHidden() and self.replace_radio.isChecked()
         return rules.choices(self._summary, self._edits,

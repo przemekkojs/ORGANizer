@@ -1,0 +1,2 @@
+# Task 9: done
+ImportFlow mixin (organizer/ui/panels/import_flow.py), AssignDevicesDialog, enabled buttons, closeEvent shuts the session down. Unassigned UI: keyboard card QLabel#keyboard-unassigned + '(no device)' combo (DeviceComboBox placeholder), swells '(no device)', _endpoint_status_text('') = 'No MIDI device'; keyboards panel _change_keyboard_device takes suggested_channel when the keyboard had no device. Ruling: test_refresh_scopes.py unchanged (no new refresh paths). Tests: tests/test_import_flow.py 11 pass.

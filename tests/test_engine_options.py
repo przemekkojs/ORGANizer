@@ -70,11 +70,11 @@ def main_window(tmp_path):
     dispose_window(window, midi)
 
 
-def test_placeholders_are_visible_but_disabled(main_window):
+def test_import_buttons_are_enabled(main_window):
     assert main_window.engine_sample_bits.isEnabled()
     for widget in (main_window.create_from_samples_button,
                    main_window.import_library_button):
-        assert not widget.isEnabled()
+        assert widget.isEnabled()
         assert widget.toolTip()
 
 

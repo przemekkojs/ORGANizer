@@ -10,6 +10,7 @@
 | 6 Preview dialog | done |
 | 7 Progress and report dialogs | done |
 | 8 Instrument plan and profile creation | done |
+| 9 Main-window flow | done |
 
-Next step: Task 9.
+Next step: Task 10.
 Note: tests/test_engine_panel.py::test_rapid_restart_class_changes_apply_once_after_debounce is timing-flaky under a full run (passes alone).
