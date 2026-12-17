@@ -12,7 +12,7 @@ from organizer.ui.dialogs.import_preview_dialog import ImportPreviewDialog
 from organizer.ui.dialogs.import_progress_dialog import ImportProgressDialog
 from organizer.ui.dialogs.import_report_dialog import ImportReportDialog
 from organizer.ui.dialogs.import_source_dialog import ImportSourceDialog
-from organizer.ui.dialogs.messages import ask_text, show_error
+from organizer.ui.dialogs.messages import ask_text, confirm, show_error
 from organizer.ui.theming.settings import UiSettings
 
 _TITLE = "Import samples"
@@ -111,9 +111,30 @@ class ImportFlow:
         except ValueError as exc:
             show_error(self, _TITLE, str(exc))
             return
+        state = self.organ_service.state
+        if self.organ_service.active_profile_id is not None or state.keyboards or state.voices:
+            if not confirm(
+                    self, "Create from samples",
+                    "This creates a new profile and replaces the current instrument "
+                    "configuration. Save the current setup as a profile first if you "
+                    "want to keep it. Continue?",
+                    confirm_text="Continue", default_cancel=True):
+                return
+        old_voice_states = {voice_id: voice.is_enabled
+                            for voice_id, voice in state.voices.items()}
         if not self._perform(
                 lambda: self.organ_service.create_profile_from_plan(name.strip(), plan)):
+            # the importer put the previous profile back: bring the UI and devices along
+            self.midi_service.reload_profile_devices()
+            self._render_all()
+            self.sound_service.sync_registry()
             return
+        for voice_id, was_enabled in old_voice_states.items():
+            if was_enabled:
+                self.midi_service.release_voice(voice_id)
+        self._active_combination = None
+        self._combination_set_mode = False
+        self.midi_service.reload_profile_devices()
         self._render_all()
         self.sound_service.sync_registry()
         ImportReportDialog(report, self, notes=plan.notes).exec()

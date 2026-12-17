@@ -149,3 +149,21 @@ def test_select_none_blocks_and_hide_noise_hides_rows(tmp_path):
     dialog.select_all_button.click()
     assert dialog.action_button.isEnabled()
     dialog.deleteLater()
+
+
+def test_failed_perspective_change_unblocks_the_dialog(tmp_path):
+    from PySide6.QtCore import QObject, Signal as Sig
+
+    class Sess(FakeSession):
+        failed = Sig(str, str)
+        cancelled = Sig(int)
+
+    session = Sess()
+    dialog = ImportPreviewDialog(session, summary(rows(), perspectives=("front", "rear")),
+                                 "library", tmp_path, 16)
+    dialog.perspective_combo.setCurrentIndex(1)
+    assert not dialog.table.isEnabled()
+    session.failed.emit("error", "unreadable")
+    assert dialog.table.isEnabled()
+    assert "unreadable" in dialog.error_label.text()
+    dialog.deleteLater()

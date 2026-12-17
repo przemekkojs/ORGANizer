@@ -133,6 +133,7 @@ def install(monkeypatch, window, script):
     monkeypatch.setattr(import_flow, "ImportReportDialog", Report)
     monkeypatch.setattr(import_flow, "AssignDevicesDialog", Assign)
     monkeypatch.setattr(import_flow, "ask_text", lambda *a, **k: ("My organ", True))
+    monkeypatch.setattr(import_flow, "confirm", lambda *a, **k: True)
     monkeypatch.setattr(import_flow, "show_error",
                         lambda parent, title, text, **k: script.errors.append(text))
 
@@ -234,3 +235,48 @@ def test_close_event_shuts_the_session_down(main_window):
     main_window._import_session = Fake()
     main_window._shutdown_import()
     assert calls == [1]
+
+
+def test_create_flow_releases_old_voices_reloads_devices_and_confirms(main_window, monkeypatch):
+    organ = main_window.organ_service
+    organ.create_empty_profile("Old")
+    keyboard = organ.add_keyboard("Old great", "Manual", "Keys")
+    voice = organ.add_voice(keyboard.object_id, "Old stop")
+    voice.enabled = True
+    script = Script()
+    install(monkeypatch, main_window, script)
+    asked, released, reloaded = [], [], []
+    monkeypatch.setattr(import_flow, "confirm", lambda *a, **k: asked.append(a[2]) or True)
+    monkeypatch.setattr(main_window.midi_service, "release_voice", released.append)
+    monkeypatch.setattr(main_window.midi_service, "reload_profile_devices",
+                        lambda: reloaded.append(1))
+    main_window.create_from_samples_button.click()
+    assert len(asked) == 1 and "replaces the current" in asked[0]
+    assert released == [voice.voice_id] and reloaded == [1]
+    assert main_window._active_combination is None
+
+
+def test_declined_replace_confirmation_creates_nothing(main_window, monkeypatch):
+    organ = main_window.organ_service
+    old = organ.create_empty_profile("Old")
+    script = Script()
+    install(monkeypatch, main_window, script)
+    monkeypatch.setattr(import_flow, "confirm", lambda *a, **k: False)
+    main_window.create_from_samples_button.click()
+    assert organ.active_profile_id == old and "assign" not in script.events
+
+
+def test_failed_creation_rerenders_and_restores_state_without_a_previous_profile(
+        main_window, monkeypatch):
+    organ = main_window.organ_service
+    organ.add_keyboard("Legacy", "Manual", UNASSIGNED_DEVICE)  # no active profile
+    script = Script()
+    install(monkeypatch, main_window, script)
+    renders = []
+    monkeypatch.setattr(main_window, "_render_all", lambda: renders.append(1))
+    monkeypatch.setattr(organ, "set_engine_mode",
+                        lambda mode: (_ for _ in ()).throw(RuntimeError("boom")))
+    main_window.create_from_samples_button.click()
+    assert renders == [1]
+    assert [k.name for k in organ.state.keyboards] == ["Legacy"]
+    assert organ.state.voices == {}

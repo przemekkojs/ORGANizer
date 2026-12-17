@@ -1,7 +1,7 @@
 """Build a Sampler profile from an ``InstrumentPlan`` (all or nothing)."""
 from __future__ import annotations
 
-from organizer.models import UNASSIGNED_DEVICE, VoiceType
+from organizer.models import UNASSIGNED_DEVICE, OrganState, VoiceType
 from organizer.models.sample_ref import SampleVoiceRef
 
 
@@ -12,6 +12,8 @@ class InstrumentImporter:
     def create(self, name: str, plan) -> str:
         organ = self._organ
         previous = organ.active_profile_id
+        snapshot = organ.state.to_dict()
+        device_infos = list(organ.device_infos.values())
         new_id = None
         try:
             new_id = organ.create_empty_profile(name)
@@ -44,6 +46,13 @@ class InstrumentImporter:
             if previous is not None:
                 try:
                     organ.load_profile(previous)
+                except Exception:  # noqa: BLE001
+                    pass
+            else:  # no profile to go back to: put the old in-memory state back
+                try:
+                    organ.state = OrganState.from_dict(snapshot)
+                    organ.set_device_infos(device_infos)
+                    organ.save()
                 except Exception:  # noqa: BLE001
                     pass
             raise

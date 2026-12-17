@@ -17,3 +17,5 @@ Next step: final review, full test gate, PR.
 Note: tests/test_engine_panel.py::test_rapid_restart_class_changes_apply_once_after_debounce is timing-flaky under a full run (passes alone).
 
 Final: full suite 1879 passed, only the 3 known failures remained after fixing the Settings-menu test (new 'Sample library...' action). Self-review fix: MidiService.send_cc ignores unassigned devices (test added).
+
+Review fixes (fresh Opus reviewer): create flow now confirms, releases old voices, reloads devices and resets combination state like the other profile switches; failed creation re-renders and restores state (also with no previous profile); preview dialog unblocks on failed/cancelled. Deferred minors: see PR comment.

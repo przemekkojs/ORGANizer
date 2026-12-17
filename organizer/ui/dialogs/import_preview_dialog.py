@@ -129,6 +129,10 @@ class ImportPreviewDialog(BaseDialog):
         self.table.itemChanged.connect(self._item_changed)
         session.preview_ready.connect(self._preview_ready)
         session.totals_ready.connect(self._totals_ready)
+        for name in ("failed", "cancelled"):
+            signal = getattr(session, name, None)
+            if signal is not None:
+                signal.connect(self._request_ended)
         self._show_summary(summary)
 
     # -- filling -------------------------------------------------------
@@ -319,6 +323,16 @@ class ImportPreviewDialog(BaseDialog):
         self.table.setEnabled(True)
         self._show_summary(message.summary)
 
+    def _request_ended(self, *args) -> None:
+        """A failed or cancelled request (or a dead worker): never stay blocked."""
+        if not self._loading:
+            return
+        self._loading = False
+        self.table.setEnabled(True)
+        text = args[-1] if args and isinstance(args[-1], str) else "The request was cancelled."
+        self._update_state()
+        self.error_label.setText(f"{text}\n{self.error_label.text()}".strip())
+
     def _totals_ready(self, message) -> None:
         self._totals = (message.disk_bytes, message.ram_16, message.ram_24)
         self._update_state()
@@ -365,7 +379,10 @@ class ImportPreviewDialog(BaseDialog):
 
     def done(self, code) -> None:  # noqa: N802
         for signal, slot in ((self._session.preview_ready, self._preview_ready),
-                             (self._session.totals_ready, self._totals_ready)):
+                             (self._session.totals_ready, self._totals_ready),
+                             *((getattr(self._session, n), self._request_ended)
+                               for n in ("failed", "cancelled")
+                               if hasattr(self._session, n))):
             try:
                 signal.disconnect(slot)
             except (RuntimeError, TypeError):
