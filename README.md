@@ -321,9 +321,10 @@ keyboard here. Each voice sounds at its footage pitch (8' = concert pitch,
 4' an octave up, 2 2/3' a twelfth up) with a simple timbre from its voice type
 (flute, string, principal, mixture, reed). Generals, Swells and other control
 messages never sound themselves; registers drawn by a General, Crescendo or
-combination sound like hand-drawn ones, and cancelled voices are silent. Each
-keyboard's **Swell** slider opens and closes its sound (open until the slider
-has been moved) and its **Tremolo** switch adds a pitch, amplitude and tone wobble.
+combination sound like hand-drawn ones, and cancelled voices are silent. A keyboard's
+**Swell** (the one assigned to it on the Keyboards tab) opens and closes its
+sound; it stays open while the swell is inactive or has not received a value
+in this session (slider, MIDI or General Swell) and its **Tremolo** switch adds a pitch, amplitude and tone wobble.
 
 The sound is chosen per profile in **Simulation** (Synthesizer, or Off; Sampler
 is listed and arrives later). A4 (380-480 Hz) and the temperament tune the keys.
@@ -342,7 +343,8 @@ The **Engine** tab has:
   completely (Hauptwerk is unaffected); back to *Synthesizer* starts it again.
   It is saved in the profile.
 - **Tuning (A4)** (380-480 Hz, default 440) and **Temperament**: the keys follow
-  them; *Original* (from samples) is disabled until the sampler arrives.
+  them, and both are saved in the profile with the Simulation. *Original* (from
+  samples) is only selectable with Off until the sampler arrives.
 - **Audio device** (Default or a listed output, shown as
   `name, host API` - for example `Speakers, Windows WASAPI` - because the same
   device appears once per Windows audio API; **Refresh** relists them),

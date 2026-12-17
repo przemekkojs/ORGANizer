@@ -59,7 +59,8 @@ is current.
 - `core.py`: `SoundEngineCore(mixer_factory)` with `handle(message)`; what
   sounds is held notes x drawn voices of the keyboard on that channel. It holds
   the current `tuning` and passes it to every `Voice`. `_install_mixer()` is the
-  only place that replaces the mixer (tuning change, `FullSync`); it frees the
+  only place that replaces the mixer (sample-rate change, tuning change,
+  `FullSync`); it frees the
   old sources and reapplies the modulation.
 
 ## Process
