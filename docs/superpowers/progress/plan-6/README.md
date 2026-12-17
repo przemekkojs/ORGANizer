@@ -3,5 +3,6 @@
 | Task | Status |
 |---|---|
 | 1 | done |
+| 2 | done |
 
-Next step: Task 2 (dsp.py).
+Next step: Task 3 (render.py).
