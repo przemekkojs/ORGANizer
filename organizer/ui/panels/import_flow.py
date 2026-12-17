@@ -102,6 +102,8 @@ class ImportFlow:
         self._create_profile_from(summary, report)
 
     def _create_profile_from(self, summary, report) -> None:
+        if self._import_session is not None:
+            self._import_session.shutdown()  # the worker is not needed any more
         default = f"{summary.organ} ({summary.perspective or 'all'})"
         name, accepted = ask_text(self, "New profile", "Profile name", text=default)
         if not accepted or not name.strip():

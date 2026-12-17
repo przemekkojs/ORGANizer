@@ -50,6 +50,8 @@ class ControllerManager:
         name = required_name(name)
         if not 0 <= cc <= 127:
             raise ValueError("MIDI CC must be between 0 and 127")
+        if not is_assigned(device_id):
+            raise ValueError("A General Swell needs a MIDI device")
         item = GeneralSwellObject(new_id(), name, device_id, cc)
         self._ctx.state.general_swells.append(item)
         self._ctx.host.save()
@@ -112,6 +114,8 @@ class ControllerManager:
         ):
             active = None  # applied when the engine confirms
         if device_id is not None:
+            if kind != "Swell" and not is_assigned(device_id):
+                raise ValueError(f"A {kind} object needs a MIDI device")
             if kind == "Combinations":
                 self._ctx.host._validate_combinations_device(device_id)
         if name is not None:

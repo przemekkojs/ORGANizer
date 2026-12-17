@@ -140,7 +140,17 @@ class ImportPreviewDialog(BaseDialog):
     def _show_summary(self, summary: PreviewSummary) -> None:
         self._summary = summary
         fresh = rules.initial_edits(summary)
-        self._edits = {stop: self._edits.get(stop, edit) for stop, edit in fresh.items()}
+        old_defaults = getattr(self, "_defaults", {})
+        self._defaults = fresh
+        shown_before = bool(old_defaults)
+        # keep what the user changed; untouched rows take the new perspective's default
+        self._edits = {
+            stop: (self._edits[stop] if stop in self._edits
+                   and self._edits[stop] != old_defaults.get(stop) else edit)
+            for stop, edit in fresh.items()}
+        for row in summary.voices:
+            if row.layer_count == 0:
+                self._edits[row.stop_id].selected = False
         self._invalid.clear()
         self._building = True
         self.header.setText(" · ".join(filter(None, (
@@ -175,6 +185,8 @@ class ImportPreviewDialog(BaseDialog):
         self._totals = (summary.disk_bytes, summary.ram_16, summary.ram_24)
         self._building = False
         self._apply_noise_filter(self.hide_noise_button.isChecked())
+        if shown_before:  # new perspective: totals follow the merged selection
+            self._session.recompute(self._selected_stops())
         self._update_state()
 
     def _fill_table(self) -> None:

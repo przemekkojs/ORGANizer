@@ -132,3 +132,10 @@ def test_failure_rolls_back_to_the_previous_profile(tmp_path, monkeypatch):
     assert [p["profile_id"] for p in organ.list_profiles()] == [old_id]
     assert organ.active_profile_id == old_id
     assert [k.name for k in organ.state.keyboards] == ["Kept"]
+
+
+def test_pedal_by_name_wins_over_compass_even_when_later():
+    rows = [row(1, "A", keyboard_id=1), row(2, "B", keyboard_id=2)]
+    plan, _ = build(rows, [kb(1, "Clavier I", count=30), kb(2, "Pedale")])
+    assert [(k.name, k.keyboard_type) for k in plan.keyboards] == [
+        ("Pedale", "Pedal"), ("Clavier I", "Manual")]

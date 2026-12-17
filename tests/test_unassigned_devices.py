@@ -145,3 +145,14 @@ def test_send_cc_to_an_unassigned_swell_is_ignored(tmp_path):
         assert service._send_queue.empty()
     finally:
         service.shutdown()
+
+
+def test_general_swell_and_crescendo_need_a_device_in_the_service(tmp_path):
+    organ = _service(tmp_path)
+    with pytest.raises(ValueError):
+        organ.add_general_swell("G", UNASSIGNED_DEVICE, 11)
+    swell = organ.add_general_swell("G", "Keys", 11)
+    with pytest.raises(ValueError):
+        organ.update_controller("General Swell", swell.object_id, device_id="")
+    plain = organ.add_controller("Swell", "S", "Keys", 11)
+    organ.update_controller("Swell", plain.object_id, device_id="")  # allowed

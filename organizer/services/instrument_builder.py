@@ -78,7 +78,8 @@ def build_instrument_plan(summary: PreviewSummary, report: ReportSummary) -> Ins
                      "no keyboard plays their division.")
 
     present = [k for k in summary.keyboards if by_keyboard.get(k.keyboard_id)]
-    pedal = next((k for k in present if _is_pedal(k)), None)
+    pedal = (next((k for k in present if PEDAL_NAME.search(k.name)), None)
+             or next((k for k in present if _is_pedal(k)), None))
     ordered = ([pedal] if pedal is not None else []) + [k for k in present if k is not pedal]
     voice_count = sum(len(by_keyboard[k.keyboard_id]) for k in ordered)
     if len(ordered) > MAX_ORGAN_KEYBOARDS or voice_count > MAX_VOICES:

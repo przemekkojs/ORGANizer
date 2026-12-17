@@ -19,3 +19,5 @@ Note: tests/test_engine_panel.py::test_rapid_restart_class_changes_apply_once_af
 Final: full suite 1879 passed, only the 3 known failures remained after fixing the Settings-menu test (new 'Sample library...' action). Self-review fix: MidiService.send_cc ignores unassigned devices (test added).
 
 Review fixes (fresh Opus reviewer): create flow now confirms, releases old voices, reloads devices and resets combination state like the other profile switches; failed creation re-renders and restores state (also with no previous profile); preview dialog unblocks on failed/cancelled. Deferred minors: see PR comment.
+
+Minors fixed after review: grace drains replies first, shutdown repairs, preview totals recompute after perspective change, pedal by name first, service rejects empty device for General Swell/Crescendo, worker closed before profile creation, source dialog shows all errors, numpy import-graph guard test. Not fixed: repair off the UI thread; dead idle worker -> "No preview" message.

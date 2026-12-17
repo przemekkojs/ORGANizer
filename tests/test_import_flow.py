@@ -158,7 +158,7 @@ def test_create_flow_creates_the_profile_and_prompts_for_devices(main_window, mo
     assert [k.name for k in state.keyboards] == ["Pedal", "Great"]
     assert all(k.device_id == UNASSIGNED_DEVICE for k in state.keyboards)
     assert renders == [1] and syncs == [1]  # render first, then the engine sync
-    assert script.session.shut == 1 and main_window._import_session is None
+    assert script.session.shut >= 1 and main_window._import_session is None
 
 
 def test_library_flow_creates_no_profile(main_window, monkeypatch):

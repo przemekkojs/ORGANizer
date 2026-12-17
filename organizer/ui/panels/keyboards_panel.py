@@ -283,7 +283,7 @@ class KeyboardsPanel:
         channel = keyboard.channel
         if device_id and not is_assigned(keyboard.device_id):
             # From "no device": take the device's channel when it plays another
-            # keyboard already, else keep this keyboard's own channel.
+            # keyboard already, else the first free channel.
             try:
                 channel = self.midi_service.suggested_channel(
                     device_id, keyboard.object_id

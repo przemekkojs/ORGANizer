@@ -219,3 +219,23 @@ def test_app_process_stays_numpy_free_during_a_real_import(tmp_path):
                          capture_output=True, text=True, timeout=180,
                          env={**__import__("os").environ, "QT_QPA_PLATFORM": "offscreen"})
     assert run.stdout.strip().endswith("ok"), run.stdout + run.stderr
+
+
+def test_reply_that_arrived_before_the_grace_ended_wins(app, tmp_path, monkeypatch):
+    monkeypatch.setattr(import_session, "CANCEL_GRACE_S", 0.05)
+    session, handles = make_session(app)
+    events = record(session)
+    rid = session.run_import(ImportChoices(frozenset({1})), tmp_path, frozenset())
+    session.cancel()
+    handles[0].replies.append(ImportDone(rid, "R"))
+    session._grace_expired()  # the timer fires before the next poll
+    assert [e[0] for e in events] == ["done"] and not handles[0].terminated
+    session.shutdown()
+
+
+def test_shutdown_repairs_a_running_import(app, tmp_path):
+    session, handles = make_session(app)
+    session.run_import(ImportChoices(frozenset({1})), tmp_path, frozenset())
+    (tmp_path / ".tmp-left").mkdir()
+    session.shutdown()
+    assert not (tmp_path / ".tmp-left").exists()

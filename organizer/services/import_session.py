@@ -152,16 +152,22 @@ class ImportSession(QObject):
         self._poll.stop()
         self._grace.stop()
         handle, self._handle = self._handle, None
+        running_import = self._import
         self._pending.clear()
         self._cancelling.clear()
         self._import = None
-        if handle is None:
-            return
-        try:
-            handle.send(Shutdown())
-        except (OSError, ValueError, EOFError):
-            pass
-        self._stop_process(handle, graceful=2.0)
+        if handle is not None:
+            try:
+                handle.send(Shutdown())
+            except (OSError, ValueError, EOFError):
+                pass
+            self._stop_process(handle, graceful=2.0)
+        if running_import is not None:
+            _rid, root, before, replace = running_import
+            try:
+                repair_after_kill(root, before, replace)
+            except OSError:
+                pass
 
     # -- plumbing ------------------------------------------------------
 
@@ -243,6 +249,7 @@ class ImportSession(QObject):
             self.failed.emit(message.kind, message.message)
 
     def _grace_expired(self) -> None:
+        self._on_poll()  # a reply that already arrived wins over the kill
         if self._cancelling & set(self._pending):
             self._kill("The import did not stop in time and was ended.")
 

@@ -144,8 +144,7 @@ class ImportSourceDialog(BaseDialog):
             self._show_error("No organ definitions were found in this folder.")
 
     def _failed(self, kind: str, message: str) -> None:
-        if kind == "source":
-            self._show_error(message)
+        self._show_error(message)
 
     def _show_error(self, text: str) -> None:
         self.error_label.setText(text)

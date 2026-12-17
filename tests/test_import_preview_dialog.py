@@ -167,3 +167,14 @@ def test_failed_perspective_change_unblocks_the_dialog(tmp_path):
     assert dialog.table.isEnabled()
     assert "unreadable" in dialog.error_label.text()
     dialog.deleteLater()
+
+
+def test_perspective_change_recomputes_totals_and_resets_untouched_rows(tmp_path):
+    dialog, session = make(tmp_path)
+    check(dialog, 3, False)  # user edit: Orphan off
+    dialog.perspective_combo.setCurrentIndex(1)
+    new = summary([row(1, "Principal"), row(4, "Orphan", keyboard_id=None)],
+                  perspectives=("front", "rear"), perspective="rear")
+    session.preview_ready.emit(PreviewReady(101, new))
+    assert session.recomputed[-1] == frozenset({1})  # Orphan stays off, edit kept
+    dialog.deleteLater()

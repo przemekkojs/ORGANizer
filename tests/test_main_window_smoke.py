@@ -104,3 +104,16 @@ def test_closed_window_does_not_start_engine_later(tmp_path):
 
     assert not midi.driver.running
     assert _engine_threads(midi) == []
+
+
+def test_importing_the_window_module_keeps_numpy_out():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    code = ("import organizer.ui.main_window, sys; "
+            "print('numpy' in sys.modules)")
+    run = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[1],
+                         capture_output=True, text=True, timeout=120,
+                         env={**__import__('os').environ, "QT_QPA_PLATFORM": "offscreen"})
+    assert run.stdout.strip() == "False", run.stdout + run.stderr
