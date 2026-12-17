@@ -8,6 +8,7 @@
 | 4 ImportSession | done |
 | 5 Source picker | done |
 | 6 Preview dialog | done |
+| 7 Progress and report dialogs | done |
 
-Next step: Task 7.
+Next step: Task 8.
 Note: tests/test_engine_panel.py::test_rapid_restart_class_changes_apply_once_after_debounce is timing-flaky under a full run (passes alone).
