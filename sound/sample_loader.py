@@ -332,7 +332,8 @@ class SampleLoader:
                         unmet = True
                     else:
                         kept.append(LoadedLayer(self._bank[layer.spec].source_id, layer.file_rate,
-                                                layer.sounding_note, layer.gain_db))
+                                                layer.sounding_note, layer.gain_db,
+                                                layer.retune_cents))
                 if kept:
                     keys[key] = tuple(kept)
             if unmet:

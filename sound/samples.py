@@ -10,6 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from sound.sample_pitch import retune_cents
 from voicelib.library import Library
 from voicelib.pitch import SourceTuning
 from voicelib.voicefile import VoiceFile
@@ -76,6 +77,7 @@ class LayerPlan:
     file_rate: int
     sounding_note: int | None
     gain_db: float
+    retune_cents: float = 0.0  # a recording far from its slot, see sample_pitch.retune_cents
 
 
 @dataclass(frozen=True)
@@ -153,7 +155,10 @@ def plan_voice(voice: VoiceFile, rel_path: str, library: Library, storage_bits: 
                 str(attack_path), _format(ainfo), attack.start, attack_end,
                 loop_start, loop_end, xfade, release_path, release_format,
                 release_start, release_end, rate_mul, release_ms, period, storage_bits)
-            plans.append(LayerPlan(spec, rate, layer.sounding_note, layer.gain_db))
+            plans.append(LayerPlan(
+                spec, rate, layer.sounding_note, layer.gain_db,
+                retune_cents(layer.sounding_note, layer.nominal_hz, layer.pitch_hz,
+                             voice.source_tuning)))
         if plans:
             keys[key.key] = tuple(plans)
     problem = "missing-audio" if not keys else ("partial" if dropped else None)
