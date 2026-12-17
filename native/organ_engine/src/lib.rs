@@ -6,6 +6,7 @@ pub mod denormal;
 pub mod engine;
 pub mod handles;
 pub mod limiter;
+pub mod params;
 pub mod pool;
 pub mod source;
 pub mod stats;

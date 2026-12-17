@@ -18,13 +18,14 @@ use pyo3::prelude::*;
 
 use crate::bus::BusParam;
 use crate::engine::{Engine, EngineConfig, EngineError};
+use crate::params::{MAX_PARAM_BLOCKS, PARAM_BLOCK_LEN};
 use crate::source::{SourceId, StartParams};
 use crate::stats::StatsSnapshot;
 use crate::table::TableSource;
 use crate::{MAX_BUSES, MAX_POLYPHONY, MAX_SOURCES, SLOT_CAPACITY};
 
 /// Bumped on every incompatible change; `sound/native.py` checks it.
-const API_VERSION: u32 = 2;
+const API_VERSION: u32 = 3;
 
 fn closed_error() -> PyErr {
     PyRuntimeError::new_err("engine closed")
@@ -246,6 +247,25 @@ impl PyEngine {
         self.with(|e| e.set_bus_param(bus, param, value))
     }
 
+    /// Live parameter block of a voice: float32 buffer of at most
+    /// `PARAM_BLOCK_LEN` values; `glide` moves there over about 20 ms.
+    #[pyo3(signature = (block, values, glide = true))]
+    fn set_param_block(&self, block: usize, values: &Bound<'_, PyAny>, glide: bool) -> PyResult<()> {
+        if block >= MAX_PARAM_BLOCKS {
+            return Err(PyValueError::new_err(format!(
+                "block {block} out of range (0..{MAX_PARAM_BLOCKS})"
+            )));
+        }
+        let buf = f32_buffer(values, "values")?;
+        if buf.dimensions() != 1 || buf.item_count() > PARAM_BLOCK_LEN {
+            return Err(PyValueError::new_err(format!(
+                "values must be 1-D with at most {PARAM_BLOCK_LEN} items"
+            )));
+        }
+        let v = buf.to_vec(values.py())?;
+        self.with(|e| e.set_param_block(block as u16, &v, glide))
+    }
+
     /// Push waiting commands into the ring and drop collected sources; call it
     /// regularly, since the backlog only moves on control calls.
     fn flush(&self, py: Python<'_>) -> PyResult<()> {
@@ -337,6 +357,8 @@ fn organ_engine(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("SLOT_CAPACITY", SLOT_CAPACITY)?;
     module.add("MAX_SOURCES", MAX_SOURCES)?;
     module.add("MAX_BUSES", MAX_BUSES)?;
+    module.add("PARAM_BLOCK_LEN", PARAM_BLOCK_LEN)?;
+    module.add("MAX_PARAM_BLOCKS", MAX_PARAM_BLOCKS)?;
     module.add("BUS_GAIN", BusParam::Gain as u32)?;
     module.add("BUS_SWELL_GAIN", BusParam::SwellGain as u32)?;
     module.add("BUS_SWELL_CUTOFF", BusParam::SwellCutoff as u32)?;

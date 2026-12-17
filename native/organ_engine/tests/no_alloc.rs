@@ -135,3 +135,37 @@ fn render_does_not_allocate_with_workers() {
 fn render_does_not_allocate_with_swell_and_tremolo() {
     check_render_does_not_allocate(4, 300, 256, true);
 }
+
+#[test]
+fn render_does_not_allocate_with_param_changes() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let engine = Engine::new(EngineConfig {
+        sample_rate: 48000,
+        max_polyphony: 64,
+        threads: 1,
+        seed: 3,
+    });
+    let id = engine.add_source(sine(1)).unwrap();
+    for h in 0..32u64 {
+        engine.start(h, id, 0, StartParams { rate: 0.01, gain: 0.1, pan: 0.0 });
+    }
+    let mut out = vec![0.0f32; 1024];
+    engine.render(&mut out, 2);
+    ALLOCS.store(0, Ordering::SeqCst);
+    DEALLOCS.store(0, Ordering::SeqCst);
+    engine.flush();
+    for i in 0..200u32 {
+        engine.set_param_block((i % 8) as u16, &[i as f32 * 0.01; 12], true);
+        if i % 4 == 0 {
+            COUNTING.store(true, Ordering::SeqCst);
+            engine.render(&mut out, 2);
+            COUNTING.store(false, Ordering::SeqCst);
+        }
+    }
+    COUNTING.store(true, Ordering::SeqCst);
+    for _ in 0..20 {
+        engine.render(&mut out, 2);
+    }
+    COUNTING.store(false, Ordering::SeqCst);
+    assert_eq!(DEALLOCS.load(Ordering::SeqCst), 0);
+}

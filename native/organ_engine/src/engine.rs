@@ -25,6 +25,7 @@ use crate::denormal::FtzGuard;
 use crate::handles::HandleMap;
 use crate::limiter::Limiter;
 use crate::pool::{usable_cpus, WorkerPool};
+use crate::params::{ParamTable, MAX_PARAM_BLOCKS, PARAM_BLOCK_LEN};
 use crate::source::{BlockCtx, ReleaseMode, Source, SourceId, StartParams};
 use crate::stats::{SharedStats, StatsSnapshot};
 use crate::voices::{Slot, SlotPool, SlotState};
@@ -254,6 +255,22 @@ impl Engine {
     pub fn set_sample_rate(&self, rate: u32) {
         if rate > 0 {
             self.send(Command::SetSampleRate(rate));
+        }
+    }
+
+    /// Live parameter block of a voice (`block` = voice id). Longer than
+    /// `PARAM_BLOCK_LEN` is truncated, shorter is zero-padded, non-finite -> 0.
+    pub fn set_param_block(&self, block: u16, values: &[f32], glide: bool) {
+        if (block as usize) < MAX_PARAM_BLOCKS {
+            let mut v = [0.0f32; PARAM_BLOCK_LEN];
+            for (d, &s) in v.iter_mut().zip(values) {
+                *d = if s.is_finite() { s } else { 0.0 };
+            }
+            self.send(Command::SetParams {
+                block,
+                values: v,
+                glide,
+            });
         }
     }
 
@@ -511,6 +528,7 @@ struct Renderer {
     limiter: Limiter,
     master: SmoothedGain,
     sample_rate: f32,
+    params: ParamTable,
     rng: u64,
     /// Step 4 helpers; participant 0 (the audio thread) also holds the
     /// summed bus accumulators.
@@ -547,6 +565,7 @@ impl Renderer {
             limiter: Limiter::new(sample_rate),
             master: SmoothedGain::new(1.0, sample_rate),
             sample_rate,
+            params: ParamTable::new(),
             // xorshift64* must not start at 0.
             rng: if cfg.seed == 0 {
                 0x9E37_79B9_7F4A_7C15
@@ -603,7 +622,8 @@ impl Renderer {
         // 2. Commands, then garbage that found the ring full last time.
         self.drain_commands();
         self.retry_pending();
-        // 3. Bus modulation for this block.
+        // 3. Live parameters, then bus modulation for this block.
+        self.params.advance(frames, self.sample_rate);
         for bus in self.buses.iter_mut() {
             bus.prepare(frames);
         }
@@ -658,9 +678,11 @@ impl Renderer {
             work,
             sample_rate,
             stats,
+            params,
             ..
         } = self;
         let sample_rate = *sample_rate;
+        let params: &ParamTable = params;
         let sources: &[Option<Arc<dyn Source>>] = sources;
         let stats: &SharedStats = stats;
         // Immutable borrows of the buses, released before they are processed.
@@ -710,6 +732,7 @@ impl Renderer {
                         sample_rate,
                         frames,
                         pitch: pitches[bus],
+                        params,
                     };
                     let (al, ar) = acc[bus * 2 * BLOCK..(bus + 1) * 2 * BLOCK].split_at_mut(BLOCK);
                     let (al, ar) = (&mut al[..frames], &mut ar[..frames]);
@@ -770,6 +793,11 @@ impl Renderer {
                 Command::SetMaster(value) => self.master.set(value),
                 Command::SetMaxPolyphony(n) => self.pool.set_limit(n),
                 Command::SetSampleRate(rate) => self.set_sample_rate(rate as f32),
+                Command::SetParams {
+                    block,
+                    values,
+                    glide,
+                } => self.params.set(block, &values, glide),
                 Command::SetBusParam { bus, param, value } => {
                     if let Some(b) = self.buses.get_mut(bus as usize) {
                         b.set_param(param, value);
