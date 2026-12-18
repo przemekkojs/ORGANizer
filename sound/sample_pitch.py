@@ -6,10 +6,15 @@ layer's recorded pitch, so celeste deviations survive.
 """
 from __future__ import annotations
 
+import math
+
 from sound.tuning import Tuning
 from voicelib.pitch import SourceTuning
 
 SAMPLER_GAIN_DB = -12.0
+# Natural detunes (celeste, temperament) are 0-40 cents in real sets, recordings that sit
+# in the wrong slot start at about 70: from here a layer is corrected to its slot pitch.
+MISMATCH_CENTS = 50.0
 
 
 def playback_rate(sounding_note: int | None, file_rate: int, out_rate: int,
@@ -26,3 +31,19 @@ def playback_rate(sounding_note: int | None, file_rate: int, out_rate: int,
 
 def layer_gain(gain_db: float, volume_db: float) -> float:
     return 10.0 ** ((gain_db + volume_db + SAMPLER_GAIN_DB) / 20.0)
+
+
+def retune_cents(sounding_note: int | None, nominal_hz: float | None, pitch_hz: float | None,
+                 source: SourceTuning) -> float:
+    """Cents to add so a layer recorded far from its slot plays at the slot's pitch.
+
+    0.0 for a natural deviation (kept, like a celeste), an unknown source tuning, or a
+    layer without a recorded pitch.
+    """
+    if (source.source == "unknown" or sounding_note is None or not nominal_hz
+            or not pitch_hz or nominal_hz <= 0 or pitch_hz <= 0):
+        return 0.0
+    deviation = (1200.0 * math.log2(pitch_hz / nominal_hz)
+                 - 1200.0 * math.log2(source.a4_hz / 440.0)
+                 - source.offsets_cents[sounding_note % 12])
+    return -deviation if abs(deviation) >= MISMATCH_CENTS else 0.0

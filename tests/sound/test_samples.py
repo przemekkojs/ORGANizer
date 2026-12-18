@@ -84,3 +84,27 @@ def test_to_native_has_every_key_the_engine_reads(mini_library):
         "loop_xfade", "release_path", "release_format", "release_start", "release_end",
         "release_rate_mul", "release_xfade_ms", "period", "storage_bits", "lock"}
     assert spec.to_native(True)["lock"] is True
+
+
+def _with_pitch(voice, key, cents):
+    keys = []
+    for entry in voice.keys:
+        if entry.key == key:
+            layers = tuple(dataclasses.replace(
+                l, pitch_hz=l.nominal_hz * 2 ** (cents / 1200)) for l in entry.layers)
+            entry = dataclasses.replace(entry, layers=layers)
+        keys.append(entry)
+    return dataclasses.replace(voice, keys=tuple(keys))
+
+
+def test_plan_voice_sets_retune_for_a_mismatched_layer(mini_library):
+    ref = mini_library.refs["Principal 8"]
+    voice = mini_library.library.load_voice(ref.rel_path)
+    voice = dataclasses.replace(voice, source_tuning=dataclasses.replace(
+        voice.source_tuning, a4_hz=440.0, offsets_cents=(0.0,) * 12, source="measured"))
+    voice = _with_pitch(voice, 37, -180.0)
+    voice = _with_pitch(voice, 38, 20.0)
+    plan = plan_voice(voice, ref.rel_path, mini_library.library, 16)
+    assert plan.keys[37][0].retune_cents == pytest.approx(180.0, abs=1e-6)
+    assert plan.keys[38][0].retune_cents == 0.0
+    assert plan.keys[36][0].retune_cents == 0.0

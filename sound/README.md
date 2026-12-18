@@ -116,7 +116,10 @@ audio thread, so changes are heard on held notes without a rebuild.
 
 ## Sampler
 
-- `sample_pitch.py`: playback rate and layer gain (`SAMPLER_GAIN_DB`), numpy-free.
+- `sample_pitch.py`: playback rate and layer gain (`SAMPLER_GAIN_DB`), numpy-free. A layer's recorded pitch
+  is ignored (celeste detunes survive) unless it is 50 cents or more from its slot, after removing the
+  source A4 and temperament: then `retune_cents` plays it at the slot pitch (sets reuse samples across
+  slots, e.g. Lipiny).
 - `samples.py`: `SampleSpec` (hashable: one loaded source = one bank entry),
   `SourceRef`, `plan_voice` (a `.voice` file -> layers).
 - `sampler_voice.py`: `SamplerVoice` / `SilentVoice` / `SampledPipe`.

@@ -312,3 +312,26 @@ def test_stop_joins_threads_quickly(rig):
     r.loader.stop()
     assert time.monotonic() - start < 2.0
     gate.set()
+
+
+def test_loaded_layer_carries_retune_cents(rig, mini_library):
+    import dataclasses
+
+    ref = mini_library.refs["Principal 8"]
+    voice = mini_library.library.load_voice(ref.rel_path)
+    tuning = dataclasses.replace(voice.source_tuning, a4_hz=440.0, offsets_cents=(0.0,) * 12,
+                                 source="measured")
+    keys = []
+    for entry in voice.keys:
+        layers = entry.layers
+        if entry.key == 37:
+            layers = tuple(dataclasses.replace(l, pitch_hz=l.nominal_hz * 2 ** (-1.8 / 12))
+                           for l in layers)
+        keys.append(dataclasses.replace(entry, layers=layers))
+    mini_library.library.save_voice(
+        ref.rel_path, dataclasses.replace(voice, keys=tuple(keys), source_tuning=tuning))
+    r = rig()
+    loaded = r.run(r.job(("Principal 8",)))
+    voice_loaded = next(iter(loaded.voices.values()))
+    assert voice_loaded.keys[37][0].retune_cents == pytest.approx(180.0, abs=1e-6)
+    assert voice_loaded.keys[36][0].retune_cents == 0.0

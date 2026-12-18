@@ -57,3 +57,10 @@ def test_silent_voice_is_always_inaudible():
     silent.set_sample_rate(44100)
     silent.set_adjust(1.0, 2.0)
     silent.update(name="x")
+
+
+def test_retune_adds_to_the_voice_cents():
+    loaded = LoadedVoice({60: (LoadedLayer(7, 48000, 60, 0.0, 180.0),)}, SRC)
+    v = SamplerVoice(1, "P", loaded, VoiceSample("id", "x/y.voice", 0.0, 10.0), 48000, Tuning())
+    assert v.pipe(60).layers()[0].rate == pytest.approx(
+        playback_rate(60, 48000, 48000, SRC, Tuning(), 190.0))

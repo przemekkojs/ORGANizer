@@ -17,6 +17,7 @@ class LoadedLayer:
     file_rate: int
     sounding_note: int | None
     gain_db: float
+    retune_cents: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -57,7 +58,8 @@ class SamplerVoice:
                 layers.append(Layer(
                     ("sample", sid), lambda sid=sid: SourceRef(sid),
                     playback_rate(layer.sounding_note, layer.file_rate, self.sample_rate,
-                                  self.loaded.source_tuning, self.tuning, self.sample.cents),
+                                  self.loaded.source_tuning, self.tuning,
+                                  self.sample.cents + layer.retune_cents),
                     layer_gain(layer.gain_db, self.sample.volume_db), 0.0))
             pipe = self._cache[note] = SampledPipe(note, tuple(layers))
         return pipe
