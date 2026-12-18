@@ -14,7 +14,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from voicelib.importer import ImportChoices
 from voicelib.worker_protocol import (
-    BuildPreview, Cancel, Cancelled, Failed, ImportDone, ImportSourceSpec, OpenSource,
+    BuildPreview, Cancel, Cancelled, CompassDone, CompassJob, Failed, ImportDone, ImportSourceSpec, OpenSource,
     PreviewReady, ProgressReport, Recompute, RunImport, Shutdown, SourceOpened,
     TotalsReady)
 from voicelib.worker_repair import library_snapshot, repair_after_kill
@@ -89,6 +89,7 @@ class ImportSession(QObject):
     preview_ready = Signal(object)
     totals_ready = Signal(object)
     import_done = Signal(object)
+    compass_done = Signal(object)
     cancelled = Signal(int)
     failed = Signal(str, str)  # kind, message ("crash" when the worker died)
 
@@ -125,8 +126,15 @@ class ImportSession(QObject):
         return self._request("preview", lambda rid: BuildPreview(
             rid, definition, perspective, str(library_root)))
 
-    def recompute(self, selected: frozenset[int]) -> int:
-        return self._request("totals", lambda rid: Recompute(rid, frozenset(selected)))
+    def recompute(self, selected: frozenset[int],
+                  extend: frozenset[int] = frozenset()) -> int:
+        return self._request("totals", lambda rid: Recompute(
+            rid, frozenset(selected), frozenset(extend)))
+
+    def compass_job(self, library_root: Path, items: tuple[tuple[str, bool], ...]) -> int:
+        """Extend/regenerate (True) or remove (False) the generated pipes of voices."""
+        return self._request("compass", lambda rid: CompassJob(
+            rid, str(library_root), tuple(items)))
 
     def run_import(self, choices: ImportChoices, library_root: Path,
                    extend_compass: frozenset[int]) -> int:
@@ -243,6 +251,8 @@ class ImportSession(QObject):
             self.totals_ready.emit(message)
         elif isinstance(message, ImportDone):
             self.import_done.emit(message)
+        elif isinstance(message, CompassDone):
+            self.compass_done.emit(message)
         elif isinstance(message, Cancelled):
             self.cancelled.emit(rid)
         elif isinstance(message, Failed):

@@ -145,3 +145,35 @@ def _parse_cue(cue: bytes) -> dict[int, int]:
         points[struct.unpack_from("<I", cue, offset)[0]] = struct.unpack_from(
             "<I", cue, offset + 20)[0]
     return points
+
+
+def write_wav24(path: Path, frames: "numpy.ndarray", sample_rate: int, *,
+                loops: tuple[tuple[int, int], ...] = (), unity_note: int | None = None) -> None:
+    """24-bit PCM file from float frames (n, channels); loops are (start, end exclusive).
+
+    Deterministic: plain rounding, no time stamps. A smpl chunk is written when there is
+    a loop or a unity note (the loop end is stored inclusive, as the format wants).
+    """
+    import numpy as np
+
+    frames = np.asarray(frames, dtype=np.float64)
+    if frames.ndim == 1:
+        frames = frames[:, None]
+    channels = frames.shape[1]
+    values = np.clip(np.rint(frames * 8388608.0), -8388608, 8388607).astype(np.int32)
+    raw = values.reshape(-1).astype("<i4").view(np.uint8).reshape(-1, 4)[:, :3].tobytes()
+    block = 3 * channels
+    fmt = struct.pack("<HHIIHH", 1, channels, sample_rate, sample_rate * block, block, 24)
+    chunks = [(b"fmt ", fmt)]
+    if loops or unity_note is not None:
+        smpl = struct.pack("<9I", 0, 0, 10 ** 9 // sample_rate,
+                           60 if unity_note is None else unity_note, 0, 0, 0, len(loops), 0)
+        for index, (start, end) in enumerate(loops):
+            smpl += struct.pack("<6I", index, 0, start, end - 1, 0, 0)
+        chunks.append((b"smpl", smpl))
+    chunks.append((b"data", raw))
+    body = bytearray(b"WAVE")
+    for name, payload in chunks:
+        body += name + struct.pack("<I", len(payload)) + payload + b"\x00" * (len(payload) & 1)
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_bytes(b"RIFF" + struct.pack("<I", len(body)) + bytes(body))

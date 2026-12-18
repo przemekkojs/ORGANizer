@@ -19,6 +19,12 @@ def mini_set(tmp_path):
 
 
 @pytest.fixture
+def mini_set_short(tmp_path):
+    """The mini set with a principal recorded to key 89 on a manual playing to 89."""
+    return make_mini_set(tmp_path / "mini-short", principal_notes=range(36, 90), manual_top=89)
+
+
+@pytest.fixture
 def switch_set(tmp_path):
     return make_switch_set(tmp_path / "switch")
 

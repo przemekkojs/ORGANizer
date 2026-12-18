@@ -17,7 +17,7 @@ from voicelib.preview import ImportPreview, build_preview
 from voicelib.progress import CancelToken, ImportCancelled, Progress, ProgressFn
 from voicelib.source import SampleSetSource, scan_installation
 from voicelib.worker_protocol import (
-    BuildPreview, Cancel, Cancelled, Failed, ImportDone, ImportedVoice, OpenSource,
+    BuildPreview, Cancel, Cancelled, CompassDone, CompassJob, Failed, ImportDone, ImportedVoice, OpenSource,
     PreviewReady, ProgressReport, Recompute, ReportSummary, RunImport, Shutdown,
     SourceOpened, TotalsReady, summarize)
 
@@ -25,6 +25,24 @@ CompassHook = Callable[[Library, ReportSummary, frozenset, ProgressFn, CancelTok
                        ReportSummary]
 _PROGRESS_INTERVAL_S = 0.1
 _GIB = 2 ** 30
+
+
+def _extension_ram(preview: ImportPreview, extend: frozenset) -> tuple[int, int]:
+    """RAM of the generated pipes: the voice's mean cost per key times its missing keys.
+
+    The preview keeps no per-key ranges, so this is an estimate; a shifted pipe lasts
+    as long as its source.
+    """
+    from voicelib.compass.targets import missing_top_keys
+
+    total16 = total24 = 0
+    for voice in preview.voices:
+        if not voice.selected or voice.stop_id not in extend or not voice.keys:
+            continue
+        missing = len(missing_top_keys(voice.keys, (voice.keys[0], voice.keys[-1])))
+        total16 += voice.bytes_16 * missing // len(voice.keys)
+        total24 += voice.bytes_24 * missing // len(voice.keys)
+    return total16, total24
 
 
 class WorkerSession:
@@ -149,11 +167,40 @@ class WorkerSession:
                 voice.selected = voice.stop_id in request.selected
             self._preview.recompute_totals()
             p = self._preview
+            ext16, ext24 = _extension_ram(p, request.extend)
             return TotalsReady(rid, p.disk_bytes_selected, p.ram_16_selected,
-                               p.ram_24_selected)
+                               p.ram_24_selected, ext16, ext24)
+        if isinstance(request, CompassJob):
+            return self._compass_job(request, token)
         if isinstance(request, RunImport):
             return self._import(request, token)
         return Failed(rid, "error", f"Unknown request: {type(request).__name__}")
+
+    def _compass_job(self, request: CompassJob, token: CancelToken):
+        from voicelib.compass.extend import extend_voice, remove_extension
+
+        rid = request.request_id
+        library = Library(Path(request.library_root))
+        self._last_progress = (None, 0.0)
+        progress = self._progress_fn(rid)
+        notes, changed = [], []
+        for rel_path, extend in request.items:
+            token.check()
+            try:
+                if extend:
+                    result = extend_voice(library, rel_path, progress=progress, cancel=token)
+                    done = True
+                    if result.notes:
+                        notes.append(f"{rel_path}: " + "; ".join(result.notes))
+                else:
+                    done = remove_extension(library, rel_path)
+                if done:
+                    changed.append(library.load_voice(rel_path).voice_id)
+            except ImportCancelled:
+                raise
+            except Exception as error:  # noqa: BLE001 - one voice must not stop the rest
+                notes.append(f"{rel_path}: {type(error).__name__}: {error}")
+        return CompassDone(rid, tuple(notes), tuple(changed))
 
     def _open(self, request: OpenSource):
         spec = request.spec

@@ -55,7 +55,7 @@ class ImportPreviewDialog(BaseDialog):
         self._building = False
         self._loading = False
         self._preview_request: int | None = None
-        self._totals = (summary.disk_bytes, summary.ram_16, summary.ram_24)
+        self._totals = (summary.disk_bytes, summary.ram_16, summary.ram_24, 0, 0)
         self._rows: list[int] = []
 
         self.header = QLabel("", self.surface)
@@ -182,12 +182,15 @@ class ImportPreviewDialog(BaseDialog):
         else:
             self._latest = None
         self.new_version_radio.setChecked(True)
-        self._totals = (summary.disk_bytes, summary.ram_16, summary.ram_24)
+        self._totals = (summary.disk_bytes, summary.ram_16, summary.ram_24, 0, 0)
         self._building = False
         self._apply_noise_filter(self.hide_noise_button.isChecked())
         if shown_before:  # new perspective: totals follow the merged selection
-            self._session.recompute(self._selected_stops())
+            self._session.recompute(self._selected_stops(), self._extend_stops())
         self._update_state()
+
+    def _extend_stops(self) -> frozenset[int]:
+        return rules.extend_stops(self._summary, self._edits)
 
     def _fill_table(self) -> None:
         manager = current_theme_manager()
@@ -235,13 +238,19 @@ class ImportPreviewDialog(BaseDialog):
                 f"{len(keys)} ({keys[0]}-{keys[-1]})" if keys else "0"))
             extend = QTableWidgetItem()
             flags = Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled
-            if features.COMPASS_EXTENSION:
+            missing = rules.missing_keys(row)
+            if features.COMPASS_EXTENSION and missing:
                 extend.setCheckState(Qt.CheckState.Checked if edit.extend
                                      else Qt.CheckState.Unchecked)
+                extend.setToolTip(
+                    f"Adds keys {missing[0]}-{missing[-1]} from the octave below.")
             else:
                 flags = Qt.ItemFlag.NoItemFlags
                 extend.setCheckState(Qt.CheckState.Unchecked)
-                extend.setToolTip("Arrives with compass extension.")
+                if features.COMPASS_EXTENSION:
+                    extend.setToolTip("Nothing to add: the voice reaches the top.")
+                else:
+                    extend.setToolTip("Arrives with compass extension.")
             extend.setFlags(flags)
             self.table.setItem(index, _EXT, extend)
             ram = row.bytes_24 if self._bits == 24 else row.bytes_16
@@ -275,6 +284,7 @@ class ImportPreviewDialog(BaseDialog):
             edit.anches = checked
         elif column == _EXT:
             edit.extend = checked
+            self._session.recompute(self._selected_stops(), self._extend_stops())
 
     def _type_changed(self, stop: int, box: QComboBox) -> None:
         self._edits[stop].voice_type = box.currentData()
@@ -312,8 +322,11 @@ class ImportPreviewDialog(BaseDialog):
         return frozenset(s for s, e in self._edits.items() if e.selected)
 
     def _selection_changed(self) -> None:
-        self._session.recompute(self._selected_stops())
+        self._session.recompute(self._selected_stops(), self._extend_stops())
         self._update_state()
+
+    def _extend_stops(self) -> frozenset[int]:
+        return rules.extend_stops(self._summary, self._edits)
 
     # -- replies -------------------------------------------------------
 
@@ -346,16 +359,17 @@ class ImportPreviewDialog(BaseDialog):
         self.error_label.setText(f"{text}\n{self.error_label.text()}".strip())
 
     def _totals_ready(self, message) -> None:
-        self._totals = (message.disk_bytes, message.ram_16, message.ram_24)
+        self._totals = (message.disk_bytes, message.ram_16, message.ram_24,
+                        message.extension_ram_16, message.extension_ram_24)
         self._update_state()
 
     # -- state ---------------------------------------------------------
 
     def _update_state(self) -> None:
-        disk, ram_16, ram_24 = self._totals
+        disk, ram_16, ram_24, ext_16, ext_24 = self._totals
         text, state = rules.totals_text(
             disk, ram_16, ram_24, self._bits, ram_total_bytes(), self._limit,
-            disk_free_bytes(self._library_root))
+            disk_free_bytes(self._library_root), ext_24 if self._bits == 24 else ext_16)
         self.totals_label.setText(text)
         self.totals_label.setProperty("state", state)
         self.totals_label.style().unpolish(self.totals_label)

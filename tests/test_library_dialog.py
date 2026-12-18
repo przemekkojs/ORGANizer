@@ -1,6 +1,9 @@
 import json
+from types import SimpleNamespace
 
 import pytest
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtWidgets import QDialog
 
 from organizer.models import UNASSIGNED_DEVICE
 from organizer.services.library_usage import profiles_using
@@ -10,6 +13,7 @@ from organizer.ui.dialogs.library_dialog import LibraryDialog
 from tests.fakes import qt_app
 from tests.voicelib.builders import make_mini_set
 from voicelib.importer import ImportChoices, run_import
+from voicelib.worker_protocol import CompassDone
 from voicelib.library import Library
 from voicelib.preview import build_preview
 from voicelib.source import SampleSetSource
@@ -59,7 +63,9 @@ def test_dialog_lists_imports(tmp_path, imported):
     assert not dialog.delete_button.isEnabled()
     dialog.tree.setCurrentItem(item)
     assert dialog.delete_button.isEnabled()
-    assert dialog._extra_import_actions(dialog._selected()) == []
+    labels = [label for label, _ in dialog._extra_import_actions(dialog._selected())]
+    assert labels == ["Extend compass...", "Remove generated pipes"]
+    assert all(b.isEnabled() for b in dialog.extra_buttons)
     dialog.deleteLater()
 
 
@@ -97,3 +103,115 @@ def test_delete_cancelled_keeps_the_import(tmp_path, imported, monkeypatch):
     dialog.delete_button.click()
     assert len(library.imports()) == 1
     dialog.deleteLater()
+
+
+class FakeJobSession(QObject):
+    progress = Signal(object)
+    import_done = Signal(object)
+    preview_ready = Signal(object)
+    compass_done = Signal(object)
+    cancelled = Signal(int)
+    failed = Signal(str, str)
+
+    def __init__(self, parent=None, jobs=None, changed=("test:1:none",)):
+        super().__init__(parent)
+        self.jobs = jobs if jobs is not None else []
+        self.changed = changed
+
+    def compass_job(self, root, items):
+        self.jobs.append((root, items))
+        QTimer.singleShot(0, lambda: self.compass_done.emit(
+            CompassDone(1, (), tuple(self.changed))))
+        return 1
+
+    def shutdown(self):
+        pass
+
+
+@pytest.fixture
+def compass_library(tmp_path):
+    from tests.voicelib.compass_lib import make_voice_library
+    from voicelib.compass.extend import extend_voice
+
+    qt_app()
+    library = make_voice_library(tmp_path / "lib", keys=range(66, 90), seconds=1.2)
+    return library, extend_voice
+
+
+def test_remove_generated_asks_and_sends_a_job(tmp_path, compass_library, monkeypatch):
+    library, extend_voice = compass_library
+    asked, jobs, changed, shown = [], [], [], []
+    monkeypatch.setattr(library_dialog, "show_message",
+                        lambda parent, title, text, *a, **k: shown.append(text))
+    monkeypatch.setattr(library_dialog, "confirm",
+                        lambda parent, title, text, **k: asked.append(text) or True)
+    dialog = LibraryDialog(
+        library.root, tmp_path / "profiles",
+        session_factory=lambda parent=None: FakeJobSession(parent, jobs),
+        on_voices_changed=changed.append)
+    dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+    dialog.extra_buttons[1].click()  # nothing generated yet: a message, no job
+    assert jobs == [] and asked == [] and shown == ["This import has no generated pipes."]
+    extend_voice(library, "imp/principal.voice")
+    dialog.extra_buttons[1].click()
+    assert "1 voice" in asked[0]
+    assert jobs[0][1] == (("imp/principal.voice", False),)
+    assert changed == [{"test:1:none"}]
+    dialog.deleteLater()
+
+
+def test_remove_generated_declined_sends_nothing(tmp_path, compass_library, monkeypatch):
+    library, extend_voice = compass_library
+    extend_voice(library, "imp/principal.voice")
+    jobs = []
+    monkeypatch.setattr(library_dialog, "confirm", lambda *a, **k: False)
+    dialog = LibraryDialog(library.root, tmp_path / "profiles",
+                           session_factory=lambda parent=None: FakeJobSession(parent, jobs))
+    dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+    dialog.extra_buttons[1].click()
+    assert jobs == []
+    dialog.deleteLater()
+
+
+def test_extend_compass_sends_a_job(tmp_path, compass_library, monkeypatch):
+    library, _ = compass_library
+    jobs = []
+    def pick(self):
+        self.table.item(0, 0).setCheckState(Qt.CheckState.Checked)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(library_dialog.CompassDialog, "exec", pick)
+    dialog = LibraryDialog(library.root, tmp_path / "profiles",
+                           session_factory=lambda parent=None: FakeJobSession(parent, jobs))
+    dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+    dialog.extra_buttons[0].click()
+    assert jobs[0][1] == (("imp/principal.voice", True),)
+    dialog.deleteLater()
+
+
+def test_changed_voice_in_active_profile_reloads_samples(tmp_path, monkeypatch):
+    from tests.test_import_flow import main_window as make_window  # noqa: F401
+
+    qt_app()
+    from PySide6.QtWidgets import QApplication
+    from organizer.services.midi_service import MidiService
+    from organizer.ui.main_window import MainWindow
+    from organizer.ui.theming.settings import UiSettings
+    from tests.fakes import FakeRtMidi
+    from tests.qt_support import dispose_window
+
+    organ = organ_with_profile(tmp_path, SimpleNamespace(voice_id="test:1:none",
+                                                      rel_path="imp/principal.voice"))
+    midi = MidiService(organ, rtmidi_module=FakeRtMidi(["Keys"]))
+    window = MainWindow(organ, midi, ui_settings=UiSettings(tmp_path / "ui.json"))
+    try:
+        calls = []
+        monkeypatch.setattr(window.sound_service, "reload_samples", lambda: calls.append(1))
+        organ.load_profile(next(p["profile_id"] for p in organ.profile_store.list_profiles()
+                                if p["name"] == "Uses it"))
+        window._library_voices_changed({"other"})
+        assert calls == []
+        window._library_voices_changed({"test:1:none"})
+        assert calls == [1]
+    finally:
+        dispose_window(window, midi)

@@ -16,6 +16,7 @@ GIB = 2 ** 30
 class FakeSession(QObject):
     progress = Signal(object)
     import_done = Signal(object)
+    compass_done = Signal(object)
     preview_ready = Signal(object)
     cancelled = Signal(int)
     failed = Signal(str, str)
@@ -71,6 +72,7 @@ def test_stop_cancels_once_and_waits():
 def test_outcomes_close_the_dialog():
     for emit, expected in (
             (lambda s: s.import_done.emit(type("M", (), {"report": "R"})()), ("done", "R")),
+            (lambda s: s.compass_done.emit("J"), ("done", "J")),
             (lambda s: s.cancelled.emit(1), ("cancelled", None)),
             (lambda s: s.failed.emit("space", "no room"), ("failed", ("space", "no room")))):
         session = FakeSession()

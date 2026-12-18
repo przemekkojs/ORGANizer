@@ -47,6 +47,7 @@ class ImportProgressDialog(BaseDialog):
         self.import_cancel_button.clicked.connect(self.stop)
         session.progress.connect(self.set_progress)
         session.import_done.connect(lambda m: self._finish(("done", m.report)))
+        session.compass_done.connect(lambda m: self._finish(("done", m)))
         session.preview_ready.connect(lambda m: self._finish(("done", m.summary)))
         session.cancelled.connect(lambda _rid: self._finish(("cancelled", None)))
         session.failed.connect(lambda kind, msg: self._finish(("failed", (kind, msg))))
