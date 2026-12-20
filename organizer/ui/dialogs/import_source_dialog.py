@@ -17,6 +17,15 @@ _ARCHIVES = "ZIP archives..."
 _PATH_ROLE = Qt.ItemDataRole.UserRole
 
 
+def _format_size(size: int) -> str:
+    value = float(size)
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024 or unit == "GB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{size} B"
+
+
 class ImportSourceDialog(BaseDialog):
     def __init__(self, session, settings, parent: QWidget | None = None,
                  roots: list[Path] | None = None) -> None:
@@ -27,6 +36,7 @@ class ImportSourceDialog(BaseDialog):
         self._request: int | None = None
         self._root: Path | None = None
         self._result: tuple[ImportSourceSpec, str] | None = None
+        self._archives: tuple[str, ...] = ()
 
         intro = QLabel("Sample set folders found on this computer:", self.surface)
         intro.setObjectName("dialog-message")
@@ -37,13 +47,17 @@ class ImportSourceDialog(BaseDialog):
             "then browse to the folder.", self.surface)
         self.hint.setObjectName("import-source-rar-hint")
         self.hint.setWordWrap(True)
+        self.archive_list = QListWidget(self.surface)
+        self.archive_list.setObjectName("import-source-archives")
+        self.archive_list.setMaximumHeight(90)
+        self.archive_list.hide()
         self.definitions = QListWidget(self.surface)
         self.definitions.setObjectName("import-source-definitions")
         self.error_label = QLabel("", self.surface)
         self.error_label.setObjectName("dialog-error")
         self.error_label.setWordWrap(True)
         self.error_label.hide()
-        for widget in (intro, self.roots_list, self.hint, self.definitions,
+        for widget in (intro, self.roots_list, self.hint, self.archive_list, self.definitions,
                        self.error_label):
             self.content_layout.addWidget(widget)
 
@@ -88,6 +102,37 @@ class ImportSourceDialog(BaseDialog):
             self._choose_root(Path(path))
         elif item.text() == _BROWSE:
             self._browse()
+        elif item.text() == _ARCHIVES:
+            self._browse_archives()
+
+    def _pick_archives(self) -> list[str]:
+        start = self._settings.import_archive_dir or ""
+        files, _ = QFileDialog.getOpenFileNames(
+            self, "ZIP archives", start, "ZIP archives (*.zip)")
+        return list(files)
+
+    def _browse_archives(self) -> None:
+        chosen = self._pick_archives()
+        if not chosen:
+            return
+        self._settings.save_import_archive_dir(str(Path(chosen[0]).parent))
+        self._archives = tuple(chosen)
+        self._root = None
+        self.archive_list.clear()
+        for name in chosen:
+            try:
+                size = _format_size(Path(name).stat().st_size)
+            except OSError:
+                size = "?"
+            self.archive_list.addItem(f"{Path(name).name}  ({size})")
+        self.archive_list.show()
+        self.definitions.clear()
+        self.next_button.setEnabled(False)
+        self.error_label.hide()
+        remembered = self._settings.import_source_root
+        root = remembered if remembered and Path(remembered).is_dir() else None
+        self._request = self._session.open_source(
+            ImportSourceSpec("archives", root, self._archives))
 
     def _pick_folder(self) -> str:
         return QFileDialog.getExistingDirectory(self, "Sample set folder")
@@ -112,6 +157,8 @@ class ImportSourceDialog(BaseDialog):
 
     def _choose_root(self, root: Path) -> None:
         self._root = root
+        self._archives = ()
+        self.archive_list.hide()
         self.definitions.clear()
         self.next_button.setEnabled(False)
         self.error_label.hide()
@@ -157,10 +204,16 @@ class ImportSourceDialog(BaseDialog):
 
     def _accept_selection(self) -> None:
         item = self.definitions.currentItem()
-        if item is None or self._root is None or not self.next_button.isEnabled():
+        if (item is None or (self._root is None and not self._archives)
+                or not self.next_button.isEnabled()):
             return
-        self._result = (ImportSourceSpec("installed", str(self._root)),
-                        str(item.data(_PATH_ROLE)))
+        if self._archives:
+            remembered = self._settings.import_source_root
+            root = remembered if remembered and Path(remembered).is_dir() else None
+            spec = ImportSourceSpec("archives", root, self._archives)
+        else:
+            spec = ImportSourceSpec("installed", str(self._root))
+        self._result = (spec, str(item.data(_PATH_ROLE)))
         self.accept()
 
     def result_spec(self) -> tuple[ImportSourceSpec, str] | None:
