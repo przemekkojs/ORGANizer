@@ -78,6 +78,8 @@ def test_every_tab_uses_theme_background(themed, app, tmp_path, name):
     try:
         allowed = {manager.color(r).name() for r in ("background", "surface", "surface_elevated")}
         for index in range(window.tab_widget.count()):
+            if window.tab_widget.tabText(index) == "Crescendo":
+                continue  # the matrix fills the tab; its scroll bars are drawn there
             window.tab_widget.setCurrentIndex(index)
             app.processEvents()
             image = window.tab_widget.grab().toImage()
@@ -438,6 +440,7 @@ def test_meter_tooltips_per_bar_and_filter(themed, app, tmp_path):
         assert meters.tooltip_at(w // 2).startswith("RAM")
         assert meters.tooltip_at(w + 10 + w // 2).startswith("CPU")
         assert meters.tooltip_at(2 * (w + 10) + 1).startswith("Polyphony")
+        assert meters.tooltip_at(3 * (w + 10) + 1).startswith("Level")
         assert meters.tooltip_at(w + 2) is None
         assert meters.tooltip_at(-1) is None
         bar = window.menuBar()
@@ -531,5 +534,73 @@ def test_changed_size_rebuilds_console_after_preferences(
         window._open_preferences()
         assert applied == [True]
         assert settings.register_button_size is ButtonSize.LARGE
+    finally:
+        _close(window, midi)
+
+
+# ---- Master Controls gone; Rescan beside Panic; centred status bar ---------
+
+
+def test_master_controls_are_gone(themed, app, tmp_path):
+    from PySide6.QtWidgets import QGroupBox, QCheckBox
+
+    _, settings = themed
+    window, midi = _make_window(app, tmp_path, settings)
+    try:
+        assert not hasattr(window, "master_section")
+        assert not hasattr(window, "through_button")
+        titles = [box.title() for box in window.findChildren(QGroupBox)]
+        assert "Master Controls" not in titles
+        assert not [c for c in window.findChildren(QCheckBox)
+                    if c.text() == "MIDI Through"]
+    finally:
+        _close(window, midi)
+
+
+def test_rescan_button_sits_beside_panic_and_follows_the_scan(themed, app, tmp_path):
+    _, settings = themed
+    window, midi = _make_window(app, tmp_path, settings)
+    try:
+        chrome = window._chrome
+        button = window.rescan_button
+        assert button is chrome.rescan_button
+        assert button.objectName() == "rescan-midi"
+        assert button.property("role") == "rescan"
+        assert button.parentWidget() is chrome.container
+        names = [chrome.container.layout().itemAt(i).widget().objectName()
+                 for i in range(chrome.container.layout().count())]
+        assert names.index("rescan-midi") < names.index("panic-registers")
+        window._scan_state_changed(False, "manual")  # a startup scan may be running
+        calls = []
+        window.midi_service.rescan = lambda *a, **k: calls.append(1)
+        button.click()
+        assert calls == [1]
+        window._scan_state_changed(True, "manual")
+        assert not button.isEnabled()
+        window._scan_state_changed(False, "manual")
+        assert button.isEnabled()
+    finally:
+        _close(window, midi)
+
+
+def test_status_bar_is_centred_and_carries_connection_and_scan_state(
+        themed, app, tmp_path):
+    from organizer.ui.widgets.centered_status_bar import CenteredStatusBar
+
+    _, settings = themed
+    window, midi = _make_window(app, tmp_path, settings)
+    try:
+        bar = window.statusBar()
+        assert isinstance(bar, CenteredStatusBar)
+        window._scan_state_changed(True, "manual")
+        window.statusBar().clearMessage()
+        label = bar.findChild(QLabel, "status-message")
+        assert "Manual" in label.text() or "Scanning" in label.text()
+        window._scan_state_changed(False, "manual")
+        window.statusBar().clearMessage()
+        assert "Idle" in label.text()
+        assert "connected" in label.text()
+        window._application_status_changed("Saved it")
+        assert label.text() == "Saved it"
     finally:
         _close(window, midi)

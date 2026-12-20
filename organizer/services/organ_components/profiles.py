@@ -121,6 +121,7 @@ class ProfileManager:
         profile_id = uuid.uuid4().hex
         config_id = uuid.uuid4().hex
         empty_state = OrganState()
+        empty_state.ensure_crescendo()
         configs = [
             {
                 "config_id": config_id,
@@ -355,6 +356,7 @@ class ProfileManager:
         if not isinstance(organizer, dict):
             raise ValueError("Organizer configuration must be a JSON object")
         self._ctx.state = OrganState.from_dict(organizer) if organizer else OrganState()
+        self._ctx.state.ensure_crescendo()
         self._ctx.active_general_id = None
         self._ctx.device_infos = self._read_device_infos(data.get("midi_devices", []))
         self._ctx.host._regenerate_couplers()

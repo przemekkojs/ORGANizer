@@ -77,6 +77,7 @@ class OrganService:
         if not isinstance(state, dict):
             raise ValueError("Organizer configuration must be a JSON object")
         self.state = OrganState.from_dict(state) if state else OrganState()
+        self.state.ensure_crescendo()
         self.active_general_id: str | None = None
         self._voice_lock = threading.RLock()
         self.device_infos = self._read_device_infos(data.get("midi_devices", []))

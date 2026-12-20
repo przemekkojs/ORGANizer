@@ -29,7 +29,7 @@ use crate::table::TableSource;
 use crate::{MAX_BUSES, MAX_POLYPHONY, MAX_SOURCES, SLOT_CAPACITY};
 
 /// Bumped on every incompatible change; `sound/native.py` checks it.
-const API_VERSION: u32 = 5;
+const API_VERSION: u32 = 6;
 
 type Format = (u64, u16, u16, bool, u16, u64);
 
@@ -84,6 +84,7 @@ struct PyEngineStats {
     sources: u32,
     source_bytes: u64,
     threads: usize,
+    output_peak_milli: u32,
 }
 
 impl From<StatsSnapshot> for PyEngineStats {
@@ -99,6 +100,7 @@ impl From<StatsSnapshot> for PyEngineStats {
             sources: s.sources,
             source_bytes: s.source_bytes,
             threads: s.threads,
+            output_peak_milli: s.output_peak_milli,
         }
     }
 }

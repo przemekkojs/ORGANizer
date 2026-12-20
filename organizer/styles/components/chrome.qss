@@ -50,3 +50,29 @@ QToolButton[role="panic"]:hover {
 QToolButton[role="panic"]:focus {
     border: {{border_width}}px solid {{focus}};
 }
+
+/* Rescan MIDI beside the Panic buttons: the cancelers' green (toggle_on). */
+QToolButton[role="rescan"] {
+    background: transparent;
+    color: {{toggle_on}};
+    border: {{border_width}}px solid {{toggle_on}};
+    border-radius: {{radius_small}}px;
+    padding: 1px 8px;
+    margin: 4px 2px;
+    font-weight: bold;
+}
+
+QToolButton[role="rescan"]:hover {
+    background-color: {{toggle_on}};
+    color: {{background}};
+}
+
+QToolButton[role="rescan"]:disabled {
+    color: {{text_secondary}};
+    border-color: {{border}};
+    background: transparent;
+}
+
+QToolButton[role="rescan"]:focus {
+    border: {{border_width}}px solid {{focus}};
+}

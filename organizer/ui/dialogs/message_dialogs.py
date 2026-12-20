@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from organizer.ui.dialogs.base_dialog import BaseDialog
 from organizer.ui.theming.manager import current_theme_manager
+from organizer.ui.widgets.safe_inputs import SafeComboBox
 
 # kind -> (icon file stem, theme color role of the icon)
 _KINDS = {
@@ -181,7 +182,7 @@ class InputDialog(BaseDialog):
         self.prompt_label = _label(label, "dialog-message", self.surface)
         self.content_layout.addWidget(self.prompt_label)
         if items is not None:
-            combo = QComboBox(self.surface)
+            combo = SafeComboBox(self.surface)
             combo.addItems(list(items))
             if 0 <= current < len(items):
                 combo.setCurrentIndex(current)

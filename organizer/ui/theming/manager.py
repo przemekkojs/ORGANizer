@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QPalette, QPixmap
+from PySide6.QtCore import QByteArray, QObject, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPalette, QPixmap
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication
 
 from organizer.ui.theming.icons import IconProvider
@@ -96,6 +98,32 @@ class ThemeManager(QObject):
     def metric(self, key: str, default: int | float = 0) -> int | float:
         return self._theme.metrics.get(key, default) if self._theme else default
 
+    def arrow_down_path(self) -> Path:
+        """PNG of the ``arrow-down`` chevron tinted with ``text_secondary``.
+
+        QSS can only reference image files, so it is rendered once per theme
+        colour into the temp folder (a QImage, which needs no QApplication).
+        """
+        color = self.color("text_secondary")
+        folder = Path(tempfile.gettempdir()) / "organizer-theme-icons"
+        target = folder / f"arrow-down-{color.name().lstrip('#')}.png"
+        if target.is_file():
+            return target
+        source = self._icons.path("arrow-down")
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            svg = source.read_text(encoding="utf-8").replace("currentColor", color.name())
+            renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
+            image = QImage(48, 48, QImage.Format.Format_ARGB32)
+            image.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(image)
+            renderer.render(painter, QRectF(0, 0, 48, 48))
+            painter.end()
+            image.save(str(target), "PNG")
+        except (OSError, AttributeError):
+            pass  # LOG: placeholder; QSS then simply has no arrow image
+        return target
+
     def icon_path(self, name: str) -> Path | None:
         return self._icons.path(name)
 
@@ -136,8 +164,11 @@ class ThemeManager(QObject):
         _set_current(self)
 
     def _activate(self, theme: Theme) -> None:
-        stylesheet = build_stylesheet(self._styles_dir, theme_mapping(theme))
         self._theme = theme
+        stylesheet = build_stylesheet(
+            self._styles_dir,
+            theme_mapping(theme, arrow_down_url=self.arrow_down_path().as_posix()),
+        )
         self._stylesheet = stylesheet
         self._icons.clear_cache()
 

@@ -359,3 +359,25 @@ def test_generals_matrix_has_a_tremolo_row_per_keyboard(tmp_path):
     matrix.route_state_changed.connect(lambda *args: emitted.append(args))
     cell.setChecked(False)
     assert emitted == [(general.general_id, "tremolo", swell.object_id, False)]
+
+
+def test_generals_matrix_route_rows_alternate_stripes(tmp_path):
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QLabel
+
+    from organizer.models import Voice
+    from organizer.ui.widgets.generals_matrix import GeneralsMatrix
+
+    QApplication.instance() or QApplication([])
+    service = OrganService(tmp_path / "organizer.json")
+    general = service.create_general("Tutti")
+    matrix = GeneralsMatrix()
+    voices = [Voice(1, "One"), Voice(2, "Two"), Voice(3, "Three")]
+    matrix.render([("Great", voices)], [], [], [general], set(), set(), None)
+    cells = [matrix.cell(general.general_id, "voice", v.voice_id).parentWidget()
+             for v in voices]
+    assert [c.property("stripe") for c in cells] == ["odd", "even", "odd"]
+    labels = [l for l in matrix.findChildren(QLabel) if l.property("stripe")]
+    assert [l.property("stripe") for l in labels] == ["odd", "even", "odd"]

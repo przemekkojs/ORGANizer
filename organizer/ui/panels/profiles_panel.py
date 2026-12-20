@@ -72,22 +72,25 @@ class ProfilesPanel:
             self.midi_service.is_connected(item.device_id)
             for item in self.midi_service.device_infos
         )
-        self.connection_status.setText(
-            f"{connected} connected; {available} available"
+        self._connection_text = f"{connected} connected; {available} available"
+        self._refresh_idle_text()
+
+    def _refresh_idle_text(self) -> None:
+        self.statusBar().set_idle_text(
+            f"MIDI: {self._connection_text}  |  {self._scan_text}"
         )
 
     def _scan_state_changed(self, active: bool, kind: str) -> None:
         self.rescan_button.setEnabled(not active)
-        self.scan_status.setText(kind.capitalize() if active else "Idle")
+        self._scan_text = kind.capitalize() if active else "Idle"
+        self._refresh_idle_text()
         if not active:
             self._pending_scan_target = None
 
     def _application_status_changed(self, status: str) -> None:
-        self.application_status.setText(status)
         self.statusBar().showMessage(status, 5000)
 
     def _show_service_error(self, message: str) -> None:
-        self.application_status.setText(message)
         self.statusBar().showMessage(message, 10000)
 
     def _show_virtual_midi_unavailable(self, detail: str) -> None:
@@ -128,7 +131,6 @@ class ProfilesPanel:
             or state.keyboards
             or state.voices
             or state.combinations
-            or state.crescendo
             or state.swells
             or state.general_swells
             or state.couplers
@@ -192,7 +194,6 @@ class ProfilesPanel:
             state.keyboards
             or state.voices
             or state.combinations
-            or state.crescendo
             or state.swells
             or state.general_swells
             or state.couplers

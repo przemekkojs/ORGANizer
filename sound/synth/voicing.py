@@ -11,10 +11,18 @@ TARGET_RMS = 0.9 / math.sqrt(2.0)
 HARMONIC_JITTER_DB = 0.8
 HEADROOM_CENTS = 25.0
 REFERENCE_F0 = 261.63
+# Higher pipes are softer: harmonic n gets n ** -(TILT * octaves above c4). 0 = off.
+PITCH_TILT_PER_OCTAVE = 0.4
+
+
+def pitch_tilt(n: int, f0: float) -> float:
+    if n <= 1 or f0 <= REFERENCE_F0 or PITCH_TILT_PER_OCTAVE <= 0.0:
+        return 1.0
+    return n ** (-PITCH_TILT_PER_OCTAVE * math.log2(f0 / REFERENCE_F0))
 
 
 def _principal(n: int, f0: float) -> float:
-    a = n ** -1.15
+    a = n ** -1.5
     if n == 2:
         a *= 1.25
     elif n == 3:
@@ -25,24 +33,24 @@ def _principal(n: int, f0: float) -> float:
 def _flute(n: int, f0: float) -> float:
     if n == 1:
         return 1.0
-    return {2: 0.10, 3: 0.16, 4: 0.04}.get(n) or 0.04 * (n / 4) ** -2
+    return {2: 0.07, 3: 0.10, 4: 0.025}.get(n) or 0.025 * (n / 4) ** -2.5
 
 
 def _string(n: int, f0: float) -> float:
     if n == 1:
         return 0.7
-    a = n ** -0.75
+    a = n ** -1.0
     if 2000.0 <= n * f0 <= 4000.0:
         a *= 1.4
     return a
 
 
 def _reed(n: int, f0: float) -> float:
-    return n ** -0.55 * (1.0 + 1.5 * math.exp(-(((n * f0 - 1500.0) / 900.0) ** 2)))
+    return n ** -0.8 * (1.0 + 1.5 * math.exp(-(((n * f0 - 1500.0) / 900.0) ** 2)))
 
 
 def _mixture(n: int, f0: float) -> float:
-    return n ** -1.35
+    return n ** -1.7
 
 
 @dataclass(frozen=True)

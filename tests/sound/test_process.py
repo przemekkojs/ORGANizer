@@ -787,3 +787,11 @@ def test_shutdown_stops_the_loader_before_closing_the_engine(harness, monkeypatc
     h.ready()
     h.stop()
     assert order == ["loader.stop", "engine.close"]
+
+
+def test_stats_carry_the_output_peak(harness):
+    h = harness()
+    h.ready()
+    h.engine.output_peak_milli = 420
+    assert wait_until(lambda: recv_stats(h).peak == pytest.approx(0.42))
+    h.stop()

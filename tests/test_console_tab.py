@@ -427,12 +427,14 @@ def test_combination_buttons_present(env):
         assert f"console-comb-{n}" in names
 
 
-def test_console_digit_never_saves(env):
+def test_console_digit_selects_without_saving_when_set_is_off(env):
+    # The Console now has its own Set button (test_console_combinations.py
+    # covers Set + digit); with Set off a digit only selects.
     window, organ, _ = env
     page = show_console(window)
     voice = next(iter(organ.state.voices.values()))
     organ.set_voice_enabled(voice.voice_id, True)
-    window._combination_set_mode = True
+    assert window._combination_set_mode is False
     before = dict(organ.combination_states(4).voice_states)
     page.findChild(QPushButton, "console-comb-digit-4").click()
     assert organ.combination_states(4).voice_states == before

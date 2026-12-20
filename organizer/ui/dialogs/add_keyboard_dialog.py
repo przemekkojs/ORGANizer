@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 from midi.device import MidiDeviceInfo
 from organizer.services.midi_service import MidiService
 from organizer.ui.widgets.device_combo import DeviceComboBox
+from organizer.ui.widgets.safe_inputs import SafeComboBox
 
 
 class AddKeyboardDialog(QDialog):
@@ -30,7 +31,7 @@ class AddKeyboardDialog(QDialog):
 
         self.name_input = QLineEdit()
         self.name_input.setPlaceholderText("e.g. Great")
-        self.type_input = QComboBox()
+        self.type_input = SafeComboBox()
         self.type_input.addItems(["Manual", "Pedal"])
         self.device_input = DeviceComboBox()
         self.status_label = QLabel("Idle")

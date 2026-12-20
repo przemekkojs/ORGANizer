@@ -16,6 +16,7 @@
   "warning": "#A8884A",
   "info": "#5F7C99",
   "selection": "#E3D9C6",
+  "row_stripe": "#F1EEE7",
   "toggle_on": "#6F8F6B",
   "toggle_on_flute": "#4F7A4B",
   "toggle_on_principal": "#6F8F6B",

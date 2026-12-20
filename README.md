@@ -171,6 +171,33 @@ assigned devices; a Note On/Off from the host or an assigned device toggles it.
 Tremolo is also a row in Crescendo stages, Generals and combinations, and is
 never shown as "(Unavailable)".
 
+## Window layout, level meter and concert mode
+
+Tabs, in order: **Instrument, Keyboards, Registers, Swells, Crescendo, Generals,
+Combinations, Engine, Console, About**. There is no Master Controls strip: the
+green **Rescan MIDI** button sits beside the Panic buttons in the top-right
+corner, and a thin centred status bar at the bottom shows the MIDI connection
+and scan state (and messages for a few seconds). The RAM / CPU / POLY bars in the
+menu bar are joined by a **LEVEL** bar (the loudest output sample, in dBFS; the
+tooltip shows the number) and a round limiter lamp that lights while the
+built-in engine's limiter works. Combo boxes show a chevron and never change
+with the mouse wheel (the wheel scrolls the page); text fields and combo boxes
+share the same left text margin.
+
+The **Crescendo** is always present, with or without a MIDI device (pick the
+device later, or leave "no device" and use the slider's on-screen control).
+Its stage matrix has square cells, the stage headers and the register names stay
+in view while the cells scroll, and adding a stage scrolls to the new column.
+
+**Concert mode** (button on the Console tab) makes the window full screen over
+the taskbar and shows only the Console: menu entries, tabs and the status bar are
+hidden; Panic, Rescan MIDI and the RAM / CPU / POLY / LEVEL strip stay. **Esc**
+leaves it (not while a dialog or a drop-down is open). It is not saved: the next
+start is a normal window.
+
+In the Combinations controls, **+** and **-** (and the other one-shot buttons)
+act once per press, also when a MIDI device mirrors what the app sends back.
+
 ## Panic buttons
 
 Two always-visible buttons sit in the top-right corner of the window: **Panic R** (registers) and **Panic K** (keyboards). They act at once and never wait for the host or a device to confirm.
@@ -276,8 +303,9 @@ on/off state is applied exactly.
 ## Console tab
 
 The **Console** tab is the performance screen: profile name, combination
-controls (digit and `T` digit squares on the left, the number with Cancel/Reset/
-Trigger in the middle, +/- steps and truncation on the right), a steering strip
+controls (digit and `T` digit squares on the left, the number, with Cancel/Reset/
+Trigger/Set below it, in the middle, +/- steps and truncation on the right; the
+number sits at the centre of the whole panel), a steering strip
 (hand or the active General), a coupler grid (no per-row cap: as many couplers
 per row as fit), one voice group per keyboard side by side and read-only
 Crescendo/Swell/General Swell displays. **Settings > Preferences > Register
@@ -292,8 +320,9 @@ it on the Keyboards tab; a swell belongs to one keyboard and then leaves the
 bottom row). Couplers are
 shaded gray by octave: Super lightest, unison in between, Sub darkest. Each
 button shows read-only indicators (Reed and Mixture, lit grey while that reed
-or mixture is cancelled; Crescendo; one per General). The Console never saves
-combinations (no Set mode). The `<` / `>` buttons reorder the keyboard groups
+or mixture is cancelled; Crescendo; one per General). **Set** works as on the
+Combinations tab (they share one state): switch it on, then a digit saves the
+current registration into that slot and Set switches off again. The `<` / `>` buttons reorder the keyboard groups
 for display only; the order is saved in the active profile. Only the visible tab
 refreshes: other tabs catch up when you leave the Console.
 

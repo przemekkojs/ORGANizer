@@ -63,12 +63,16 @@ def test_assigning_unassigned_device_is_refused(tmp_path):
         organ.assign_keyboard(b.object_id, UNASSIGNED_DEVICE, 3)
 
 
-def test_crescendo_and_combinations_still_need_a_device(tmp_path):
+def test_combinations_still_need_a_device(tmp_path):
     organ = _service(tmp_path)
     with pytest.raises(ValueError):
-        organ.add_controller("Crescendo", "C", UNASSIGNED_DEVICE, 1)
-    with pytest.raises(ValueError):
         organ.add_controller("Combinations", "C", UNASSIGNED_DEVICE, 1)
+
+
+def test_crescendo_may_be_created_without_a_device(tmp_path):
+    organ = _service(tmp_path)
+    crescendo = organ.add_controller("Crescendo", "C", UNASSIGNED_DEVICE, 1)
+    assert crescendo.device_id == ""
 
 
 def test_tremolo_rate_round_trip_and_clamp(tmp_path):

@@ -167,7 +167,7 @@ def test_full_window_builds_with_stylesheet_applied(app, tmp_path):
         window.show()
         window._render_all()
         app.processEvents()
-        assert window.tab_widget.count() == 9  # incl. Engine
+        assert window.tab_widget.count() == 10  # incl. Engine and About
         for index in range(window.tab_widget.count()):
             window.tab_widget.setCurrentIndex(index)
             app.processEvents()

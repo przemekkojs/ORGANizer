@@ -1,5 +1,6 @@
 import logging
 import json
+import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -236,6 +237,14 @@ class OrganState:
     general_fonds_on: bool = field(default=True, compare=False)
     # One per keyboard, keyed by keyboard id (see ensure_tremolos).
     tremolos: dict[str, Tremolo] = field(default_factory=dict)
+
+    def ensure_crescendo(self) -> None:
+        """Every instrument has its one Crescendo; it needs no MIDI device
+        (the slider and stages work without one)."""
+        if self.crescendo is None:
+            self.crescendo = ControllerObject(
+                str(uuid.uuid4()), "Crescendo", UNASSIGNED_DEVICE, 11
+            )
 
     def ensure_tremolos(self) -> None:
         """Give every keyboard a tremolo and drop those of removed keyboards."""
@@ -555,7 +564,7 @@ class OrganState:
         combinations = _read_controller(
             data.get("combinations"), combination=True
         )
-        crescendo = _read_controller(data.get("crescendo"))
+        crescendo = _read_controller(data.get("crescendo"), allow_unassigned=True)
         swells = [
             _read_controller(item, allow_unassigned=True)
             for item in _list_of_dicts(data.get("swells", []), "swells")
@@ -665,6 +674,7 @@ class OrganState:
             tuning_a4=read_tuning_a4(data.get("tuning_a4")),
             temperament=read_temperament(data.get("temperament")),
         )
+        state.ensure_crescendo()
         state.ensure_tremolos()
         state.refresh_cancellations()
         return state

@@ -825,6 +825,7 @@ class MidiService(QObject):
             or control_id not in combination_controls()
         ):
             return False
+        self._feedback.expect_pulse_echoes(control_id)
         return self._engine_adapter.pulse(control_id)
 
     def _emit_assignment_message(

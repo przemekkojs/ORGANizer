@@ -54,3 +54,33 @@ def test_choosing_none_clears_it(env):
     assert organ.state.keyboards[0].swell_id == first.object_id
     _combo(window).setCurrentIndex(0)
     assert organ.state.keyboards[0].swell_id is None
+
+
+def test_device_and_swell_combos_share_one_row(env):
+    from PySide6.QtWidgets import QApplication
+
+    window, _, _ = env
+    window.resize(1200, 800)
+    window.show()
+    window.tab_widget.setCurrentIndex(1)  # Keyboards
+    QApplication.processEvents()
+    swell = _combo(window)
+    device = window.findChildren(QComboBox)
+    device = [c for c in device if c is not swell and c.parent() is swell.parent()]
+    assert device, "device combo missing"
+    centre = lambda w: w.mapTo(window, w.rect().center())  # noqa: E731
+    assert abs(centre(device[-1]).y() - centre(swell).y()) <= 2
+    assert centre(swell).x() > centre(device[-1]).x()
+
+
+def test_coupler_rows_have_only_the_user_toggle(env):
+    from PySide6.QtWidgets import QCheckBox, QGroupBox
+
+    window, organ, _ = env
+    groups = window.findChildren(QGroupBox)
+    coupler_groups = [g for g in groups if g.objectName().startswith("coupler-group-")]
+    for group in coupler_groups:
+        texts = [b.text() for b in group.findChildren(QCheckBox)]
+        assert "Crescendo" not in texts and "General" not in texts
+    assert not hasattr(window, "_crescendo_coupler_toggles")
+    assert not hasattr(window, "_general_coupler_toggles")
