@@ -11,6 +11,14 @@ TARGET_RMS = 0.9 / math.sqrt(2.0)
 HARMONIC_JITTER_DB = 0.8
 HEADROOM_CENTS = 25.0
 REFERENCE_F0 = 261.63
+# Higher pipes are softer: harmonic n gets n ** -(TILT * octaves above c4). 0 = off.
+PITCH_TILT_PER_OCTAVE = 0.4
+
+
+def pitch_tilt(n: int, f0: float) -> float:
+    if n <= 1 or f0 <= REFERENCE_F0 or PITCH_TILT_PER_OCTAVE <= 0.0:
+        return 1.0
+    return n ** (-PITCH_TILT_PER_OCTAVE * math.log2(f0 / REFERENCE_F0))
 
 
 def _principal(n: int, f0: float) -> float:
