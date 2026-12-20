@@ -11,7 +11,11 @@ from collections.abc import Callable
 
 from midi import MidiDevice
 from midi.constants import NOTE_OFF, NOTE_ON
-from organizer.models import midi_control_id
+from organizer.models import (
+    COMBINATION_SET_CONTROL_ID,
+    combination_controls,
+    midi_control_id,
+)
 from organizer.services.midi_components.context import MidiContext
 
 # Keep the original logger name so log output and caplog filters are unchanged.
@@ -36,6 +40,9 @@ ENGINE_APPLIED_KINDS = frozenset(
 # assigned devices and the host, and the host's messages toggle them.
 TREMOLO_PREFIX = "tremolo:"
 HOST = "host"
+# A pulse's mirror comes back within milliseconds; keep the window short so a
+# device that does not mirror cannot swallow a real press right after.
+PULSE_ECHO_TIMEOUT = 0.25
 
 
 class AssignmentFeedback:
@@ -137,6 +144,14 @@ class AssignmentFeedback:
             for control_id in matching
             if not self._engine_owns(control_id, device_id)
         ]
+        if matching and command == NOTE_ON and velocity > 0 and not from_host:
+            # A confirming device that pressed a combination button is sent the
+            # value back (the origin is told last) and mirrors it: that mirror
+            # is not another press.
+            for control_id in matching:
+                if (control_id in combination_controls()
+                        and control_id != COMBINATION_SET_CONTROL_ID):
+                    self._expect_origin_echo(control_id, device_id, channel, note)
         if matching:
             self._assignment_message_received(
                 device_id,
@@ -276,13 +291,50 @@ class AssignmentFeedback:
     def _is_on(message: list[int]) -> bool:
         return message[0] & 0xF0 == NOTE_ON and message[2] > 0
 
-    def _expect_feedback_echo(self, device_id: str, message: list[int]) -> None:
+    def expect_pulse_echoes(self, control_id: str) -> None:
+        """Absorb the mirror of a one-shot pulse (On, then Off) per receiver.
+
+        A confirming device (and the host, whose mirror is attributed to the
+        device on that logical channel) sends the pulse straight back; without
+        this the mirrored Note On would be dispatched as a new press, run the
+        control's action again and pulse again - endlessly."""
+        assignment = self.organ_service.state.midi_assignments.get(control_id)
+        if assignment is None or not assignment.device_ids:
+            return
+        confirmers = self._engine_confirmers(control_id) or frozenset()
+        receivers = 1 + (1 if HOST in confirmers else 0)
+        on = [NOTE_ON | (assignment.channel - 1), assignment.note, 127]
+        off = [NOTE_OFF | (assignment.channel - 1), assignment.note, 0]
+        for device_id in assignment.device_ids:
+            if not (device_id in confirmers
+                    or self._owning_profile_id(device_id) in confirmers):
+                continue
+            for _ in range(receivers):
+                self._expect_feedback_echo(
+                    device_id, on, timeout=PULSE_ECHO_TIMEOUT)
+                self._expect_feedback_echo(
+                    device_id, off, timeout=PULSE_ECHO_TIMEOUT)
+
+    def _expect_origin_echo(self, control_id: str, device_id: str,
+                            channel: int, note: int) -> None:
+        confirmers = self._engine_confirmers(control_id) or frozenset()
+        if not (device_id in confirmers
+                or self._owning_profile_id(device_id) in confirmers):
+            return
+        self._expect_feedback_echo(
+            device_id, [NOTE_ON | (channel - 1), note, 127],
+            timeout=PULSE_ECHO_TIMEOUT)
+
+    def _expect_feedback_echo(self, device_id: str, message: list[int],
+                              timeout: float | None = None) -> None:
         now = self._clock()
         with self._lock:
             self._prune_feedback(now)
             self._expected_feedback.setdefault(
                 self._feedback_key(device_id, message), []
-            ).append((self._is_on(message), now + self._feedback_echo_timeout))
+            ).append((self._is_on(message),
+                      now + (self._feedback_echo_timeout
+                             if timeout is None else timeout)))
 
     def _consume_feedback_echo(self, device_id: str, message: list[int]) -> bool:
         key = self._feedback_key(device_id, message)
