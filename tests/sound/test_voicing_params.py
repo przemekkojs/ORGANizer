@@ -1,0 +1,31 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from sound.synth.voicing import PITCH_TILT_PER_OCTAVE, VOICINGS, SpectrumParams, make_spectrum, pitch_tilt, voicing_for
+
+FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "voicing_spectra.json").read_text())
+
+
+@pytest.mark.parametrize("voice_type", sorted(VOICINGS))
+def test_default_spectra_unchanged(voice_type):
+    for f0, values in FIXTURE["spectra"][voice_type].items():
+        v = voicing_for(voice_type)
+        for n, want in enumerate(values, start=1):
+            assert v.spectrum(n, float(f0)) == pytest.approx(want, rel=1e-12)
+
+
+def test_pitch_tilt_per_type():
+    assert pitch_tilt(8, 1046.5, 0.0) == 1.0
+    for f0, values in FIXTURE["tilt"].items():
+        for n, want in enumerate(values, start=1):
+            assert pitch_tilt(n, float(f0), PITCH_TILT_PER_OCTAVE) == pytest.approx(want, rel=1e-12)
+            assert pitch_tilt(n, float(f0)) == pytest.approx(want, rel=1e-12)
+
+
+def test_params_drive_spectrum():
+    steeper = SpectrumParams(slope=3.0, tilt=0.4)
+    s = make_spectrum("mixture", steeper)
+    assert s(4, 261.63) == pytest.approx(4 ** -3.0)
+    assert voicing_for("principal").params.tilt == PITCH_TILT_PER_OCTAVE

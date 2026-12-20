@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sound.synth.layout import BANDS
 
@@ -15,48 +15,70 @@ REFERENCE_F0 = 261.63
 PITCH_TILT_PER_OCTAVE = 0.4
 
 
-def pitch_tilt(n: int, f0: float) -> float:
-    if n <= 1 or f0 <= REFERENCE_F0 or PITCH_TILT_PER_OCTAVE <= 0.0:
+def pitch_tilt(n: int, f0: float, tilt: float = PITCH_TILT_PER_OCTAVE) -> float:
+    """Per-type tilt: harmonic n gets n ** -(tilt * octaves above c4)."""
+    if n <= 1 or f0 <= REFERENCE_F0 or tilt <= 0.0:
         return 1.0
-    return n ** (-PITCH_TILT_PER_OCTAVE * math.log2(f0 / REFERENCE_F0))
+    return n ** (-tilt * math.log2(f0 / REFERENCE_F0))
 
 
-def _principal(n: int, f0: float) -> float:
-    a = n ** -1.5
-    if n == 2:
-        a *= 1.25
-    elif n == 3:
-        a *= 1.1
-    return a
+@dataclass(frozen=True)
+class SpectrumParams:
+    """Steady-state spectrum shape of one stop type; unused fields are 0.
+
+    slope: harmonic n gets n ** -slope. tilt: see `pitch_tilt`.
+    low_weights: flute = absolute amplitudes of harmonics 2..4; principal = multipliers.
+    tail_slope: flute decay beyond harmonic 4. fundamental: string level of harmonic 1.
+    formant_*: string = flat boost between hz +- width; reed = gaussian added on top.
+    """
+
+    slope: float = 1.0
+    tilt: float = PITCH_TILT_PER_OCTAVE
+    formant_hz: float = 0.0
+    formant_width_hz: float = 0.0
+    formant_gain: float = 0.0
+    low_weights: tuple[float, ...] = ()
+    tail_slope: float = 0.0
+    fundamental: float = 0.0
 
 
-def _flute(n: int, f0: float) -> float:
-    if n == 1:
-        return 1.0
-    return {2: 0.07, 3: 0.10, 4: 0.025}.get(n) or 0.025 * (n / 4) ** -2.5
+def make_spectrum(voice_type: str, p: SpectrumParams) -> Callable[[int, float], float]:
+    if voice_type == "flute":
+        def flute(n: int, f0: float) -> float:
+            if n == 1:
+                return 1.0
+            if n <= 4:
+                return p.low_weights[n - 2]
+            return p.low_weights[2] * (n / 4) ** -p.tail_slope
+        return flute
+    if voice_type == "string":
+        def string(n: int, f0: float) -> float:
+            if n == 1:
+                return p.fundamental
+            a = n ** -p.slope
+            if p.formant_hz - p.formant_width_hz <= n * f0 <= p.formant_hz + p.formant_width_hz:
+                a *= p.formant_gain
+            return a
+        return string
+    if voice_type == "reed":
+        def reed(n: int, f0: float) -> float:
+            x = (n * f0 - p.formant_hz) / p.formant_width_hz
+            return n ** -p.slope * (1.0 + p.formant_gain * math.exp(-(x ** 2)))
+        return reed
 
-
-def _string(n: int, f0: float) -> float:
-    if n == 1:
-        return 0.7
-    a = n ** -1.0
-    if 2000.0 <= n * f0 <= 4000.0:
-        a *= 1.4
-    return a
-
-
-def _reed(n: int, f0: float) -> float:
-    return n ** -0.8 * (1.0 + 1.5 * math.exp(-(((n * f0 - 1500.0) / 900.0) ** 2)))
-
-
-def _mixture(n: int, f0: float) -> float:
-    return n ** -1.7
+    def plain(n: int, f0: float) -> float:
+        a = n ** -p.slope
+        if 2 <= n <= 1 + len(p.low_weights):
+            a *= p.low_weights[n - 2]
+        return a
+    return plain
 
 
 @dataclass(frozen=True)
 class TypeVoicing:
+    kind: str
     level: float
-    spectrum: Callable[[int, float], float]
+    params: SpectrumParams
     tau_ms: tuple[float, float, float, float]
     overshoot: tuple[float, float, float, float]
     overshoot_ms: float
@@ -73,23 +95,33 @@ class TypeVoicing:
     drift_rate_hz: tuple[float, float]
     drift_cents: float
     drift_amp: float
+    spectrum: Callable[[int, float], float] = field(init=False, compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "spectrum", make_spectrum(self.kind, self.params))
 
 
 VOICINGS: dict[str, TypeVoicing] = {
     "principal": TypeVoicing(
-        1.0, _principal, (20, 14, 10, 8), (0, 0.3, 0.6, 0.8), 25, 110,
+        "principal", 1.0, SpectrumParams(slope=1.5, low_weights=(1.25, 1.1)),
+        (20, 14, 10, 8), (0, 0.3, 0.6, 0.8), 25, 110,
         0.12, 3, 6, 18, 0.010, 4, 1.5, 0.6, 1.0, (0.3, 0.8), 0.4, 0.02),
     "flute": TypeVoicing(
-        0.85, _flute, (30, 20, 14, 12), (0, 0.6, 0.3, 0.2), 30, 90,
+        "flute", 0.85, SpectrumParams(low_weights=(0.07, 0.10, 0.025), tail_slope=2.5),
+        (30, 20, 14, 12), (0, 0.6, 0.3, 0.2), 30, 90,
         0.20, 2, 8, 25, 0.018, 2, 2, 0.6, 1.2, (0.25, 0.7), 0.5, 0.03),
     "string": TypeVoicing(
-        0.55, _string, (50, 34, 20, 12), (0, 0, 0.4, 1.0), 40, 130,
+        "string", 0.55,
+        SpectrumParams(slope=1.0, formant_hz=3000.0, formant_width_hz=1000.0, formant_gain=1.4, fundamental=0.7),
+        (50, 34, 20, 12), (0, 0, 0.4, 1.0), 40, 130,
         0.06, 6, 5, 20, 0.014, 8, 1, 0.7, 1.5, (0.3, 0.9), 0.6, 0.025),
     "reed": TypeVoicing(
-        1.1, _reed, (8, 6, 5, 5), (0.2, 0.2, 0.1, 0), 15, 70,
+        "reed", 1.1, SpectrumParams(slope=0.8, formant_hz=1500.0, formant_width_hz=900.0, formant_gain=1.5),
+        (8, 6, 5, 5), (0.2, 0.2, 0.1, 0), 15, 70,
         0.04, 8, 2, 8, 0.006, 6, 1, 0.5, 0.8, (0.2, 0.5), 0.3, 0.015),
     "mixture": TypeVoicing(
-        0.9, _mixture, (14, 10, 8, 6), (0, 0.3, 0.5, 0.6), 20, 90,
+        "mixture", 0.9, SpectrumParams(slope=1.7),
+        (14, 10, 8, 6), (0, 0.3, 0.5, 0.6), 20, 90,
         0.10, 2, 6, 12, 0.008, 3, 1.5, 0.8, 1.5, (0.3, 0.9), 0.5, 0.02),
 }
 
