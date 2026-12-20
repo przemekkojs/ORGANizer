@@ -652,7 +652,16 @@ impl Renderer {
             }
         }
         self.master.process(mix_l, mix_r);
-        // 7. Limiter.
+        // 7. Output peak (before the limiter, so values past its threshold show
+        // how hard it works), then the limiter.
+        let peak = mix_l
+            .iter()
+            .chain(mix_r.iter())
+            .filter(|x| x.is_finite())
+            .fold(0.0f32, |m, &x| m.max(x.abs()));
+        self.stats
+            .output_peak_milli
+            .fetch_max((peak * 1000.0).min(u32::MAX as f32) as u32, Ordering::Relaxed);
         if self.limiter.process(mix_l, mix_r) {
             self.stats.limiter_hits.fetch_add(1, Ordering::Relaxed);
         }

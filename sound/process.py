@@ -328,7 +328,8 @@ class _SoundProcess:
         limiter_active = hits > self._limiter_hits
         self._limiter_hits = hits
         underruns = self._render_errors + int(getattr(self._backend, "underruns", 0))
-        return Stats(int(stats.active), underruns, limiter_active)
+        peak = float(getattr(stats, "output_peak_milli", 0)) / 1000.0
+        return Stats(int(stats.active), underruns, limiter_active, peak)
 
     def _send(self, msg) -> None:
         self._outbox.send(msg)

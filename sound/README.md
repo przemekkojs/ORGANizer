@@ -54,7 +54,7 @@ audio thread, so changes are heard on held notes without a rebuild.
 - `sources.py`: `TableData` (table, attack, release), `SynthData` (tables, statics, block, sample rate) and `Layer` (source key,
   builder, rate, gain, pan); a pipe's `layers()` returns what it plays.
 - `native.py`: `load_native()` / `create_engine()` import the build from
-  `native/organ_engine/build/site` and check `API_VERSION` (4)
+  `native/organ_engine/build/site` and check `API_VERSION` (6)
   (`NativeEngineUnavailable` otherwise); `source_hash()` detects stale builds.
 - `native_mixer.py`: `NativeMixer(engine, sample_rate, max_polyphony)` with
   `note_on(key, pipe, gain=DEFAULT_GAIN)`, `note_off`, `release_all`,
@@ -172,3 +172,5 @@ Rust test `perf_1000_synth_instances_512_frames`: p50 1.446 ms, p99 2.478 ms
 (23 % of the 10.7 ms period), max 6.987 ms; `tests/sound/test_synth_perf.py`
 (`ORGANIZER_PERF=1`, through Python): p50 2.253 ms, p99 3.970 ms (37 %), max
 6.071 ms.
+
+`Stats.peak` (engine -> app, 4x per second): the loudest output sample since the previous `Stats`, taken before the limiter (1.0 = 0 dBFS; above `0.891` the limiter is working). Rust `StatsSnapshot.output_peak_milli` is read-and-reset by `Engine.stats()`; `API_VERSION` 6.
