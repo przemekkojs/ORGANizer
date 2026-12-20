@@ -8,7 +8,7 @@ import dataclasses
 import numpy as np
 
 from sound.native import load_native
-from sound.synth import pipe, voicing
+from sound.synth import mixture, pipe, voicing
 from sound.tuning import MAX_A4, MIN_A4
 from tools import render_synth
 
@@ -63,3 +63,19 @@ def render_note(sample, candidate: voicing.TypeVoicing, hold_s: float) -> np.nda
     if hold_s <= ANALYSIS_START_S:
         raise ValueError("hold_s must exceed the 0.5 s analysis start")
     return render_window(sample, candidate, hold_s, ANALYSIS_START_S)
+
+
+@contextlib.contextmanager
+def mixture_installed(top_hz: float, fall_db: float):
+    """Override ``mixture.MIX_TOP_HZ`` and ``mixture.RANK_FALL_DB`` (read at call time) for a render."""
+    saved = mixture.MIX_TOP_HZ, mixture.RANK_FALL_DB
+    mixture.MIX_TOP_HZ, mixture.RANK_FALL_DB = top_hz, fall_db
+    try:
+        yield
+    finally:
+        mixture.MIX_TOP_HZ, mixture.RANK_FALL_DB = saved
+
+
+def analysis_f0(sample) -> float:
+    """Fundamental the harmonics are read from: the 8' key for mixtures (their ranks are key multiples)."""
+    return sample.f0 / 4.0 if sample.voice_type == "mixture" else sample.f0

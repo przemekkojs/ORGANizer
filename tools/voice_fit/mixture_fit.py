@@ -1,0 +1,82 @@
+"""Optional mixture stage: fits MIX_TOP_HZ, RANK_FALL_DB and the spectrum against a confirmed rank ladder."""
+from __future__ import annotations
+
+import sys
+from dataclasses import dataclass
+from fractions import Fraction
+from pathlib import Path
+
+import numpy as np
+import optuna
+
+from sound.core import parse_footage
+from sound.synth import mixture
+from sound.synth.voicing import VOICINGS
+from tools.voice_fit.fit import (PLATEAU_GAP, PLATEAU_HOLDOUT_SC, Evaluator, FitResult, _run_study)
+from tools.voice_fit.measure import mixture_ratios
+from tools.voice_fit.samples import discover, load_sample
+from tools.voice_fit.space import suggest
+
+LADDER_FILE = "ladder.txt"
+
+
+@dataclass
+class MixtureFit:
+    result: FitResult
+    mix_top_hz: float
+    rank_fall_db: float
+    unsupported: tuple[float, ...]  # ranks (harmonic numbers of the 8' key) the engine's LADDER cannot play
+
+
+def read_ladder(folder: Path) -> tuple[float, ...] | None:
+    """Rank footages in feet, one per line (``3``, ``1.6``, ``1 3/5``; ``#`` comments); None without the file."""
+    path = Path(folder) / LADDER_FILE
+    if not path.exists():
+        return None
+    out = []
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        text = raw.split("#")[0].strip()
+        if not text:
+            continue
+        footage = parse_footage(text)
+        if footage is None or footage <= 0:
+            raise ValueError(f"{path.name}: cannot read footage {raw!r}")
+        out.append(float(footage))
+    if not out:
+        raise ValueError(f"{path.name} lists no ranks")
+    return tuple(out)
+
+
+def unsupported_ranks(ladder: tuple[float, ...]) -> tuple[float, ...]:
+    """Harmonic numbers (8 / footage) that are not on the engine's fixed mixture ladder."""
+    return tuple(h for h in (round(8.0 / f, 3) for f in ladder) if min(abs(h - n) for n in mixture.LADDER) > 0.02)
+
+
+def fit_mixture(samples_root: Path, trials: int, jobs: int, out: Path, seed: int = 1) -> MixtureFit:
+    folder = Path(samples_root) / "mixture"
+    ladder = read_ladder(folder)
+    if ladder is None:
+        lines = []
+        for path in discover(Path(samples_root), "mixture")[::10]:
+            try:
+                lines.append(f"  note {int(path.name[:3])}: " + ", ".join(f"{r:.3f}" for r in mixture_ratios(load_sample(path, "mixture"))))
+            except ValueError as exc:
+                lines.append(f"  note {int(path.name[:3])}: {exc}")
+        raise SystemExit(
+            f"mixture stage needs {folder / LADDER_FILE} (one rank footage per line, e.g. 3, 2, 1 3/5).\n"
+            "Measured peak frequency ratios to the lowest peak:\n" + "\n".join(lines))
+    base = VOICINGS["mixture"]
+    study = _run_study("mixture", samples_root, "mixture", trials, jobs, out, seed, base.params)
+    best = suggest(optuna.trial.FixedTrial(study.best_trial.params), "mixture", base)
+    evaluator = Evaluator(Path(samples_root), "mixture")
+    evaluator.mix = (study.best_trial.params["mix_top_hz"], study.best_trial.params["rank_fall_db"])
+    train, held, gain_db = evaluator.final(best)
+    mean_train = float(np.mean(list(train.values())))
+    mean_held = float(np.mean(list(held.values()))) if held else mean_train
+    plateau = mean_held > PLATEAU_HOLDOUT_SC or mean_held - mean_train > PLATEAU_GAP
+    done = [t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE]
+    result = FitResult(train, held, best, gain_db, plateau, "mixture", len(done), evaluator.skipped)
+    unsupported = unsupported_ranks(ladder)
+    if unsupported:
+        print(f"warning: the engine ladder cannot play ranks {unsupported} (harmonics of the 8' key)", file=sys.stderr)
+    return MixtureFit(result, evaluator.mix[0], evaluator.mix[1], unsupported)

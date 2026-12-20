@@ -11,7 +11,7 @@ import numpy as np
 from sound.synth.voicing import VOICINGS, SpectrumParams, TypeVoicing
 from tools.voice_fit.measure import steady_signal
 from tools.voice_fit.metric import avg_spectrum, fit_gain, objective, spectral_convergence
-from tools.voice_fit.render import a4_for, render_note
+from tools.voice_fit.render import a4_for, analysis_f0, mixture_installed, render_note
 from tools.voice_fit.samples import HOLDOUT, discover, load_sample, split_octaves
 from tools.voice_fit.space import suggest, suggest_attack
 
@@ -75,10 +75,17 @@ class Evaluator:
         self.train, self.held = split_octaves(samples, holdout)
         if not self.train:
             raise ValueError(f"every {voice_type} sample is held out")
-        self.refs = {s.midi: avg_spectrum(steady_signal(s)[: int(REF_S * s.rate)], s.rate, s.f0) for s in samples}
+        self.refs = {s.midi: avg_spectrum(steady_signal(s)[: int(REF_S * s.rate)], s.rate, analysis_f0(s)) for s in samples}
+
+    mix: tuple[float, float] | None = None  # (MIX_TOP_HZ, RANK_FALL_DB) for the mixture stage
 
     def synth(self, candidate: TypeVoicing, samples) -> dict[int, np.ndarray]:
-        return {s.midi: avg_spectrum(render_note(s, candidate, HOLD_S), s.rate, s.f0) for s in samples}
+        def one(s):
+            if self.mix is None:
+                return render_note(s, candidate, HOLD_S)
+            with mixture_installed(*self.mix):
+                return render_note(s, candidate, HOLD_S)
+        return {s.midi: avg_spectrum(one(s), s.rate, analysis_f0(s)) for s in samples}
 
     def gain(self, syn: dict[int, np.ndarray]) -> float:
         return fit_gain([self.refs[m] for m in syn], [syn[m] for m in syn])
@@ -103,10 +110,13 @@ def _worker(kind: str, root: str, voice_type: str, name: str, storage: str, seed
     import optuna
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     base = dataclasses.replace(VOICINGS[voice_type], params=params)
-    if kind == "steady":
+    if kind in ("steady", "mixture"):
         evaluator = Evaluator(Path(root), voice_type)
 
         def run(trial):
+            if kind == "mixture":
+                evaluator.mix = (trial.suggest_float("mix_top_hz", 2500.0, 10000.0),
+                                 trial.suggest_float("rank_fall_db", 0.0, 3.0))
             score, gain_db = evaluator.train_score(suggest(trial, voice_type, base))
             trial.set_user_attr("gain_db", gain_db)
             return score
