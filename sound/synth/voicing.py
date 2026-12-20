@@ -34,6 +34,22 @@ def level_curve_gain(p: "SpectrumParams", note: int) -> float:
     return 10.0 ** (db / 20.0)
 
 
+def cutoff_gain(p: "SpectrumParams", note: int, freq: float) -> float:
+    """Amplitude of a 2nd-order low-pass (cutoff interpolated in log-Hz between `LEVEL_KNOTS`) at ``freq``; 1.0 without a curve."""
+    curve = p.cutoff_curve_hz
+    if not curve:
+        return 1.0
+    if note <= LEVEL_KNOTS[0]:
+        fc = curve[0]
+    elif note >= LEVEL_KNOTS[len(curve) - 1]:
+        fc = curve[-1]
+    else:
+        i = max(k for k in range(len(curve) - 1) if LEVEL_KNOTS[k] <= note)
+        t = (note - LEVEL_KNOTS[i]) / (LEVEL_KNOTS[i + 1] - LEVEL_KNOTS[i])
+        fc = math.exp(math.log(curve[i]) * (1.0 - t) + math.log(curve[i + 1]) * t)
+    return 1.0 / math.sqrt(1.0 + (freq / fc) ** 4)
+
+
 def pitch_tilt(n: int, f0: float, tilt: float = PITCH_TILT_PER_OCTAVE) -> float:
     """Per-type tilt: harmonic n gets n ** -(tilt * octaves above c4)."""
     if n <= 1 or f0 <= REFERENCE_F0 or tilt <= 0.0:
@@ -51,6 +67,7 @@ class SpectrumParams:
     formant_*: string = flat boost between hz +- width; reed = gaussian added on top.
     harmonic_db: correction in dB for harmonics 1..len (shared by every pitch); () = none.
     level_curve_db: level of the key in dB at MIDI notes `LEVEL_KNOTS` (linear in between, flat outside); () = flat.
+    cutoff_curve_hz: low-pass cutoff in Hz at MIDI notes `LEVEL_KNOTS` (log-linear in between, flat outside); () = none.
     """
 
     slope: float = 1.0
@@ -63,6 +80,7 @@ class SpectrumParams:
     fundamental: float = 0.0
     harmonic_db: tuple[float, ...] = ()
     level_curve_db: tuple[float, ...] = ()
+    cutoff_curve_hz: tuple[float, ...] = ()
 
 
 def make_spectrum(voice_type: str, p: SpectrumParams) -> Callable[[int, float], float]:
@@ -146,7 +164,7 @@ VOICINGS: dict[str, TypeVoicing] = {
         0.1435, 2, 8, 81.08, 0.018, 2, 2, 0.6, 1.2, (0.25, 0.7), 0.5, 0.03),
     "string": TypeVoicing(
         "string", 0.55,
-        SpectrumParams(slope=1.913, tilt=0.3967, formant_hz=1517, formant_width_hz=1209, formant_gain=2.312, fundamental=0.7, level_curve_db=(3.6, 3.6, 2.8, 2.6, -6.5, -6.1)),
+        SpectrumParams(slope=2.125, tilt=0.4004, formant_hz=1650, formant_width_hz=2218, formant_gain=3.224, fundamental=0.7, level_curve_db=(0.2, 0.2, -0.4, -0.2, -0, 0.1), cutoff_curve_hz=(60, 1106, 1.255e+04, 9844, 1.6e+04, 9844)),
         (50, 34, 20, 12), (0, 0, 0.4, 1.0), 40, 130,
         0.06, 6, 5, 20, 0.014, 8, 1, 0.7, 1.5, (0.3, 0.9), 0.6, 0.025),
     "reed": TypeVoicing(
