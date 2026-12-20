@@ -49,6 +49,12 @@ Voicing by ear works but is slow: each hypothesis costs a listening round, and ~
 - Reed formant (`voicing.py` `_reed`) and the string's 2-4 kHz boost (`_string`, a likely cause of the audible aliquots) are fitted parameters.
 - Attack pass needs onset alignment (envelope cross-correlation) and compares envelope and band energies, not noise waveforms.
 
+## Answers from the user (2026-12-20)
+
+- Samples are Hauptwerk sample sets: whole WAVs with attack, loop region and release (the `voicelib` importer already reads them). The tool reads the loop region for the steady part and the first ~300 ms for the attack; no envelope-based steady-part detection is needed when loop markers exist (fallback to detection only for plain WAVs).
+- One recorded stop per type sets the constants of every voice of that type; differences between voices come from scaling and the voice parameters later.
+- The mixture is a baroque mixture of about six ranks, composition unknown (user guesses 3', 2', 1 3/5', 1 1/3', 1', 2/3'). The fit therefore treats a mixture recording as a sum of ranks of unknown pitch ratios: `measure` first finds the peak frequencies and reports the rank ratios it hears; the fit uses a user-confirmed ladder (a `mixture.toml`-style file in the sample folder, defaulting to the synth's own ladder) and does not fit breaks until ranks are confirmed. Mixture fitting is the last, optional stage.
+
 ## Left to the builder
 
 Window sizes and STFT settings; the exact parameter lists per type and their bounds; the steady-part detection; Optuna trial counts; plot format; CLI flags.
