@@ -28,7 +28,7 @@ def test_params_drive_spectrum():
     steeper = SpectrumParams(slope=3.0, tilt=0.4)
     s = make_spectrum("mixture", steeper)
     assert s(4, 261.63) == pytest.approx(4 ** -3.0)
-    assert voicing_for("principal").params.tilt == PITCH_TILT_PER_OCTAVE
+    assert voicing_for("mixture").params.tilt == PITCH_TILT_PER_OCTAVE
 
 
 def test_harmonic_table_scales_harmonics():
