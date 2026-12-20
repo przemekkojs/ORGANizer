@@ -41,6 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--samples", default="fit_samples")
     b.add_argument("--out", default="renders/fit")
     b.add_argument("--min-len", type=int, default=6)
+    b.add_argument("--ranks", type=int, default=None, help="ranks per segment (default: from ladder.txt)")
     r = sub.add_parser("report", help="report, patch and A/B renders of a finished fit")
     r.add_argument("--type", required=True, choices=(*TYPES, "all"))
     r.add_argument("--samples", default="fit_samples")
@@ -74,7 +75,10 @@ def main(argv: list[str] | None = None) -> int:
         from tools.voice_fit import breaks
         from tools.voice_fit.samples import discover, load_sample
         samples = [load_sample(p, "mixture") for p in discover(Path(args.samples), "mixture")]
-        segments = breaks.detect(samples, args.min_len)
+        from tools.voice_fit.mixture_fit import read_layout
+        layout = read_layout(Path(args.samples) / "mixture")
+        count = args.ranks or (layout[1] if layout else None)
+        segments = breaks.detect(samples, args.min_len, count=count)
         print("\n".join(breaks.compare_with_formula(segments)))
         print(breaks.write_breaks(segments, Path(args.out)))
         print(breaks.write_breaks_patch(segments, Path(args.out)))

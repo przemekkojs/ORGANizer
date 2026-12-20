@@ -117,3 +117,13 @@ def test_cli_help_lists_mixture_breaks():
     import sys
     out = subprocess.run([sys.executable, "-m", "tools.voice_fit", "--help"], capture_output=True, text=True)
     assert "mixture-breaks" in out.stdout
+
+
+def test_count_gives_exact_rank_count_and_merges_equal_neighbours():
+    notes = np.arange(36, 94)
+    m = fake_map(notes, (36, 48, 60, 84))
+    for (a, b), want in zip([(36, 47), (48, 59)], SETS):
+        assert len(breaks.segment_ranks(notes, m, (a, b), count=4)) == 4
+    # a single set recorded over 3 octaves: one merged segment even with a forced count
+    samples = [make_sample(n, (4, 6, 8, 12)) for n in range(36, 72)]
+    assert len(breaks.detect(samples, count=4)) == 1

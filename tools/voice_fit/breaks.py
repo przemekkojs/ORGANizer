@@ -8,6 +8,7 @@ from __future__ import annotations
 import difflib
 import json
 import re
+import warnings
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -44,9 +45,15 @@ def _centered(dbmap: np.ndarray) -> np.ndarray:
     return dbmap - np.nanmean(dbmap, axis=1, keepdims=True)
 
 
+def _median(rows: np.ndarray) -> np.ndarray:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # columns above the taper in every row
+        return np.nanmedian(rows, axis=0)
+
+
 def _cost(rows: np.ndarray) -> float:
     """Squared distance of each row to the segment's per-harmonic median profile."""
-    profile = np.nanmedian(rows, axis=0)
+    profile = _median(rows)
     diff = rows - profile
     return float(np.nansum(diff * diff))
 
@@ -103,14 +110,16 @@ class Segment:
 
 
 def segment_ranks(notes: np.ndarray, dbmap: np.ndarray, span: tuple[int, int],
-                  max_rank: int = HARMONICS, keep: float = 0.25) -> tuple[int, ...]:
+                  max_rank: int = HARMONICS, keep: float = 0.25,
+                  count: int | None = None) -> tuple[int, ...]:
     """Ranks of one segment: NNLS of its pooled median power profile over rank combs.
 
     A rank r is a comb on harmonics h = r, 2r, ... with power weight (h/r)**-3. Ranks whose
-    amplitude is at least ``keep`` of the strongest are returned, sorted.
+    amplitude is at least ``keep`` of the strongest are returned, sorted; with ``count`` exactly the
+    ``count`` strongest (the engine plays a fixed number of ranks; ``keep`` is not applied).
     """
     mask = (notes >= span[0]) & (notes <= span[1])
-    profile = np.nanmedian(np.asarray(dbmap)[mask], axis=0)
+    profile = _median(np.asarray(dbmap)[mask])
     valid = ~np.isnan(profile)
     power = 10.0 ** (profile / 10.0)
     cols = []
@@ -124,14 +133,24 @@ def segment_ranks(notes: np.ndarray, dbmap: np.ndarray, span: tuple[int, int],
     amp = np.sqrt(x)
     if amp.max() <= 0:
         return ()
-    return tuple(r for r, v in zip(range(1, max_rank + 1), amp) if v >= keep * amp.max())
+    found = [(v, r) for r, v in zip(range(1, max_rank + 1), amp) if v > 0 and (count or v >= keep * amp.max())]
+    if count:
+        found = sorted(found, reverse=True)[:count]
+    return tuple(sorted(r for _, r in found))
 
 
-def detect(samples, min_len: int = 6, penalty: float | None = None) -> list[Segment]:
+def detect(samples, min_len: int = 6, penalty: float | None = None,
+           count: int | None = None) -> list[Segment]:
     """Strength map -> segments -> ranks, for one stop's samples."""
     notes, dbmap = strength_map(samples)
-    return [Segment(a, b, segment_ranks(notes, dbmap, (a, b)))
-            for a, b in segment(notes, dbmap, min_len, penalty)]
+    out: list[Segment] = []
+    for a, b in segment(notes, dbmap, min_len, penalty):
+        ranks = segment_ranks(notes, dbmap, (a, b), count=count)
+        if out and out[-1].ranks == ranks:
+            out[-1] = Segment(out[-1].first, b, ranks)  # same rank set: not a break
+        else:
+            out.append(Segment(a, b, ranks))
+    return out
 
 
 MIXTURE_REPO_PATH = "sound/synth/mixture.py"
@@ -139,7 +158,7 @@ _BREAKS_LINE = re.compile(r"^BREAKS: tuple\[tuple\[int, tuple\[int, \.\.\.\]\], 
 
 
 def patched_mixture_source(old: str, segments: list[Segment]) -> str:
-    table = "(" + "".join(f"({s.first}, {tuple(s.ranks)})," for s in segments) + ")"
+    table = "(" + ", ".join(f"({s.first}, {tuple(s.ranks)})" for s in segments) + ",)"
     line = f"BREAKS: tuple[tuple[int, tuple[int, ...]], ...] = {table}"
     new, count = _BREAKS_LINE.subn(lambda _: line, old)
     if count != 1:

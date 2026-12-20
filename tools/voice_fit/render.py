@@ -71,13 +71,14 @@ def render_note(sample, candidate: voicing.TypeVoicing, hold_s: float,
 
 @contextlib.contextmanager
 def mixture_installed(top_hz: float, fall_db: float):
-    """Override ``mixture.MIX_TOP_HZ`` and ``mixture.RANK_FALL_DB`` (read at call time) for a render."""
-    saved = mixture.MIX_TOP_HZ, mixture.RANK_FALL_DB
-    mixture.MIX_TOP_HZ, mixture.RANK_FALL_DB = top_hz, fall_db
+    """Override ``MIX_TOP_HZ`` / ``RANK_FALL_DB`` (read at call time) for a render; the detected
+    ``BREAKS`` table is cleared too, because these constants belong to the formula."""
+    saved = mixture.MIX_TOP_HZ, mixture.RANK_FALL_DB, mixture.BREAKS
+    mixture.MIX_TOP_HZ, mixture.RANK_FALL_DB, mixture.BREAKS = top_hz, fall_db, ()
     try:
         yield
     finally:
-        mixture.MIX_TOP_HZ, mixture.RANK_FALL_DB = saved
+        mixture.MIX_TOP_HZ, mixture.RANK_FALL_DB, mixture.BREAKS = saved
 
 
 def analysis_f0(sample) -> float:
