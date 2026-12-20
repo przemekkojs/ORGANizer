@@ -32,6 +32,11 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--out", default="renders/fit")
     a.add_argument("--trials", type=int, default=300)
     a.add_argument("--jobs", type=int, default=4)
+    x = sub.add_parser("mixture", help="optional: fit MIX_TOP_HZ / RANK_FALL_DB (needs fit_samples/mixture/ladder.txt)")
+    x.add_argument("--samples", default="fit_samples")
+    x.add_argument("--out", default="renders/fit")
+    x.add_argument("--trials", type=int, default=300)
+    x.add_argument("--jobs", type=int, default=4)
     r = sub.add_parser("report", help="report, patch and A/B renders of a finished fit")
     r.add_argument("--type", required=True, choices=(*TYPES, "all"))
     r.add_argument("--samples", default="fit_samples")
@@ -60,6 +65,11 @@ def main(argv: list[str] | None = None) -> int:
             result, _ = load_result(path)
             attack = fit_attack(Path(args.samples), t, result.best, args.trials, args.jobs, Path(args.out))
             print(save_result(result, path, attack))
+    elif args.command == "mixture":
+        from tools.voice_fit.mixture_fit import fit_mixture
+        fit = fit_mixture(Path(args.samples), args.trials, args.jobs, Path(args.out))
+        print(f"mixture: MIX_TOP_HZ={fit.mix_top_hz:.0f} RANK_FALL_DB={fit.rank_fall_db:.2f} "
+              f"plateau={fit.result.plateau} (set in sound/synth/mixture.py by hand; the spectrum goes through `report`)")
     elif args.command == "report":
         from tools.voice_fit.report import load_result, render_ab, write_patch, write_report
         from sound.synth.voicing import VOICINGS

@@ -172,3 +172,39 @@ Rust test `perf_1000_synth_instances_512_frames`: p50 1.446 ms, p99 2.478 ms
 (23 % of the 10.7 ms period), max 6.987 ms; `tests/sound/test_synth_perf.py`
 (`ORGANIZER_PERF=1`, through Python): p50 2.253 ms, p99 3.970 ms (37 %), max
 6.071 ms.
+
+## Voice fitting
+
+`tools/voice_fit` fits the per-type steady-state spectrum constants of `sound/synth/voicing.py`
+(`SpectrumParams`: slope, pitch tilt, formant, flute low weights) to recorded pipes. Needs
+`pip install -r requirements-tools.txt` (optuna, matplotlib) and the native build.
+
+Samples: `fit_samples/<type>/<NNN>-<note>.wav` (git-ignored, one recorded stop per type; any name
+starting with the 3-digit MIDI note), 8' assumed, mixtures 2'. The loop region is the steady part
+(without loop markers the envelope is used); a steady part shorter than 8 periods is rejected, a
+measured pitch more than 30 cents off the name is warned about and used.
+
+```
+python -m tools.voice_fit measure --type all                  # harmonic CSV + PNG, energy above h32
+python -m tools.voice_fit fit --type principal --trials 300 --jobs 4
+python -m tools.voice_fit attack --type principal             # attack constants, steady part frozen
+python -m tools.voice_fit report --type principal             # report.md, <type>.patch, A/B WAVs
+python -m tools.voice_fit mixture                             # optional; needs fit_samples/mixture/ladder.txt
+```
+
+Outputs go to `renders/fit/`. Nothing is written to `voicing.py`: apply the patch with
+`git apply renders/fit/principal.patch` after listening to `principal-ab/A-current` against
+`B-fitted`.
+
+Metric: the spectral convergence `||ref - syn|| / ||ref||` of the time-averaged amplitudes of
+harmonics 1..32 (+ 0.02 x LSD in dB) of the steady part, one least-squares gain per type, no
+per-note level matching. Each candidate is rendered through the real core and engine with detune,
+drift and harmonic jitter off and A4 set so the key sits at the sample's measured pitch. The
+hold-out is whole octaves (MIDI 36-47 and 72-83). The study stops when the best value improved by
+less than 0.01 over 30 trials; a `plateau` flag (hold-out SC above 0.35 or 0.15 above the training
+SC) means the model cannot express the recording.
+
+Limits: the model is smooth (a power-law slope, a tilt, one formant); pipe-to-pipe irregularities
+(notches, a strong second harmonic) are outside it, so SC stays well above 0.01 on real samples.
+The attack fit identifies the fundamental band's time constant; the upper bands are below the
+noise. Mixture ranks must be on the engine ladder (`mixture.LADDER`); `mixture` warns otherwise.
