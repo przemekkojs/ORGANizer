@@ -102,12 +102,6 @@ class MainWindow(
         self._coupler_toggles: dict[
             tuple[str, str, int], list[QCheckBox]
         ] = {}
-        self._crescendo_coupler_toggles: dict[
-            tuple[str, str, int], list[QCheckBox]
-        ] = {}
-        self._general_coupler_toggles: dict[
-            tuple[str, str, int], list[QCheckBox]
-        ] = {}
         self._add_buttons: dict[str, QPushButton] = {}
         self._pending_scan_target: tuple[str, object] | None = None
         self._combination_controller = CombinationController(
@@ -546,8 +540,6 @@ class MainWindow(
                 self._canceler_toggles,
                 self._tremolo_toggles,
                 self._coupler_toggles,
-                self._crescendo_coupler_toggles,
-                self._general_coupler_toggles,
             )
         return ()
 
@@ -657,12 +649,6 @@ class MainWindow(
                 == control_id
             ]
             self._sync_controller_values(changed)
-            if state.crescendo is not None and state.crescendo in changed:
-                # A confirmed Crescendo value moved stages in the model: the
-                # Registers coupler 'Crescendo' boxes follow (voice rows have
-                # no Crescendo box).
-                for coupler in state.couplers:
-                    self._sync_coupler_toggles(coupler)
         elif kind in {"general", "controller-active"}:
             self._refresh(*self._control_panels(control_id))
         elif kind == "canceler":

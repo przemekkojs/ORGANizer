@@ -568,13 +568,12 @@ def _show(window, panel):
     raise AssertionError(panel)
 
 
-def test_stage_change_syncs_coupler_crescendo_boxes_without_registers_render(
+def test_stage_change_does_not_touch_voice_toggles_or_render_registers(
     env, monkeypatch
 ):
-    """Removing a stage moves the Crescendo to another stage; the Registers
-    coupler 'Crescendo' boxes follow in place. Voice rows have no Crescendo
-    box any more, so voice toggles are not touched and Registers is not
-    re-rendered."""
+    """Removing a stage moves the Crescendo to another stage. Neither voice
+    rows nor the coupler grid show Crescendo contributions (the Console lamps
+    do), so voice toggles are not touched and Registers is not re-rendered."""
     window, organ, _midi, _ = env
     voice = _voice(organ)
     coupler = organ.state.couplers[0]
@@ -589,8 +588,7 @@ def test_stage_change_syncs_coupler_crescendo_boxes_without_registers_render(
     _show(window, Panel.VOICES)
     window._render_all()
     assert not hasattr(window, "_crescendo_voice_toggles")
-    box = window._crescendo_coupler_toggles[coupler.key][0]
-    assert box.isChecked()
+    assert not hasattr(window, "_crescendo_coupler_toggles")
     _show(window, Panel.CRESCENDO)
     window.reset_render_stats()
     monkeypatch.setattr(
@@ -602,12 +600,11 @@ def test_stage_change_syncs_coupler_crescendo_boxes_without_registers_render(
     window._remove_crescendo_stage(stages[-1].stage_id)
 
     assert not voice.crescendo_enabled and not coupler.crescendo_enabled
-    assert not box.isChecked()
     assert voice_syncs == []
     assert "VOICES" not in window.render_stats
 
 
-def test_applied_crescendo_value_syncs_coupler_boxes_not_voice_toggles(
+def test_applied_crescendo_value_does_not_touch_voice_toggles(
     env, monkeypatch
 ):
     window, organ, _midi, _ = env
@@ -620,8 +617,7 @@ def test_applied_crescendo_value_syncs_coupler_boxes_not_voice_toggles(
     organ.update_controller("Crescendo", crescendo.object_id, active=True)
     _show(window, Panel.VOICES)
     window._render_all()
-    box = window._crescendo_coupler_toggles[coupler.key][0]
-    assert not box.isChecked()
+    assert not hasattr(window, "_crescendo_coupler_toggles")
     voice_syncs = []
     monkeypatch.setattr(window, "_sync_voice_toggles", voice_syncs.append)
     organ.set_value("Crescendo", crescendo.object_id, 127)
@@ -633,7 +629,6 @@ def test_applied_crescendo_value_syncs_coupler_boxes_not_voice_toggles(
         True,
     )
 
-    assert box.isChecked()
     assert voice_syncs == []
 
 
