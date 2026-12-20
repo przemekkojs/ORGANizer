@@ -21,7 +21,7 @@ from sound.protocol import (
 from sound.synth.params import live_block
 from sound.sample_loader import LoadJob, SamplesLoaded
 from sound.sampler_voice import SamplerVoice, SilentVoice
-from sound.reverb.resolve import Resolver, builtin_resolver
+from sound.reverb.resolve import Resolver, default_resolver
 from sound.tuning import EQUAL_440, Tuning
 from sound.voice import Voice
 
@@ -56,7 +56,7 @@ class SoundEngineCore:
                  clock: Callable[[], float] = time.monotonic,
                  voice_factory: Callable[..., Voice] = Voice,
                  sampler=None, report: Callable[[object], None] | None = None,
-                 reverb_resolver: Resolver = builtin_resolver):
+                 reverb_resolver: Resolver | None = None):
         self._mixer_factory = mixer_factory
         self._clock = clock
         self._voice_factory = voice_factory
@@ -82,8 +82,8 @@ class SoundEngineCore:
         self._modulation: dict[str, KeyboardModulation] = {}
         self._reverb = ReverbChanged("none", 100, 0)
         self._reverb_resolver = reverb_resolver
-        self._reverb_cache: tuple[tuple[str, int], object] | None = None
-        self._reverb_loaded: tuple[str, int] | None = None  # in the engine now
+        self._reverb_cache: tuple[tuple[str, int, str], object] | None = None
+        self._reverb_loaded: tuple[str, int, str] | None = None  # in the engine now
         self._mix_sent = (1.0, 0.0)  # the engine's default
         self._mixer = self._new_mixer()
         self._voices: dict[int, Voice] = {}
@@ -284,11 +284,15 @@ class SoundEngineCore:
 
     def _impulse(self, reverb_id: str):
         """The room's impulse at the current rate (cached), or ``None``."""
-        key = (reverb_id, self._sample_rate)
+        key = (reverb_id, self._sample_rate, self._config.library_root)
         if self._reverb_cache is not None and self._reverb_cache[0] == key:
             return self._reverb_cache[1]
         try:
-            impulse = self._reverb_resolver(reverb_id, self._sample_rate)
+            if self._reverb_resolver is not None:
+                impulse = self._reverb_resolver(reverb_id, self._sample_rate)
+            else:
+                impulse = default_resolver(reverb_id, self._sample_rate,
+                                           self._config.library_root)
         except Exception:  # noqa: BLE001 - an unreadable room means no reverb
             impulse = None
         self._reverb_cache = (key, impulse)
@@ -300,7 +304,8 @@ class SoundEngineCore:
         the impulse key, so the room is rebuilt at the new rate)."""
         reverb = self._reverb
         impulse = None if reverb.reverb_id == "none" else self._impulse(reverb.reverb_id)
-        key = None if impulse is None else (reverb.reverb_id, self._sample_rate)
+        key = None if impulse is None else (reverb.reverb_id, self._sample_rate,
+                                            self._config.library_root)
         if key != self._reverb_loaded:
             if impulse is None:
                 mixer.clear_reverb()
@@ -356,6 +361,8 @@ class SoundEngineCore:
 
     def _sampler_config(self, msg: SamplerConfig) -> None:
         old, self._config = self._config, msg
+        if old.library_root != msg.library_root and self._reverb.reverb_id.startswith("library:"):
+            self._apply_reverb(self._mixer)  # another folder: the room may differ
         if self.mode == "sampler" and (old.library_root, old.sample_bits) != (
                 msg.library_root, msg.sample_bits):
             self._pending_job = True

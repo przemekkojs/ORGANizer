@@ -41,6 +41,7 @@ from typing import Any, Protocol
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from voicelib.library import default_library_root
+from voicelib.reverbs import ReverbLibrary
 
 from organizer.models.engine_options import effective_engine_mode, read_temperament, read_tuning_a4
 from sound.protocol import (
@@ -72,7 +73,7 @@ from sound.protocol import (
     VoiceRemoved,
     VoiceSample,
 )
-from sound.reverb.bank import ReverbEntry, builtin_entries
+from sound.reverb.bank import KIND_LIBRARY, LIBRARY_PREFIX, ReverbEntry, builtin_entries
 from sound.settings import DRIVER_SHARED, DRIVER_WASAPI_EXCLUSIVE, SoundSettings, SoundSettingsStore, default_settings_path
 
 logger = logging.getLogger(__name__)
@@ -554,7 +555,11 @@ class SoundService(QObject):
 
     def reverb_entries(self) -> tuple[ReverbEntry, ...]:
         """The rooms the Engine tab offers after "None"."""
-        return builtin_entries()
+        root = self._sampler_preferences()[0]
+        library = tuple(
+            ReverbEntry(f"{LIBRARY_PREFIX}{reverb.id}", reverb.name, KIND_LIBRARY)
+            for reverb in ReverbLibrary(root).reverbs())
+        return builtin_entries() + library
 
     def _modulation(self) -> ModulationChanged:
         state = self._organ.state

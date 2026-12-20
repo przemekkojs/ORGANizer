@@ -874,6 +874,20 @@ def test_reverb_change_sends_reverb_changed_once(setup):
     assert setup.process.messages(ReverbChanged) == [ReverbChanged("builtin:large", 100, 35)]
 
 
-def test_reverb_entries_are_the_builtin_rooms(setup):
+def test_reverb_entries_are_the_builtin_rooms(setup, tmp_path):
+    setup.service._sampler_preferences = lambda: (tmp_path / "lib", 75)
     assert [e.id for e in setup.service.reverb_entries()] == [
         "builtin:small", "builtin:medium", "builtin:large"]
+
+
+def test_reverb_entries_include_the_library_rooms(setup, tmp_path):
+    import numpy as np
+    from tests.voicelib.builders import write_wav
+    from voicelib.reverbs import ReverbLibrary
+    wav = write_wav(tmp_path / "hall.wav", (np.arange(4800) % 7 / 20).tolist())
+    ReverbLibrary(tmp_path / "lib").import_wav(wav, "Old Hall")
+    setup.service._sampler_preferences = lambda: (tmp_path / "lib", 75)
+    entries = setup.service.reverb_entries()
+    assert [e.id for e in entries][-1] == "library:old-hall"
+    assert (entries[-1].name, entries[-1].kind) == ("Old Hall", "library")
+    assert [e.id for e in entries[:3]] == ["builtin:small", "builtin:medium", "builtin:large"]
