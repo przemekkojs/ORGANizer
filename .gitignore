@@ -33,3 +33,6 @@ native/midi/cmake_install.cmake
 .superpowers/
 native/organ_engine/target/
 renders/
+
+# Voice fitter: real recordings never enter the repo
+fit_samples/
