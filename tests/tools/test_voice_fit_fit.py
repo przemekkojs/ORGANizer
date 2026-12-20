@@ -109,3 +109,21 @@ def test_second_run_is_a_fresh_study(known_root, tmp_path):
     b = fit_type(known_root, "principal", trials=6, jobs=1, out=tmp_path, seed=3, table=False)
     assert a.trials == b.trials == 6
     assert b.fixed_gain_sc and set(b.fixed_gain_sc) >= set(b.train_sc)
+
+
+def test_level_curve_recovered(tmp_path):
+    load_native_or_skip()
+    base = voicing.VOICINGS["principal"]
+    truth_db = (0.0, 0.0, 0.0, -6.0, -12.0, -12.0)
+    truth = dataclasses.replace(base, params=dataclasses.replace(base.params, level_curve_db=truth_db))
+    folder = tmp_path / "principal"
+    folder.mkdir()
+    for midi in NOTES:
+        f0 = f0_of(midi)
+        s = Sample("principal", midi, None, RATE, np.zeros(1), slice(0, 1), slice(0, 1), f0, f0, ())
+        write_note(folder, midi, render_note(s, truth, 2.0))
+    result = fit_type(tmp_path, "principal", trials=8, jobs=1, out=tmp_path / "o", table=False)
+    mean = sum(truth_db) / 6
+    got = result.best.params.level_curve_db
+    for k in range(5):  # knot 96 has no recordings near it
+        assert abs(got[k] - (truth_db[k] - mean)) < 3.0, (k, got)

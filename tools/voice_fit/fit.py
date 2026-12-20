@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from sound.synth.voicing import VOICINGS, SpectrumParams, TypeVoicing
+from sound.synth.voicing import LEVEL_KNOTS, VOICINGS, SpectrumParams, TypeVoicing
 from tools.voice_fit.measure import steady_signal
 from tools.voice_fit.metric import avg_spectrum, fit_gain, objective, spectral_convergence
 from tools.voice_fit.render import a4_for, analysis_f0, mixture_installed, render_note
@@ -130,6 +130,21 @@ class Evaluator:
             out.append(float(np.clip(old[n] + step, -TABLE_LIMIT_DB, TABLE_LIMIT_DB)))
         return tuple(out)
 
+    def level_curve(self, levels: dict[int, float]) -> tuple[float, ...]:
+        """Smooth level curve (dB at the knots, mean 0) from the training notes' levels: triangular means over +-12 semitones."""
+        notes = np.array([s.midi for s in self.train], dtype=float)
+        values = np.array([levels[s.midi] for s in self.train])
+        knots = np.full(len(LEVEL_KNOTS), np.nan)
+        for i, k in enumerate(LEVEL_KNOTS):
+            w = np.clip(1.0 - np.abs(notes - k) / 12.0, 0.0, None)
+            if w.sum() > 0:
+                knots[i] = float((w * values).sum() / w.sum())
+        good = ~np.isnan(knots)
+        if not good.any():
+            return ()
+        knots = np.interp(LEVEL_KNOTS, np.array(LEVEL_KNOTS)[good], knots[good])
+        return tuple(round(float(v), 1) for v in knots - knots.mean())
+
     def final(self, candidate: TypeVoicing) -> tuple[dict[int, float], dict[int, float], float, dict[int, float]]:
         """(train SC, hold-out SC, type gain dB, per-note level dB re the type gain); one gain per note."""
         syn_train = self.synth(candidate, self.train)
@@ -235,6 +250,8 @@ def fit_type(samples_root: Path, voice_type: str, trials: int, jobs: int, out: P
         done += len([t for t in study2.trials if t.state == optuna.trial.TrialState.COMPLETE])
         if _score(t2, h2) < _score(train, held):
             best, train, held, gain_db, levels = refit, t2, h2, g2, l2
+    curve = evaluator.level_curve(levels)
+    best = dataclasses.replace(best, params=dataclasses.replace(best.params, level_curve_db=curve))
     mean_train = float(np.mean(list(train.values())))
     mean_held = float(np.mean(list(held.values()))) if held else mean_train
     plateau = mean_held > PLATEAU_HOLDOUT_SC or mean_held - mean_train > PLATEAU_GAP

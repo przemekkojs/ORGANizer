@@ -15,6 +15,25 @@ REFERENCE_F0 = 261.63
 PITCH_TILT_PER_OCTAVE = 0.4
 
 
+LEVEL_KNOTS = (36, 48, 60, 72, 84, 96)
+
+
+def level_curve_gain(p: "SpectrumParams", note: int) -> float:
+    """Linear gain of the level curve at MIDI ``note`` (1.0 without a curve)."""
+    curve = p.level_curve_db
+    if not curve:
+        return 1.0
+    if note <= LEVEL_KNOTS[0]:
+        db = curve[0]
+    elif note >= LEVEL_KNOTS[len(curve) - 1]:
+        db = curve[-1]
+    else:
+        i = max(k for k in range(len(curve) - 1) if LEVEL_KNOTS[k] <= note)
+        t = (note - LEVEL_KNOTS[i]) / (LEVEL_KNOTS[i + 1] - LEVEL_KNOTS[i])
+        db = curve[i] * (1.0 - t) + curve[i + 1] * t
+    return 10.0 ** (db / 20.0)
+
+
 def pitch_tilt(n: int, f0: float, tilt: float = PITCH_TILT_PER_OCTAVE) -> float:
     """Per-type tilt: harmonic n gets n ** -(tilt * octaves above c4)."""
     if n <= 1 or f0 <= REFERENCE_F0 or tilt <= 0.0:
@@ -31,6 +50,7 @@ class SpectrumParams:
     tail_slope: flute decay beyond harmonic 4. fundamental: string level of harmonic 1.
     formant_*: string = flat boost between hz +- width; reed = gaussian added on top.
     harmonic_db: correction in dB for harmonics 1..len (shared by every pitch); () = none.
+    level_curve_db: level of the key in dB at MIDI notes `LEVEL_KNOTS` (linear in between, flat outside); () = flat.
     """
 
     slope: float = 1.0
@@ -42,6 +62,7 @@ class SpectrumParams:
     tail_slope: float = 0.0
     fundamental: float = 0.0
     harmonic_db: tuple[float, ...] = ()
+    level_curve_db: tuple[float, ...] = ()
 
 
 def make_spectrum(voice_type: str, p: SpectrumParams) -> Callable[[int, float], float]:

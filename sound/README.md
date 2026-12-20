@@ -202,7 +202,9 @@ only; the recordings differ by several dB from note to note and the synth gives 
 same power, so the report lists each note's level as a curve the synth still lacks). After the
 smooth fit a per-harmonic correction table (`SpectrumParams.harmonic_db`, shared by all pitches)
 is estimated from the median dB gaps and the fit is refined around it; it is kept only if the
-hold-out SC drops. The report also gives the SC with one gain for the whole type. Each candidate is rendered through the real core and engine with detune,
+hold-out SC drops. The report also gives the SC with one gain for the whole type. The smooth part of the per-note levels
+becomes `SpectrumParams.level_curve_db` (dB at MIDI 36, 48, 60, 72, 84, 96, linear between, mean 0;
+`level_curve_gain` scales each pipe's power in `pipe.py`); the report gives its RMS residual. Each candidate is rendered through the real core and engine with detune,
 drift and harmonic jitter off and A4 set so the key sits at the sample's measured pitch. The
 hold-out is whole octaves (MIDI 36-47 and 72-83). The study stops when the best value improved by
 less than 0.01 over 30 trials; a `plateau` flag (hold-out SC above 0.35 or 0.15 above the training

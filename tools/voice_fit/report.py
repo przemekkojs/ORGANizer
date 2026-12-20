@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from sound.synth.voicing import VOICINGS, SpectrumParams, TypeVoicing
+from sound.synth.voicing import LEVEL_KNOTS, VOICINGS, SpectrumParams, TypeVoicing, level_curve_gain
 from tools import render_synth
 from tools.voice_fit.fit import FitResult
 from tools.voice_fit.render import a4_for, installed
@@ -99,7 +99,8 @@ def write_patch(result: FitResult, out: Path, attack: TypeVoicing | None = None,
 
 def _constants(v: TypeVoicing, attack: TypeVoicing | None) -> dict[str, object]:
     out = {k: getattr(v.params, k) for k in ("slope", "tilt", "formant_hz", "formant_width_hz",
-                                              "formant_gain", "low_weights", "tail_slope", "harmonic_db") if getattr(v.params, k)}
+                                              "formant_gain", "low_weights", "tail_slope", "harmonic_db",
+                                              "level_curve_db") if getattr(v.params, k)}
     if attack is not None:
         out.update({k: getattr(attack, k) for k in ATTACK_FIELDS})
     return out
@@ -143,6 +144,13 @@ def write_report(result: FitResult, current: TypeVoicing, out: Path, attack: Typ
                   "The fit scores spectral shape with a gain per note; this is what the synth would still need as a "
                   "level-versus-pitch curve (the synth gives every note the same power).", "",
                   "| MIDI | dB |", "|---|---|"]
+        if result.best.params.level_curve_db:
+            def residual(notes):
+                r = [result.level_db[m] - 20.0 * np.log10(level_curve_gain(result.best.params, m)) for m in notes if m in result.level_db]
+                return float(np.sqrt(np.mean(np.square(r)))) if r else float("nan")
+            lines.insert(len(lines) - 3, f"Fitted `level_curve_db` at MIDI {LEVEL_KNOTS[:len(result.best.params.level_curve_db)]}: "
+                         f"{result.best.params.level_curve_db}; RMS residual train {residual(result.train_sc):.1f} dB, "
+                         f"hold-out {residual(result.holdout_sc):.1f} dB.")
         lines += [f"| {m} | {v:+.1f} |" for m, v in sorted(result.level_db.items())]
     csv_path = out / f"{result.voice_type}-harmonics.csv"
     if csv_path.exists():
@@ -193,6 +201,7 @@ def load_result(path: Path) -> tuple[FitResult, TypeVoicing | None]:
     p = d["params"]
     p["low_weights"] = tuple(p["low_weights"])
     p["harmonic_db"] = tuple(p.get("harmonic_db", ()))
+    p["level_curve_db"] = tuple(p.get("level_curve_db", ()))
     best = dataclasses.replace(VOICINGS[d["voice_type"]], params=SpectrumParams(**p))
     attack = None
     if d["attack"]:

@@ -37,3 +37,12 @@ def test_harmonic_table_scales_harmonics():
     assert table(1, 261.63) == plain(1, 261.63)
     assert table(2, 261.63) == pytest.approx(0.5 * plain(2, 261.63), rel=1e-4)
     assert table(5, 261.63) == plain(5, 261.63)
+
+
+def test_level_curve_interpolates_and_clamps():
+    from sound.synth.voicing import level_curve_gain
+    p = SpectrumParams(level_curve_db=(0.0, 0.0, 6.0206, 6.0206, -6.0206, -6.0206))
+    assert level_curve_gain(SpectrumParams(), 60) == 1.0
+    assert level_curve_gain(p, 60) == pytest.approx(2.0, rel=1e-4)
+    assert level_curve_gain(p, 54) == pytest.approx(10 ** (3.0103 / 20), rel=1e-4)
+    assert level_curve_gain(p, 20) == 1.0 and level_curve_gain(p, 120) == pytest.approx(0.5, rel=1e-4)

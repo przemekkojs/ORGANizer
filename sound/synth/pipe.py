@@ -10,7 +10,8 @@ from sound.sources import Layer, SynthData
 from sound.synth import layout as L
 from sound.synth import mixture
 from sound.synth.variation import pipe_random
-from sound.synth.voicing import HARMONIC_JITTER_DB, HEADROOM_CENTS, TARGET_RMS, pitch_tilt, voicing_for
+from sound.synth.voicing import (HARMONIC_JITTER_DB, HEADROOM_CENTS, TARGET_RMS, level_curve_gain, pitch_tilt,
+                                 voicing_for)
 from sound.tuning import Tuning
 
 _HEADROOM = 2.0 ** (HEADROOM_CENTS / 1200.0)
@@ -39,6 +40,7 @@ def build_pipe_data(voice_id: int, voice_type: str, note: int, frequency: float,
     if harmonic_weight(1, f0, sample_rate) <= 0.0:
         return None
     v = voicing_for(voice_type)
+    rank_gain *= level_curve_gain(v.params, note)
     rnd = pipe_random(voice_id, rank, note)
     jit_db = [rnd.uniform(-HARMONIC_JITTER_DB, HARMONIC_JITTER_DB) for _ in range(L.MAX_HARMONIC)]
     phases = [rnd.uniform(0.0, 2.0 * math.pi) for _ in range(L.MAX_HARMONIC)]
