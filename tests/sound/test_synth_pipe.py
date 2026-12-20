@@ -76,10 +76,10 @@ def test_mixture_pipe_has_one_layer_per_rank():
     layers = pipe.layers()
     assert len(layers) == 4
     key = EQUAL_440.key_frequency(36)
-    assert [l.rate for l in layers] == pytest.approx([key * h / 48000 for h in (4, 6, 8, 12)])
-    assert [l.source_key for l in layers] == [("synth", 5, 36, h) for h in (4, 6, 8, 12)]
+    assert [l.rate for l in layers] == pytest.approx([key * h / 48000 for h in (4, 5, 6, 8)])
+    assert [l.source_key for l in layers] == [("synth", 5, 36, h) for h in (4, 5, 6, 8)]
     assert all(l.gain == 1.0 for l in layers)
-    assert [r[0] for r in pipe.ranks] == [4, 6, 8, 12]
+    assert [r[0] for r in pipe.ranks] == [4, 5, 6, 8]
 
 
 def test_non_mixture_has_one_layer_with_rank_zero():

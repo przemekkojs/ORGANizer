@@ -12,7 +12,15 @@ from tools.voice_fit.samples import Sample
 from voicelib.wav import write_wav24
 
 RATE = 48000
+PRISTINE = dataclasses.replace(  # the principal as it was before it was fitted: tests must not depend on shipped constants
+    voicing.VOICINGS["principal"], params=voicing.SpectrumParams(slope=1.5, low_weights=(1.25, 1.1)),
+    tau_ms=(20, 14, 10, 8), overshoot=(0, 0.3, 0.6, 0.8), overshoot_ms=25, chiff_gain=0.12, chiff_ms=18)
 NOTES = (36, 40, 44, 48, 52, 56, 60, 64, 68, 72, 76, 80, 84, 88)
+
+
+@pytest.fixture(autouse=True)
+def _pristine_principal(monkeypatch):
+    monkeypatch.setitem(voicing.VOICINGS, "principal", PRISTINE)
 
 
 def write_note(folder, midi, x):
@@ -31,7 +39,7 @@ def known_root(tmp_path_factory):
     root = tmp_path_factory.mktemp("known")
     folder = root / "principal"
     folder.mkdir()
-    base = voicing.VOICINGS["principal"]
+    base = PRISTINE
     truth = dataclasses.replace(base, params=dataclasses.replace(base.params, slope=1.2, tilt=0.2))
     for midi in NOTES:
         f0 = f0_of(midi)
@@ -74,7 +82,7 @@ def test_plateau_flag(tmp_path):
 def test_table_captures_shared_irregularity(tmp_path):
     """Even harmonics 15 dB down on every note: a smooth model cannot, a harmonic table can."""
     load_native_or_skip()
-    base = voicing.VOICINGS["principal"]
+    base = PRISTINE
     table = tuple(-15.0 if n % 2 == 0 else 0.0 for n in range(1, 33))
     truth = dataclasses.replace(base, params=dataclasses.replace(base.params, harmonic_db=table))
     folder = tmp_path / "principal"
@@ -113,7 +121,7 @@ def test_second_run_is_a_fresh_study(known_root, tmp_path):
 
 def test_level_curve_recovered(tmp_path):
     load_native_or_skip()
-    base = voicing.VOICINGS["principal"]
+    base = PRISTINE
     truth_db = (0.0, 0.0, 0.0, -6.0, -12.0, -12.0)
     truth = dataclasses.replace(base, params=dataclasses.replace(base.params, level_curve_db=truth_db))
     folder = tmp_path / "principal"

@@ -213,4 +213,4 @@ SC) means the model cannot express the recording.
 Limits: the model is a smooth curve plus the shared table (a power-law slope, a tilt, one formant); pipe-to-pipe irregularities
 (notches, a strong second harmonic) are outside it, so SC stays well above 0.01 on real samples.
 The attack fit identifies the fundamental band's time constant; the upper bands are below the
-noise. Mixture ranks must be on the engine ladder (`mixture.LADDER`); `mixture` warns otherwise.
+noise. Mixture ranks must be on the engine ladder (`mixture.LADDER`, which includes the 5th harmonic = 1 3/5'), and the engine plays consecutive ranks of it, so `ladder.txt` must list a consecutive run (2 2/3, 2, 1 3/5, 1 1/3, 1, 2/3); `mixture` warns otherwise.

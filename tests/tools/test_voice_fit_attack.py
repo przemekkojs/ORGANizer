@@ -5,6 +5,7 @@ import pytest
 
 from sound.synth import voicing
 from tests.sound.conftest import load_native_or_skip
+from tests.tools.test_voice_fit_fit import PRISTINE
 from tools.voice_fit.attack import align, attack_features
 from tools.voice_fit.fit import fit_attack
 from tools.voice_fit.render import render_window
@@ -36,9 +37,10 @@ def test_attack_features_shape():
 
 
 @pytest.mark.slow
-def test_fit_attack_recovers_tau(tmp_path):
+def test_fit_attack_recovers_tau(tmp_path, monkeypatch):
     load_native_or_skip()
-    base = voicing.VOICINGS["principal"]
+    monkeypatch.setitem(voicing.VOICINGS, "principal", PRISTINE)
+    base = PRISTINE
     truth = dataclasses.replace(base, tau_ms=tuple(2 * t for t in base.tau_ms))
     folder = tmp_path / "principal"
     folder.mkdir()

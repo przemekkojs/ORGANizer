@@ -9,8 +9,13 @@ FOOTAGES = [Fraction(4), Fraction(2), Fraction(4, 3), Fraction(1), Fraction(2, 3
 
 
 def test_iv_two_foot_composition_and_break():
-    assert composition(36, Fraction(2), 4) == (4, 6, 8, 12)
-    assert composition(72, Fraction(2), 4) == (3, 4, 6, 8)
+    assert composition(36, Fraction(2), 4) == (4, 5, 6, 8)
+    assert composition(77, Fraction(2), 4) == (4, 5, 6, 8)
+    assert composition(78, Fraction(2), 4) == (3, 4, 5, 6)
+
+
+def test_six_rank_mixture_with_the_tierce():
+    assert composition(36, Fraction(8, 3), 6) == (3, 4, 5, 6, 8, 12)  # 2 2/3, 2, 1 3/5, 1 1/3, 1, 2/3
 
 
 def test_breaks_only_on_c_and_f_sharp():

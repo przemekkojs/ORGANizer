@@ -81,6 +81,10 @@ class Evaluator:
         self.train, self.held = split_octaves(samples, holdout)
         if not self.train:
             raise ValueError(f"every {voice_type} sample is held out")
+        self.mix_layout = None
+        if voice_type == "mixture":
+            from tools.voice_fit.mixture_fit import read_layout
+            self.mix_layout = read_layout(Path(root) / "mixture")
         self.refs = {s.midi: avg_spectrum(steady_signal(s)[: int(REF_S * s.rate)], s.rate, analysis_f0(s)) for s in samples}
 
     mix: tuple[float, float] | None = None  # (MIX_TOP_HZ, RANK_FALL_DB) for the mixture stage
@@ -88,9 +92,9 @@ class Evaluator:
     def synth(self, candidate: TypeVoicing, samples) -> dict[int, np.ndarray]:
         def one(s):
             if self.mix is None:
-                return render_note(s, candidate, HOLD_S)
+                return render_note(s, candidate, HOLD_S, self.mix_layout)
             with mixture_installed(*self.mix):
-                return render_note(s, candidate, HOLD_S)
+                return render_note(s, candidate, HOLD_S, self.mix_layout)
         return {s.midi: avg_spectrum(one(s), s.rate, analysis_f0(s)) for s in samples}
 
     def gain(self, syn: dict[int, np.ndarray]) -> float:

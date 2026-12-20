@@ -47,6 +47,26 @@ def read_ladder(folder: Path) -> tuple[float, ...] | None:
     return tuple(out)
 
 
+def read_layout(folder: Path) -> tuple[str, int] | None:
+    """(footage text of the lowest rank, number of ranks) from ladder.txt; None without the file."""
+    path = Path(folder) / LADDER_FILE
+    if not path.exists():
+        return None
+    texts = [t for t in (line.split("#")[0].strip() for line in path.read_text(encoding="utf-8").splitlines()) if t]
+    if not texts:
+        return None
+    return texts[0], min(len(texts), 6)
+
+
+def ladder_mismatch(ladder: tuple[float, ...]) -> str | None:
+    """Text when the engine's consecutive-rank composition at the lowest key differs from ``ladder``."""
+    wanted = sorted(round(8.0 / f, 2) for f in ladder)
+    got = mixture.composition(36, Fraction(ladder[0]).limit_denominator(12), min(len(ladder), 6))
+    if [round(float(g), 2) for g in got] != wanted:
+        return f"ladder.txt asks for harmonics {wanted} but the engine plays {list(got)} on the lowest keys"
+    return None
+
+
 def unsupported_ranks(ladder: tuple[float, ...]) -> tuple[float, ...]:
     """Harmonic numbers (8 / footage) that are not on the engine's fixed mixture ladder."""
     return tuple(h for h in (round(8.0 / f, 3) for f in ladder) if min(abs(h - n) for n in mixture.LADDER) > 0.02)
@@ -77,6 +97,9 @@ def fit_mixture(samples_root: Path, trials: int, jobs: int, out: Path, seed: int
     done = [t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE]
     result = FitResult(train, held, best, gain_db, plateau, "mixture", len(done), evaluator.skipped,
                        evaluator.shape_only(best), levels)
+    note = ladder_mismatch(ladder)
+    if note:
+        print(f"warning: {note} (the engine plays consecutive ranks of mixture.LADDER)", file=sys.stderr)
     unsupported = unsupported_ranks(ladder)
     if unsupported:
         print(f"warning: the engine ladder cannot play ranks {unsupported} (harmonics of the 8' key)", file=sys.stderr)

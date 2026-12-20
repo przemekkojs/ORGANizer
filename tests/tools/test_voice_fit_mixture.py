@@ -3,7 +3,7 @@ import pytest
 
 from sound.synth import mixture, voicing
 from tests.sound.conftest import load_native_or_skip
-from tools.voice_fit.mixture_fit import fit_mixture, read_ladder, unsupported_ranks
+from tools.voice_fit.mixture_fit import fit_mixture, ladder_mismatch, read_ladder, read_layout, unsupported_ranks
 from tools.voice_fit.render import mixture_installed, render_window
 from tools.voice_fit.samples import Sample
 from voicelib.wav import write_wav24
@@ -19,8 +19,16 @@ def test_reads_ladder(tmp_path):
 
 
 def test_unsupported_ranks():
-    # 3' = 2.667th harmonic and 1 3/5' = 5th are not on the engine ladder; 2' and 1 1/3' are
-    assert unsupported_ranks((3.0, 2.0, 1.6, 4 / 3)) == pytest.approx((2.667, 5.0), abs=0.001)
+    # 3' = 2.667th harmonic is not on the engine ladder; 2', 1 3/5' (5th) and 1 1/3' are
+    assert unsupported_ranks((3.0, 2.0, 1.6, 4 / 3)) == pytest.approx((2.667,), abs=0.001)
+
+
+def test_layout_and_mismatch(tmp_path):
+    (tmp_path / "ladder.txt").write_text("2 2/3\n2\n1 3/5\n1 1/3\n1\n2/3\n", encoding="utf-8")
+    assert read_layout(tmp_path) == ("2 2/3", 6)
+    assert ladder_mismatch(read_ladder(tmp_path)) is None
+    (tmp_path / "ladder.txt").write_text("2 2/3\n2\n1 1/3\n1\n2/3\n", encoding="utf-8")  # no tierce
+    assert "plays [3, 4, 5, 6, 8]" in ladder_mismatch(read_ladder(tmp_path))
 
 
 def test_refuses_without_ladder(tmp_path):

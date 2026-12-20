@@ -114,7 +114,8 @@ def load_sample(path: Path, voice_type: str) -> Sample:
     if steady is None:
         steady = _envelope_steady(x, rate)
 
-    f0 = measure_pitch(path, info, named)
+    # a mixture is several ranks at once: no single pitch to measure, the tempered key is assumed
+    f0 = named if voice_type == "mixture" else measure_pitch(path, info, named)
     if f0 is None:
         f0 = _broad_f0(x[steady], rate)
     if f0 is None:
