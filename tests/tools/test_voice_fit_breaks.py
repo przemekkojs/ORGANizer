@@ -72,3 +72,22 @@ def test_min_len_respected():
     notes = np.arange(36, 94)
     segs = breaks.segment(notes, fake_map(notes, (36, 48, 60, 84)), min_len=10)
     assert all(b - a + 1 >= 10 for a, b in segs[:-1])
+
+
+def test_ranks_exact_on_synthetic():
+    notes = np.arange(36, 94)
+    m = fake_map(notes, (36, 48, 60, 84))
+    for (a, b), want in zip([(36, 47), (48, 59), (60, 83), (84, 93)], SETS):
+        assert breaks.segment_ranks(notes, m, (a, b)) == want
+
+
+def test_detect_on_audio_samples():
+    starts = (36, 48, 60)
+    sets = [(4, 6, 8, 12), (3, 4, 6, 8), (2, 3, 4, 6)]
+    samples = []
+    for n in range(36, 72):
+        ranks = sets[max(i for i, s in enumerate(starts) if n >= s)]
+        samples.append(make_sample(n, ranks, [1.0 / (1 + 0.1 * i) for i in range(4)]))
+    segs = breaks.detect(samples)
+    assert [s.ranks for s in segs] == sets
+    assert [s.first for s in segs] == [36, 48, 60]

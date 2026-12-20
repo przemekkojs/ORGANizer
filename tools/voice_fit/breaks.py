@@ -5,13 +5,17 @@ Pipeline: strength_map (notes x harmonics, dB) -> segment (change points) -> seg
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
+from scipy.optimize import nnls
 
 from tools.voice_fit import metric, render
 
 HARMONICS = 32
 TAPER_FRACTION = 0.4  # harmonics above this fraction of the sample rate are not read
 FLOOR = 1e-9
+NOISE_FLOOR = 1.0  # dB rms per harmonic assumed even for noise-free input
 
 
 def strength_map(samples) -> tuple[np.ndarray, np.ndarray]:
@@ -47,11 +51,13 @@ def default_penalty(rows: np.ndarray) -> float:
 
     Noise energy is half the median squared distance between adjacent level-removed rows:
     neighbours in one segment differ by noise only, and the few breaks do not move a median.
+    Floored at 1 dB rms per harmonic so noise-free input does not split on rounding.
     """
     if len(rows) < 2:
         return 0.0
     step = np.nansum((rows[1:] - rows[:-1]) ** 2, axis=1)
-    return 2.0 * 0.5 * float(np.median(step)) * float(np.log(max(len(rows), 2)))
+    noise = max(float(np.median(step)), NOISE_FLOOR * 2.0 * HARMONICS)
+    return 2.0 * 0.5 * noise * float(np.log(max(len(rows), 2)))
 
 
 def segment(notes: np.ndarray, dbmap: np.ndarray, min_len: int = 6,
@@ -82,3 +88,42 @@ def segment(notes: np.ndarray, dbmap: np.ndarray, min_len: int = 6,
         cuts.append((back[j], j))
         j = back[j]
     return [(int(notes[a]), int(notes[b - 1])) for a, b in reversed(cuts)]
+
+
+@dataclass(frozen=True)
+class Segment:
+    first: int
+    last: int
+    ranks: tuple[int, ...]  # harmonic numbers of the 8' key
+
+
+def segment_ranks(notes: np.ndarray, dbmap: np.ndarray, span: tuple[int, int],
+                  max_rank: int = HARMONICS, keep: float = 0.25) -> tuple[int, ...]:
+    """Ranks of one segment: NNLS of its pooled median power profile over rank combs.
+
+    A rank r is a comb on harmonics h = r, 2r, ... with power weight (h/r)**-3. Ranks whose
+    amplitude is at least ``keep`` of the strongest are returned, sorted.
+    """
+    mask = (notes >= span[0]) & (notes <= span[1])
+    profile = np.nanmedian(np.asarray(dbmap)[mask], axis=0)
+    valid = ~np.isnan(profile)
+    power = 10.0 ** (profile / 10.0)
+    cols = []
+    for r in range(1, max_rank + 1):
+        col = np.zeros(HARMONICS)
+        for h in range(r, HARMONICS + 1, r):
+            col[h - 1] = (h / r) ** -3.0
+        cols.append(col)
+    a = np.stack(cols, axis=1)
+    x, _ = nnls(a[valid], power[valid])
+    amp = np.sqrt(x)
+    if amp.max() <= 0:
+        return ()
+    return tuple(r for r, v in zip(range(1, max_rank + 1), amp) if v >= keep * amp.max())
+
+
+def detect(samples, min_len: int = 6, penalty: float | None = None) -> list[Segment]:
+    """Strength map -> segments -> ranks, for one stop's samples."""
+    notes, dbmap = strength_map(samples)
+    return [Segment(a, b, segment_ranks(notes, dbmap, (a, b)))
+            for a, b in segment(notes, dbmap, min_len, penalty)]
