@@ -88,9 +88,13 @@ def main(argv: list[str] | None = None) -> int:
         layout = read_layout(Path(args.samples) / "mixture")
         count = args.ranks or (layout[1] if layout else None)
         segments = breaks.detect(samples, args.min_len, count=count)
-        print("\n".join(breaks.compare_with_formula(segments)))
+        from sound.core import parse_footage
+        footage = parse_footage(layout[0]) if layout else None  # no ladder.txt: the default 2'
+        key = breaks.layout_key(footage, len(segments[0].ranks))
+        print(f"layout key {key} (lowest-rank footage {layout[0] if layout else '2 (default)'}, {key[1]} ranks)")
+        print("\n".join(breaks.compare_with_formula(segments, footage)))
         print(breaks.write_breaks(segments, Path(args.out)))
-        print(breaks.write_breaks_patch(segments, Path(args.out)))
+        print(breaks.write_breaks_patch(segments, Path(args.out), key))
     elif args.command == "mixture":
         from tools.voice_fit.mixture_fit import fit_mixture
         fit = fit_mixture(Path(args.samples), args.trials, args.jobs, Path(args.out))

@@ -5,6 +5,7 @@ Pipeline: strength_map (notes x harmonics, dB) -> segment (change points) -> seg
 """
 from __future__ import annotations
 
+import ast
 import difflib
 import json
 import re
@@ -167,16 +168,25 @@ def detect(samples, min_len: int = 6, penalty: float | None = None,
 
 
 MIXTURE_REPO_PATH = "sound/synth/mixture.py"
-_BREAKS_LINE = re.compile(r"^BREAKS: tuple\[tuple\[int, tuple\[int, \.\.\.\]\], \.\.\.\] = .*$", re.M)
+_BREAKS_LINE = re.compile(r"^BREAKS: dict\[.*\] = (\{.*\})\r?$", re.M)
+BREAKS_ANNOTATION = "dict[tuple[int, int], tuple[tuple[int, tuple[int, ...]], ...]]"
 
 
-def patched_mixture_source(old: str, segments: list[Segment]) -> str:
-    table = "(" + ", ".join(f"({s.first}, {tuple(s.ranks)})" for s in segments) + ",)"
-    line = f"BREAKS: tuple[tuple[int, tuple[int, ...]], ...] = {table}"
-    new, count = _BREAKS_LINE.subn(lambda _: line, old)
-    if count != 1:
+def layout_key(footage, count: int) -> tuple[int, int]:
+    """Table key of a stop: (``mixture.base_index`` of its lowest rank's footage, rank count)."""
+    from sound.synth import mixture
+    return mixture.base_index(footage), int(count)
+
+
+def patched_mixture_source(old: str, segments: list[Segment], key: tuple[int, int]) -> str:
+    """``old`` with the ``BREAKS`` entry of ``key`` set to ``segments``; other layouts are kept."""
+    match = _BREAKS_LINE.search(old)
+    if not match or len(_BREAKS_LINE.findall(old)) != 1:
         raise ValueError("mixture.py has no single BREAKS line to replace")
-    return new
+    table = dict(ast.literal_eval(match.group(1)))
+    table[key] = tuple((s.first, tuple(s.ranks)) for s in segments)
+    body = ", ".join(f"{k}: (" + ", ".join(f"({n}, {r})" for n, r in v) + ",)" for k, v in sorted(table.items()))
+    return old[:match.start()] + f"BREAKS: {BREAKS_ANNOTATION} = {{{body}}}" + old[match.end():]
 
 
 def write_breaks(segments: list[Segment], out: Path) -> Path:
@@ -186,13 +196,13 @@ def write_breaks(segments: list[Segment], out: Path) -> Path:
     return path
 
 
-def write_breaks_patch(segments: list[Segment], out: Path,
+def write_breaks_patch(segments: list[Segment], out: Path, key: tuple[int, int],
                        mixture_file: Path | None = None) -> Path:
     """``<out>/mixture-breaks.patch``: unified diff of mixture.py, ``git apply`` from the repo root."""
     mixture_file = mixture_file or render_synth.VOICING_FILE.with_name("mixture.py")
     with open(mixture_file, newline="", encoding="utf-8") as f:
         old = f.read()
-    new = patched_mixture_source(old, segments)
+    new = patched_mixture_source(old, segments, key)
     diff = difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True),
                                 f"a/{MIXTURE_REPO_PATH}", f"b/{MIXTURE_REPO_PATH}")
     path = Path(out) / "mixture-breaks.patch"
@@ -202,14 +212,10 @@ def write_breaks_patch(segments: list[Segment], out: Path,
     return path
 
 
-def compare_with_formula(segments: list[Segment]) -> list[str]:
+def compare_with_formula(segments: list[Segment], footage=None) -> list[str]:
     """One line per segment: detected ranks against the formula's at the segment's first note."""
-    from fractions import Fraction
-
     from sound.synth import mixture
-    saved, mixture.BREAKS = mixture.BREAKS, ()
-    try:
+    from tools.voice_fit.render import formula_only
+    with formula_only():
         return [f"{s.first}-{s.last}: ranks {s.ranks}; formula "
-                f"{mixture.composition(s.first, Fraction(2), len(s.ranks))}" for s in segments]
-    finally:
-        mixture.BREAKS = saved
+                f"{mixture.composition(s.first, footage, len(s.ranks))}" for s in segments]

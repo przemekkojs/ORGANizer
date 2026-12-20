@@ -12,9 +12,10 @@ MIX_TOP_HZ = 2534.0  # fitted (voice_fit); was 5000
 MIN_INDEX = 1
 DEFAULT_INDEX = 3  # 2'
 RANK_FALL_DB = 1.82  # fitted (voice_fit); was 0.75
-# Detected segments (first note, ranks), sorted; empty = use the formula below.
-# From `python -m tools.voice_fit mixture-breaks` on the recorded 4-rank mixture.
-BREAKS: tuple[tuple[int, tuple[int, ...]], ...] = ((36, (4, 6, 8, 12)), (48, (3, 4, 6, 8)), (60, (2, 3, 4, 6)), (78, (1, 2, 3, 4)),)
+# Detected segments per stop layout: {(index into LADDER of the lowest rank at the lowest keys, rank count):
+# ((first note, ranks), ...)}, sorted by note; a layout without an entry uses the formula below.
+# From `python -m tools.voice_fit mixture-breaks`; (3, 4) = the recorded 2', 4-rank mixture.
+BREAKS: dict[tuple[int, int], tuple[tuple[int, tuple[int, ...]], ...]] = {(3, 4): ((36, (4, 6, 8, 12)), (48, (3, 4, 6, 8)), (60, (2, 3, 4, 6)), (78, (1, 2, 3, 4)),)}
 
 
 def base_index(footage: Fraction | None) -> int:
@@ -30,10 +31,10 @@ def default_choruses(footage: Fraction | None) -> int:
 
 def composition(note: int, footage: Fraction | None, choruses: int) -> tuple[int, ...]:
     c = max(1, min(int(choruses), len(LADDER)))
-    if BREAKS:
-        i = max(bisect.bisect_right([b[0] for b in BREAKS], note) - 1, 0)
-        if len(BREAKS[i][1]) == c:
-            return BREAKS[i][1]
+    table = BREAKS.get((base_index(footage), c))
+    if table:
+        i = max(bisect.bisect_right([b[0] for b in table], note) - 1, 0)
+        return table[i][1]
     b = note - note % 6
     f = 440.0 * 2.0 ** ((b - 69) / 12.0)
     s = min(base_index(footage), len(LADDER) - c)

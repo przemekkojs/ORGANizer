@@ -8,7 +8,7 @@ from sound.synth.mixture import (LADDER, MIN_INDEX, MIX_TOP_HZ, base_index, comp
 @pytest.fixture(autouse=True)
 def _formula(monkeypatch):
     from sound.synth import mixture
-    monkeypatch.setattr(mixture, "BREAKS", ())
+    monkeypatch.setattr(mixture, "BREAKS", {})
 
 
 FOOTAGES = [Fraction(4), Fraction(2), Fraction(4, 3), Fraction(1), Fraction(2, 3)]
@@ -60,7 +60,7 @@ def test_default_choruses():
     assert base_index(None) == 3
 
 
-TABLE = ((36, (4, 6, 8, 12)), (48, (3, 4, 6, 8)), (60, (2, 3, 4, 6)))
+TABLE = {(3, 4): ((36, (4, 6, 8, 12)), (48, (3, 4, 6, 8)), (60, (2, 3, 4, 6)))}
 
 
 def test_breaks_table_used(monkeypatch):
@@ -72,14 +72,25 @@ def test_breaks_table_used(monkeypatch):
     assert got[60] == got[90] == (2, 3, 4, 6)
 
 
-def test_breaks_ignored_when_chorus_count_differs(monkeypatch):
+def test_breaks_ignored_for_other_chorus_count_or_footage(monkeypatch):
     from sound.synth import mixture
     monkeypatch.setattr(mixture, "BREAKS", TABLE)
-    assert mixture.composition(48, Fraction(2), 3) != (3, 4, 6, 8)
     assert len(mixture.composition(48, Fraction(2), 3)) == 3
+    assert mixture.composition(48, Fraction(2), 3) != (3, 4, 6, 8)
+    monkeypatch.setattr(mixture, "BREAKS", {})
+    formula = {f: mixture.composition(48, f, 4) for f in (Fraction(4), Fraction(4, 3), Fraction(1))}
+    monkeypatch.setattr(mixture, "BREAKS", TABLE)
+    for f, want in formula.items():  # the 2' table does not apply to other footages
+        assert mixture.composition(48, f, 4) == want
+
+
+def test_none_footage_uses_the_default_two_foot_table(monkeypatch):
+    from sound.synth import mixture
+    monkeypatch.setattr(mixture, "BREAKS", TABLE)
+    assert mixture.composition(48, None, 4) == (3, 4, 6, 8)
 
 
 def test_empty_breaks_keeps_formula(monkeypatch):
     from sound.synth import mixture
-    monkeypatch.setattr(mixture, "BREAKS", ())
+    monkeypatch.setattr(mixture, "BREAKS", {})
     assert mixture.composition(36, Fraction(2), 4) == (4, 6, 8, 12)

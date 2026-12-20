@@ -87,7 +87,7 @@ def mixture_installed(top_hz: float, fall_db: float):
 @contextlib.contextmanager
 def formula_only():
     """Compositions from the ``MIX_TOP_HZ`` formula, ignoring the ``BREAKS`` table."""
-    saved, mixture.BREAKS = mixture.BREAKS, ()
+    saved, mixture.BREAKS = mixture.BREAKS, {}
     try:
         yield
     finally:

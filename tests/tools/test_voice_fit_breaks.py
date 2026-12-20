@@ -103,13 +103,14 @@ def test_breaks_patch_applies_and_roundtrips(tmp_path):
     copy = work / "sound" / "synth" / "mixture.py"
     copy.write_bytes(src.read_bytes())
     segs = [breaks.Segment(36, 47, (4, 6, 8, 12)), breaks.Segment(48, 59, (3, 4, 6, 8))]
-    patch = breaks.write_breaks_patch(segs, tmp_path / "out", mixture_file=copy)
+    patch = breaks.write_breaks_patch(segs, tmp_path / "out", (4, 2), mixture_file=copy)
     subprocess.run(["git", "init", "-q"], cwd=work, check=True)
     subprocess.run(["git", "apply", "--ignore-whitespace", str(patch)], cwd=work, check=True)
     spec = importlib.util.spec_from_file_location("mixture_patched", copy)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    assert mod.BREAKS == ((36, (4, 6, 8, 12)), (48, (3, 4, 6, 8)))
+    assert mod.BREAKS[(4, 2)] == ((36, (4, 6, 8, 12)), (48, (3, 4, 6, 8)))
+    assert (3, 4) in mod.BREAKS  # the recorded 2' layout is kept
 
 
 def test_cli_help_lists_mixture_breaks():
