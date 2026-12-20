@@ -14,13 +14,14 @@ from fractions import Fraction
 from sound.native_mixer import DEFAULT_GAIN, NativeMixer
 from sound.protocol import (
     DrawnState, FullSync, KeyboardModulation, KeyboardsChanged, LoadCancel,
-    ModulationChanged, NoteEvent, ReleaseAll, SamplerConfig, SamplerStatus,
-    SettingsChanged, Shutdown, TuningChanged, VoiceAdded, VoiceChanged,
+    ModulationChanged, NoteEvent, ReleaseAll, ReverbChanged, SamplerConfig,
+    SamplerStatus, SettingsChanged, Shutdown, TuningChanged, VoiceAdded, VoiceChanged,
     VoiceRemoved, VoiceSample,
 )
 from sound.synth.params import live_block
 from sound.sample_loader import LoadJob, SamplesLoaded
 from sound.sampler_voice import SamplerVoice, SilentVoice
+from sound.reverb.resolve import Resolver, builtin_resolver
 from sound.tuning import EQUAL_440, Tuning
 from sound.voice import Voice
 
@@ -54,7 +55,8 @@ class SoundEngineCore:
     def __init__(self, mixer_factory: Callable[[int, int], NativeMixer],
                  clock: Callable[[], float] = time.monotonic,
                  voice_factory: Callable[..., Voice] = Voice,
-                 sampler=None, report: Callable[[object], None] | None = None):
+                 sampler=None, report: Callable[[object], None] | None = None,
+                 reverb_resolver: Resolver = builtin_resolver):
         self._mixer_factory = mixer_factory
         self._clock = clock
         self._voice_factory = voice_factory
@@ -78,6 +80,11 @@ class SoundEngineCore:
         self.tuning: Tuning = EQUAL_440
         self.mode = "synth"
         self._modulation: dict[str, KeyboardModulation] = {}
+        self._reverb = ReverbChanged("none", 100, 0)
+        self._reverb_resolver = reverb_resolver
+        self._reverb_cache: tuple[tuple[str, int], object] | None = None
+        self._reverb_loaded: tuple[str, int] | None = None  # in the engine now
+        self._mix_sent = (1.0, 0.0)  # the engine's default
         self._mixer = self._new_mixer()
         self._voices: dict[int, Voice] = {}
         self._keyboards: dict[str, tuple[int, tuple[int, ...]]] = {}
@@ -98,6 +105,7 @@ class SoundEngineCore:
             ReleaseAll: lambda _msg: self._release_all(),
             FullSync: self._full_sync,
             TuningChanged: self._tuning_changed,
+            ReverbChanged: self._reverb_changed,
             ModulationChanged: self._modulation_changed,
             SamplerConfig: self._sampler_config,
             LoadCancel: self._load_cancel,
@@ -270,6 +278,40 @@ class SoundEngineCore:
         self._sync()
         self._requeue_prewarm()
 
+    def _reverb_changed(self, msg: ReverbChanged) -> None:
+        self._reverb = msg
+        self._apply_reverb(self._mixer)
+
+    def _impulse(self, reverb_id: str):
+        """The room's impulse at the current rate (cached), or ``None``."""
+        key = (reverb_id, self._sample_rate)
+        if self._reverb_cache is not None and self._reverb_cache[0] == key:
+            return self._reverb_cache[1]
+        try:
+            impulse = self._reverb_resolver(reverb_id, self._sample_rate)
+        except Exception:  # noqa: BLE001 - an unreadable room means no reverb
+            impulse = None
+        self._reverb_cache = (key, impulse)
+        return impulse
+
+    def _apply_reverb(self, mixer) -> None:
+        """Send the room and levels, each only when it changed: they live in
+        the engine, which outlives a replaced mixer (a new sample rate changes
+        the impulse key, so the room is rebuilt at the new rate)."""
+        reverb = self._reverb
+        impulse = None if reverb.reverb_id == "none" else self._impulse(reverb.reverb_id)
+        key = None if impulse is None else (reverb.reverb_id, self._sample_rate)
+        if key != self._reverb_loaded:
+            if impulse is None:
+                mixer.clear_reverb()
+            else:
+                mixer.set_reverb(*impulse)
+            self._reverb_loaded = key
+        mix = (max(0, min(100, reverb.dry)) / 100.0, max(0, min(100, reverb.room)) / 100.0)
+        if mix != self._mix_sent:
+            mixer.set_mix(*mix)
+            self._mix_sent = mix
+
     def _modulation_changed(self, msg: ModulationChanged) -> None:
         old = self._modulation
         self._modulation = {m.keyboard_id: m for m in msg.keyboards}
@@ -298,6 +340,7 @@ class SoundEngineCore:
         self._modulation = {}
         self.tuning = Tuning(msg.tuning.a4, msg.tuning.temperament)
         self.mode = msg.mode
+        self._reverb = msg.reverb
         self._install_mixer()  # frees the previous profile's sources
         if self.mode == "sampler":
             self._pending_job = True
@@ -389,6 +432,7 @@ class SoundEngineCore:
     def _new_mixer(self) -> NativeMixer:
         mixer = self._mixer_factory(self._sample_rate, self._max_polyphony)
         mixer.set_master(self._master)
+        self._apply_reverb(mixer)
         return mixer
 
     def _install_mixer(self) -> None:

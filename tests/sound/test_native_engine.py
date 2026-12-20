@@ -584,3 +584,46 @@ def test_live_change_on_a_held_note_does_not_retrigger(native):
         assert after.sources == before.sources
     finally:
         engine.close()
+
+
+# -- reverb through the real engine ----------------------------------------
+
+def _reverb_core(native, reverb):
+    from sound.protocol import ReverbChanged, VoiceAdded
+    engine, core = _synth_core(native, [VoiceAdded(1, "P", "principal", "8")])
+    core.handle(ReverbChanged(*reverb))
+    return engine, core
+
+
+def _tail_rms(native, reverb):
+    import numpy as np
+    from sound.protocol import NoteEvent
+    engine, core = _reverb_core(native, reverb)
+    try:
+        core.handle(NoteEvent(1, 60, True))
+        _render(engine, 1.0)
+        core.handle(NoteEvent(1, 60, False))
+        _render(engine, 0.6)
+        x = _render(engine, 0.5)
+        return float(np.sqrt(np.mean(x ** 2)))
+    finally:
+        engine.close()
+
+
+def test_reverb_leaves_a_tail_after_note_off(native):
+    dry = _tail_rms(native, ("none", 100, 0))
+    wet = _tail_rms(native, ("builtin:large", 100, 100))
+    assert wet > 10 * dry and wet > 1e-4
+
+
+def test_default_reverb_levels_do_not_engage_the_limiter_on_tutti(native):
+    from sound.protocol import NoteEvent
+    engine, core = _reverb_core(native, ("builtin:large", 100, 35))
+    try:
+        for note in range(36, 84, 2):
+            core.handle(NoteEvent(1, note, True))
+        _render(engine, 3.0)
+        stats = engine.stats()
+        assert stats.limiter_hits == 0, stats.output_peak_milli
+    finally:
+        engine.close()

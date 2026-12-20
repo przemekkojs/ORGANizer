@@ -135,6 +135,15 @@ class TuningChanged:
 
 
 @dataclass(frozen=True)
+class ReverbChanged:
+    """The room (a bank id: ``none``, ``builtin:<size>``, ``library:<id>``) and
+    the dry/room levels, each 0..100."""
+    reverb_id: str
+    dry: int
+    room: int
+
+
+@dataclass(frozen=True)
 class KeyboardModulation:
     keyboard_id: str
     swell: int | None  # effective value 0..127; None = open
@@ -161,6 +170,7 @@ class FullSync:
     tuning: TuningChanged = TuningChanged(440.0, "equal")
     modulation: ModulationChanged = ModulationChanged(())
     mode: str = "synth"
+    reverb: ReverbChanged = ReverbChanged("none", 100, 0)
 
 
 # -- engine -> app ------------------------------------------------------

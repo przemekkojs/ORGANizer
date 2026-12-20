@@ -62,6 +62,15 @@ class RecordingMixer:
     def set_master(self, value: float) -> None:
         self.master = value
 
+    def set_reverb(self, left, right) -> None:
+        self.calls.append(("set_reverb", len(left), len(right)))
+
+    def clear_reverb(self) -> None:
+        self.calls.append(("clear_reverb",))
+
+    def set_mix(self, dry: float, room: float) -> None:
+        self.calls.append(("set_mix", dry, room))
+
     def set_max_polyphony(self, n: int) -> None:
         self.max_polyphony = n
 
@@ -187,6 +196,15 @@ class FakeNativeEngine:
     def set_max_polyphony(self, n: int) -> None:
         self._record("set_max_polyphony", n)
         self.max_polyphony = n
+
+    def set_reverb(self, left, right) -> None:
+        self._record("set_reverb", len(left), len(right))
+
+    def clear_reverb(self) -> None:
+        self._record("clear_reverb")
+
+    def set_mix(self, dry: float, room: float) -> None:
+        self._record("set_mix", dry, room)
 
     def set_sample_rate(self, rate: int) -> None:
         self._record("set_sample_rate", rate)
