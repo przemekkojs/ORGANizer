@@ -7,7 +7,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
-    QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -138,8 +137,9 @@ class ControllersPanel:
         heading.addWidget(remove)
         layout.addLayout(heading)
 
-        form = QFormLayout()
+        device_row = QHBoxLayout()
         device_combo = DeviceComboBox()
+        device_combo.setObjectName("controller-device")
         device_combo.set_devices(
             self.midi_service.device_infos,
             self.midi_service.device_status,
@@ -154,17 +154,24 @@ class ControllersPanel:
                     item_kind, item, device_id=combo.selected_device_id
                 )
         )
-        form.addRow("MIDI device", device_combo)
+        device_row.addWidget(QLabel("MIDI device"))
+        device_row.addWidget(device_combo, 1)
         if kind != "Combinations":
             cc_input = SafeSpinBox()
+            cc_input.setObjectName("controller-cc")
             cc_input.setRange(0, 127)
             cc_input.setValue(controller.cc)
             cc_input.valueChanged.connect(
                 lambda cc, item=controller, item_kind=kind:
                     self._update_controller(item_kind, item, cc=cc)
             )
-            form.addRow("MIDI CC", cc_input)
-            active = QCheckBox("Active")
+            device_row.addWidget(QLabel("CC"))
+            device_row.addWidget(cc_input)
+        layout.addLayout(device_row)
+        if kind != "Combinations":
+            options_row = QHBoxLayout()
+            active = QCheckBox("Send OUT")
+            active.setObjectName("controller-active")
             active.setChecked(controller.active)
             self._make_midi_assignable(
                 active,
@@ -177,15 +184,15 @@ class ControllersPanel:
                 lambda enabled, item=controller, item_kind=kind:
                     self._update_controller(item_kind, item, active=enabled)
             )
-            form.addRow("Output", active)
-            inverted = QCheckBox("Invert MIDI value")
+            inverted = QCheckBox("Invert MIDI Value")
+            inverted.setObjectName("controller-inverted")
             inverted.setChecked(controller.inverted)
             inverted.toggled.connect(
                 lambda enabled, item=controller, item_kind=kind:
                     self._update_controller(item_kind, item, inverted=enabled)
             )
-            form.addRow("Value", inverted)
-            host_confirms = QCheckBox("Receive host confirmation")
+            host_confirms = QCheckBox("Host confirmation")
+            host_confirms.setObjectName("controller-host-confirms")
             host_confirms.setChecked(controller.host_confirms)
             host_confirms.toggled.connect(
                 lambda enabled, item=controller, item_kind=kind:
@@ -193,8 +200,10 @@ class ControllersPanel:
                         item_kind, item, host_confirms=enabled
                     )
             )
-            form.addRow("Host", host_confirms)
-        layout.addLayout(form)
+            for box in (active, inverted, host_confirms):
+                options_row.addWidget(box)
+            options_row.addStretch(1)
+            layout.addLayout(options_row)
 
         if with_slider:
             value_row = QHBoxLayout()

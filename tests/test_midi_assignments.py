@@ -1707,7 +1707,7 @@ def test_crescendo_active_follows_a_latching_device_that_does_not_echo(tmp_path)
         return [
             box.isChecked()
             for box in window.crescendo_body.parentWidget().findChildren(QCheckBox)
-            if box.text() == "Active"
+            if box.objectName() == "controller-active"
         ]
 
     try:
