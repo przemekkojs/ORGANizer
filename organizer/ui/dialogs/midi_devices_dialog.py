@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 from midi import MidiDeviceInfo, MidiEndpointInfo
 from organizer.ui.dialogs.messages import show_warning
 from organizer.services.midi_service import MidiService
+from organizer.ui.widgets.safe_inputs import SafeComboBox
 
 
 class MidiDevicesDialog(QDialog):
@@ -144,7 +145,7 @@ class MidiDevicesDialog(QDialog):
         selected_id: str | None,
         selected_name: str | None,
     ) -> QComboBox:
-        combo = QComboBox()
+        combo = SafeComboBox()
         combo.addItem("Not configured", None)
         selected_index = 0
         for endpoint in endpoints:

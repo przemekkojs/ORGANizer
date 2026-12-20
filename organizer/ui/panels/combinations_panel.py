@@ -22,6 +22,7 @@ from organizer.models import (
     midi_control_id,
 )
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
+from organizer.ui.widgets.safe_inputs import SafeComboBox
 
 
 class CombinationsPanel:
@@ -141,7 +142,7 @@ class CombinationsPanel:
     def _render_combination_config_controls(self, layout: QVBoxLayout) -> None:
         group = QGroupBox("Combination sets")
         controls = QHBoxLayout(group)
-        selector = QComboBox()
+        selector = SafeComboBox()
         configurations = self.organ_service.combination_configurations
         for config in configurations:
             selector.addItem(config["name"], config["config_id"])

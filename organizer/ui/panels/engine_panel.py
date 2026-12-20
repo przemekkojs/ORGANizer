@@ -46,6 +46,7 @@ from sound.settings import (
     SAMPLE_BITS,
     SAMPLE_RATES,
 )
+from organizer.ui.widgets.safe_inputs import SafeComboBox, SafeDoubleSpinBox, SafeSpinBox
 
 DEFAULT_DEVICE = "Default"
 _NOT_YET = "Not available yet: arrives with the new sound engine."
@@ -98,14 +99,14 @@ class EnginePanel:
         form.setContentsMargins(0, 0, 0, 0)
 
         self._engine_all_devices: list[str] = []
-        self.engine_driver = QComboBox()
+        self.engine_driver = SafeComboBox()
         self.engine_driver.setObjectName("engine-driver")
         self.engine_driver.addItem("Windows default (shared)", DRIVER_SHARED)
         self.engine_driver.addItem("WASAPI exclusive", DRIVER_WASAPI_EXCLUSIVE)
         form.addRow("Driver:", self.engine_driver)
 
         device_row = QHBoxLayout()
-        self.engine_device = QComboBox()
+        self.engine_device = SafeComboBox()
         self.engine_device.setObjectName("engine-device")
         self.engine_device.addItem(DEFAULT_DEVICE, None)
         self.engine_refresh_devices = QPushButton("Refresh")
@@ -114,20 +115,20 @@ class EnginePanel:
         device_row.addWidget(self.engine_refresh_devices)
         form.addRow("Audio device:", device_row)
 
-        self.engine_buffer = QSpinBox()
+        self.engine_buffer = SafeSpinBox()
         self.engine_buffer.setObjectName("engine-buffer")
         self.engine_buffer.setRange(64, 4096)
         self.engine_buffer.setSuffix(" samples")
         self.engine_buffer.setKeyboardTracking(False)
         form.addRow("Buffer size:", self.engine_buffer)
 
-        self.engine_rate = QComboBox()
+        self.engine_rate = SafeComboBox()
         self.engine_rate.setObjectName("engine-rate")
         for rate in SAMPLE_RATES:
             self.engine_rate.addItem(f"{rate} Hz", rate)
         form.addRow("Sample rate:", self.engine_rate)
 
-        self.engine_polyphony = QSpinBox()
+        self.engine_polyphony = SafeSpinBox()
         self.engine_polyphony.setObjectName("engine-polyphony")
         self.engine_polyphony.setRange(MIN_POLYPHONY, MAX_POLYPHONY)
         self.engine_polyphony.setSuffix(" pipes")
@@ -180,13 +181,13 @@ class EnginePanel:
 
     def _build_engine_profile_options(self, form: QFormLayout) -> None:
         """Per-profile engine mode and tuning (sample memory: not yet)."""
-        self.engine_mode = QComboBox()
+        self.engine_mode = SafeComboBox()
         self.engine_mode.setObjectName("engine-mode")
         for label, value in _MODE_LABELS:
             self.engine_mode.addItem(label, value)
         form.addRow("Simulation:", self.engine_mode)
 
-        self.engine_tuning = QDoubleSpinBox()
+        self.engine_tuning = SafeDoubleSpinBox()
         self.engine_tuning.setObjectName("engine-tuning")
         self.engine_tuning.setRange(MIN_TUNING_A4, MAX_TUNING_A4)
         self.engine_tuning.setDecimals(1)
@@ -195,13 +196,13 @@ class EnginePanel:
         self.engine_tuning.setValue(DEFAULT_TUNING_A4)
         form.addRow("Tuning (A4):", self.engine_tuning)
 
-        self.engine_temperament = QComboBox()
+        self.engine_temperament = SafeComboBox()
         self.engine_temperament.setObjectName("engine-temperament")
         for label, value in _TEMPERAMENT_LABELS:
             self.engine_temperament.addItem(label, value)
         form.addRow("Temperament:", self.engine_temperament)
 
-        self.engine_sample_bits = QComboBox()
+        self.engine_sample_bits = SafeComboBox()
         self.engine_sample_bits.setObjectName("engine-sample-bits")
         for bits in SAMPLE_BITS:
             self.engine_sample_bits.addItem(f"{bits} bit", bits)

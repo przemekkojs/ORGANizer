@@ -29,6 +29,7 @@ from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
 from organizer.ui.coupler_order import ordered_coupler_groups
 from organizer.ui.labels import coupler_label as _coupler_label
 from organizer.ui.widgets.device_combo import DeviceComboBox
+from organizer.ui.widgets.safe_inputs import SafeComboBox
 
 
 class KeyboardsPanel:
@@ -85,7 +86,7 @@ class KeyboardsPanel:
                 ),
             )
             form.addRow("Assigned MIDI device", device_combo)
-            swell_combo = QComboBox()
+            swell_combo = SafeComboBox()
             swell_combo.setObjectName("keyboard-swell")
             swell_combo.addItem("None", None)
             for swell in self.organ_service.state.swells:

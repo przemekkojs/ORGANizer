@@ -29,6 +29,7 @@ from organizer.ui.dialogs.add_controller_dialog import AddControllerDialog
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
 from organizer.ui.widgets.device_combo import DeviceComboBox
 from organizer.ui.widgets.crescendo_matrix import CrescendoMatrix
+from organizer.ui.widgets.safe_inputs import SafeSpinBox
 
 
 class ControllersPanel:
@@ -155,7 +156,7 @@ class ControllersPanel:
         )
         form.addRow("MIDI device", device_combo)
         if kind != "Combinations":
-            cc_input = QSpinBox()
+            cc_input = SafeSpinBox()
             cc_input.setRange(0, 127)
             cc_input.setValue(controller.cc)
             cc_input.valueChanged.connect(

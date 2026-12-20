@@ -20,13 +20,14 @@ from organizer.models import (
 )
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
 from organizer.ui.panels.keyboards_panel import _coupler_label
+from organizer.ui.widgets.safe_inputs import SafeComboBox
 
 
 class CrescendoPanel:
     def _render_crescendo_config_controls(self) -> None:
         group = QGroupBox("Crescendo configurations")
         layout = QHBoxLayout(group)
-        selector = QComboBox()
+        selector = SafeComboBox()
         configurations = self.organ_service.crescendo_configurations
         for config in configurations:
             selector.addItem(config["name"], config["config_id"])

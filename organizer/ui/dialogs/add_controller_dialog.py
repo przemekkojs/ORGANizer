@@ -14,6 +14,7 @@ from PySide6.QtCore import Slot
 from midi.device import MidiDeviceInfo
 from organizer.services.midi_service import MidiService
 from organizer.ui.widgets.device_combo import DeviceComboBox
+from organizer.ui.widgets.safe_inputs import SafeSpinBox
 
 
 class AddControllerDialog(QDialog):
@@ -44,7 +45,7 @@ class AddControllerDialog(QDialog):
         form.addRow("Name", self.name_input)
         form.addRow("MIDI device", self.device_input)
         if not self.is_combination:
-            self.cc_input = QSpinBox()
+            self.cc_input = SafeSpinBox()
             self.cc_input.setRange(0, 127)
             self.cc_input.setValue(11)
             form.addRow("MIDI CC", self.cc_input)

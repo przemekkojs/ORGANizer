@@ -50,6 +50,7 @@ from organizer.ui.panels.combinations_panel import CombinationsPanel
 from organizer.ui.panels.profiles_panel import ProfilesPanel
 from organizer.ui.panels.engine_panel import EnginePanel
 from sound.devices import list_output_devices
+from organizer.ui.widgets.safe_inputs import SafeComboBox
 
 
 class MainWindow(
@@ -187,7 +188,7 @@ class MainWindow(
         instrument_layout.setContentsMargins(8, 8, 8, 8)
         profile_row = QHBoxLayout()
         profile_row.addWidget(QLabel("Profiles:"))
-        self.profile_selector = QComboBox()
+        self.profile_selector = SafeComboBox()
         profile_row.addWidget(self.profile_selector, 1)
         self.load_profile_button = QPushButton("Load")
         self.load_profile_button.clicked.connect(self._load_selected_profile)

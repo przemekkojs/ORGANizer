@@ -15,6 +15,7 @@ from organizer.models.sample_ref import (
 )
 from organizer.ui.dialogs.base_dialog import BaseDialog
 from voicelib.library import Library
+from organizer.ui.widgets.safe_inputs import SafeDoubleSpinBox
 
 
 def _text(ref) -> str:
@@ -35,12 +36,12 @@ class SampleVoiceDialog(BaseDialog):
         self.filter_input.setPlaceholderText("Filter by name or import")
         self.voice_list = QListWidget(self.surface)
         self.voice_list.setObjectName("sample-voice-list")
-        self.volume = QDoubleSpinBox(self.surface)
+        self.volume = SafeDoubleSpinBox(self.surface)
         self.volume.setObjectName("sample-voice-volume")
         self.volume.setRange(MIN_SAMPLE_VOLUME_DB, MAX_SAMPLE_VOLUME_DB)
         self.volume.setSingleStep(0.5)
         self.volume.setSuffix(" dB")
-        self.cents = QDoubleSpinBox(self.surface)
+        self.cents = SafeDoubleSpinBox(self.surface)
         self.cents.setObjectName("sample-voice-cents")
         self.cents.setRange(-MAX_SAMPLE_CENTS, MAX_SAMPLE_CENTS)
         self.cents.setSingleStep(1.0)
