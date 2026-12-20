@@ -52,3 +52,28 @@ def test_default_choruses():
     assert default_choruses(None) == 4
     assert default_choruses(Fraction(1)) == 3
     assert base_index(None) == 3
+
+
+TABLE = ((36, (4, 6, 8, 12)), (48, (3, 4, 6, 8)), (60, (2, 3, 4, 6)))
+
+
+def test_breaks_table_used(monkeypatch):
+    from sound.synth import mixture
+    monkeypatch.setattr(mixture, "BREAKS", TABLE)
+    got = {n: mixture.composition(n, Fraction(2), 4) for n in (20, 36, 47, 48, 59, 60, 90)}
+    assert got[20] == got[36] == got[47] == (4, 6, 8, 12)
+    assert got[48] == got[59] == (3, 4, 6, 8)
+    assert got[60] == got[90] == (2, 3, 4, 6)
+
+
+def test_breaks_ignored_when_chorus_count_differs(monkeypatch):
+    from sound.synth import mixture
+    monkeypatch.setattr(mixture, "BREAKS", TABLE)
+    assert mixture.composition(48, Fraction(2), 3) != (3, 4, 6, 8)
+    assert len(mixture.composition(48, Fraction(2), 3)) == 3
+
+
+def test_empty_breaks_keeps_formula(monkeypatch):
+    from sound.synth import mixture
+    monkeypatch.setattr(mixture, "BREAKS", ())
+    assert mixture.composition(36, Fraction(2), 4) == (4, 6, 8, 12)
