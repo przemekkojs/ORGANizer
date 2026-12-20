@@ -66,9 +66,6 @@ class ControllersPanel:
         )
         self.crescendo_matrix = matrix
         self.crescendo_body.addWidget(matrix)
-        crescendo_add = self._add_buttons.get("Crescendo")
-        if crescendo_add is not None:
-            crescendo_add.setEnabled(state.crescendo is None)
 
     def _render_swells(self) -> None:
         """Swells tab: Swell and General Swell cards."""
@@ -126,15 +123,16 @@ class ControllersPanel:
             lambda checked=False, item=controller, item_kind=kind:
                 self._rename_controller(item_kind, item)
         )
-        remove = QPushButton("Remove")
-        remove.clicked.connect(
-            lambda checked=False, item=controller, item_kind=kind:
-                self._remove_controller(item_kind, item)
-        )
         if scan is not None:
             heading.addWidget(scan)
         heading.addWidget(rename)
-        heading.addWidget(remove)
+        if kind != "Crescendo":  # the one Crescendo always exists
+            remove = QPushButton("Remove")
+            remove.clicked.connect(
+                lambda checked=False, item=controller, item_kind=kind:
+                    self._remove_controller(item_kind, item)
+            )
+            heading.addWidget(remove)
         layout.addLayout(heading)
 
         device_row = QHBoxLayout()
@@ -379,7 +377,7 @@ class ControllersPanel:
         inverted: bool | None = None,
         host_confirms: bool | None = None,
     ) -> None:
-        if device_id == "":
+        if device_id == "" and kind != "Crescendo":
             return
         if not self._perform(
             lambda: self.organ_service.update_controller(

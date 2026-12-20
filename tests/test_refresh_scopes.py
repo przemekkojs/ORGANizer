@@ -183,11 +183,6 @@ def rename_crescendo_device(w, o, mp, _t):
     w._rename_controller("Crescendo", o.state.crescendo)
 
 
-def remove_crescendo_device(w, o, mp, _t):
-    mp.setattr(PANELS + "controllers_panel.confirm_delete", _accept)
-    w._remove_controller("Crescendo", o.state.crescendo)
-
-
 def remove_combinations_device(w, o, mp, _t):
     mp.setattr(PANELS + "controllers_panel.confirm_delete", _accept)
     w._remove_controller("Combinations", o.state.combinations)
@@ -463,9 +458,6 @@ CASES = [
      "Swell card, General Swell checkboxes, keyboard swell pickers"),
     (scan_swell_cc, {C}, "Swell card device/CC"),
     (rename_crescendo_device, {CR}, "Crescendo card only"),
-    (remove_crescendo_device, {CR, V},
-     "Crescendo card; its contributions (Registers coupler 'Crescendo' "
-     "boxes) go"),
     (remove_combinations_device, {CO}, "Combinations device card"),
     (add_voice, REGISTER_VIEWS, "voice row, Crescendo/Generals matrix row"),
     (edit_voice, REGISTER_VIEWS, "voice label/type in rows and matrices"),

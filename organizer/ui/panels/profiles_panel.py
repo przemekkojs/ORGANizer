@@ -128,7 +128,6 @@ class ProfilesPanel:
             or state.keyboards
             or state.voices
             or state.combinations
-            or state.crescendo
             or state.swells
             or state.general_swells
             or state.couplers
@@ -192,7 +191,6 @@ class ProfilesPanel:
             state.keyboards
             or state.voices
             or state.combinations
-            or state.crescendo
             or state.swells
             or state.general_swells
             or state.couplers

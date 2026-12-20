@@ -164,7 +164,7 @@ class MainWindow(
             "Combinations", lambda: self._add_controller("Combinations")
         )
         self.crescendo_section, self.crescendo_body = self._make_section(
-            "Crescendo", lambda: self._add_controller("Crescendo")
+            "Crescendo"
         )
         self.generals_section, self.generals_body = self._make_section(
             "Generals", self._add_general
