@@ -26,6 +26,7 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("--trials", type=int, default=300)
     f.add_argument("--jobs", type=int, default=4)
     f.add_argument("--seed", type=int, default=1)
+    f.add_argument("--cutoff", action="store_true", help="also fit a per-register low-pass curve")
     a = sub.add_parser("attack", help="fit the attack on top of a steady fit (updates the result file)")
     a.add_argument("--type", required=True, choices=(*TYPES, "all"))
     a.add_argument("--samples", default="fit_samples")
@@ -60,7 +61,7 @@ def main(argv: list[str] | None = None) -> int:
         from tools.voice_fit.fit import fit_type
         from tools.voice_fit.report import save_result
         for t in _types(args.type):
-            result = fit_type(Path(args.samples), t, args.trials, args.jobs, Path(args.out), args.seed)
+            result = fit_type(Path(args.samples), t, args.trials, args.jobs, Path(args.out), args.seed, cutoff=args.cutoff)
             print(save_result(result, Path(args.out) / f"{t}-result.json"))
             print(f"{t}: {result.trials} trials, plateau={result.plateau}")
     elif args.command == "attack":

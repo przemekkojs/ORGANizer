@@ -110,7 +110,7 @@ def write_patch(result: FitResult, out: Path, attack: TypeVoicing | None = None,
 def _constants(v: TypeVoicing, attack: TypeVoicing | None) -> dict[str, object]:
     out = {k: getattr(v.params, k) for k in ("slope", "tilt", "formant_hz", "formant_width_hz",
                                               "formant_gain", "low_weights", "tail_slope", "harmonic_db",
-                                              "level_curve_db") if getattr(v.params, k)}
+                                              "level_curve_db", "cutoff_curve_hz") if getattr(v.params, k)}
     if attack is not None:
         out.update({k: getattr(attack, k) for k in ATTACK_FIELDS})
     return out
@@ -215,6 +215,7 @@ def load_result(path: Path) -> tuple[FitResult, TypeVoicing | None]:
     p["low_weights"] = tuple(p["low_weights"])
     p["harmonic_db"] = tuple(p.get("harmonic_db", ()))
     p["level_curve_db"] = tuple(p.get("level_curve_db", ()))
+    p["cutoff_curve_hz"] = tuple(p.get("cutoff_curve_hz", ()))
     best = dataclasses.replace(VOICINGS[d["voice_type"]], params=SpectrumParams(**p))
     attack = None
     if d["attack"]:

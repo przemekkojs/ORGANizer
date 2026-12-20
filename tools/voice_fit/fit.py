@@ -23,6 +23,8 @@ EARLY_WINDOW = 30
 EARLY_TOL = 0.01
 ATTACK_EARLY_TOL = 0.1  # dB
 HARMONICS = 32
+CUTOFF_MIN_HZ = 60.0
+CUTOFF_MAX_HZ = 16000.0
 TABLE_FLOOR = 10.0 ** (-70.0 / 20.0)  # harmonics below -70 dB of the note's peak are ignored
 TABLE_LIMIT_DB = 24.0
 MIN_TABLE_NOTES = 3
@@ -134,6 +136,33 @@ class Evaluator:
             out.append(float(np.clip(old[n] + step, -TABLE_LIMIT_DB, TABLE_LIMIT_DB)))
         return tuple(out)
 
+    def cutoff_curve(self, candidate: TypeVoicing, passes: int = 2) -> tuple[float, ...]:
+        """Cutoff knots (Hz, at ``LEVEL_KNOTS``) by coordinate search on the training notes.
+
+        The low-pass only scales harmonic amplitudes, so it is applied to the candidate's own
+        (curve-free) spectra instead of re-rendering; each note keeps its own gain.
+        """
+        base = dataclasses.replace(candidate, params=dataclasses.replace(candidate.params, cutoff_curve_hz=()))
+        syn = self.synth(base, self.train)
+        h = np.arange(1, HARMONICS + 1)
+        freqs = {s.midi: h * analysis_f0(s) for s in self.train}
+        knots_arr = np.array(LEVEL_KNOTS, dtype=float)
+
+        def score(log_fc: np.ndarray) -> float:
+            out = []
+            for s in self.train:
+                fc = 10.0 ** np.interp(s.midi, knots_arr, log_fc)
+                y = syn[s.midi] / np.sqrt(1.0 + (freqs[s.midi] / fc) ** 4)
+                out.append(objective(self.refs[s.midi], 10.0 ** (fit_gain([self.refs[s.midi]], [y]) / 20.0) * y))
+            return float(np.mean(out))
+
+        grid = np.linspace(np.log10(CUTOFF_MIN_HZ), np.log10(CUTOFF_MAX_HZ), 24)
+        log_fc = np.full(len(LEVEL_KNOTS), np.log10(CUTOFF_MAX_HZ))
+        for _ in range(passes):
+            for i in range(len(LEVEL_KNOTS)):
+                log_fc[i] = min(grid, key=lambda x: score(np.where(np.arange(len(LEVEL_KNOTS)) == i, x, log_fc)))
+        return tuple(round(float(10.0 ** v)) for v in log_fc)
+
     def level_curve(self, levels: dict[int, float]) -> tuple[float, ...]:
         """Smooth level curve (dB at the knots, mean 0) from the training notes' levels: triangular means over +-12 semitones."""
         notes = np.array([s.midi for s in self.train], dtype=float)
@@ -228,10 +257,11 @@ def _score(result_train: dict[int, float], held: dict[int, float]) -> float:
 
 
 def fit_type(samples_root: Path, voice_type: str, trials: int, jobs: int, out: Path, seed: int = 1,
-             table: bool = True) -> FitResult:
+             table: bool = True, cutoff: bool = False) -> FitResult:
     """Smooth fit; then (``table``) a per-harmonic correction table and a refit around it.
 
     The table is kept only when it lowers the hold-out SC (the training SC without hold-out notes).
+    ``cutoff``: also fit a per-register low-pass curve (`cutoff_curve_hz`), kept under the same rule.
     """
     import optuna
     base = VOICINGS[voice_type]
@@ -254,6 +284,11 @@ def fit_type(samples_root: Path, voice_type: str, trials: int, jobs: int, out: P
         done += len([t for t in study2.trials if t.state == optuna.trial.TrialState.COMPLETE])
         if _score(t2, h2) < _score(train, held):
             best, train, held, gain_db, levels = refit, t2, h2, g2, l2
+    if cutoff:
+        cand = dataclasses.replace(best, params=dataclasses.replace(best.params, cutoff_curve_hz=evaluator.cutoff_curve(best)))
+        t2, h2, g2, l2 = evaluator.final(cand)
+        if _score(t2, h2) < _score(train, held):
+            best, train, held, gain_db, levels = cand, t2, h2, g2, l2
     curve = evaluator.level_curve(levels)
     best = dataclasses.replace(best, params=dataclasses.replace(best.params, level_curve_db=curve))
     mean_train = float(np.mean(list(train.values())))
