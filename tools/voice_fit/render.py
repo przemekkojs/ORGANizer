@@ -42,10 +42,10 @@ def a4_for(sample) -> float:
     return a4
 
 
-def render_note(sample, candidate: voicing.TypeVoicing, hold_s: float) -> np.ndarray:
-    """Mono steady part (from 0.5 s to ``hold_s``) of ``sample``'s note at ``sample.rate``."""
-    if hold_s <= ANALYSIS_START_S:
-        raise ValueError("hold_s must exceed the 0.5 s analysis start")
+def render_window(sample, candidate: voicing.TypeVoicing, hold_s: float, start_s: float) -> np.ndarray:
+    """Mono audio of ``sample``'s note from ``start_s`` to ``hold_s`` at ``sample.rate``."""
+    if not 0.0 <= start_s < hold_s:
+        raise ValueError("need 0 <= start_s < hold_s")
     args = argparse.Namespace(
         rate=sample.rate, a4=a4_for(sample), temperament="equal", tail=TAIL_S, swell=None,
         tremolo=False, legacy=False, name=sample.voice_type, type=sample.voice_type)
@@ -54,4 +54,11 @@ def render_note(sample, candidate: voicing.TypeVoicing, hold_s: float) -> np.nda
               (round(hold_s * sample.rate), render_synth.NoteEvent(render_synth.CHANNEL, sample.midi, False))]
     with installed(candidate, sample.voice_type):
         audio = render_synth.render(load_native(), args, {}, footage, events, hold_s)
-    return audio.astype(np.float64).mean(axis=1)[round(ANALYSIS_START_S * sample.rate):round(hold_s * sample.rate)]
+    return audio.astype(np.float64).mean(axis=1)[round(start_s * sample.rate):round(hold_s * sample.rate)]
+
+
+def render_note(sample, candidate: voicing.TypeVoicing, hold_s: float) -> np.ndarray:
+    """Mono steady part (from 0.5 s to ``hold_s``) of ``sample``'s note at ``sample.rate``."""
+    if hold_s <= ANALYSIS_START_S:
+        raise ValueError("hold_s must exceed the 0.5 s analysis start")
+    return render_window(sample, candidate, hold_s, ANALYSIS_START_S)

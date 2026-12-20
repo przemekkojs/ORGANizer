@@ -8,12 +8,12 @@ from pathlib import Path
 
 import numpy as np
 
-from sound.synth.voicing import VOICINGS, TypeVoicing
+from sound.synth.voicing import VOICINGS, SpectrumParams, TypeVoicing
 from tools.voice_fit.measure import steady_signal
 from tools.voice_fit.metric import avg_spectrum, fit_gain, objective, spectral_convergence
 from tools.voice_fit.render import a4_for, render_note
 from tools.voice_fit.samples import HOLDOUT, discover, load_sample, split_octaves
-from tools.voice_fit.space import suggest
+from tools.voice_fit.space import suggest, suggest_attack
 
 HOLD_S = 2.0  # rendered note length; the analysed part is 0.5 s .. 2.0 s
 REF_S = 1.5   # the recording is cut to the same length
@@ -21,6 +21,7 @@ PLATEAU_HOLDOUT_SC = 0.35
 PLATEAU_GAP = 0.15
 EARLY_WINDOW = 30
 EARLY_TOL = 0.01
+ATTACK_EARLY_TOL = 0.1  # dB
 
 
 @dataclass
@@ -97,40 +98,56 @@ class Evaluator:
         return train, held, gain_db
 
 
-def _worker(root: str, voice_type: str, name: str, storage: str, seed: int, trials: int) -> None:
+def _worker(kind: str, root: str, voice_type: str, name: str, storage: str, seed: int, trials: int,
+            params: SpectrumParams) -> None:
     import optuna
     optuna.logging.set_verbosity(optuna.logging.WARNING)
-    evaluator = Evaluator(Path(root), voice_type)
-    base = VOICINGS[voice_type]
+    base = dataclasses.replace(VOICINGS[voice_type], params=params)
+    if kind == "steady":
+        evaluator = Evaluator(Path(root), voice_type)
 
-    def run(trial):
-        score, gain_db = evaluator.train_score(suggest(trial, voice_type, base))
-        trial.set_user_attr("gain_db", gain_db)
-        return score
+        def run(trial):
+            score, gain_db = evaluator.train_score(suggest(trial, voice_type, base))
+            trial.set_user_attr("gain_db", gain_db)
+            return score
+        stop = EarlyStop()
+    else:
+        from tools.voice_fit.attack import AttackEvaluator
+        attack = AttackEvaluator(Path(root), voice_type, base)
+
+        def run(trial):
+            return attack.distance(suggest_attack(trial, base))
+        stop = EarlyStop(tol=ATTACK_EARLY_TOL)
 
     sampler = optuna.samplers.TPESampler(seed=seed, multivariate=True)
     study = optuna.load_study(study_name=name, storage=storage, sampler=sampler)
     study.optimize(run, callbacks=[
-        optuna.study.MaxTrialsCallback(trials, states=(optuna.trial.TrialState.COMPLETE,)),
-        EarlyStop()])
+        optuna.study.MaxTrialsCallback(trials, states=(optuna.trial.TrialState.COMPLETE,)), stop])
 
 
-def fit_type(samples_root: Path, voice_type: str, trials: int, jobs: int, out: Path, seed: int = 1) -> FitResult:
+def _run_study(kind: str, root: Path, voice_type: str, trials: int, jobs: int, out: Path, seed: int,
+               params: SpectrumParams):
     import optuna
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    name = f"{voice_type}-steady"
+    name = f"{voice_type}-{kind}"
     storage = f"sqlite:///{(out / (name + '.db')).as_posix()}"
     optuna.create_study(study_name=name, storage=storage, direction="minimize", load_if_exists=True)
-    args = [(str(samples_root), voice_type, name, storage, seed + i, trials) for i in range(max(1, jobs))]
+    args = [(kind, str(root), voice_type, name, storage, seed + i, trials, params) for i in range(max(1, jobs))]
     if jobs <= 1:
         _worker(*args[0])
     else:
         with mp.get_context("spawn").Pool(jobs) as pool:
             pool.starmap(_worker, args)
-    study = optuna.load_study(study_name=name, storage=storage)
-    best = suggest(optuna.trial.FixedTrial(study.best_trial.params), voice_type, VOICINGS[voice_type])
+    return optuna.load_study(study_name=name, storage=storage)
+
+
+def fit_type(samples_root: Path, voice_type: str, trials: int, jobs: int, out: Path, seed: int = 1) -> FitResult:
+    import optuna
+    base = VOICINGS[voice_type]
+    study = _run_study("steady", samples_root, voice_type, trials, jobs, out, seed, base.params)
+    best = suggest(optuna.trial.FixedTrial(study.best_trial.params), voice_type, base)
     evaluator = Evaluator(Path(samples_root), voice_type)
     train, held, gain_db = evaluator.final(best)
     mean_train = float(np.mean(list(train.values())))
@@ -138,3 +155,12 @@ def fit_type(samples_root: Path, voice_type: str, trials: int, jobs: int, out: P
     plateau = mean_held > PLATEAU_HOLDOUT_SC or mean_held - mean_train > PLATEAU_GAP
     done = [t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE]
     return FitResult(train, held, best, gain_db, plateau, voice_type, len(done), evaluator.skipped)
+
+
+def fit_attack(samples_root: Path, voice_type: str, steady: TypeVoicing, trials: int, jobs: int,
+               out: Path, seed: int = 1) -> TypeVoicing:
+    """Fit the attack constants with the steady spectrum of ``steady`` frozen."""
+    import optuna
+    base = dataclasses.replace(VOICINGS[voice_type], params=steady.params)
+    study = _run_study("attack", samples_root, voice_type, trials, jobs, out, seed, steady.params)
+    return suggest_attack(optuna.trial.FixedTrial(study.best_trial.params), base)
