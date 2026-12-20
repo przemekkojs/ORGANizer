@@ -5,11 +5,16 @@ Pipeline: strength_map (notes x harmonics, dB) -> segment (change points) -> seg
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+import difflib
+import json
+import re
+from dataclasses import asdict, dataclass
+from pathlib import Path
 
 import numpy as np
 from scipy.optimize import nnls
 
+from tools.dev import render_synth
 from tools.voice_fit import metric, render
 
 HARMONICS = 32
@@ -127,3 +132,52 @@ def detect(samples, min_len: int = 6, penalty: float | None = None) -> list[Segm
     notes, dbmap = strength_map(samples)
     return [Segment(a, b, segment_ranks(notes, dbmap, (a, b)))
             for a, b in segment(notes, dbmap, min_len, penalty)]
+
+
+MIXTURE_REPO_PATH = "sound/synth/mixture.py"
+_BREAKS_LINE = re.compile(r"^BREAKS: tuple\[tuple\[int, tuple\[int, \.\.\.\]\], \.\.\.\] = .*$", re.M)
+
+
+def patched_mixture_source(old: str, segments: list[Segment]) -> str:
+    table = "(" + "".join(f"({s.first}, {tuple(s.ranks)})," for s in segments) + ")"
+    line = f"BREAKS: tuple[tuple[int, tuple[int, ...]], ...] = {table}"
+    new, count = _BREAKS_LINE.subn(lambda _: line, old)
+    if count != 1:
+        raise ValueError("mixture.py has no single BREAKS line to replace")
+    return new
+
+
+def write_breaks(segments: list[Segment], out: Path) -> Path:
+    path = Path(out) / "mixture-breaks.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps([asdict(s) for s in segments], indent=1), encoding="utf-8")
+    return path
+
+
+def write_breaks_patch(segments: list[Segment], out: Path,
+                       mixture_file: Path | None = None) -> Path:
+    """``<out>/mixture-breaks.patch``: unified diff of mixture.py, ``git apply`` from the repo root."""
+    mixture_file = mixture_file or render_synth.VOICING_FILE.with_name("mixture.py")
+    with open(mixture_file, newline="", encoding="utf-8") as f:
+        old = f.read()
+    new = patched_mixture_source(old, segments)
+    diff = difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True),
+                                f"a/{MIXTURE_REPO_PATH}", f"b/{MIXTURE_REPO_PATH}")
+    path = Path(out) / "mixture-breaks.patch"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        f.write("".join(diff))
+    return path
+
+
+def compare_with_formula(segments: list[Segment]) -> list[str]:
+    """One line per segment: detected ranks against the formula's at the segment's first note."""
+    from fractions import Fraction
+
+    from sound.synth import mixture
+    saved, mixture.BREAKS = mixture.BREAKS, ()
+    try:
+        return [f"{s.first}-{s.last}: ranks {s.ranks}; formula "
+                f"{mixture.composition(s.first, Fraction(2), len(s.ranks))}" for s in segments]
+    finally:
+        mixture.BREAKS = saved

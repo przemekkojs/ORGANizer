@@ -91,3 +91,29 @@ def test_detect_on_audio_samples():
     segs = breaks.detect(samples)
     assert [s.ranks for s in segs] == sets
     assert [s.first for s in segs] == [36, 48, 60]
+
+
+def test_breaks_patch_applies_and_roundtrips(tmp_path):
+    import importlib.util
+    import subprocess
+    from pathlib import Path
+    src = Path(breaks.render_synth.VOICING_FILE).with_name("mixture.py")
+    work = tmp_path / "repo"
+    (work / "sound" / "synth").mkdir(parents=True)
+    copy = work / "sound" / "synth" / "mixture.py"
+    copy.write_bytes(src.read_bytes())
+    segs = [breaks.Segment(36, 47, (4, 6, 8, 12)), breaks.Segment(48, 59, (3, 4, 6, 8))]
+    patch = breaks.write_breaks_patch(segs, tmp_path / "out", mixture_file=copy)
+    subprocess.run(["git", "init", "-q"], cwd=work, check=True)
+    subprocess.run(["git", "apply", "--ignore-whitespace", str(patch)], cwd=work, check=True)
+    spec = importlib.util.spec_from_file_location("mixture_patched", copy)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.BREAKS == ((36, (4, 6, 8, 12)), (48, (3, 4, 6, 8)))
+
+
+def test_cli_help_lists_mixture_breaks():
+    import subprocess
+    import sys
+    out = subprocess.run([sys.executable, "-m", "tools.voice_fit", "--help"], capture_output=True, text=True)
+    assert "mixture-breaks" in out.stdout

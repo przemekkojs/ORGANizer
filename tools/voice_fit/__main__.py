@@ -37,6 +37,10 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--out", default="renders/fit")
     x.add_argument("--trials", type=int, default=300)
     x.add_argument("--jobs", type=int, default=4)
+    b = sub.add_parser("mixture-breaks", help="find a mixture's break notes and ranks per segment from its recordings")
+    b.add_argument("--samples", default="fit_samples")
+    b.add_argument("--out", default="renders/fit")
+    b.add_argument("--min-len", type=int, default=6)
     r = sub.add_parser("report", help="report, patch and A/B renders of a finished fit")
     r.add_argument("--type", required=True, choices=(*TYPES, "all"))
     r.add_argument("--samples", default="fit_samples")
@@ -66,6 +70,14 @@ def main(argv: list[str] | None = None) -> int:
             result, _ = load_result(path)
             attack = fit_attack(Path(args.samples), t, result.best, args.trials, args.jobs, Path(args.out))
             print(save_result(result, path, attack))
+    elif args.command == "mixture-breaks":
+        from tools.voice_fit import breaks
+        from tools.voice_fit.samples import discover, load_sample
+        samples = [load_sample(p, "mixture") for p in discover(Path(args.samples), "mixture")]
+        segments = breaks.detect(samples, args.min_len)
+        print("\n".join(breaks.compare_with_formula(segments)))
+        print(breaks.write_breaks(segments, Path(args.out)))
+        print(breaks.write_breaks_patch(segments, Path(args.out)))
     elif args.command == "mixture":
         from tools.voice_fit.mixture_fit import fit_mixture
         fit = fit_mixture(Path(args.samples), args.trials, args.jobs, Path(args.out))
