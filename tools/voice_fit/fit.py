@@ -22,6 +22,10 @@ PLATEAU_GAP = 0.15
 EARLY_WINDOW = 30
 EARLY_TOL = 0.01
 ATTACK_EARLY_TOL = 0.1  # dB
+HARMONICS = 32
+TABLE_FLOOR = 10.0 ** (-70.0 / 20.0)  # harmonics below -70 dB of the note's peak are ignored
+TABLE_LIMIT_DB = 24.0
+MIN_TABLE_NOTES = 3
 
 
 @dataclass
@@ -34,7 +38,8 @@ class FitResult:
     voice_type: str = ""
     trials: int = 0
     skipped: dict[int, str] = field(default_factory=dict)
-    shape_sc: dict[int, float] = field(default_factory=dict)  # per-note gain instead of one per type
+    fixed_gain_sc: dict[int, float] = field(default_factory=dict)  # SC with one gain for the whole type
+    level_db: dict[int, float] = field(default_factory=dict)  # per-note level of the recording vs the type gain
 
 
 class EarlyStop:
@@ -89,30 +94,52 @@ class Evaluator:
         return {s.midi: avg_spectrum(one(s), s.rate, analysis_f0(s)) for s in samples}
 
     def gain(self, syn: dict[int, np.ndarray]) -> float:
-        return fit_gain([self.refs[m] for m in syn], [syn[m] for m in syn])
+        """One gain (dB) for the type: the median of the per-note gains."""
+        return float(np.median(list(self.note_gains(syn).values())))
+
+    def note_gains(self, syn: dict[int, np.ndarray]) -> dict[int, float]:
+        return {m: fit_gain([self.refs[m]], [y]) for m, y in syn.items()}
 
     def train_score(self, candidate: TypeVoicing) -> tuple[float, float]:
+        """Mean objective over the training notes, each with its own gain (shape only)."""
         syn = self.synth(candidate, self.train)
-        gain_db = self.gain(syn)
-        g = 10.0 ** (gain_db / 20.0)
-        return float(np.mean([objective(self.refs[m], g * y) for m, y in syn.items()])), gain_db
+        gains = self.note_gains(syn)
+        score = float(np.mean([objective(self.refs[m], 10.0 ** (gains[m] / 20.0) * y) for m, y in syn.items()]))
+        return score, float(np.median(list(gains.values())))
 
     def shape_only(self, candidate: TypeVoicing) -> dict[int, float]:
-        """SC with a gain per note: what is left when recording level differences are ignored."""
-        out = {}
-        for samples in (self.train, self.held):
-            for m, y in self.synth(candidate, samples).items():
-                g = 10.0 ** (fit_gain([self.refs[m]], [y]) / 20.0)
-                out[m] = spectral_convergence(self.refs[m], g * y)
-        return out
+        """SC with one gain for the whole type: recording level differences count as error."""
+        syn = self.synth(candidate, self.train + self.held)
+        g = 10.0 ** (self.gain({m: syn[m] for m in (s.midi for s in self.train)}) / 20.0)
+        return {m: spectral_convergence(self.refs[m], g * y) for m, y in syn.items()}
 
-    def final(self, candidate: TypeVoicing) -> tuple[dict[int, float], dict[int, float], float]:
+    def table_update(self, candidate: TypeVoicing) -> tuple[float, ...]:
+        """``candidate``'s harmonic table plus the median dB gap (reference over synth) per harmonic."""
+        syn = self.synth(candidate, self.train)
+        gains = {m: 10.0 ** (v / 20.0) for m, v in self.note_gains(syn).items()}
+        old = candidate.params.harmonic_db or (0.0,) * HARMONICS
+        out = []
+        for n in range(HARMONICS):
+            gaps = []
+            for m, y in syn.items():
+                ref, scaled = self.refs[m], gains[m] * y
+                floor = TABLE_FLOOR * max(ref.max(), scaled.max())
+                if ref[n] > floor and scaled[n] > floor:
+                    gaps.append(20.0 * np.log10(ref[n] / scaled[n]))
+            step = float(np.median(gaps)) if len(gaps) >= MIN_TABLE_NOTES else 0.0
+            out.append(float(np.clip(old[n] + step, -TABLE_LIMIT_DB, TABLE_LIMIT_DB)))
+        return tuple(out)
+
+    def final(self, candidate: TypeVoicing) -> tuple[dict[int, float], dict[int, float], float, dict[int, float]]:
+        """(train SC, hold-out SC, type gain dB, per-note level dB re the type gain); one gain per note."""
         syn_train = self.synth(candidate, self.train)
-        gain_db = self.gain(syn_train)
-        g = 10.0 ** (gain_db / 20.0)
-        train = {m: spectral_convergence(self.refs[m], g * y) for m, y in syn_train.items()}
-        held = {m: spectral_convergence(self.refs[m], g * y) for m, y in self.synth(candidate, self.held).items()}
-        return train, held, gain_db
+        syn_held = self.synth(candidate, self.held)
+        gains = {**self.note_gains(syn_train), **self.note_gains(syn_held)}
+        type_gain = float(np.median([gains[s.midi] for s in self.train]))
+
+        def sc(syn):
+            return {m: spectral_convergence(self.refs[m], 10.0 ** (gains[m] / 20.0) * y) for m, y in syn.items()}
+        return sc(syn_train), sc(syn_held), type_gain, {m: g - type_gain for m, g in gains.items()}
 
 
 def _worker(kind: str, root: str, voice_type: str, name: str, storage: str, seed: int, trials: int,
@@ -146,12 +173,12 @@ def _worker(kind: str, root: str, voice_type: str, name: str, storage: str, seed
 
 
 def _run_study(kind: str, root: Path, voice_type: str, trials: int, jobs: int, out: Path, seed: int,
-               params: SpectrumParams):
+               params: SpectrumParams, tag: str = ""):
     import optuna
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    name = f"{voice_type}-{kind}"
+    name = f"{voice_type}-{kind}{tag}"
     db = out / (name + ".db")
     for n in range(100):  # every run starts a fresh study: old trials belong to other data or constants
         try:
@@ -170,19 +197,43 @@ def _run_study(kind: str, root: Path, voice_type: str, trials: int, jobs: int, o
     return optuna.load_study(study_name=name, storage=storage)
 
 
-def fit_type(samples_root: Path, voice_type: str, trials: int, jobs: int, out: Path, seed: int = 1) -> FitResult:
+def _score(result_train: dict[int, float], held: dict[int, float]) -> float:
+    pool = held or result_train
+    return float(np.mean(list(pool.values())))
+
+
+def fit_type(samples_root: Path, voice_type: str, trials: int, jobs: int, out: Path, seed: int = 1,
+             table: bool = True) -> FitResult:
+    """Smooth fit; then (``table``) a per-harmonic correction table and a refit around it.
+
+    The table is kept only when it lowers the hold-out SC (the training SC without hold-out notes).
+    """
     import optuna
     base = VOICINGS[voice_type]
-    study = _run_study("steady", samples_root, voice_type, trials, jobs, out, seed, base.params)
-    best = suggest(optuna.trial.FixedTrial(study.best_trial.params), voice_type, base)
     evaluator = Evaluator(Path(samples_root), voice_type)
-    train, held, gain_db = evaluator.final(best)
+
+    def best_of(study, start: TypeVoicing) -> TypeVoicing:
+        return suggest(optuna.trial.FixedTrial(study.best_trial.params), voice_type, start)
+
+    study = _run_study("steady", samples_root, voice_type, trials, jobs, out, seed, base.params)
+    best = best_of(study, base)
+    train, held, gain_db, levels = evaluator.final(best)
+    done = len([t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE])
+    if table:
+        cand = dataclasses.replace(best, params=dataclasses.replace(best.params, harmonic_db=evaluator.table_update(best)))
+        study2 = _run_study("steady", samples_root, voice_type, max(10, trials // 2), jobs, out, seed + 100,
+                            cand.params, tag="-table")
+        refit = best_of(study2, cand)
+        refit = dataclasses.replace(refit, params=dataclasses.replace(refit.params, harmonic_db=evaluator.table_update(refit)))
+        t2, h2, g2, l2 = evaluator.final(refit)
+        done += len([t for t in study2.trials if t.state == optuna.trial.TrialState.COMPLETE])
+        if _score(t2, h2) < _score(train, held):
+            best, train, held, gain_db, levels = refit, t2, h2, g2, l2
     mean_train = float(np.mean(list(train.values())))
     mean_held = float(np.mean(list(held.values()))) if held else mean_train
     plateau = mean_held > PLATEAU_HOLDOUT_SC or mean_held - mean_train > PLATEAU_GAP
-    done = [t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE]
-    return FitResult(train, held, best, gain_db, plateau, voice_type, len(done), evaluator.skipped,
-                     evaluator.shape_only(best))
+    return FitResult(train, held, best, gain_db, plateau, voice_type, done, evaluator.skipped,
+                     evaluator.shape_only(best), levels)
 
 
 def fit_attack(samples_root: Path, voice_type: str, steady: TypeVoicing, trials: int, jobs: int,

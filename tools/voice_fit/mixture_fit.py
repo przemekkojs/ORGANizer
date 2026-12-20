@@ -70,13 +70,13 @@ def fit_mixture(samples_root: Path, trials: int, jobs: int, out: Path, seed: int
     best = suggest(optuna.trial.FixedTrial(study.best_trial.params), "mixture", base)
     evaluator = Evaluator(Path(samples_root), "mixture")
     evaluator.mix = (study.best_trial.params["mix_top_hz"], study.best_trial.params["rank_fall_db"])
-    train, held, gain_db = evaluator.final(best)
+    train, held, gain_db, levels = evaluator.final(best)
     mean_train = float(np.mean(list(train.values())))
     mean_held = float(np.mean(list(held.values()))) if held else mean_train
     plateau = mean_held > PLATEAU_HOLDOUT_SC or mean_held - mean_train > PLATEAU_GAP
     done = [t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE]
     result = FitResult(train, held, best, gain_db, plateau, "mixture", len(done), evaluator.skipped,
-                       evaluator.shape_only(best))
+                       evaluator.shape_only(best), levels)
     unsupported = unsupported_ranks(ladder)
     if unsupported:
         print(f"warning: the engine ladder cannot play ranks {unsupported} (harmonics of the 8' key)", file=sys.stderr)

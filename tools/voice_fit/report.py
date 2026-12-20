@@ -99,7 +99,7 @@ def write_patch(result: FitResult, out: Path, attack: TypeVoicing | None = None,
 
 def _constants(v: TypeVoicing, attack: TypeVoicing | None) -> dict[str, object]:
     out = {k: getattr(v.params, k) for k in ("slope", "tilt", "formant_hz", "formant_width_hz",
-                                              "formant_gain", "low_weights", "tail_slope") if getattr(v.params, k)}
+                                              "formant_gain", "low_weights", "tail_slope", "harmonic_db") if getattr(v.params, k)}
     if attack is not None:
         out.update({k: getattr(attack, k) for k in ATTACK_FIELDS})
     return out
@@ -113,9 +113,9 @@ def write_report(result: FitResult, current: TypeVoicing, out: Path, attack: Typ
     lines = [f"# Voice fit: {result.voice_type}", "",
              f"- trials: {result.trials}, gain: {result.gain_db:+.2f} dB",
              f"- mean SC train {mean(result.train_sc):.3f}, hold-out {mean(result.holdout_sc):.3f}"]
-    if result.shape_sc:
-        lines.append(f"- mean SC with a gain per note (recording level differences ignored): "
-                     f"{float(np.mean(list(result.shape_sc.values()))):.3f}")
+    if result.fixed_gain_sc:
+        lines.append(f"- mean SC with ONE gain for the whole type (level differences between notes count as error): "
+                     f"{float(np.mean(list(result.fixed_gain_sc.values()))):.3f}")
     if result.plateau:
         lines.append("- **PLATEAU**: the model cannot express this recording well (hold-out SC high or far above "
                      "training SC); do not trust the constants blindly.")
@@ -127,11 +127,23 @@ def write_report(result: FitResult, current: TypeVoicing, out: Path, attack: Typ
     lines += [f"| {m} | {kind} | {sc:.3f} |" for sc, m, kind in worst]
     lines += ["", "## Constants (current -> fitted)", "", "| name | current | fitted |", "|---|---|---|"]
     before, after = _constants(current, None), _constants(result.best, attack)
+    def show(v):
+        if isinstance(v, tuple):
+            return "(" + ", ".join(f"{x:.3g}" for x in v) + ")"
+        return f"{v:.4g}" if isinstance(v, float) else str(v)
+
     for name in sorted(set(before) | set(after)):
-        lines.append(f"| {name} | {before.get(name, '-')} | {after.get(name, '-')} |")
+        lines.append(f"| {name} | {show(before[name]) if name in before else '-'} | "
+                     f"{show(after[name]) if name in after else '-'} |")
     lines += ["", "## SC per note", "", "| MIDI | set | SC |", "|---|---|---|"]
     rows = [(m, "train", sc) for m, sc in result.train_sc.items()] + [(m, "hold-out", sc) for m, sc in result.holdout_sc.items()]
     lines += [f"| {m} | {kind} | {sc:.3f} |" for m, kind, sc in sorted(rows)]
+    if result.level_db:
+        lines += ["", "## Level of each recording vs the type gain (dB)", "",
+                  "The fit scores spectral shape with a gain per note; this is what the synth would still need as a "
+                  "level-versus-pitch curve (the synth gives every note the same power).", "",
+                  "| MIDI | dB |", "|---|---|"]
+        lines += [f"| {m} | {v:+.1f} |" for m, v in sorted(result.level_db.items())]
     csv_path = out / f"{result.voice_type}-harmonics.csv"
     if csv_path.exists():
         above = [float(r["above_h32_db"]) for r in csv.DictReader(open(csv_path, newline="")) if r["above_h32_db"]]
@@ -170,7 +182,7 @@ def render_ab(result: FitResult, root: Path, out: Path, attack: TypeVoicing | No
 def save_result(result: FitResult, path: Path, attack: TypeVoicing | None = None) -> Path:
     data = {"voice_type": result.voice_type, "trials": result.trials, "gain_db": result.gain_db,
             "plateau": result.plateau, "train_sc": result.train_sc, "holdout_sc": result.holdout_sc,
-            "skipped": result.skipped, "shape_sc": result.shape_sc, "params": dataclasses.asdict(result.best.params),
+            "skipped": result.skipped, "level_db": result.level_db, "fixed_gain_sc": result.fixed_gain_sc, "params": dataclasses.asdict(result.best.params),
             "attack": {k: getattr(attack, k) for k in ATTACK_FIELDS} if attack else None}
     Path(path).write_text(json.dumps(data, indent=1), encoding="utf-8")
     return Path(path)
@@ -180,6 +192,7 @@ def load_result(path: Path) -> tuple[FitResult, TypeVoicing | None]:
     d = json.loads(Path(path).read_text(encoding="utf-8"))
     p = d["params"]
     p["low_weights"] = tuple(p["low_weights"])
+    p["harmonic_db"] = tuple(p.get("harmonic_db", ()))
     best = dataclasses.replace(VOICINGS[d["voice_type"]], params=SpectrumParams(**p))
     attack = None
     if d["attack"]:
@@ -187,5 +200,6 @@ def load_result(path: Path) -> tuple[FitResult, TypeVoicing | None]:
     result = FitResult({int(k): v for k, v in d["train_sc"].items()}, {int(k): v for k, v in d["holdout_sc"].items()},
                        best, d["gain_db"], d["plateau"], d["voice_type"], d["trials"],
                        {int(k): v for k, v in d["skipped"].items()},
-                       {int(k): v for k, v in d.get("shape_sc", {}).items()})
+                       {int(k): v for k, v in d.get("fixed_gain_sc", {}).items()},
+                       {int(k): v for k, v in d.get("level_db", {}).items()})
     return result, attack

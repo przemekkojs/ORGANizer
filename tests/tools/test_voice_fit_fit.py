@@ -55,18 +55,40 @@ def test_early_stop():
 
 
 def test_plateau_flag(tmp_path):
-    """Odd harmonics only, flat: no smooth slope can express it."""
+    """Random harmonic levels per note: neither a smooth slope nor a shared table can express them."""
     load_native_or_skip()
     folder = tmp_path / "principal"
     folder.mkdir()
+    rng = np.random.default_rng(5)
     for midi in NOTES:
         f0 = f0_of(midi)
         t = np.arange(RATE * 2) / RATE
-        x = sum(0.1 * np.sin(2 * np.pi * f0 * k * t) for k in range(1, 16, 2) if f0 * k < 20000)
+        x = sum(0.05 * 10 ** (rng.uniform(-15, 15) / 20) * np.sin(2 * np.pi * f0 * k * t)
+                for k in range(1, 17) if f0 * k < 20000)
         write_note(folder, midi, x)
     result = fit_type(tmp_path, "principal", trials=12, jobs=1, out=tmp_path / "out")
     assert result.plateau is True
     assert result.holdout_sc and result.train_sc
+
+
+def test_table_captures_shared_irregularity(tmp_path):
+    """Even harmonics 15 dB down on every note: a smooth model cannot, a harmonic table can."""
+    load_native_or_skip()
+    base = voicing.VOICINGS["principal"]
+    table = tuple(-15.0 if n % 2 == 0 else 0.0 for n in range(1, 33))
+    truth = dataclasses.replace(base, params=dataclasses.replace(base.params, harmonic_db=table))
+    folder = tmp_path / "principal"
+    folder.mkdir()
+    for midi in NOTES:
+        f0 = f0_of(midi)
+        s = Sample("principal", midi, None, RATE, np.zeros(1), slice(0, 1), slice(0, 1), f0, f0, ())
+        write_note(folder, midi, render_note(s, truth, 2.0))
+    smooth = fit_type(tmp_path, "principal", trials=10, jobs=1, out=tmp_path / "a", table=False)
+    full = fit_type(tmp_path, "principal", trials=10, jobs=1, out=tmp_path / "b")
+    mean = lambda r: np.mean(list(r.holdout_sc.values()))  # noqa: E731
+    assert mean(smooth) > 0.2
+    assert mean(full) < 0.1
+    assert full.best.params.harmonic_db[1] < -8.0 and full.best.params.harmonic_db[2] > -4.0
 
 
 def test_seed_reproducible(known_root, tmp_path):
@@ -83,7 +105,7 @@ def test_evaluator_splits_octaves(known_root):
 
 
 def test_second_run_is_a_fresh_study(known_root, tmp_path):
-    a = fit_type(known_root, "principal", trials=6, jobs=1, out=tmp_path, seed=3)
-    b = fit_type(known_root, "principal", trials=6, jobs=1, out=tmp_path, seed=3)
+    a = fit_type(known_root, "principal", trials=6, jobs=1, out=tmp_path, seed=3, table=False)
+    b = fit_type(known_root, "principal", trials=6, jobs=1, out=tmp_path, seed=3, table=False)
     assert a.trials == b.trials == 6
-    assert b.shape_sc and set(b.shape_sc) >= set(b.train_sc)
+    assert b.fixed_gain_sc and set(b.fixed_gain_sc) >= set(b.train_sc)

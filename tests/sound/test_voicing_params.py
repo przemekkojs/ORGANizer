@@ -29,3 +29,11 @@ def test_params_drive_spectrum():
     s = make_spectrum("mixture", steeper)
     assert s(4, 261.63) == pytest.approx(4 ** -3.0)
     assert voicing_for("principal").params.tilt == PITCH_TILT_PER_OCTAVE
+
+
+def test_harmonic_table_scales_harmonics():
+    plain = make_spectrum("principal", SpectrumParams(slope=1.5))
+    table = make_spectrum("principal", SpectrumParams(slope=1.5, harmonic_db=(0.0, -6.0206)))
+    assert table(1, 261.63) == plain(1, 261.63)
+    assert table(2, 261.63) == pytest.approx(0.5 * plain(2, 261.63), rel=1e-4)
+    assert table(5, 261.63) == plain(5, 261.63)

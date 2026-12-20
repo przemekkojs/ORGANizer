@@ -30,6 +30,7 @@ class SpectrumParams:
     low_weights: flute = absolute amplitudes of harmonics 2..4; principal = multipliers.
     tail_slope: flute decay beyond harmonic 4. fundamental: string level of harmonic 1.
     formant_*: string = flat boost between hz +- width; reed = gaussian added on top.
+    harmonic_db: correction in dB for harmonics 1..len (shared by every pitch); () = none.
     """
 
     slope: float = 1.0
@@ -40,9 +41,21 @@ class SpectrumParams:
     low_weights: tuple[float, ...] = ()
     tail_slope: float = 0.0
     fundamental: float = 0.0
+    harmonic_db: tuple[float, ...] = ()
 
 
 def make_spectrum(voice_type: str, p: SpectrumParams) -> Callable[[int, float], float]:
+    base = _make_base_spectrum(voice_type, p)
+    if not p.harmonic_db:
+        return base
+    factors = tuple(10.0 ** (db / 20.0) for db in p.harmonic_db)
+
+    def corrected(n: int, f0: float) -> float:
+        return base(n, f0) * (factors[n - 1] if n <= len(factors) else 1.0)
+    return corrected
+
+
+def _make_base_spectrum(voice_type: str, p: SpectrumParams) -> Callable[[int, float], float]:
     if voice_type == "flute":
         def flute(n: int, f0: float) -> float:
             if n == 1:

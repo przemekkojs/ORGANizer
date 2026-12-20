@@ -197,15 +197,18 @@ Outputs go to `renders/fit/`. Nothing is written to `voicing.py`: apply the patc
 `B-fitted`.
 
 Metric: the spectral convergence `||ref - syn|| / ||ref||` of the time-averaged amplitudes of
-harmonics 1..32 (+ 0.02 x LSD in dB) of the steady part, one least-squares gain per type, no
-per-note level matching. Each candidate is rendered through the real core and engine with detune,
+harmonics 1..32 (+ 0.02 x LSD in dB) of the steady part, with a least-squares gain per note (shape
+only; the recordings differ by several dB from note to note and the synth gives every note the
+same power, so the report lists each note's level as a curve the synth still lacks). After the
+smooth fit a per-harmonic correction table (`SpectrumParams.harmonic_db`, shared by all pitches)
+is estimated from the median dB gaps and the fit is refined around it; it is kept only if the
+hold-out SC drops. The report also gives the SC with one gain for the whole type. Each candidate is rendered through the real core and engine with detune,
 drift and harmonic jitter off and A4 set so the key sits at the sample's measured pitch. The
 hold-out is whole octaves (MIDI 36-47 and 72-83). The study stops when the best value improved by
 less than 0.01 over 30 trials; a `plateau` flag (hold-out SC above 0.35 or 0.15 above the training
 SC) means the model cannot express the recording.
 
-Limits: one gain per type means note-to-note level differences in the recordings count as error;
-the report also gives the SC with a gain per note. The model is smooth (a power-law slope, a tilt, one formant); pipe-to-pipe irregularities
+Limits: the model is a smooth curve plus the shared table (a power-law slope, a tilt, one formant); pipe-to-pipe irregularities
 (notches, a strong second harmonic) are outside it, so SC stays well above 0.01 on real samples.
 The attack fit identifies the fundamental band's time constant; the upper bands are below the
 noise. Mixture ranks must be on the engine ladder (`mixture.LADDER`); `mixture` warns otherwise.
