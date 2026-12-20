@@ -10,7 +10,7 @@ processing.
 Python 3.11 or newer is required.
 
 ```powershell
-python -m pip install -r requirements.txt
+python -m pip install -r requirements-dev.txt
 python tools/build_engine.py
 python -m organizer.main
 ```
@@ -420,7 +420,7 @@ attack and release times, the bass-treble progression and, for mixtures, the
 number of choruses (Auto = by footage). Changes are heard at once, also on held
 notes, and are stored in the profile. **Reset to defaults** clears them,
 **Revert** restores the values the dialog opened with.
-`python -m tools.render_synth --type principal --notes 36,60` renders WAV
+`python -m tools.dev.render_synth --type principal --notes 36,60` renders WAV
 files of the current sound for listening.
 
 ## Voice library
@@ -430,7 +430,7 @@ Hauptwerk sample sets into a voice library folder: `~/.organizer/library`, or
 the folder chosen in Preferences. An import copies the sample files there; the
 installed set is only read. Copying samples is your own responsibility under the
 license of the sample set. The command line tool
-`python -m tools.sampler_import --definition NAME [--stops "Principal 8,..."]`
+`python -m tools.dev.sampler_import --definition NAME [--stops "Principal 8,..."]`
 still works too.
 
 ### Create an instrument from a sample set
@@ -493,5 +493,5 @@ whether they are locked in RAM (an unlocked set can be paged out and stutter).
 The interface is styled by a shared QSS stylesheet plus JSON themes (`organizer/themes/`: Graphite
 default, Light, Midnight), applied at startup and switchable at runtime without recreating the window.
 Messages, confirmations and prompts use custom frameless dialogs (no native message boxes, no system
-sounds). See [docs/ui-theming.md](docs/ui-theming.md) for adding themes, editing the JSON files and
+sounds). See [docs/guides/ui-theming.md](docs/guides/ui-theming.md) for adding themes, editing the JSON files and
 replacing icons.

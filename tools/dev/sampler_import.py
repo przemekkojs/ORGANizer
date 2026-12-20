@@ -1,6 +1,6 @@
 """Import stops of an installed Hauptwerk set into the voice library (read-only source).
 
-``python -m tools.sampler_import --definition NAME [--root PATH] [--perspective P]
+``python -m tools.dev.sampler_import --definition NAME [--root PATH] [--perspective P]
 [--stops "Montre 8,Bourdon 16"] [--library PATH]``
 
 ``NAME`` matches the start of the definition's file name or organ name (case

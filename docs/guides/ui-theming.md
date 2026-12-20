@@ -1,6 +1,6 @@
 # Theming, dialogs and silent notifications
 
-Design and rationale: [`docs/specs/ui-theming-system.md`](specs/ui-theming-system.md).
+Design and rationale: [`docs/guides/ui-theming-system.md`](ui-theming-system.md).
 
 ## Layout
 

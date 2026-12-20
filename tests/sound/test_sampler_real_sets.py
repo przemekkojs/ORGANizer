@@ -5,7 +5,7 @@ import pytest
 from tests.sound.conftest import native  # noqa: F401
 from tests.sound.fakes import FakeProbe
 from tests.sound.test_sampler_end_to_end import BLOCK, SR, Rig
-from tools.voicelib_survey import DEFAULT_ROOT as ROOT
+from tools.dev.voicelib_survey import DEFAULT_ROOT as ROOT
 from sound.protocol import NoteEvent
 from voicelib import (ImportChoices, Library, SampleSetSource, build_preview, run_import,
                       scan_installation)
