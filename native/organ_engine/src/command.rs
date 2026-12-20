@@ -13,6 +13,7 @@ use rtrb::{Consumer, Producer, PushError, RingBuffer};
 
 use crate::bus::BusParam;
 use crate::params::PARAM_BLOCK_LEN;
+use crate::reverb::Convolver;
 use crate::source::{Source, SourceId, StartParams};
 use crate::MAX_SOURCES;
 
@@ -20,6 +21,9 @@ use crate::MAX_SOURCES;
 pub const COMMAND_CAPACITY: usize = 16384;
 /// Capacity of the garbage ring.
 pub const GARBAGE_CAPACITY: usize = 4096;
+
+/// Capacity of the reverb garbage ring.
+pub const REVERB_GARBAGE_CAPACITY: usize = 8;
 
 /// A source the audio side no longer uses, on its way back to be dropped.
 pub type Garbage = (SourceId, Arc<dyn Source>);
@@ -38,6 +42,14 @@ pub enum Command {
     Release(u64),
     ReleaseAll,
     SetMaster(f32),
+    /// Install a convolver (`None` = reverb off); the old one goes back
+    /// through the reverb garbage ring.
+    SetReverb(Option<Box<Convolver>>),
+    /// Linear dry and room (wet) gains.
+    SetMix {
+        dry: f32,
+        room: f32,
+    },
     SetMaxPolyphony(u32),
     SetSampleRate(u32),
     SetBusParam {
@@ -64,8 +76,14 @@ pub struct Controller {
     producer: Producer<Command>,
     backlog: VecDeque<Command>,
     garbage: Consumer<Garbage>,
+    reverb_garbage: Option<Consumer<Box<Convolver>>>,
     free_ids: Vec<u32>,
     next_id: u32,
+}
+
+/// The ring on which the audio side returns replaced convolvers.
+pub fn reverb_ring() -> (Producer<Box<Convolver>>, Consumer<Box<Convolver>>) {
+    RingBuffer::new(REVERB_GARBAGE_CAPACITY)
 }
 
 /// Both rings: the `Controller` and the audio side's ends.
@@ -76,6 +94,7 @@ pub fn channels() -> (Controller, Consumer<Command>, Producer<Garbage>) {
         producer,
         backlog: VecDeque::new(),
         garbage,
+        reverb_garbage: None,
         free_ids: Vec::new(),
         next_id: 0,
     };
@@ -83,6 +102,11 @@ pub fn channels() -> (Controller, Consumer<Command>, Producer<Garbage>) {
 }
 
 impl Controller {
+    /// The consumer end of the reverb garbage ring (`reverb_ring`).
+    pub fn attach_reverb_garbage(&mut self, ring: Consumer<Box<Convolver>>) {
+        self.reverb_garbage = Some(ring);
+    }
+
     /// Move as much of the backlog into the ring as fits, oldest first.
     pub fn push_backlog(&mut self) {
         while let Some(cmd) = self.backlog.pop_front() {
@@ -110,6 +134,11 @@ impl Controller {
     /// Drop every source the audio side handed back and free its id.
     pub fn drain_garbage(&mut self) -> Drained {
         let mut drained = Drained::default();
+        if let Some(ring) = self.reverb_garbage.as_mut() {
+            while let Ok(convolver) = ring.pop() {
+                drop(convolver);
+            }
+        }
         while let Ok((id, source)) = self.garbage.pop() {
             drained.sources += 1;
             drained.bytes += source.bytes() as u64;
