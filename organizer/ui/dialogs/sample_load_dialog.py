@@ -19,7 +19,9 @@ class SampleLoadDialog(BaseDialog):
         self.stage_label.setWordWrap(True)
         self.progress = QProgressBar(self.surface)
         self.progress.setObjectName("sample-load-progress")
-        self.progress.setTextVisible(False)
+        self.progress.setRange(0, 1000)
+        self.progress.setFormat("%p%")
+        self.progress.setTextVisible(True)
         self.error_label = QLabel(self.surface)
         self.error_label.setObjectName("dialog-error")
         self.error_label.setWordWrap(True)
@@ -35,7 +37,7 @@ class SampleLoadDialog(BaseDialog):
         self.setWindowTitle("Loading samples")
         self.title_label.setText("Loading samples")
         self.stage_label.setText("Loading samples...")
-        self.progress.setRange(0, 0)
+        self.progress.setValue(0)
         self.progress.show()
         self.error_label.clear()
         self.error_label.hide()
@@ -46,17 +48,20 @@ class SampleLoadDialog(BaseDialog):
     def set_progress(self, p) -> None:
         if p.phase == "headers":
             self.stage_label.setText("Reading voice files...")
-            self.progress.setRange(0, max(1, p.total))
-            self.progress.setValue(p.done)
+            self._set_fraction(p.done, p.total)
         elif p.phase == "free":
             self.stage_label.setText("Freeing samples...")
-            self.progress.setRange(0, 0)
+            self.progress.setValue(0)
         else:
             self.stage_label.setText(
                 f"Loading samples: {p.done} / {p.total} files, "
                 f"{p.bytes_done / _GIB:.1f} / {p.bytes_total / _GIB:.1f} GB")
-            self.progress.setRange(0, max(1, p.bytes_total))
-            self.progress.setValue(min(p.bytes_done, max(1, p.bytes_total)))
+            self._set_fraction(p.bytes_done, p.bytes_total)
+
+    def _set_fraction(self, done: int, total: int) -> None:
+        """Per-mille scale: byte counts exceed the 32-bit range of QProgressBar."""
+        fraction = min(1.0, done / total) if total > 0 else 0.0
+        self.progress.setValue(int(fraction * 1000))
 
     def show_result(self, finished) -> None:
         if finished.status in ("ok", "cancelled"):
