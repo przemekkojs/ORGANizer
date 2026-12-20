@@ -1707,7 +1707,7 @@ def test_crescendo_active_follows_a_latching_device_that_does_not_echo(tmp_path)
         return [
             box.isChecked()
             for box in window.crescendo_body.parentWidget().findChildren(QCheckBox)
-            if box.text() == "Active"
+            if box.objectName() == "controller-active"
         ]
 
     try:
@@ -1897,5 +1897,59 @@ def test_startup_sends_assigned_tremolo_state(tmp_path):
         _settle(setup.app)
         assert [0x94, 40, 127] in _host_sent(setup)[before:]
         assert _sent(setup, "a") == [[0x94, 40, 127]]
+    finally:
+        setup.midi.shutdown()
+
+
+def _mirror_pulse_back(setup, name):
+    """A device that echoes every message it receives (a confirmer)."""
+    messages = [list(m) for m in setup.devices[name].output_endpoint._port.sent]
+    for message in messages:
+        _fire(setup, name, message)
+    return messages
+
+
+def test_combination_next_steps_once_when_pulse_is_mirrored(tmp_path):
+    setup = _controller_setup(tmp_path)
+    try:
+        cid = midi_control_id("combination", "next")
+        setup.organ.set_midi_assignment(
+            cid, MidiControlAssignment(2, 72, ["controller-a"])
+        )
+        setup.connect()
+        calls = []
+        setup.window._combination_actions[cid] = lambda: calls.append(1)
+        _fire(setup, "a", [0x91, 72, 100])
+        assert calls == [1]
+        pulse = _mirror_pulse_back(setup, "a")
+        assert [0x91, 72, 100] in pulse  # the pulse did reach the device
+        assert calls == [1]
+        _fire(setup, "a", [0x81, 72, 0])  # the release never runs an action
+        assert calls == [1]
+        # A second, real press steps again.
+        _fire(setup, "a", [0x91, 72, 100])
+        assert calls == [1, 1]
+    finally:
+        setup.midi.shutdown()
+
+
+def test_combination_held_press_does_not_repeat(tmp_path):
+    # A device that holds the Note On (no Off yet) while its mirror of the
+    # pulse arrives, repeatedly.
+    setup = _controller_setup(tmp_path)
+    try:
+        cid = midi_control_id("combination", "previous")
+        setup.organ.set_midi_assignment(
+            cid, MidiControlAssignment(2, 73, ["controller-a"])
+        )
+        setup.connect()
+        calls = []
+        setup.window._combination_actions[cid] = lambda: calls.append(1)
+        _fire(setup, "a", [0x91, 73, 100])
+        for _ in range(3):
+            setup.devices["a"].output_endpoint._port.sent[:] = []
+            setup.midi.pulse_control_output(cid)  # app-side pulse again
+            _mirror_pulse_back(setup, "a")
+        assert calls == [1]
     finally:
         setup.midi.shutdown()

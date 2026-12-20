@@ -333,3 +333,95 @@ def test_settings_save_failure_is_not_fatal(tmp_path):
     blocker = tmp_path / "file"
     blocker.write_text("x", encoding="utf-8")
     UiSettings(blocker / "ui-settings.json").save_theme("light")
+
+
+# ---- combo box chevron ----------------------------------------------------
+
+def test_stylesheet_uses_arrow_image_not_border_triangle():
+    _app()
+    manager = ThemeManager()
+    sheet = manager.stylesheet()
+    arrow = sheet.split("QComboBox::down-arrow", 1)[1].split("}", 1)[0]
+    assert "image: url(" in arrow
+    assert "border-top: 5px solid" not in arrow
+
+
+def test_arrow_down_file_exists_and_follows_theme():
+    from PySide6.QtGui import QImage
+
+    _app()
+    manager = ThemeManager()
+    first = manager.arrow_down_path()
+    assert first.is_file()
+    manager.set_theme("light")
+    second = manager.arrow_down_path()
+    assert second.is_file()
+    assert manager.color("text_secondary") != QColor(
+        load_theme(THEMES, "graphite").colors["text_secondary"]
+    )
+
+    def dominant(path):
+        image = QImage(str(path))
+        assert not image.isNull()
+        for y in range(image.height()):
+            for x in range(image.width()):
+                color = image.pixelColor(x, y)
+                if color.alpha() > 200:
+                    return color.name()
+        raise AssertionError("no opaque pixel")
+
+    assert dominant(first) != dominant(second)
+
+
+# ---- text inset of spin boxes ---------------------------------------------
+
+def _first_text_column(widget) -> int:
+    widget.resize(200, 30)
+    widget.show()
+    QApplication.processEvents()
+    image = widget.grab().toImage()
+    background = image.pixelColor(100, 15)
+    for x in range(4, 120):
+        for y in range(9, 21):
+            c = image.pixelColor(x, y)
+            if (abs(c.red() - background.red()) + abs(c.green() - background.green())
+                    + abs(c.blue() - background.blue())) > 120:
+                return x
+    raise AssertionError("no text pixel")
+
+
+def test_spinbox_text_starts_where_combo_text_starts():
+    from PySide6.QtWidgets import QComboBox
+
+    from organizer.ui.widgets.safe_inputs import SafeDoubleSpinBox, SafeSpinBox
+
+    app = _app()
+    previous = app.styleSheet()
+    manager = ThemeManager()
+    manager.apply(app)
+    try:
+        combo = QComboBox()
+        combo.addItem("Wwww")
+        spin = SafeSpinBox()
+        spin.setRange(0, 99999)
+        spin.setValue(8888)
+        double = SafeDoubleSpinBox()
+        double.setRange(0, 99999)
+        double.setValue(8888)
+        expected = _first_text_column(combo)
+        assert abs(_first_text_column(spin) - expected) <= 1
+        assert abs(_first_text_column(double) - expected) <= 1
+    finally:
+        app.setStyleSheet(previous)
+
+
+def test_every_theme_defines_row_stripe_role():
+    from organizer.ui.theming.theme import OPTIONAL_COLOR_ROLES
+    assert "row_stripe" in OPTIONAL_COLOR_ROLES
+    for name in ("graphite", "light", "midnight"):
+        raw = json.loads((THEMES / name / "colors.json").read_text(encoding="utf-8"))
+        assert QColor(raw["row_stripe"]).isValid(), name
+        assert raw["row_stripe"] != raw["surface"], name
+        assert "stripe" in build_stylesheet(
+            STYLES, theme_mapping(load_theme(THEMES, name))
+        )

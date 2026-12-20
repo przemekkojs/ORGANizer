@@ -836,3 +836,17 @@ def test_unexpected_exit_in_exclusive_does_not_fall_back(setup):
     assert setup.service.status == "error"
     assert setup.fallbacks == []
     assert setup.service.settings.driver == "wasapi-exclusive"
+
+
+def test_level_follows_stats_and_is_zero_when_stopped(setup):
+    levels = []
+    setup.service.level_changed.connect(levels.append)
+    assert setup.service.level == 0.0
+    setup.run()
+    setup.process.outbox.append(Stats(1, 0, False, 0.42))
+    setup.service.poll()
+    assert setup.service.level == 0.42
+    assert levels[-1] == 0.42
+    setup.service.stop()
+    assert setup.service.level == 0.0
+    assert levels[-1] == 0.0

@@ -23,7 +23,7 @@ class ControllerManager:
         name = required_name(name)
         if kind != "Combinations" and not 0 <= cc <= 127:
             raise ValueError("MIDI CC must be between 0 and 127")
-        if kind in ("Combinations", "Crescendo") and not is_assigned(device_id):
+        if kind == "Combinations" and not is_assigned(device_id):
             raise ValueError(f"A {kind} object needs a MIDI device")
         if kind == "Combinations":
             self._ctx.host._validate_combinations_device(device_id)
@@ -32,10 +32,16 @@ class ControllerManager:
             controller = ControllerObject(new_id(), name, device_id, cc)
             self._ctx.state.combinations = controller
         elif kind == "Crescendo":
-            if self._ctx.state.crescendo is not None:
-                raise ValueError("Only one Crescendo object can exist")
-            controller = ControllerObject(new_id(), name, device_id, cc)
-            self._ctx.state.crescendo = controller
+            # There is only ever one Crescendo, created with the profile and
+            # needing no device: "adding" one configures that object.
+            controller = self._ctx.state.crescendo
+            if controller is None:
+                controller = ControllerObject(new_id(), name, device_id, cc)
+                self._ctx.state.crescendo = controller
+            else:
+                controller.name = name
+                controller.device_id = device_id
+                controller.cc = cc
         elif kind == "Swell":
             controller = ControllerObject(new_id(), name, device_id, cc)
             self._ctx.state.swells.append(controller)
@@ -62,8 +68,7 @@ class ControllerManager:
             if self._ctx.state.combinations and self._ctx.state.combinations.object_id == object_id:
                 self._ctx.state.combinations = None
         elif kind == "Crescendo":
-            if self._ctx.state.crescendo and self._ctx.state.crescendo.object_id == object_id:
-                self._ctx.state.crescendo = None
+            raise ValueError("The Crescendo cannot be removed")
         elif kind == "Swell":
             self._ctx.state.swells = [
                 item for item in self._ctx.state.swells if item.object_id != object_id
@@ -114,7 +119,7 @@ class ControllerManager:
         ):
             active = None  # applied when the engine confirms
         if device_id is not None:
-            if kind != "Swell" and not is_assigned(device_id):
+            if kind in ("Combinations", "General Swell") and not is_assigned(device_id):
                 raise ValueError(f"A {kind} object needs a MIDI device")
             if kind == "Combinations":
                 self._ctx.host._validate_combinations_device(device_id)

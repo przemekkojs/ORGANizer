@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 
 from organizer.models import VOICE_TYPE_LABELS, Voice, VoiceType
 from organizer.models.voice_types import normalize_footage
+from organizer.ui.widgets.safe_inputs import SafeComboBox
 
 
 class VoiceDialog(QDialog):
@@ -18,7 +19,7 @@ class VoiceDialog(QDialog):
         self.setWindowTitle("Voice settings")
         self.name_input = QLineEdit(voice.name if voice else "")
         self.name_input.setObjectName("voice-name")
-        self.type_input = QComboBox()
+        self.type_input = SafeComboBox()
         self.type_input.setObjectName("voice-type")
         for voice_type in VoiceType:
             self.type_input.addItem(VOICE_TYPE_LABELS[voice_type], voice_type)

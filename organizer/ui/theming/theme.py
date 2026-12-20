@@ -31,6 +31,7 @@ OPTIONAL_COLOR_ROLES = (
     "warning",
     "info",
     "selection",
+    "row_stripe",
     "toggle_on",
     "toggle_on_flute",
     "toggle_on_principal",

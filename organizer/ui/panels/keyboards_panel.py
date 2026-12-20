@@ -7,7 +7,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
-    QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -29,6 +28,7 @@ from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
 from organizer.ui.coupler_order import ordered_coupler_groups
 from organizer.ui.labels import coupler_label as _coupler_label
 from organizer.ui.widgets.device_combo import DeviceComboBox
+from organizer.ui.widgets.safe_inputs import SafeComboBox
 
 
 class KeyboardsPanel:
@@ -72,7 +72,7 @@ class KeyboardsPanel:
                 warning.setWordWrap(True)
                 layout.addWidget(warning)
 
-            form = QFormLayout()
+            row = QHBoxLayout()
             device_combo = DeviceComboBox()
             device_combo.set_devices(
                 self.midi_service.device_infos,
@@ -84,20 +84,22 @@ class KeyboardsPanel:
                     else "Select MIDI device…"
                 ),
             )
-            form.addRow("Assigned MIDI device", device_combo)
-            swell_combo = QComboBox()
+            row.addWidget(QLabel("Assigned MIDI device"))
+            row.addWidget(device_combo, 1)
+            swell_combo = SafeComboBox()
             swell_combo.setObjectName("keyboard-swell")
             swell_combo.addItem("None", None)
             for swell in self.organ_service.state.swells:
                 swell_combo.addItem(swell.name, swell.object_id)
             index = swell_combo.findData(keyboard.swell_id)
             swell_combo.setCurrentIndex(max(index, 0))
-            form.addRow("Swell (Console header)", swell_combo)
+            row.addWidget(QLabel("Swell (Console header)"))
+            row.addWidget(swell_combo, 1)
             swell_combo.currentIndexChanged.connect(
                 lambda _index, item=keyboard, combo=swell_combo:
                     self._change_keyboard_swell(item, combo.currentData())
             )
-            layout.addLayout(form)
+            layout.addLayout(row)
             device_combo.currentIndexChanged.connect(
                 lambda _index, item=keyboard, combo=device_combo:
                     self._change_keyboard_device(item, combo.selected_device_id)
@@ -133,24 +135,7 @@ class KeyboardsPanel:
                 user_toggle.toggled.connect(
                     lambda enabled, item=coupler: self._toggle_coupler(item, enabled)
                 )
-                crescendo_toggle = QCheckBox("Crescendo")
-                crescendo_toggle.setChecked(coupler.crescendo_enabled)
-                crescendo_toggle.setEnabled(False)
-                self._crescendo_coupler_toggles.setdefault(
-                    coupler.key, []
-                ).append(crescendo_toggle)
-                general_toggle = QCheckBox("General")
-                general_toggle.setChecked(coupler.general_enabled is True)
-                general_toggle.setEnabled(False)
-                general_toggle.setToolTip(
-                    "Active because of the currently triggered General"
-                )
-                self._general_coupler_toggles.setdefault(
-                    coupler.key, []
-                ).append(general_toggle)
                 row.addWidget(user_toggle)
-                row.addWidget(crescendo_toggle)
-                row.addWidget(general_toggle)
                 row.addStretch(1)
                 layout.addLayout(row)
             self.coupler_body.addWidget(group)
@@ -314,16 +299,4 @@ class KeyboardsPanel:
         for toggle in getattr(self, "_coupler_toggles", {}).get(coupler.key, []):
             toggle.blockSignals(True)
             toggle.setChecked(coupler.enabled)
-            toggle.blockSignals(False)
-        for toggle in getattr(
-            self, "_crescendo_coupler_toggles", {}
-        ).get(coupler.key, []):
-            toggle.blockSignals(True)
-            toggle.setChecked(coupler.crescendo_enabled)
-            toggle.blockSignals(False)
-        for toggle in getattr(
-            self, "_general_coupler_toggles", {}
-        ).get(coupler.key, []):
-            toggle.blockSignals(True)
-            toggle.setChecked(coupler.general_enabled is True)
             toggle.blockSignals(False)

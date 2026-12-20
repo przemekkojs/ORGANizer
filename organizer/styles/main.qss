@@ -31,8 +31,13 @@ QLabel[heading="true"] {
 
 QStatusBar {
     background-color: {{surface}};
-    color: {{text_secondary}};
+    color: {{text_primary}};
     border-top: {{border_width}}px solid {{border}};
+}
+
+QStatusBar QLabel#status-message {
+    font-size: 11px;
+    background: transparent;
 }
 
 QToolTip {

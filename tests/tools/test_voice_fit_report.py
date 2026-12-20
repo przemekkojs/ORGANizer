@@ -7,7 +7,7 @@ import pytest
 
 from sound.synth import voicing
 from tests.sound.conftest import load_native_or_skip
-from tools import render_synth
+from tools.dev import render_synth
 from tools.voice_fit.fit import FitResult
 from tools.voice_fit.report import load_result, patched_source, render_ab, save_result, write_patch, write_report
 from voicelib.wav import write_wav24

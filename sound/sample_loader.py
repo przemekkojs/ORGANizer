@@ -2,7 +2,7 @@
 
 One coordinator thread plus a small worker pool. The loader owns the sample
 bank (``SampleSpec`` -> engine source); a job is always the full desired set
-of sampler voices, diffed against the bank. See ``docs/superpowers/plans/
+of sampler voices, diffed against the bank. See ``docs/archive/plans/
 2026-12-15-engine-4-sampler.md`` (Decisions) for the rules.
 """
 from __future__ import annotations

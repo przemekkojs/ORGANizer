@@ -1,11 +1,10 @@
 from collections.abc import Callable
 
-from PySide6.QtWidgets import QComboBox
-
 from midi.device import MidiDeviceInfo
+from organizer.ui.widgets.safe_inputs import SafeComboBox
 
 
-class DeviceComboBox(QComboBox):
+class DeviceComboBox(SafeComboBox):
     def set_devices(
         self,
         devices: tuple[MidiDeviceInfo, ...],

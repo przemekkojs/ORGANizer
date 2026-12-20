@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from sound.synth.voicing import LEVEL_KNOTS, VOICINGS, SpectrumParams, TypeVoicing, level_curve_gain
-from tools import render_synth
+from tools.dev import render_synth
 from tools.voice_fit.fit import FitResult
 from tools.voice_fit.render import a4_for, installed
 from tools.voice_fit.samples import discover, load_sample

@@ -7,7 +7,7 @@ from functools import cache
 
 import pytest
 
-from tools.voicelib_survey import DEFAULT_ROOT as ROOT
+from tools.dev.voicelib_survey import DEFAULT_ROOT as ROOT
 from voicelib import (ImportChoices, Library, SampleSetSource, build_preview, run_import,
                       scan_installation)
 

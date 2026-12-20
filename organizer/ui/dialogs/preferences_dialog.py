@@ -22,6 +22,7 @@ from organizer.ui.theming.settings import (
     MIN_MEMORY_LIMIT,
     UiSettings,
 )
+from organizer.ui.widgets.safe_inputs import SafeComboBox, SafeSpinBox
 
 
 class PreferencesDialog(BaseDialog):
@@ -44,7 +45,7 @@ class PreferencesDialog(BaseDialog):
 
         label = QLabel("Theme", self.surface)
         label.setObjectName("dialog-message")
-        self.theme_combo = QComboBox(self.surface)
+        self.theme_combo = SafeComboBox(self.surface)
         self.theme_combo.setObjectName("preferences-theme")
         self.theme_combo.setAccessibleName("Theme")
         label.setBuddy(self.theme_combo)
@@ -59,7 +60,7 @@ class PreferencesDialog(BaseDialog):
 
         size_label = QLabel("Register button size", self.surface)
         size_label.setObjectName("dialog-message")
-        self.size_combo = QComboBox(self.surface)
+        self.size_combo = SafeComboBox(self.surface)
         self.size_combo.setObjectName("preferences-button-size")
         self.size_combo.setAccessibleName("Register button size")
         size_label.setBuddy(self.size_combo)
@@ -73,7 +74,7 @@ class PreferencesDialog(BaseDialog):
 
         limit_label = QLabel("Stop loading samples above this RAM usage", self.surface)
         limit_label.setObjectName("dialog-message")
-        self.memory_limit_spin = QSpinBox(self.surface)
+        self.memory_limit_spin = SafeSpinBox(self.surface)
         self.memory_limit_spin.setObjectName("preferences-memory-limit")
         self.memory_limit_spin.setAccessibleName("RAM usage limit")
         self.memory_limit_spin.setRange(MIN_MEMORY_LIMIT, MAX_MEMORY_LIMIT)

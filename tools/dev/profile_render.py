@@ -1,7 +1,7 @@
 """Benchmark MainWindow rendering with a large organ (run from repo root).
 
-    python -m tools.profile_render            # timings
-    python -m tools.profile_render --profile  # plus cProfile of _render_all
+    python -m tools.dev.profile_render            # timings
+    python -m tools.dev.profile_render --profile  # plus cProfile of _render_all
 
 4 keyboards x 40 voices (160), themed, offscreen. Prints ``_render_all`` with
 1/4/8/12 Crescendo stages, then realistic actions at 12 stages (best of
@@ -18,7 +18,7 @@ import tempfile
 import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 

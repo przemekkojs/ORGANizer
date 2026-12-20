@@ -209,6 +209,7 @@ class SoundService(QObject):
     stats_changed = Signal(int, int)
     driver_fallback = Signal(str)
     limiter_changed = Signal(bool)
+    level_changed = Signal(float)
     load_progress = Signal(object)  # LoadProgress
     load_finished = Signal(object)  # LoadFinished
     sampler_status_changed = Signal()
@@ -241,6 +242,7 @@ class SoundService(QObject):
         self._stream_open = False  # its last StreamStatus
         self._limiter_active = False
         self._active_pipes = 0
+        self._level = 0.0
         self._shut_down = False
         self._sent_voices: dict[int, VoiceAdded] = {}
         self._sent_keyboards: KeyboardsChanged | None = None
@@ -279,6 +281,20 @@ class SoundService(QObject):
     @property
     def active_pipes(self) -> int:
         return self._active_pipes if self._status == RUNNING else 0
+
+    @property
+    def level(self) -> float:
+        """Loudest output sample of the last stats tick (0 unless running)."""
+        return self._level if self._status == RUNNING else 0.0
+
+    @property
+    def limiter_active(self) -> bool:
+        return self._limiter_active
+
+    def _set_level(self, peak: float) -> None:
+        if peak != self._level:
+            self._level = peak
+            self.level_changed.emit(self.level)
 
     @property
     def status(self) -> str:
@@ -372,6 +388,7 @@ class SoundService(QObject):
         self._ready = False
         self._stream_open = False
         self._set_limiter(False)
+        self._set_level(0.0)
         self._active_pipes = 0
         self._timer.stop()
         self._sent_voices = {}
@@ -403,6 +420,7 @@ class SoundService(QObject):
             return
         self._active_pipes = 0
         self._set_limiter(False)
+        self._set_level(0.0)
         error = msg.error or "audio stream failed to open"
         failed_open = (msg.error != STREAM_STOPPED
                        and msg.driver == DRIVER_WASAPI_EXCLUSIVE)
@@ -484,6 +502,7 @@ class SoundService(QObject):
         elif isinstance(msg, Stats) and self._status == RUNNING:
             self._set_limiter(bool(msg.limiter_active))
             self._active_pipes = int(msg.active_pipes)
+            self._set_level(float(msg.peak))
             self.stats_changed.emit(int(msg.active_pipes), int(msg.underruns))
 
     # -- app -> engine ---------------------------------------------------

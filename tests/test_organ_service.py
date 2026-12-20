@@ -489,7 +489,6 @@ def test_crescendo_value_applies_crossed_actions_and_persists(tmp_path):
         ),
         _sync_voice_toggles=lambda _voice_id: None,
         _coupler_toggles={},
-        _crescendo_coupler_toggles={},
         _sync_coupler_toggles=lambda coupler: MainWindow._sync_coupler_toggles(
             window, coupler
         ),
@@ -604,7 +603,6 @@ def test_crescendo_preserves_user_enabled_voices_and_couplers(tmp_path):
         ),
         _sync_voice_toggles=lambda _voice_id: None,
         _coupler_toggles={},
-        _crescendo_coupler_toggles={},
         _sync_coupler_toggles=lambda coupler: MainWindow._sync_coupler_toggles(
             window, coupler
         ),

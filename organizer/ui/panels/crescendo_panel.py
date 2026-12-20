@@ -20,13 +20,14 @@ from organizer.models import (
 )
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
 from organizer.ui.panels.keyboards_panel import _coupler_label
+from organizer.ui.widgets.safe_inputs import SafeComboBox
 
 
 class CrescendoPanel:
     def _render_crescendo_config_controls(self) -> None:
         group = QGroupBox("Crescendo configurations")
         layout = QHBoxLayout(group)
-        selector = QComboBox()
+        selector = SafeComboBox()
         configurations = self.organ_service.crescendo_configurations
         for config in configurations:
             selector.addItem(config["name"], config["config_id"])
@@ -118,6 +119,9 @@ class CrescendoPanel:
             self._stages_changed(
                 lambda matrix: matrix.append_stage(added[0])
             )
+            matrix = getattr(self, "crescendo_matrix", None)
+            if matrix is not None and shiboken_valid(matrix):
+                matrix.scroll_to_end()  # the Add button is far from the new stage
 
     def _incremental_crescendo_matrix(self):
         """The rendered matrix when a stage column can be changed in place:
@@ -135,9 +139,8 @@ class CrescendoPanel:
     def _stages_changed(self, update_matrix=None) -> None:
         """The stage count changed, so an active Crescendo may now sit on
         another stage: change the matrix column in place (or rebuild the
-        panel when that is not possible), update the stage label and sync
-        the Registers coupler 'Crescendo' boxes in place (their rows are
-        unchanged; voice rows have no Crescendo box)."""
+        panel when that is not possible) and update the stage label. The
+        Registers tab shows no Crescendo contributions (the Console lamps do)."""
         matrix = self._incremental_crescendo_matrix()
         if matrix is not None and update_matrix is not None:
             update_matrix(matrix)
@@ -149,8 +152,6 @@ class CrescendoPanel:
                 self._console_refresh()
         else:
             self._refresh(Panel.CRESCENDO)
-        for coupler in self.organ_service.state.couplers:
-            self._sync_coupler_toggles(coupler)
 
     def _create_crescendo_config(self) -> None:
         name, accepted = ask_text(

@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-> **Process (mandatory):** read `docs/superpowers/plans/2026-12-15-engine-process.md` first: models, a commit, push and summary after every task, a pull request at the end, short messages.
+> **Process (mandatory):** read `docs/archive/plans/2026-12-15-engine-process.md` first: models, a commit, push and summary after every task, a pull request at the end, short messages.
 
 **Goal:** Ship ORGANizer to Windows 10/11 users who have no Python or Rust: a PyInstaller one-folder build that contains the app, the prebuilt `organ_engine` extension and the two spawned child processes (sound engine, import worker), wrapped in an installer, with a repeatable build script and a smoke test of the frozen build.
 
@@ -10,7 +10,7 @@
 
 **Tech Stack:** PyInstaller 6.x, maturin wheel / `organ_engine` `.pyd` (plan 1), Inno Setup 6 (proposed, see "Decisions for the user"), optional `signtool` from the Windows SDK.
 
-**Spec:** `docs/superpowers/specs/2026-12-15-organ-engine-design.md` (Polish), section 12 (plan 8 "Dystrybucja i instalator (poza rdzeniem)", depends on 4 and 5), section 2 (Rust replaces numba partly for packaging reasons), section 11 (Windows 10, Python 3.11+). Builds on plan 1 (`tools/build_engine.py`, `sound/native.py` `REQUIRED_API_VERSION`, `NativeEngineUnavailable`; numba removed in plan 1 Task 11), plan 5 (the import worker). Plans 1-5 must be merged; plan 9 is optional and adds nothing to bundle.
+**Spec:** `docs/archive/specs/2026-12-15-organ-engine-design.md` (Polish), section 12 (plan 8 "Dystrybucja i instalator (poza rdzeniem)", depends on 4 and 5), section 2 (Rust replaces numba partly for packaging reasons), section 11 (Windows 10, Python 3.11+). Builds on plan 1 (`tools/build_engine.py`, `sound/native.py` `REQUIRED_API_VERSION`, `NativeEngineUnavailable`; numba removed in plan 1 Task 11), plan 5 (the import worker). Plans 1-5 must be merged; plan 9 is optional and adds nothing to bundle.
 
 ## Decisions for the user (must be answered before Task 3 and Task 4)
 

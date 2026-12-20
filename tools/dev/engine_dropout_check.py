@@ -1,7 +1,7 @@
 """Count audio dropouts of the Rust engine on a real output device.
 
-    python tools/engine_dropout_check.py --buffer 512 --voices 2000
-    python tools/engine_dropout_check.py --driver wasapi-exclusive
+    python tools/dev/engine_dropout_check.py --buffer 512 --voices 2000
+    python tools/dev/engine_dropout_check.py --driver wasapi-exclusive
 
 Silent (master 0.0) unless ``--audible`` (master 0.2). Prints
 ``underruns=<n> p99_render_ms=<x> max_render_ms=<y> threads=<t>`` (render
@@ -16,7 +16,7 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.append(str(Path(__file__).resolve().parent.parent))
+sys.path.append(str(Path(__file__).resolve().parents[2]))
 
 import numpy as np  # noqa: E402
 

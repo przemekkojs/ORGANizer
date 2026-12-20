@@ -16,6 +16,7 @@ Everything below is re-exported from `voicelib`.
 | Area | Names |
 |---|---|
 | Source | `SampleSetSource` (`installed(root)`, or the three folder lists), `scan_installation(source) -> list[DefinitionEntry]` |
+| Archives | `voicelib.archives`: `ArchiveSource(archives, installed_root=)` (`open`, `sample_set_source`, `prepare`, `close`), `needed_files`, `sweep_extraction_roots`; `.zip` only |
 | Preview | `build_preview(source, definition, *, perspective=None, progress=None, cancel=None) -> ImportPreview` with `VoicePreview`, `Problem`, `KeyboardInfo`, `TremulantInfo`, `DefinitionError` |
 | Import | `run_import(preview, choices, library, *, progress=None, cancel=None) -> ImportReport`; `ImportChoices`, `VoiceOverride`, `InsufficientSpace`; `repair_library(library)` |
 | Progress | `Progress`, `ProgressFn`, `CancelToken`, `ImportCancelled` |
@@ -197,14 +198,28 @@ numpy-free; `dsp`, `render` and `extend` run in the import worker.
   `VoiceFile.extra["compass_extension"]` (`algorithm`, `params`, `target_top`, `keys`,
   `skipped`). Layers without a pitch are reused; layers whose shifted pitch would pass
   8372 Hz are reused unshifted (a break back). Originals are never modified.
-- `python -m tools.compass_listen <voice> --out <folder>` writes real/generated pairs.
+- `python -m tools.dev.compass_listen <voice> --out <folder>` writes real/generated pairs.
 
 ## Survey of an installation
 
 ```powershell
-python -m tools.voicelib_survey [--root PATH] [--perspective P] [--import-small]
+python -m tools.dev.voicelib_survey [--root PATH] [--perspective P] [--import-small]
 ```
 
 The default root is the standard Hauptwerk samples folder on drive D, or
 `ORGANIZER_HAUPTWERK_ROOT`. `tests/voicelib/test_real_sets.py` checks known
 sets there and is skipped without the folder.
+
+## ZIP archives
+
+`ArchiveSource` turns `.zip` files into a `SampleSetSource`. Archives are untrusted:
+`safe_relative`/`check_listing` refuse names that leave the folder (`..`, drives, UNC,
+`:` streams, reserved device names, links), encrypted or unsupported entries, size bombs,
+paths over 250 characters and case duplicates; `extract_entries` writes each validated
+entry itself (mode `xb`, size and CRC checked) and never uses `extractall`. `open` extracts
+only definitions and temperaments, `prepare(definition, perspective)` only the sample files
+`needed_files` lists (the ones `build_preview` reads). The folder is
+`%LOCALAPPDATA%\ORGANizer\x\<8 hex>`; `close()` removes it, and
+`sweep_extraction_roots()` (run when the import worker starts) removes folders of dead
+processes. Free space for the selection plus 1 GiB is required. `.rar` and `.7z` are not
+supported (unRAR licence; no third-party binary).

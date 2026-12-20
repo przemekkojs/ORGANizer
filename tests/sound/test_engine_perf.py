@@ -5,7 +5,7 @@ import time
 import numpy as np
 import pytest
 
-from tools.engine_dropout_check import start_load
+from tools.dev.engine_dropout_check import start_load
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("ORGANIZER_PERF") != "1", reason="set ORGANIZER_PERF=1")

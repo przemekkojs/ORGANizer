@@ -597,3 +597,25 @@ fn garbage_ring_overflow_is_retried() {
     again.sort_unstable();
     assert_eq!(again, (0..5000).collect::<Vec<u32>>(), "every id came back");
 }
+
+#[test]
+fn output_peak_reports_the_loudest_block_before_the_limiter_and_resets() {
+    // Constant 1.0 at gain 0.5 on one voice: the pre-limiter peak is 0.5.
+    let e = engine(256);
+    let s = e.add_source(constant(1.0)).unwrap();
+    e.start(1, s, 0, params(1.0, 0.5, 0.0));
+    let _ = render(&e, 4800);
+    let peak_milli = e.stats().output_peak_milli;
+    assert!((495..=505).contains(&peak_milli), "got {peak_milli}");
+    // Read-and-reset: with nothing rendered since, the next read is 0.
+    assert_eq!(e.stats().output_peak_milli, 0);
+
+    // Over the limiter threshold the peak shows what the limiter had to catch.
+    let e = engine(256);
+    let s = e.add_source(constant(1.0)).unwrap();
+    for h in 1..=40 {
+        e.start(h, s, 0, params(1.0, 0.05, 0.0));
+    }
+    let _ = render(&e, 4800);
+    assert!(e.stats().output_peak_milli > 891);
+}

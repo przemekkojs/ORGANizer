@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from organizer.models.voice_types import voice_label
 from organizer.ui.dialogs.base_dialog import BaseDialog
 from sound.synth.params import PARAM_SPECS, resolved
+from organizer.ui.widgets.safe_inputs import SafeComboBox
 
 # name -> (minimum, maximum, slider value -> parameter, parameter -> slider value, label text)
 _SLIDERS: dict[str, tuple[int, int, Callable[[int], float], Callable[[float], int],
@@ -70,7 +71,7 @@ class SynthParamsDialog(BaseDialog):
             row += 1
         if voice.voice_type.value == "mixture":
             advanced_grid.addWidget(QLabel(PARAM_SPECS["choruses"].label), row, 0)
-            self.choruses = QComboBox()
+            self.choruses = SafeComboBox()
             self.choruses.setObjectName("synth-choruses")
             self.choruses.addItem("Auto", 0)
             for count in range(2, 7):

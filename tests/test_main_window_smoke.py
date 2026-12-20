@@ -117,3 +117,17 @@ def test_importing_the_window_module_keeps_numpy_out():
                          capture_output=True, text=True, timeout=120,
                          env={**__import__('os').environ, "QT_QPA_PLATFORM": "offscreen"})
     assert run.stdout.strip() == "False", run.stdout + run.stderr
+
+
+def test_tab_order(tmp_path):
+    from tests.test_console_tab import close, make_window
+
+    window, _organ, midi = make_window(tmp_path)
+    try:
+        tabs = [window.tab_widget.tabText(i) for i in range(window.tab_widget.count())]
+        assert tabs == [
+            "Instrument", "Keyboards", "Registers", "Swells", "Crescendo",
+            "Generals", "Combinations", "Engine", "Console", "About",
+        ]
+    finally:
+        close(window, midi)

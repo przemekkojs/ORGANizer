@@ -29,6 +29,7 @@ class UiSettings:
         self.memory_limit_percent = DEFAULT_MEMORY_LIMIT
         self.library_path: str | None = None
         self.import_source_root: str | None = None
+        self.import_archive_dir: str | None = None
         self._load()
 
     def _load(self) -> None:
@@ -53,6 +54,9 @@ class UiSettings:
         source_root = data.get("import_source_root")
         if isinstance(source_root, str) and source_root:
             self.import_source_root = source_root
+        archive_dir = data.get("import_archive_dir")
+        if isinstance(archive_dir, str) and archive_dir:
+            self.import_archive_dir = archive_dir
         try:
             self.register_button_size = ButtonSize(data.get("register_button_size"))
         except ValueError:
@@ -65,6 +69,7 @@ class UiSettings:
             "memory_limit_percent": self.memory_limit_percent,
             "library_path": self.library_path,
             "import_source_root": self.import_source_root,
+            "import_archive_dir": self.import_archive_dir,
         }
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -75,6 +80,10 @@ class UiSettings:
 
     def save_import_source_root(self, path: str | None) -> None:
         self.import_source_root = path or None
+        self._save()
+
+    def save_import_archive_dir(self, path: str | None) -> None:
+        self.import_archive_dir = path or None
         self._save()
 
     def save_theme(self, name: str) -> None:

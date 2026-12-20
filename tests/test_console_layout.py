@@ -311,3 +311,10 @@ def test_group_reserve_columns_fit_the_header():
         assert columns >= SWITCH_RESERVE_COLUMNS
     assert group_reserve_columns(ButtonSize.MEDIUM, gap) == SWITCH_RESERVE_COLUMNS
     assert group_reserve_columns(ButtonSize.COMPACT, gap) == 4
+
+
+def test_side_block_width_is_the_wider_side():
+    from organizer.ui.console_layout import side_block_width
+    assert side_block_width(300, 220) == 300
+    assert side_block_width(100, 220) == 220
+    assert side_block_width(0, 0) == 0

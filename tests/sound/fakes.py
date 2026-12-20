@@ -210,7 +210,8 @@ class FakeNativeEngine:
         return SimpleNamespace(
             active=len(self._held), stolen_total=0, limiter_hits=0, rejected=0,
             render_ns_last=0, render_ns_max=0, backlog=0,
-            sources=len(self._sources), source_bytes=self.source_bytes, threads=1)
+            sources=len(self._sources), source_bytes=self.source_bytes, threads=1,
+            output_peak_milli=getattr(self, "output_peak_milli", 0))
 
     def close(self) -> None:
         self._record("close")

@@ -2,6 +2,7 @@
 unit-testable without a QApplication) and, below it, the meters widget."""
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 FALLBACK_RAM_BYTES = 32 * 1024**3
@@ -76,6 +77,15 @@ def poly_reading(active_pipes: int, max_polyphony: int) -> Reading:
     return Reading(fraction, f"Polyphony {active_pipes} / {max_polyphony}")
 
 
+def level_reading(peak: float) -> Reading:
+    """The output level bar: full scale at 0 dBFS, text in dBFS."""
+    peak = max(0.0, float(peak))
+    fraction = min(1.0, peak)
+    if peak <= 0.0:
+        return Reading(0.0, "Level -inf")
+    return Reading(fraction, f"Level {20.0 * math.log10(peak):.1f} dBFS")
+
+
 @dataclass(frozen=True)
 class MeterLayout:
     x: int
@@ -84,13 +94,15 @@ class MeterLayout:
 
 def meter_layout(menubar_width: int, left_limit: int, right_limit: int,
                  preferred_bar_width: int = 90, min_bar_width: int = 40,
-                 spacing: int = 10, bars: int = 3) -> MeterLayout | None:
+                 spacing: int = 10, bars: int = 3,
+                 extra: int = 0) -> MeterLayout | None:
+    """``extra``: fixed width after the last bar (the limiter lamp and its gap)."""
     available = right_limit - left_limit
     gaps = spacing * (bars - 1)
-    bar = min(preferred_bar_width, (available - gaps) // bars)
+    bar = min(preferred_bar_width, (available - gaps - extra) // bars)
     if bar < min_bar_width:
         return None
-    width = bars * bar + gaps
+    width = bars * bar + gaps + extra
     x = (menubar_width - width) // 2
     x = max(left_limit, min(x, right_limit - width))
     return MeterLayout(x, bar)
@@ -105,14 +117,16 @@ from PySide6.QtWidgets import QWidget  # noqa: E402
 from organizer.ui.theming.manager import current_theme_manager  # noqa: E402
 
 _STATE_ROLE = {"ok": "success", "warn": "warning", "high": "error"}
-_NAMES = ("RAM", "CPU", "POLY")
+_NAMES = ("RAM", "CPU", "POLY", "LEVEL")
 BAR_HEIGHT = 16
+LAMP_SIZE = BAR_HEIGHT
 BAR_SPACING = 10
 SAMPLE_INTERVAL_MS = 1000
 
 
 class ResourceMeters(QWidget):
-    """RAM / CPU / POLY bars for the menu bar; transparent to the mouse."""
+    """RAM / CPU / POLY / LEVEL bars and the limiter lamp for the menu bar;
+    transparent to the mouse."""
 
     def __init__(self, sound_service, sampler: ResourceSampler | None = None,
                  parent=None) -> None:
@@ -124,7 +138,9 @@ class ResourceMeters(QWidget):
             "RAM": Reading(0.0, "RAM"),
             "CPU": Reading(0.0, "CPU"),
             "POLY": poly_reading(0, self._max_polyphony()),
+            "LEVEL": level_reading(0.0),
         }
+        self.limiter_lit = False
         self.setObjectName("resource-meters")
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setFixedHeight(BAR_HEIGHT)
@@ -133,6 +149,8 @@ class ResourceMeters(QWidget):
         self._timer.setInterval(SAMPLE_INTERVAL_MS)
         self._timer.timeout.connect(self.sample_now)
         sound_service.stats_changed.connect(self._on_stats)
+        sound_service.level_changed.connect(self._on_level)
+        sound_service.limiter_changed.connect(self._on_limiter)
         current_theme_manager().theme_changed.connect(self._on_theme_changed)
         self.sample_now()
         self._timer.start()
@@ -146,7 +164,11 @@ class ResourceMeters(QWidget):
             return None
         step = self.bar_width + BAR_SPACING
         index, offset = divmod(x, step)
-        if index >= len(_NAMES) or offset >= self.bar_width:
+        if index == len(_NAMES):
+            if offset >= LAMP_SIZE:
+                return None
+            return "Limiter active" if self.limiter_lit else "Limiter idle"
+        if index > len(_NAMES) or offset >= self.bar_width:
             return None
         return self.readings[_NAMES[index]].text
 
@@ -165,6 +187,8 @@ class ResourceMeters(QWidget):
         self.readings["RAM"] = self._sampler.ram()
         self.readings["CPU"] = self._sampler.cpu()
         self._update_poly(self._service.active_pipes)
+        self._update_level(self._service.level)
+        self.limiter_lit = bool(self._service.limiter_active)
         self.update()
 
     def _update_poly(self, active_pipes: int) -> None:
@@ -172,18 +196,32 @@ class ResourceMeters(QWidget):
         self.readings["POLY"] = poly_reading(
             int(active_pipes) if running else 0, self._max_polyphony())
 
+    def _update_level(self, peak: float) -> None:
+        running = self._service.status == "running"
+        self.readings["LEVEL"] = level_reading(peak if running else 0.0)
+
+    def _on_level(self, peak: float) -> None:
+        self._update_level(peak)
+        self.update()
+
+    def _on_limiter(self, active: bool) -> None:
+        self.limiter_lit = bool(active)
+        self.update()
+
     def _on_stats(self, active_pipes: int, _underruns: int = 0) -> None:
         self._update_poly(active_pipes)
         self.update()
 
     def place(self, menubar_width: int, left_limit: int, right_limit: int) -> None:
         layout = meter_layout(menubar_width, left_limit, right_limit,
-                              spacing=BAR_SPACING)
+                              spacing=BAR_SPACING, bars=len(_NAMES),
+                              extra=BAR_SPACING + LAMP_SIZE)
         if layout is None:
             self.hide()
             return
         self.bar_width = layout.bar_width
-        width = 3 * layout.bar_width + 2 * BAR_SPACING
+        width = (len(_NAMES) * layout.bar_width + (len(_NAMES) - 1) * BAR_SPACING
+                 + BAR_SPACING + LAMP_SIZE)
         parent = self.parentWidget()
         height = parent.height() if parent is not None else BAR_HEIGHT
         self.setGeometry(layout.x, max(0, (height - BAR_HEIGHT) // 2), width, BAR_HEIGHT)
@@ -217,4 +255,9 @@ class ResourceMeters(QWidget):
                     3, 3)
             painter.setPen(text)
             painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, name)
+        lamp = QRectF(len(_NAMES) * (self.bar_width + BAR_SPACING), 0,
+                      LAMP_SIZE, BAR_HEIGHT).adjusted(2.5, 2.5, -2.5, -2.5)
+        painter.setPen(border)
+        painter.setBrush(QColor(manager.color("error" if self.limiter_lit else "surface_elevated")))
+        painter.drawEllipse(lamp)
         painter.end()

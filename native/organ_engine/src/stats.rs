@@ -22,6 +22,9 @@ pub struct StatsSnapshot {
     pub sources: u32,
     pub source_bytes: u64,
     pub threads: usize,
+    /// Loudest output sample (pre-limiter, either channel) since the previous
+    /// `stats()`, in thousandths of full scale (1000 = 0 dBFS).
+    pub output_peak_milli: u32,
 }
 
 #[derive(Default)]
@@ -36,6 +39,7 @@ pub struct SharedStats {
     pub sources: AtomicU32,
     pub source_bytes: AtomicU64,
     pub threads: AtomicUsize,
+    pub output_peak_milli: AtomicU32,
     /// Test hook, not in the snapshot: jobs the pool's workers have run.
     pub worker_jobs: AtomicU64,
 }
@@ -52,7 +56,7 @@ impl SharedStats {
         self.render_ns_max.fetch_max(ns, Relaxed);
     }
 
-    /// Reads every counter; resets `render_ns_max`.
+    /// Reads every counter; resets `render_ns_max` and `output_peak_milli`.
     pub fn snapshot(&self) -> StatsSnapshot {
         StatsSnapshot {
             active: self.active.load(Relaxed),
@@ -65,6 +69,7 @@ impl SharedStats {
             sources: self.sources.load(Relaxed),
             source_bytes: self.source_bytes.load(Relaxed),
             threads: self.threads.load(Relaxed),
+            output_peak_milli: self.output_peak_milli.swap(0, Relaxed),
         }
     }
 }

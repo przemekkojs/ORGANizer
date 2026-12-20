@@ -10,7 +10,7 @@ import numpy as np
 from sound.native import load_native
 from sound.synth import mixture, pipe, voicing
 from sound.tuning import MAX_A4, MIN_A4
-from tools import render_synth
+from tools.dev import render_synth
 
 ANALYSIS_START_S = 0.5  # past the slowest attack band
 TAIL_S = 0.05

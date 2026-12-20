@@ -149,7 +149,7 @@ def test_remove_stage_moves_remaining_cells_into_place(built):
         _row, grid_column, _rs, _cs = layout.getItemPosition(index)
         assert grid_column == column
     width = matrix.grid_layout().parentWidget().width()
-    assert width == 2 * CrescendoMatrix._STAGE_WIDTH + 2
+    assert width == 2 * CrescendoMatrix._STAGE_WIDTH + CrescendoMatrix._SPACING
 
 
 def test_no_stages_shows_empty_label_and_append_replaces_it(built):
@@ -226,3 +226,85 @@ def test_tremolo_row_per_keyboard_cascades_and_appends(built):
     ] == [False, True, True]
     matrix.append_stage(CrescendoStage("d", tremolo_actions={"great": True}))
     assert matrix.cell("d", "tremolo", "great").isChecked()
+
+
+def test_route_rows_alternate_stripes_and_sections_have_none():
+    from PySide6.QtWidgets import QLabel
+
+    matrix = _matrix([CrescendoStage("a")])
+    # Route order: voices 1, 2, 3, 4 then the coupler.
+    cells = [
+        matrix.cell("a", "voice", 1), matrix.cell("a", "voice", 2),
+        matrix.cell("a", "voice", 3), matrix.cell("a", "voice", 4),
+        matrix.cell("a", "coupler", ("great", "swell", 0)),
+    ]
+    assert [c.property("stripe") for c in cells] == [
+        "odd", "even", "odd", "even", "odd"]
+    labels = {l.text(): l for l in matrix.findChildren(QLabel)}
+    assert labels["Great"].property("stripe") is None  # a section row
+    stripes = [
+        l.property("stripe")
+        for l in matrix.findChildren(QLabel)
+        if l.property("stripe") is not None
+    ]
+    assert stripes == ["odd", "even", "odd", "even", "odd"]
+
+
+def _big_matrix(stage_count, voice_count):
+    matrix = _new_matrix()
+    voices = [Voice(i, f"Voice {i}") for i in range(1, voice_count + 1)]
+    matrix.render([("Great", voices)], [], [], [CrescendoStage(f"s{i}") for i in range(stage_count)])
+    matrix.resize(520, 300)
+    matrix.show()
+    QApplication.processEvents()
+    return matrix
+
+
+def test_cells_are_square_and_spacing_is_equal_in_both_directions():
+    matrix = _big_matrix(3, 3)
+    cell = matrix.cell("s0", "voice", 1)
+    assert cell.width() == cell.height()
+    grid = matrix.grid_layout()
+    assert grid.horizontalSpacing() == grid.verticalSpacing()
+    headers = matrix.header_grid_layout()
+    assert headers.horizontalSpacing() == grid.verticalSpacing()
+
+
+def test_add_stage_then_scroll_to_end_shows_the_new_column():
+    matrix = _big_matrix(30, 3)
+    bar = matrix.body_scroll_area().horizontalScrollBar()
+    assert bar.maximum() > 0 and bar.value() == 0
+    matrix.append_stage(CrescendoStage("new"))
+    matrix.scroll_to_end()
+    assert bar.value() == bar.maximum()
+    QApplication.processEvents()  # the new column is laid out
+    assert bar.value() == bar.maximum()
+    new_cell = matrix.cell("new", "voice", 1)
+    viewport = matrix.body_scroll_area().viewport()
+    assert viewport.rect().contains(new_cell.mapTo(viewport, new_cell.rect().center()))
+
+
+def test_header_stays_visible_while_body_scrolls_vertically():
+    matrix = _big_matrix(3, 40)
+    body = matrix.body_scroll_area()
+    header = matrix.header_scroll_area()
+    stage_header = matrix.remove_buttons()[0]
+    before = stage_header.mapTo(matrix, stage_header.rect().center())
+    body.verticalScrollBar().setValue(body.verticalScrollBar().maximum())
+    QApplication.processEvents()
+    assert body.verticalScrollBar().value() > 0
+    assert stage_header.mapTo(matrix, stage_header.rect().center()) == before
+    assert stage_header.isVisibleTo(matrix) and header.isVisible()
+    # The row labels follow the body.
+    labels = matrix.label_scroll_area()
+    assert labels.verticalScrollBar().value() == body.verticalScrollBar().value()
+
+
+def test_header_follows_horizontal_scroll_and_horizontal_bar_is_always_reachable():
+    matrix = _big_matrix(30, 40)
+    body = matrix.body_scroll_area()
+    bar = body.horizontalScrollBar()
+    assert bar.isVisible()  # reachable without scrolling down
+    bar.setValue(bar.maximum() // 2)
+    QApplication.processEvents()
+    assert matrix.header_scroll_area().horizontalScrollBar().value() == bar.value()

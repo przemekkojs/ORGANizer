@@ -22,7 +22,7 @@ is current.
   caches one `SynthPipe` per note (`pipe(note)`); `update(...)`, `set_tuning`,
   `set_sample_rate` drop the cache; `set_synth(params)` returns `True` only when
   a mixture's chorus count changed (the pipes must be rebuilt). `pipes.py` (the
-  old single-table pipes) stays for `tools/render_synth.py --legacy`.
+  old single-table pipes) stays for `tools/dev/render_synth.py --legacy`.
 
 ## Synthesizer (`synth/`)
 
@@ -44,7 +44,7 @@ audio thread, so changes are heard on held notes without a rebuild.
   a live block update. `SoundEngineCore.idle(budget_s)` builds and uploads the
   pipes of drawn voices (notes 36..96) ahead of the first key, 4 ms at most per
   pass, only while the inbox is empty.
-- `tools/render_synth.py`: offline 24-bit WAV renderer through the same core,
+- `tools/dev/render_synth.py`: offline 24-bit WAV renderer through the same core,
   mixer and engine (`--type principal --notes 36,60 --vary brightness=0.2,0.8`,
   `--legacy` for the old tables); `index.txt` records the commit and the SHA-256
   of `voicing.py`.
@@ -54,7 +54,7 @@ audio thread, so changes are heard on held notes without a rebuild.
 - `sources.py`: `TableData` (table, attack, release), `SynthData` (tables, statics, block, sample rate) and `Layer` (source key,
   builder, rate, gain, pan); a pipe's `layers()` returns what it plays.
 - `native.py`: `load_native()` / `create_engine()` import the build from
-  `native/organ_engine/build/site` and check `API_VERSION` (4)
+  `native/organ_engine/build/site` and check `API_VERSION` (6)
   (`NativeEngineUnavailable` otherwise); `source_hash()` detects stale builds.
 - `native_mixer.py`: `NativeMixer(engine, sample_rate, max_polyphony)` with
   `note_on(key, pipe, gain=DEFAULT_GAIN)`, `note_off`, `release_all`,
@@ -148,7 +148,7 @@ Drive; about 4 % CPU when checked).
 `tests/sound/test_engine_perf.py` (`ORGANIZER_PERF=1`, offline, 2000 pipes,
 512 frames, 8 threads): p50 0.856 ms, p99 1.930 ms, max 3.236 ms.
 
-`tools/engine_dropout_check.py` could not open the default output ("USB Audio
+`tools/dev/engine_dropout_check.py` could not open the default output ("USB Audio
 CODEC", probably in use by another program): all three loads failed in shared
 mode (`Device unavailable [PaErrorCode -9985]`) and in wasapi-exclusive mode
 (`Invalid device [PaErrorCode -9996]`). The lines below are from a second "USB
@@ -172,6 +172,8 @@ Rust test `perf_1000_synth_instances_512_frames`: p50 1.446 ms, p99 2.478 ms
 (23 % of the 10.7 ms period), max 6.987 ms; `tests/sound/test_synth_perf.py`
 (`ORGANIZER_PERF=1`, through Python): p50 2.253 ms, p99 3.970 ms (37 %), max
 6.071 ms.
+
+`Stats.peak` (engine -> app, 4x per second): the loudest output sample since the previous `Stats`, taken before the limiter (1.0 = 0 dBFS; above `0.891` the limiter is working). Rust `StatsSnapshot.output_peak_milli` is read-and-reset by `Engine.stats()`; `API_VERSION` 6.
 
 ## Voice fitting
 

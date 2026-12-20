@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from organizer.ui.widgets.stripes import apply_stripe
 from organizer.models import Coupler, RegisterGeneral, Voice, midi_control_id, voice_label
 
 
@@ -79,6 +80,7 @@ class GeneralsMatrix(QWidget):
             tremolos,
         )
         column_count = max(1, len(generals))
+        ordinal = 0
         for row, (kind, label, route_kind, route_id, unavailable) in enumerate(
             row_specs, 1
         ):
@@ -95,6 +97,8 @@ class GeneralsMatrix(QWidget):
                 f"{label} (Unavailable)" if unavailable else label
             )
             route_label.setFixedHeight(self._ROUTE_HEIGHT)
+            apply_stripe(route_label, ordinal)
+            ordinal += 1
             route_label.setToolTip(
                 f"{route_kind.capitalize()} routing identifier: {route_id}"
                 + (
@@ -159,6 +163,7 @@ class GeneralsMatrix(QWidget):
                 header.setFixedSize(self._GENERAL_WIDTH, self._HEADER_HEIGHT)
                 matrix_layout.addWidget(header, 0, column)
 
+                cell_ordinal = -1
                 for row_index, (
                     kind,
                     _,
@@ -166,6 +171,8 @@ class GeneralsMatrix(QWidget):
                     route_id,
                     _,
                 ) in enumerate(row_specs, 1):
+                    if kind == "route":
+                        cell_ordinal += 1
                     if kind != "route" or route_kind is None or route_id is None:
                         continue
                     enabled = {
@@ -187,6 +194,7 @@ class GeneralsMatrix(QWidget):
                             )
                     )
                     cell = QWidget()
+                    apply_stripe(cell, cell_ordinal)
                     cell.setFixedSize(self._GENERAL_WIDTH, self._ROUTE_HEIGHT)
                     cell_layout = QHBoxLayout(cell)
                     cell_layout.setContentsMargins(0, 0, 0, 0)

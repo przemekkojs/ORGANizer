@@ -3,7 +3,7 @@ from pathlib import Path
 from collections.abc import Callable
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtGui import QAction, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QApplication,
     QMainWindow,
     QPushButton,
     QScrollArea,
@@ -25,6 +26,7 @@ from organizer.ui.dialogs.preferences_dialog import PreferencesDialog
 from organizer.ui.theming.manager import current_theme_manager
 from organizer.ui.theming.settings import UiSettings
 from organizer.ui.window_chrome import WindowChrome
+from organizer.ui.widgets.centered_status_bar import CenteredStatusBar
 from organizer.ui.dialogs.messages import show_warning
 from organizer.models import (
     COMBINATION_SET_CONTROL_ID,
@@ -50,6 +52,7 @@ from organizer.ui.panels.combinations_panel import CombinationsPanel
 from organizer.ui.panels.profiles_panel import ProfilesPanel
 from organizer.ui.panels.engine_panel import EnginePanel
 from sound.devices import list_output_devices
+from organizer.ui.widgets.safe_inputs import SafeComboBox
 
 
 class MainWindow(
@@ -101,12 +104,6 @@ class MainWindow(
         self._coupler_toggles: dict[
             tuple[str, str, int], list[QCheckBox]
         ] = {}
-        self._crescendo_coupler_toggles: dict[
-            tuple[str, str, int], list[QCheckBox]
-        ] = {}
-        self._general_coupler_toggles: dict[
-            tuple[str, str, int], list[QCheckBox]
-        ] = {}
         self._add_buttons: dict[str, QPushButton] = {}
         self._pending_scan_target: tuple[str, object] | None = None
         self._combination_controller = CombinationController(
@@ -118,6 +115,10 @@ class MainWindow(
             self._combination_changed
         )
         self._combination_set_mode = False
+        # Concert mode: runtime only, never persisted.
+        self._concert_mode = False
+        self._concert_was_maximized = False
+        self._concert_geometry = None
         # True while a full render waits for the Console to be left.
         self._widgets_stale = False
         self._dirty = DirtyTracker()
@@ -125,6 +126,9 @@ class MainWindow(
         self._combination_widgets: dict[str, QWidget] = {}
         self._build_ui()
         self._build_menu()
+        self._escape_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
+        self._escape_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+        self._escape_shortcut.activated.connect(self._escape_pressed)
         self._connect_services()
         self._render_all()
         self._message_timer = QTimer(self)
@@ -137,27 +141,9 @@ class MainWindow(
     def _build_ui(self) -> None:
         central = QWidget()
         outer_layout = QVBoxLayout(central)
-        self.master_section, self.master_body = self._make_section(
-            "Master Controls"
-        )
-        self.rescan_button = QPushButton("Rescan MIDI")
-        self.scan_status = QLabel("Idle")
-        self.connection_status = QLabel("No scan yet")
-        self.application_status = QLabel("Ready")
-        self.through_button = QCheckBox("MIDI Through")
-        self.through_button.setChecked(self.midi_service.driver.router.midi_through)
-
-        master_layout = QHBoxLayout()
-        master_layout.addWidget(self.rescan_button)
-        master_layout.addWidget(QLabel("MIDI:"))
-        master_layout.addWidget(self.connection_status, 1)
-        master_layout.addWidget(QLabel("Application:"))
-        master_layout.addWidget(self.application_status, 1)
-        master_layout.addWidget(self.through_button)
-        master_layout.addWidget(self.scan_status)
-        self.master_body.addLayout(master_layout)
-        outer_layout.addWidget(self.master_section)
-
+        self.setStatusBar(CenteredStatusBar(self))
+        self._connection_text = "No scan yet"
+        self._scan_text = "Idle"
         self.tab_widget = QTabWidget()
         outer_layout.addWidget(self.tab_widget, 1)
 
@@ -169,7 +155,7 @@ class MainWindow(
             "Combinations", lambda: self._add_controller("Combinations")
         )
         self.crescendo_section, self.crescendo_body = self._make_section(
-            "Crescendo", lambda: self._add_controller("Crescendo")
+            "Crescendo"
         )
         self.generals_section, self.generals_body = self._make_section(
             "Generals", self._add_general
@@ -187,7 +173,7 @@ class MainWindow(
         instrument_layout.setContentsMargins(8, 8, 8, 8)
         profile_row = QHBoxLayout()
         profile_row.addWidget(QLabel("Profiles:"))
-        self.profile_selector = QComboBox()
+        self.profile_selector = SafeComboBox()
         profile_row.addWidget(self.profile_selector, 1)
         self.load_profile_button = QPushButton("Load")
         self.load_profile_button.clicked.connect(self._load_selected_profile)
@@ -258,16 +244,17 @@ class MainWindow(
             (self.keyboard_section,),
         )
         self._add_panel_tab(
-            "Swells",
-            (self.swell_section, self.general_swell_section),
-        )
-        self._add_panel_tab(
             "Registers",
             (self.coupler_section, self.voices_section),
         )
         self._add_panel_tab(
+            "Swells",
+            (self.swell_section, self.general_swell_section),
+        )
+        self._add_panel_tab(
             "Crescendo",
             (self.crescendo_section,),
+            fill=True,  # the matrix scrolls itself, with pinned headers
         )
         self._add_panel_tab(
             "Generals",
@@ -286,15 +273,22 @@ class MainWindow(
         self.tab_widget.currentChanged.connect(self._on_tab_changed)
 
         self.setCentralWidget(central)
-        self.statusBar().showMessage("Ready")
+        self._refresh_idle_text()
+        self.statusBar().showMessage("Ready", 5000)
 
-    def _add_panel_tab(self, title: str, sections: tuple[QWidget, ...]) -> None:
+    def _add_panel_tab(
+        self, title: str, sections: tuple[QWidget, ...], *, fill: bool = False
+    ) -> None:
+        """``fill``: the section takes all the height (a widget inside scrolls
+        itself); the page scrolls only when the window is too small for the
+        section's minimum height."""
         content = QWidget()
         layout = QVBoxLayout(content)
         layout.setContentsMargins(8, 8, 8, 8)
         for section in sections:
-            layout.addWidget(section)
-        layout.addStretch(1)
+            layout.addWidget(section, 1 if fill else 0)
+        if not fill:
+            layout.addStretch(1)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -337,7 +331,58 @@ class MainWindow(
             self, self.sound_service,
             on_panic_registers=self._panic_registers,
             on_panic_keyboards=self._panic_keyboards,
+            on_rescan=lambda: self.midi_service.rescan(),
         )
+        self.rescan_button = self._chrome.rescan_button
+
+    @property
+    def concert_mode(self) -> bool:
+        return self._concert_mode
+
+    def _escape_pressed(self) -> None:
+        """Esc leaves concert mode, unless a popup or a dialog owns the key."""
+        if not self._concert_mode:
+            return
+        if (QApplication.activePopupWidget() is not None
+                or QApplication.activeModalWidget() is not None):
+            return
+        self._set_concert_mode(False)
+
+    def _set_concert_mode(self, enabled: bool) -> None:
+        """Full screen with only the Console, Panic, Rescan and the meters."""
+        enabled = bool(enabled)
+        if enabled == self._concert_mode:
+            self._sync_concert_button()
+            return
+        self._concert_mode = enabled
+        bar = self.menuBar()
+        if enabled:
+            self._concert_was_maximized = self.isMaximized()
+            self._concert_geometry = self.normalGeometry()
+            self.tab_widget.setCurrentIndex(
+                self.tab_widget.indexOf(self.console_page))
+        for action in bar.actions():
+            action.setVisible(not enabled)
+        self.tab_widget.tabBar().setVisible(not enabled)
+        self.statusBar().setVisible(not enabled)
+        self._chrome.set_concert(enabled)
+        if enabled:
+            self.showFullScreen()
+        else:
+            if self._concert_was_maximized:
+                self.showMaximized()
+            else:
+                self.showNormal()
+                if self._concert_geometry is not None:
+                    self.setGeometry(self._concert_geometry)
+        self._sync_concert_button()
+
+    def _sync_concert_button(self) -> None:
+        button = getattr(self, "console_concert_button", None)
+        if button is not None and button.isChecked() != self._concert_mode:
+            blocked = button.blockSignals(True)
+            button.setChecked(self._concert_mode)
+            button.blockSignals(blocked)
 
     def _panic_registers(self) -> None:
         """Panic: Off on the wire at once, every register OFF in the model."""
@@ -380,8 +425,6 @@ class MainWindow(
             self._apply_register_button_size()
 
     def _connect_services(self) -> None:
-        self.rescan_button.clicked.connect(self.midi_service.rescan)
-        self.through_button.toggled.connect(self.midi_service.set_midi_through)
         self.midi_service.scan_state_changed.connect(self._scan_state_changed)
         self.midi_service.devices_changed.connect(self._devices_changed)
         self.midi_service.status_changed.connect(self._application_status_changed)
@@ -425,7 +468,7 @@ class MainWindow(
         layout.addLayout(header)
         body = QVBoxLayout()
         body.setContentsMargins(6, 2, 6, 6)
-        layout.addLayout(body)
+        layout.addLayout(body, 1)
         return section, body
 
     def _sound_error(self, message: str) -> None:
@@ -545,8 +588,6 @@ class MainWindow(
                 self._canceler_toggles,
                 self._tremolo_toggles,
                 self._coupler_toggles,
-                self._crescendo_coupler_toggles,
-                self._general_coupler_toggles,
             )
         return ()
 
@@ -656,12 +697,6 @@ class MainWindow(
                 == control_id
             ]
             self._sync_controller_values(changed)
-            if state.crescendo is not None and state.crescendo in changed:
-                # A confirmed Crescendo value moved stages in the model: the
-                # Registers coupler 'Crescendo' boxes follow (voice rows have
-                # no Crescendo box).
-                for coupler in state.couplers:
-                    self._sync_coupler_toggles(coupler)
         elif kind in {"general", "controller-active"}:
             self._refresh(*self._control_panels(control_id))
         elif kind == "canceler":

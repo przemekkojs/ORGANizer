@@ -118,10 +118,12 @@ def window_minimized(window: QMainWindow) -> bool:
 
 class WindowChrome(QObject):
     def __init__(self, window: QMainWindow, sound_service=None,
-                 on_panic_registers=None, on_panic_keyboards=None) -> None:
+                 on_panic_registers=None, on_panic_keyboards=None,
+                 on_rescan=None) -> None:
         super().__init__(window)
         self._window = window
         self._alive = True
+        self._concert = False
         window.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
 
         self.container = QWidget(window)
@@ -138,7 +140,11 @@ class WindowChrome(QObject):
         self.panic_keyboards_button = self._panic_button(
             "Panic K", "Panic Keyboards: release all notes",
             "panic-keyboards", on_panic_keyboards)
-        for button in (self.panic_registers_button, self.panic_keyboards_button,
+        self.rescan_button = self._text_button(
+            "Rescan MIDI", "Rescan the MIDI devices", "rescan-midi", "rescan",
+            on_rescan)
+        for button in (self.rescan_button, self.panic_registers_button,
+                       self.panic_keyboards_button,
                        self.minimize_button, self.fullscreen_button, self.close_button):
             layout.addWidget(button)
         window.menuBar().setCornerWidget(self.container, Qt.Corner.TopRightCorner)
@@ -173,9 +179,13 @@ class WindowChrome(QObject):
         return button
 
     def _panic_button(self, text: str, tooltip: str, name: str, handler) -> QToolButton:
+        return self._text_button(text, tooltip, name, "panic", handler)
+
+    def _text_button(self, text: str, tooltip: str, name: str, role: str,
+                     handler) -> QToolButton:
         button = QToolButton(self.container)
         button.setObjectName(name)
-        button.setProperty("role", "panic")
+        button.setProperty("role", role)
         button.setText(text)
         button.setToolTip(tooltip)
         button.setAccessibleName(tooltip)
@@ -183,6 +193,16 @@ class WindowChrome(QObject):
         button.setCursor(Qt.CursorShape.ArrowCursor)
         button.clicked.connect(lambda _checked=False: handler() if handler else None)
         return button
+
+    def set_concert(self, enabled: bool) -> None:
+        """Concert mode: only Panic, Rescan and the meters stay; no window
+        buttons and no resize grips."""
+        self._concert = enabled
+        for button in (self.minimize_button, self.fullscreen_button,
+                       self.close_button):
+            button.setVisible(not enabled)
+        self._layout_grips()
+        self._place_meters()
 
     def toggle_fullscreen(self) -> None:
         if self._window.isFullScreen():
@@ -246,7 +266,8 @@ class WindowChrome(QObject):
 
     def _layout_grips(self) -> None:
         window = self._window
-        visible = not (window.isFullScreen() or window.isMaximized())
+        visible = not (window.isFullScreen() or window.isMaximized()
+                       or self._concert)
         width, height = window.width(), window.height()
         band = EDGE_BAND
         for grip in self.grips:
@@ -268,8 +289,9 @@ class WindowChrome(QObject):
         if self.meters is None:
             return
         bar = self._menubar
-        actions = bar.actions()
-        left = bar.actionGeometry(actions[-1]).right() + METER_MARGIN if actions else 0
+        actions = [action for action in bar.actions() if action.isVisible()]
+        left = (bar.actionGeometry(actions[-1]).right() + METER_MARGIN
+                if actions else METER_MARGIN)
         right = self.container.geometry().left() - METER_MARGIN
         self.meters.place(bar.width(), left, right)
 

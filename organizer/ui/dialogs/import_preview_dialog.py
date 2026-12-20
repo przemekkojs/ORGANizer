@@ -16,6 +16,7 @@ from organizer.ui.dialogs.base_dialog import BaseDialog
 from organizer.ui.theming.manager import current_theme_manager
 from voicelib import features
 from voicelib.worker_protocol import PreviewSummary
+from organizer.ui.widgets.safe_inputs import SafeComboBox
 
 COLUMNS = ("", "Name", "Type", "Footage", "Anches", "Keyboard", "Keys", "Extend compass",
            "RAM", "Problems")
@@ -60,7 +61,7 @@ class ImportPreviewDialog(BaseDialog):
 
         self.header = QLabel("", self.surface)
         self.header.setObjectName("dialog-message")
-        self.perspective_combo = QComboBox(self.surface)
+        self.perspective_combo = SafeComboBox(self.surface)
         self.perspective_combo.setObjectName("import-perspective")
         top = QHBoxLayout()
         top.addWidget(self.header, 1)
@@ -211,7 +212,7 @@ class ImportPreviewDialog(BaseDialog):
             if row.noise:
                 name.setForeground(manager.color("text_secondary"))
             self.table.setItem(index, _NAME, name)
-            combo = QComboBox()
+            combo = SafeComboBox()
             for voice_type in VoiceType:
                 combo.addItem(voice_type.value, voice_type.value)
             combo.setCurrentIndex(max(0, combo.findData(edit.voice_type)))

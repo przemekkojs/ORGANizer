@@ -31,9 +31,14 @@ def _format_number(value: int | float) -> str:
     return str(int(value)) if float(value).is_integer() else str(value)
 
 
-def theme_mapping(theme: Theme) -> dict[str, str]:
-    """Flat ``placeholder -> text`` mapping for a theme."""
+def theme_mapping(theme: Theme, *, arrow_down_url: str = "") -> dict[str, str]:
+    """Flat ``placeholder -> text`` mapping for a theme.
+
+    ``arrow_down_url`` is the path of the rendered combo chevron; it is a file,
+    so the manager supplies it (empty keeps this function file-free).
+    """
     mapping: dict[str, str] = dict(theme.colors)
+    mapping["arrow_down_url"] = arrow_down_url
     families = [theme.typography["family"], *theme.typography.get("fallback_families", [])]
     mapping["font_family"] = ", ".join(
         f'"{name}"' if name != "sans-serif" else name for name in families

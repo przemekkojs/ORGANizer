@@ -201,3 +201,4 @@ class Stats:
     active_pipes: int
     underruns: int
     limiter_active: bool = False  # limiter_hits rose since the previous Stats
+    peak: float = 0.0  # loudest output sample since the previous Stats, 0..1+ (pre-limiter)
