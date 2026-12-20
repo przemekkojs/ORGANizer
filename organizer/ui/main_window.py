@@ -253,12 +253,12 @@ class MainWindow(
             (self.keyboard_section,),
         )
         self._add_panel_tab(
-            "Swells",
-            (self.swell_section, self.general_swell_section),
-        )
-        self._add_panel_tab(
             "Registers",
             (self.coupler_section, self.voices_section),
+        )
+        self._add_panel_tab(
+            "Swells",
+            (self.swell_section, self.general_swell_section),
         )
         self._add_panel_tab(
             "Crescendo",
