@@ -3,7 +3,7 @@ from pathlib import Path
 from collections.abc import Callable
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtGui import QAction, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QApplication,
     QMainWindow,
     QPushButton,
     QScrollArea,
@@ -114,6 +115,10 @@ class MainWindow(
             self._combination_changed
         )
         self._combination_set_mode = False
+        # Concert mode: runtime only, never persisted.
+        self._concert_mode = False
+        self._concert_was_maximized = False
+        self._concert_geometry = None
         # True while a full render waits for the Console to be left.
         self._widgets_stale = False
         self._dirty = DirtyTracker()
@@ -121,6 +126,9 @@ class MainWindow(
         self._combination_widgets: dict[str, QWidget] = {}
         self._build_ui()
         self._build_menu()
+        self._escape_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
+        self._escape_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+        self._escape_shortcut.activated.connect(self._escape_pressed)
         self._connect_services()
         self._render_all()
         self._message_timer = QTimer(self)
@@ -326,6 +334,55 @@ class MainWindow(
             on_rescan=lambda: self.midi_service.rescan(),
         )
         self.rescan_button = self._chrome.rescan_button
+
+    @property
+    def concert_mode(self) -> bool:
+        return self._concert_mode
+
+    def _escape_pressed(self) -> None:
+        """Esc leaves concert mode, unless a popup or a dialog owns the key."""
+        if not self._concert_mode:
+            return
+        if (QApplication.activePopupWidget() is not None
+                or QApplication.activeModalWidget() is not None):
+            return
+        self._set_concert_mode(False)
+
+    def _set_concert_mode(self, enabled: bool) -> None:
+        """Full screen with only the Console, Panic, Rescan and the meters."""
+        enabled = bool(enabled)
+        if enabled == self._concert_mode:
+            self._sync_concert_button()
+            return
+        self._concert_mode = enabled
+        bar = self.menuBar()
+        if enabled:
+            self._concert_was_maximized = self.isMaximized()
+            self._concert_geometry = self.normalGeometry()
+            self.tab_widget.setCurrentIndex(
+                self.tab_widget.indexOf(self.console_page))
+        for action in bar.actions():
+            action.setVisible(not enabled)
+        self.tab_widget.tabBar().setVisible(not enabled)
+        self.statusBar().setVisible(not enabled)
+        self._chrome.set_concert(enabled)
+        if enabled:
+            self.showFullScreen()
+        else:
+            if self._concert_was_maximized:
+                self.showMaximized()
+            else:
+                self.showNormal()
+                if self._concert_geometry is not None:
+                    self.setGeometry(self._concert_geometry)
+        self._sync_concert_button()
+
+    def _sync_concert_button(self) -> None:
+        button = getattr(self, "console_concert_button", None)
+        if button is not None and button.isChecked() != self._concert_mode:
+            blocked = button.blockSignals(True)
+            button.setChecked(self._concert_mode)
+            button.blockSignals(blocked)
 
     def _panic_registers(self) -> None:
         """Panic: Off on the wire at once, every register OFF in the model."""

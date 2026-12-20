@@ -188,9 +188,25 @@ class ConsolePanel:
         title_font = QFont(self.console_profile_label.font())
         title_font.setCapitalization(QFont.Capitalization.AllUppercase)
         self.console_profile_label.setFont(title_font)
-        root.addWidget(self.console_profile_label)
+        self.console_concert_button = QPushButton("Concert mode")
+        self.console_concert_button.setObjectName("concert-mode")
+        self.console_concert_button.setCheckable(True)
+        self.console_concert_button.setChecked(self.concert_mode)
+        self.console_concert_button.setToolTip(
+            "Full screen with only the Console (Esc leaves)")
+        self.console_concert_button.toggled.connect(self._set_concert_mode)
+        title_row = QWidget()
+        title_layout = QHBoxLayout(title_row)
+        title_layout.setContentsMargins(0, 0, 0, 0)
+        # An equal-width spacer keeps the name centred on the whole page.
+        spacer = QWidget()
+        spacer.setFixedWidth(self.console_concert_button.sizeHint().width())
+        title_layout.addWidget(spacer)
+        title_layout.addWidget(self.console_profile_label, 1)
+        title_layout.addWidget(self.console_concert_button)
+        root.addWidget(title_row)
 
-        fixed = [self.console_profile_label]
+        fixed = [title_row]
         combos = self._console_build_combinations()
         root.addWidget(combos)
         fixed.append(combos)

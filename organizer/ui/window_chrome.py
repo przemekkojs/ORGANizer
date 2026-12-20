@@ -123,6 +123,7 @@ class WindowChrome(QObject):
         super().__init__(window)
         self._window = window
         self._alive = True
+        self._concert = False
         window.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
 
         self.container = QWidget(window)
@@ -193,6 +194,16 @@ class WindowChrome(QObject):
         button.clicked.connect(lambda _checked=False: handler() if handler else None)
         return button
 
+    def set_concert(self, enabled: bool) -> None:
+        """Concert mode: only Panic, Rescan and the meters stay; no window
+        buttons and no resize grips."""
+        self._concert = enabled
+        for button in (self.minimize_button, self.fullscreen_button,
+                       self.close_button):
+            button.setVisible(not enabled)
+        self._layout_grips()
+        self._place_meters()
+
     def toggle_fullscreen(self) -> None:
         if self._window.isFullScreen():
             self._window.showNormal()
@@ -255,7 +266,8 @@ class WindowChrome(QObject):
 
     def _layout_grips(self) -> None:
         window = self._window
-        visible = not (window.isFullScreen() or window.isMaximized())
+        visible = not (window.isFullScreen() or window.isMaximized()
+                       or self._concert)
         width, height = window.width(), window.height()
         band = EDGE_BAND
         for grip in self.grips:
@@ -277,8 +289,9 @@ class WindowChrome(QObject):
         if self.meters is None:
             return
         bar = self._menubar
-        actions = bar.actions()
-        left = bar.actionGeometry(actions[-1]).right() + METER_MARGIN if actions else 0
+        actions = [action for action in bar.actions() if action.isVisible()]
+        left = (bar.actionGeometry(actions[-1]).right() + METER_MARGIN
+                if actions else METER_MARGIN)
         right = self.container.geometry().left() - METER_MARGIN
         self.meters.place(bar.width(), left, right)
 
