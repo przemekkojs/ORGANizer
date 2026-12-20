@@ -216,3 +216,5 @@ Limits: the model is a smooth curve plus the shared table (a power-law slope, a 
 (notches, a strong second harmonic) are outside it, so SC stays well above 0.01 on real samples.
 The attack fit identifies the fundamental band's time constant; the upper bands are below the
 noise. Mixture ranks must be on the engine ladder (`mixture.LADDER`, no 5th harmonic), and the engine plays consecutive ranks of it, so `ladder.txt` must list a consecutive run (for example 2, 1 1/3, 1, 2/3); `mixture` warns otherwise.
+
+Mixture breaks: `python -m tools.voice_fit mixture-breaks` reads the notes x harmonics map of `fit_samples/mixture`, finds the notes where the rank set shifts (change-point detection, penalty from adjacent-note noise) and the ranks of each segment (NNLS over rank combs, as many ranks as `ladder.txt` lists), writes `renders/fit/mixture-breaks.json` and a patch for the `BREAKS` table in `sound/synth/mixture.py`. `composition()` uses `BREAKS` when its ranks have the stop's rank count, otherwise the `MIX_TOP_HZ` formula; the table is not keyed by footage, so it fits stops built like the recorded one (2', 4 ranks).
