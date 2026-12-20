@@ -174,3 +174,45 @@ Rust test `perf_1000_synth_instances_512_frames`: p50 1.446 ms, p99 2.478 ms
 6.071 ms.
 
 `Stats.peak` (engine -> app, 4x per second): the loudest output sample since the previous `Stats`, taken before the limiter (1.0 = 0 dBFS; above `0.891` the limiter is working). Rust `StatsSnapshot.output_peak_milli` is read-and-reset by `Engine.stats()`; `API_VERSION` 6.
+
+## Voice fitting
+
+`tools/voice_fit` fits the per-type steady-state spectrum constants of `sound/synth/voicing.py`
+(`SpectrumParams`: slope, pitch tilt, formant, flute low weights) to recorded pipes. Needs
+`pip install -r requirements-tools.txt` (optuna, matplotlib) and the native build.
+
+Samples: `fit_samples/<type>/<NNN>-<note>.wav` (git-ignored, one recorded stop per type; any name
+starting with the 3-digit MIDI note), 8' assumed, mixtures 2'. The loop region is the steady part
+(without loop markers the envelope is used); a steady part shorter than 8 periods is rejected, a
+measured pitch more than 30 cents off the name is warned about and used.
+
+```
+python -m tools.voice_fit measure --type all                  # harmonic CSV + PNG, energy above h32
+python -m tools.voice_fit fit --type principal --trials 300 --jobs 4
+python -m tools.voice_fit attack --type principal             # attack constants, steady part frozen
+python -m tools.voice_fit report --type principal             # report.md, <type>.patch, A/B WAVs
+python -m tools.voice_fit mixture                             # optional; needs fit_samples/mixture/ladder.txt
+```
+
+Outputs go to `renders/fit/`. Nothing is written to `voicing.py`: apply the patch with
+`git apply renders/fit/principal.patch` after listening to `principal-ab/A-current` against
+`B-fitted`.
+
+Metric: the spectral convergence `||ref - syn|| / ||ref||` of the time-averaged amplitudes of
+harmonics 1..32 (+ 0.02 x LSD in dB) of the steady part, with a least-squares gain per note (the samples are normalised per note; shape
+only; the recordings differ by several dB from note to note and the synth gives every note the
+same power, so the report lists each note's level as a curve the synth still lacks). After the
+smooth fit a per-harmonic correction table (`SpectrumParams.harmonic_db`, shared by all pitches)
+is estimated from the median dB gaps and the fit is refined around it; it is kept only if the
+hold-out SC drops. The report also gives the SC with one gain for the whole type. The smooth part of the per-note levels
+becomes `SpectrumParams.level_curve_db` (dB at MIDI 36, 48, 60, 72, 84, 96, linear between, mean 0;
+`level_curve_gain` scales each pipe's power in `pipe.py`); the report gives its RMS residual. Each candidate is rendered through the real core and engine with detune,
+drift and harmonic jitter off and A4 set so the key sits at the sample's measured pitch. The
+hold-out is whole octaves (MIDI 36-47 and 72-83). The study stops when the best value improved by
+less than 0.01 over 30 trials; a `plateau` flag (hold-out SC above 0.35 or 0.15 above the training
+SC) means the model cannot express the recording.
+
+Limits: the model is a smooth curve plus the shared table (a power-law slope, a tilt, one formant); pipe-to-pipe irregularities
+(notches, a strong second harmonic) are outside it, so SC stays well above 0.01 on real samples.
+The attack fit identifies the fundamental band's time constant; the upper bands are below the
+noise. Mixture ranks must be on the engine ladder (`mixture.LADDER`, no 5th harmonic), and the engine plays consecutive ranks of it, so `ladder.txt` must list a consecutive run (for example 2, 1 1/3, 1, 2/3); `mixture` warns otherwise.

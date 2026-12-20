@@ -5,7 +5,7 @@ import pytest
 
 from sound.synth import layout as L
 from sound.synth.pipe import SynthPipe, build_pipe_data, harmonic_weight
-from sound.synth.voicing import HEADROOM_CENTS, TARGET_RMS, VOICINGS, voicing_for
+from sound.synth.voicing import level_curve_gain, HEADROOM_CENTS, TARGET_RMS, VOICINGS, voicing_for
 from sound.tuning import EQUAL_440, Tuning
 
 TYPES = list(VOICINGS)
@@ -47,7 +47,8 @@ def test_different_voices_differ():
 def test_steady_rms_matches_the_type_level(voice_type):
     data = build(voice_type=voice_type, gain=0.8)
     rms = float(np.sqrt(np.mean(data.tables.sum(axis=0) ** 2)))
-    assert rms == pytest.approx(TARGET_RMS * voicing_for(voice_type).level * 0.8, rel=0.01)
+    assert rms == pytest.approx(TARGET_RMS * voicing_for(voice_type).level * 0.8
+                                * level_curve_gain(voicing_for(voice_type).params, 60), rel=0.01)
 
 
 def test_statics_follow_the_layout():

@@ -14,6 +14,7 @@ python -m pytest                             # all tests
 python -m pytest tests/test_router.py::test_name   # single test
 python -m pytest tests/sound -q              # sound engine only (Qt-free)
 python -m pytest tests/voicelib -q           # voice library only (real-set tests skip without Hauptwerk)
+python -m tools.voice_fit measure --type all   # fit the synth's voicing to real recordings in fit_samples/ (also: fit, attack, report, mixture; sound/README.md "Voice fitting")
 python -m tools.dev.voicelib_survey              # what voicelib sees in the Hauptwerk installation (read-only)
 python -m tools.dev.sampler_import --definition NAME [--stops "A,B"]   # import stops into the voice library (read-only source)
 $env:ORGANIZER_PERF=1; python -m pytest tests/sound/test_engine_perf.py -s   # render-time budget, 2000 pipes
