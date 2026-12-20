@@ -127,3 +127,21 @@ def test_count_gives_exact_rank_count_and_merges_equal_neighbours():
     # a single set recorded over 3 octaves: one merged segment even with a forced count
     samples = [make_sample(n, (4, 6, 8, 12)) for n in range(36, 72)]
     assert len(breaks.detect(samples, count=4)) == 1
+
+
+def test_snap_prefers_consecutive_run_over_comb_ambiguity():
+    # the amplitudes NNLS gave on the real 36-47 profile: 16 beats 12 alone, the run still wins
+    amps = {4: 1.0, 6: 0.73, 8: 0.69, 12: 0.51, 16: 0.63}
+    assert breaks.snap_to_ladder(amps, 4) == (4, 6, 8, 12)
+
+
+def test_snap_ignores_noise_rank_so_equal_segments_merge():
+    # 78-83 of the real stop: h1 is noise (0.02), so the run is (2,3,4,6), not (1,2,3,4)
+    amps = {1: 0.02, 2: 1.0, 3: 0.9, 4: 0.8, 6: 0.3}
+    assert breaks.snap_to_ladder(amps, 4) == (2, 3, 4, 6)
+
+
+def test_empty_samples_raise_a_clear_error():
+    import pytest
+    with pytest.raises(ValueError, match="no samples"):
+        breaks.segment(np.array([], dtype=int), np.empty((0, 32)))

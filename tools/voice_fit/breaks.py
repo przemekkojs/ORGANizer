@@ -82,6 +82,8 @@ def segment(notes: np.ndarray, dbmap: np.ndarray, min_len: int = 6,
     """
     rows = _centered(np.asarray(dbmap, dtype=float))
     n = len(rows)
+    if n == 0:
+        raise ValueError("no samples to segment")
     if penalty is None:
         penalty = default_penalty(rows)
     if n < 2 * min_len:
@@ -115,8 +117,8 @@ def segment_ranks(notes: np.ndarray, dbmap: np.ndarray, span: tuple[int, int],
     """Ranks of one segment: NNLS of its pooled median power profile over rank combs.
 
     A rank r is a comb on harmonics h = r, 2r, ... with power weight (h/r)**-3. Ranks whose
-    amplitude is at least ``keep`` of the strongest are returned, sorted; with ``count`` exactly the
-    ``count`` strongest (the engine plays a fixed number of ranks; ``keep`` is not applied).
+    amplitude is at least ``keep`` of the strongest are returned, sorted; with ``count`` the
+    consecutive ladder run of ``count`` ranks with the most amplitude (``snap_to_ladder``).
     """
     mask = (notes >= span[0]) & (notes <= span[1])
     profile = _median(np.asarray(dbmap)[mask])
@@ -133,10 +135,21 @@ def segment_ranks(notes: np.ndarray, dbmap: np.ndarray, span: tuple[int, int],
     amp = np.sqrt(x)
     if amp.max() <= 0:
         return ()
-    found = [(v, r) for r, v in zip(range(1, max_rank + 1), amp) if v > 0 and (count or v >= keep * amp.max())]
     if count:
-        found = sorted(found, reverse=True)[:count]
-    return tuple(sorted(r for _, r in found))
+        return snap_to_ladder({r: float(v) for r, v in zip(range(1, max_rank + 1), amp)}, count)
+    return tuple(r for r, v in zip(range(1, max_rank + 1), amp) if v >= keep * amp.max())
+
+
+def snap_to_ladder(amps: dict[int, float], count: int) -> tuple[int, ...]:
+    """The run of ``count`` consecutive ``mixture.LADDER`` entries holding the most amplitude.
+
+    The rank combs overlap (h12 is also a harmonic of ranks 4 and 6), so single amplitudes
+    are ambiguous; a consecutive run is what the engine plays and what real stops are built from.
+    """
+    from sound.synth.mixture import LADDER
+    count = max(1, min(count, len(LADDER)))
+    runs = [LADDER[i:i + count] for i in range(len(LADDER) - count + 1)]
+    return max(runs, key=lambda run: sum(amps.get(r, 0.0) for r in run))
 
 
 def detect(samples, min_len: int = 6, penalty: float | None = None,
