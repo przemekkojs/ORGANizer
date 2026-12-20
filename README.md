@@ -390,6 +390,11 @@ The **Engine** tab has:
 - **Max polyphony** (default 2048, up to 16384; pipes sounding at once; beyond it releasing pipes are
   stolen first, then the oldest sounding one) and **Master volume**: applied
   without a restart.
+- **Reverb** (saved in the profile): *None*, or a room from the bank (the built-in
+  *Small* ~1.5 s, *Medium* ~4 s and *Large* ~7 s; later also impulses imported from
+  sample sets). It damps the highest and lowest frequencies like a real room.
+  **Dry** is the direct sound of the pipes, **Room** the level of the reverb
+  (both 0-100, defaults 100 and 35); Master volume still controls the total.
 - **Status** and **Activity** (active pipes, audio underruns), and a
   **Limiter** lamp that lights while the output is loud enough to be limited.
 

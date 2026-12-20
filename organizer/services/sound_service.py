@@ -59,6 +59,7 @@ from sound.protocol import (
     Ready,
     ReleaseAll,
     SamplerConfig,
+    ReverbChanged,
     SamplerStatus,
     SettingsChanged,
     Shutdown,
@@ -71,6 +72,7 @@ from sound.protocol import (
     VoiceRemoved,
     VoiceSample,
 )
+from sound.reverb.bank import ReverbEntry, builtin_entries
 from sound.settings import DRIVER_SHARED, DRIVER_WASAPI_EXCLUSIVE, SoundSettings, SoundSettingsStore, default_settings_path
 
 logger = logging.getLogger(__name__)
@@ -248,6 +250,7 @@ class SoundService(QObject):
         self._sent_keyboards: KeyboardsChanged | None = None
         self._sent_drawn: DrawnState | None = None
         self._sent_tuning: TuningChanged | None = None
+        self._sent_reverb: ReverbChanged | None = None
         self._sent_modulation: ModulationChanged | None = None
         self._timer = QTimer(self)
         self._timer.setInterval(POLL_INTERVAL_MS)
@@ -395,6 +398,7 @@ class SoundService(QObject):
         self._sent_keyboards = None
         self._sent_drawn = None
         self._sent_tuning = None
+        self._sent_reverb = None
         self._sent_modulation = None
         self._sent_sampler_config = None
         self._clear_sampler_status()
@@ -544,6 +548,14 @@ class SoundService(QObject):
         return TuningChanged(a4=read_tuning_a4(state.tuning_a4),
                              temperament=read_temperament(state.temperament))
 
+    def _reverb(self) -> ReverbChanged:
+        state = self._organ.state
+        return ReverbChanged(state.reverb_id, state.reverb_dry, state.reverb_room)
+
+    def reverb_entries(self) -> tuple[ReverbEntry, ...]:
+        """The rooms the Engine tab offers after "None"."""
+        return builtin_entries()
+
     def _modulation(self) -> ModulationChanged:
         state = self._organ.state
         swells = {swell.object_id: swell for swell in state.swells}
@@ -577,11 +589,13 @@ class SoundService(QObject):
         self.sync_sampler_config()  # the engine needs the library before the voices
         voices, keyboards = self._snapshot()
         drawn, tuning, modulation = self._drawn(), self._tuning(), self._modulation()
+        reverb = self._reverb()
         self._send(FullSync(voices=tuple(voices.values()), keyboards=keyboards,
                             drawn=drawn, tuning=tuning, modulation=modulation,
-                            mode=self.engine_mode))
+                            mode=self.engine_mode, reverb=reverb))
         self._sent_voices, self._sent_keyboards, self._sent_drawn = voices, keyboards, drawn
         self._sent_tuning, self._sent_modulation = tuning, modulation
+        self._sent_reverb = reverb
 
     def sync_structure(self) -> None:
         """Send voice/keyboard differences from the last sent snapshot."""
@@ -662,6 +676,15 @@ class SoundService(QObject):
             self._send(tuning)
             self._sent_tuning = tuning
 
+    def sync_reverb(self) -> None:
+        """Send ``ReverbChanged`` if the room or a level changed."""
+        if not self._ready:
+            return
+        reverb = self._reverb()
+        if reverb != self._sent_reverb:
+            self._send(reverb)
+            self._sent_reverb = reverb
+
     def sync_modulation(self) -> None:
         """Send ``ModulationChanged`` if a swell or tremolo changed."""
         if not self._ready:
@@ -675,6 +698,7 @@ class SoundService(QObject):
         self.sync_structure()
         self.sync_drawn()
         self.sync_tuning()
+        self.sync_reverb()
         self.sync_modulation()
 
     def release_all(self) -> None:

@@ -850,3 +850,30 @@ def test_level_follows_stats_and_is_zero_when_stopped(setup):
     setup.service.stop()
     assert setup.service.level == 0.0
     assert levels[-1] == 0.0
+
+
+def test_full_sync_carries_the_reverb(setup):
+    from sound.protocol import ReverbChanged
+    setup.organ.set_reverb("builtin:medium", 90, 20)
+    setup.run()
+    assert wait_for(lambda: setup.process.messages(FullSync))
+    assert setup.process.messages(FullSync)[0].reverb == ReverbChanged("builtin:medium", 90, 20)
+    setup.service.sync()
+    time.sleep(0.05)
+    assert setup.process.messages(ReverbChanged) == []
+
+
+def test_reverb_change_sends_reverb_changed_once(setup):
+    from sound.protocol import ReverbChanged
+    setup.run()
+    setup.organ.set_reverb("builtin:large", 100, 35)
+    setup.service.sync_reverb()
+    setup.service.sync()
+    assert wait_for(lambda: setup.process.messages(ReverbChanged))
+    time.sleep(0.05)
+    assert setup.process.messages(ReverbChanged) == [ReverbChanged("builtin:large", 100, 35)]
+
+
+def test_reverb_entries_are_the_builtin_rooms(setup):
+    assert [e.id for e in setup.service.reverb_entries()] == [
+        "builtin:small", "builtin:medium", "builtin:large"]
