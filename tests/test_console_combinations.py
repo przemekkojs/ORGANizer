@@ -86,12 +86,14 @@ def test_actions_span_the_number_bar_width(env):
     reset = _button(window, "console-comb-reset")
     trigger = _button(window, "console-comb-trigger")
     assert _x(window, cancel) == _x(window, number)
+    set_button = _button(window, "console-comb-set")
     assert (
-        _x(window, trigger) + trigger.width()
+        _x(window, set_button) + set_button.width()
         == _x(window, number) + number.width()
     )
     assert _y(window, cancel) > _y(window, window.console_comb_active)
-    assert _x(window, cancel) < _x(window, reset) < _x(window, trigger)
+    assert (_x(window, cancel) < _x(window, reset) < _x(window, trigger)
+            < _x(window, set_button))
 
 
 def test_left_panel_is_half_the_height_of_the_right_block(env):
@@ -121,3 +123,56 @@ def test_digit_click_still_calls_controller_and_pulses(env, monkeypatch):
     _button(window, "console-comb-digit-3").click()
     assert calls == [("digit", 3, False)]
     assert pulses == [midi_control_id("combination", "digit", 3)]
+
+
+def test_console_set_button_exists_and_is_checkable(env):
+    window, _, _ = env
+    set_button = _button(window, "console-comb-set")
+    assert set_button.isCheckable() and set_button.text() == "Set"
+    # Fourth in the Cancel / Reset / Trigger row.
+    trigger = _button(window, "console-comb-trigger")
+    assert _y(window, set_button) == _y(window, trigger)
+    assert _x(window, set_button) >= _x(window, trigger) + trigger.width()
+    number = window.console_comb_number
+    assert (_x(window, set_button) + set_button.width()
+            == _x(window, number) + number.width())
+
+
+def test_set_then_digit_saves_combination(env, monkeypatch):
+    window, organ, _ = env
+    saved = []
+    monkeypatch.setattr(organ, "save_combination", lambda n: saved.append(n))
+    set_button = _button(window, "console-comb-set")
+    set_button.click()
+    assert window._combination_set_mode is True
+    assert window.combination_set_checkbox.isChecked()
+    _button(window, "console-comb-digit-7").click()
+    assert saved == [7]
+    assert not set_button.isChecked()
+    assert not window.combination_set_checkbox.isChecked()
+    assert window._combination_set_mode is False
+    # Without Set a digit only selects.
+    _button(window, "console-comb-digit-2").click()
+    assert saved == [7]
+
+
+def test_set_state_is_shared_between_tabs(env):
+    window, _, _ = env
+    set_button = _button(window, "console-comb-set")
+    window.combination_set_checkbox.setChecked(True)
+    assert set_button.isChecked() and window._combination_set_mode
+    window.combination_set_checkbox.setChecked(False)
+    assert not set_button.isChecked()
+    set_button.setChecked(True)
+    assert window.combination_set_checkbox.isChecked()
+    # A rebuilt Console starts in the current state.
+    window._console_build()
+    assert _button(window, "console-comb-set").isChecked()
+
+
+def test_number_field_is_centred(env):
+    window, _, _ = env
+    box = window.findChildren(QGroupBox, "console-combinations")[-1]
+    number = window.console_comb_number
+    number_centre = number.mapTo(box, number.rect().center()).x()
+    assert abs(number_centre - box.rect().center().x()) <= 1

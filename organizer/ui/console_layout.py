@@ -64,6 +64,12 @@ def toggle_height(width: int, size: ButtonSize = ButtonSize.MEDIUM) -> int:
 MIN_DIGIT_SIDE = 20
 
 
+def side_block_width(left: int, right: int) -> int:
+    """Width of both side holders of the Combinations row: equal, so the
+    number field between them sits at the centre of the whole row."""
+    return max(left, right)
+
+
 def digit_square_side(block_height: int, available_width: int, gap: int,
                       columns: int = 10) -> int:
     """Side of a Combinations digit square.

@@ -33,6 +33,7 @@ from organizer.ui.console_sizes import ButtonSize
 from organizer.ui.console_layout import (
     HEADER_MIN_WIDTH,
     digit_square_side,
+    side_block_width,
     group_reserve_columns,
     SWITCH_RESERVE_COLUMNS,
     SWITCH_SIZE,
@@ -285,7 +286,8 @@ class ConsolePanel:
         # Four rows of COMB_ROW_HEIGHT: the right-hand block; the digits take
         # half of it.
         block_height = 4 * COMB_ROW_HEIGHT + 3 * GAP
-        bar_width = 3 * COMB_BUTTON_WIDTH + 2 * GAP  # Cancel + Reset + Trigger
+        # Cancel + Reset + Trigger + Set
+        bar_width = 4 * COMB_BUTTON_WIDTH + 3 * GAP
 
         self.console_comb_number = QLabel()
         self.console_comb_number.setObjectName("console-comb-number")
@@ -293,6 +295,7 @@ class ConsolePanel:
         self.console_comb_number.setFixedSize(
             bar_width, 2 * COMB_ROW_HEIGHT + GAP
         )
+        self.console_comb_set = None
         self.console_comb_active = QLabel()
         self.console_comb_active.setObjectName("console-comb-active")
         self.console_comb_active.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -304,7 +307,7 @@ class ConsolePanel:
         for digit in range(10):
             digits.addWidget(button(
                 str(digit), f"console-comb-digit-{digit}",
-                lambda value=digit: controller.digit(value, allow_save=False),
+                lambda value=digit: self._select_combination_digit(value),
                 "digit", digit, width=side, height=side,
             ), 0, digit)
             digits.addWidget(button(
@@ -315,14 +318,23 @@ class ConsolePanel:
 
         middle = QGridLayout()
         middle.setSpacing(GAP)
-        middle.addWidget(self.console_comb_number, 0, 0, 2, 3)
-        middle.addWidget(self.console_comb_active, 2, 0, 1, 3)
+        middle.addWidget(self.console_comb_number, 0, 0, 2, 4)
+        middle.addWidget(self.console_comb_active, 2, 0, 1, 4)
         for column, (label, name, action, part) in enumerate((
             ("Cancel", "console-comb-cancel", controller.cancel, "cancel"),
             ("Reset", "console-comb-reset", controller.reset, "reset"),
             ("Trigger", "console-comb-trigger", controller.trigger, "trigger"),
         )):
             middle.addWidget(button(label, name, action, part), 3, column)
+        # Set shares its state with the Combinations tab's checkbox (and its
+        # MIDI control); a digit then saves into that slot.
+        self.console_comb_set = QPushButton("Set")
+        self.console_comb_set.setObjectName("console-comb-set")
+        self.console_comb_set.setCheckable(True)
+        self.console_comb_set.setFixedSize(COMB_BUTTON_WIDTH, COMB_ROW_HEIGHT)
+        self.console_comb_set.setChecked(self._combination_set_mode)
+        self.console_comb_set.toggled.connect(self._set_combination_set_mode)
+        middle.addWidget(self.console_comb_set, 3, 3)
 
         steps = QGridLayout()
         steps.setSpacing(GAP)
@@ -351,12 +363,30 @@ class ConsolePanel:
         row_layout = QHBoxLayout(row)
         row_layout.setContentsMargins(0, 0, 0, 0)
         row_layout.setSpacing(GAP * 3)
+        inner = []
         for part in (digits, middle, steps):
             # Each part keeps its own height, top-aligned (the digits stay
             # half as tall as the right-hand block).
-            holder = QWidget()
+            content = QWidget()
             part.setContentsMargins(0, 0, 0, 0)
-            holder.setLayout(part)
+            content.setLayout(part)
+            inner.append(content)
+        # The side holders are equally wide (digits right-aligned, steps
+        # left-aligned), so the number field is centred on the whole row.
+        side = side_block_width(inner[0].sizeHint().width(),
+                                inner[2].sizeHint().width())
+        for content, alignment in ((inner[0], Qt.AlignmentFlag.AlignRight),
+                                   (inner[1], None),
+                                   (inner[2], Qt.AlignmentFlag.AlignLeft)):
+            if alignment is None:
+                row_layout.addWidget(content, 0, Qt.AlignmentFlag.AlignTop)
+                continue
+            holder = QWidget()
+            holder.setFixedWidth(side)
+            holder_layout = QHBoxLayout(holder)
+            holder_layout.setContentsMargins(0, 0, 0, 0)
+            holder_layout.addWidget(
+                content, 0, alignment | Qt.AlignmentFlag.AlignTop)
             row_layout.addWidget(holder, 0, Qt.AlignmentFlag.AlignTop)
         _centered(layout, row)
         self._console_update_combination_display()

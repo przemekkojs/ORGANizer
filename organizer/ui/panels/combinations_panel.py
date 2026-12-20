@@ -4,6 +4,8 @@ Mixed into MainWindow; methods operate on the window's state and
 widgets so they stay callable as ``MainWindow.<method>``."""
 
 from collections.abc import Callable
+
+import shiboken6
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -265,10 +267,22 @@ class CombinationsPanel:
     def _set_combination_set_mode(self, enabled: bool) -> None:
         changed = self._combination_set_mode != bool(enabled)
         self._combination_set_mode = bool(enabled)
+        self._sync_combination_set_widgets()
         if changed:
             self.midi_service.request_control_state(
                 COMBINATION_SET_CONTROL_ID, bool(enabled)
             )
+
+    def _sync_combination_set_widgets(self) -> None:
+        """Show the Set mode on the tab's checkbox and the Console's button."""
+        for widget in (getattr(self, "combination_set_checkbox", None),
+                       getattr(self, "console_comb_set", None)):
+            if widget is None or not shiboken6.isValid(widget):
+                continue
+            if widget.isChecked() != self._combination_set_mode:
+                blocked = widget.blockSignals(True)
+                widget.setChecked(self._combination_set_mode)
+                widget.blockSignals(blocked)
 
     def _clear_combination_set_mode(self) -> None:
         self._set_combination_set_mode(False)
