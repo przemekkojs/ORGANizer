@@ -1,6 +1,6 @@
 """What voicelib sees in a Hauptwerk installation; never writes under it.
 
-Run from the repository root: ``python -m tools.voicelib_survey [--root PATH]
+Run from the repository root: ``python -m tools.dev.voicelib_survey [--root PATH]
 [--perspective P] [--import-small]``. The first run of a big set takes minutes
 (every sample header is read from disk).
 """

@@ -1,5 +1,5 @@
 from tests.voicelib.compass_lib import VOICE, make_voice_library
-from tools import compass_listen
+from tools.dev import compass_listen
 from voicelib.wav import read_wav_info
 
 

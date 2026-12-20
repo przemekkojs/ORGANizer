@@ -4,7 +4,7 @@ For up to three real keys of the top octave (whose key an octave lower is real t
 key is rebuilt from the lower one, at every envelope strength, and written next to the
 real key (attack, 3 s of loop, release; 24 bit). Nothing in the library is written.
 
-    python -m tools.compass_listen <library>/<import>/<voice>.voice --out folder \
+    python -m tools.dev.compass_listen <library>/<import>/<voice>.voice --out folder \
         [--strength 0.0,0.5,1.0] [--seconds 4]
 
 `pairs.txt` lists each pair with a shuffled A/B assignment (keep it closed while

@@ -1,6 +1,6 @@
 """Per-profile sound options and their defaults (Qt-free).
 
-See docs/superpowers/specs/2026-12-15-organ-engine-design.md. The engine does
+See docs/archive/specs/2026-12-15-organ-engine-design.md. The engine does
 not use them yet."""
 
 ENGINE_MODES = ("synth", "sampler", "off")

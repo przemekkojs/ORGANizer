@@ -198,12 +198,12 @@ numpy-free; `dsp`, `render` and `extend` run in the import worker.
   `VoiceFile.extra["compass_extension"]` (`algorithm`, `params`, `target_top`, `keys`,
   `skipped`). Layers without a pitch are reused; layers whose shifted pitch would pass
   8372 Hz are reused unshifted (a break back). Originals are never modified.
-- `python -m tools.compass_listen <voice> --out <folder>` writes real/generated pairs.
+- `python -m tools.dev.compass_listen <voice> --out <folder>` writes real/generated pairs.
 
 ## Survey of an installation
 
 ```powershell
-python -m tools.voicelib_survey [--root PATH] [--perspective P] [--import-small]
+python -m tools.dev.voicelib_survey [--root PATH] [--perspective P] [--import-small]
 ```
 
 The default root is the standard Hauptwerk samples folder on drive D, or

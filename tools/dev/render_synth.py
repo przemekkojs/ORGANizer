@@ -4,8 +4,8 @@ Drives the real ``SoundEngineCore`` + ``NativeMixer`` + ``organ_engine.Engine``
 (one thread, fixed seed), so a file sounds like the live engine. Levels are not
 normalised: files are comparable. Example::
 
-    python -m tools.render_synth --type principal --notes 36,60,84
-    python -m tools.render_synth --type reed --vary brightness=0.2,0.8 --sequence chord
+    python -m tools.dev.render_synth --type principal --notes 36,60,84
+    python -m tools.dev.render_synth --type reed --vary brightness=0.2,0.8 --sequence chord
 """
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ PRE_ROLL_S = 0.5  # silent lead-in so the bus glides (swell, tremolo) settle bef
 KEYBOARD = "K"
 CHANNEL = 1
 VOICE_ID = 1
-VOICING_FILE = Path(__file__).resolve().parent.parent / "sound" / "synth" / "voicing.py"
+VOICING_FILE = Path(__file__).resolve().parents[2] / "sound" / "synth" / "voicing.py"
 
 
 class _Usage(Exception):

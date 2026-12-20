@@ -3,7 +3,7 @@ import wave
 import numpy as np
 import pytest
 
-import tools.render_synth as render_synth
+import tools.dev.render_synth as render_synth
 from sound.native import NativeEngineUnavailable
 
 
