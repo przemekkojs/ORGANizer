@@ -507,3 +507,95 @@ def test_undrawn_voice_leaves_the_prewarm_queue():
     core.handle(DrawnState(frozenset()))
     assert core.idle(10.0) is False
     assert calls_named(f, "prepare") == []
+
+
+# -- reverb ---------------------------------------------------------------
+
+def reverb_core(resolver=None):
+    from sound.protocol import ReverbChanged  # noqa: F401 - imported for the tests below
+    calls = []
+
+    def default(reverb_id, rate):
+        calls.append((reverb_id, rate))
+        return ([0.5, 0.0], [0.25, 0.0]) if reverb_id.startswith("builtin:") else None
+
+    factory = MixerFactory()
+    core = SoundEngineCore(factory, reverb_resolver=resolver or default)
+    core.handle(SettingsChanged(48000, 512, 1.0))
+    return core, factory, calls
+
+
+def reverb_calls(factory):
+    return [c for c in factory.mixer.calls
+            if c[0] in ("set_reverb", "clear_reverb", "set_mix")]
+
+
+def test_reverb_applies_the_room_and_levels():
+    from sound.protocol import ReverbChanged
+    core, factory, calls = reverb_core()
+    core.handle(ReverbChanged("builtin:small", 100, 35))
+    assert reverb_calls(factory) == [("set_reverb", 2, 2), ("set_mix", 1.0, 0.35)]
+    assert calls == [("builtin:small", 48000)]
+
+
+def test_reverb_level_change_does_not_reload_the_impulse():
+    from sound.protocol import ReverbChanged
+    core, factory, calls = reverb_core()
+    core.handle(ReverbChanged("builtin:small", 100, 35))
+    core.handle(ReverbChanged("builtin:small", 80, 50))
+    assert [c[0] for c in reverb_calls(factory)] == ["set_reverb", "set_mix", "set_mix"]
+    assert reverb_calls(factory)[-1] == ("set_mix", 0.8, 0.5)
+    assert len(calls) == 1
+
+
+def test_reverb_none_clears():
+    from sound.protocol import ReverbChanged
+    core, factory, _ = reverb_core()
+    core.handle(ReverbChanged("builtin:large", 100, 35))
+    core.handle(ReverbChanged("none", 100, 35))
+    assert ("clear_reverb",) in reverb_calls(factory)
+
+
+def test_reverb_none_from_the_start_sends_nothing():
+    from sound.protocol import ReverbChanged
+    core, factory, _ = reverb_core()
+    core.handle(ReverbChanged("none", 100, 0))
+    assert reverb_calls(factory) == []
+
+
+def test_unknown_or_failing_room_falls_back_to_none():
+    from sound.protocol import ReverbChanged
+
+    def boom(reverb_id, rate):
+        raise OSError("unreadable")
+
+    core, factory, _ = reverb_core(boom)
+    core.handle(ReverbChanged("library:gone", 100, 40))
+    assert not any(c[0] == "set_reverb" for c in reverb_calls(factory))
+    core, factory, _ = reverb_core()
+    core.handle(ReverbChanged("library:gone", 100, 40))
+    assert not any(c[0] == "set_reverb" for c in reverb_calls(factory))
+
+
+def test_reverb_in_full_sync():
+    from sound.protocol import ReverbChanged
+    core, factory, calls = reverb_core()
+    core.handle(FullSync((), KeyboardsChanged(()), DrawnState(frozenset()),
+                         reverb=ReverbChanged("builtin:medium", 90, 20)))
+    assert ("set_reverb", 2, 2) in reverb_calls(factory)
+    assert reverb_calls(factory)[-1] == ("set_mix", 0.9, 0.2)
+
+
+def test_reverb_is_rebuilt_at_a_new_sample_rate():
+    from sound.protocol import ReverbChanged
+    core, factory, calls = reverb_core()
+    core.handle(ReverbChanged("builtin:small", 100, 35))
+    core.handle(SettingsChanged(44100, 512, 1.0))
+    assert calls == [("builtin:small", 48000), ("builtin:small", 44100)]
+    assert any(c[0] == "set_reverb" for c in factory.mixer.calls)  # on the new mixer
+
+
+def test_reverb_message_pickles():
+    from sound.protocol import ReverbChanged
+    msg = ReverbChanged("library:x", 10, 20)
+    assert pickle.loads(pickle.dumps(msg)) == msg

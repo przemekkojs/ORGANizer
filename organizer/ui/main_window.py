@@ -406,7 +406,12 @@ class MainWindow(
         LibraryDialog(
             self._library_root(), self.organ_service.profile_store.directory, self,
             on_voices_changed=self._library_voices_changed,
+            on_reverbs_changed=self._library_reverbs_changed,
         ).exec()
+
+    def _library_reverbs_changed(self) -> None:
+        """A reverb was added or removed: the Engine tab's list is rebuilt."""
+        self._refresh(Panel.ENGINE)
 
     def _library_voices_changed(self, voice_ids: set[str]) -> None:
         """Generated pipes changed: reload the samples when the active profile uses them."""

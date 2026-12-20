@@ -114,6 +114,18 @@ class NativeMixer:
     def set_max_polyphony(self, n: int) -> None:
         self._engine.set_max_polyphony(int(n))
 
+    def set_reverb(self, left, right) -> None:
+        """Install the room impulse (pass the same array twice for mono)."""
+        self._engine.set_reverb(np.ascontiguousarray(left, dtype=np.float32),
+                                np.ascontiguousarray(right, dtype=np.float32))
+
+    def clear_reverb(self) -> None:
+        self._engine.clear_reverb()
+
+    def set_mix(self, dry: float, room: float) -> None:
+        """Linear dry and room gains."""
+        self._engine.set_mix(float(dry), float(room))
+
     def is_sounding(self, key: Key) -> bool:
         return key in self._held
 

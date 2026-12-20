@@ -25,6 +25,7 @@ use crate::denormal::FtzGuard;
 use crate::handles::HandleMap;
 use crate::limiter::Limiter;
 use crate::pool::{usable_cpus, WorkerPool};
+use crate::reverb::{Convolver, Reverb};
 use crate::params::{ParamTable, MAX_PARAM_BLOCKS, PARAM_BLOCK_LEN};
 use crate::source::{BlockCtx, ReleaseMode, Source, SourceId, StartParams};
 use crate::stats::{SharedStats, StatsSnapshot};
@@ -148,8 +149,11 @@ impl Engine {
     pub fn new(cfg: EngineConfig) -> Engine {
         let workers = WorkerPool::new(worker_count(cfg.threads, usable_cpus()));
         let stats = Arc::new(SharedStats::new(workers.workers() + 1));
-        let (controller, commands, garbage) = command::channels();
-        let renderer = Renderer::new(&cfg, commands, garbage, Arc::clone(&stats), workers);
+        let (mut controller, commands, garbage) = command::channels();
+        let (reverb_garbage, reverb_ring) = command::reverb_ring();
+        controller.attach_reverb_garbage(reverb_ring);
+        let mut renderer = Renderer::new(&cfg, commands, garbage, Arc::clone(&stats), workers);
+        renderer.reverb_garbage = Some(reverb_garbage);
         Engine {
             control: Mutex::new(controller),
             audio: AudioCell::new(renderer),
@@ -243,6 +247,31 @@ impl Engine {
     pub fn set_master(&self, value: f32) {
         if value.is_finite() {
             self.send(Command::SetMaster(value.clamp(0.0, 1.0)));
+        }
+    }
+
+    /// Install a reverb impulse (stereo; a mono impulse passes the same data
+    /// twice). Built here, on the calling thread, never on the audio thread.
+    /// Empty input switches the reverb off. The wet signal is delayed by one
+    /// `BLOCK`; the impulse is cross-faded in.
+    pub fn set_reverb(&self, left: &[f32], right: &[f32]) {
+        let convolver = Convolver::new(left, right).map(Box::new);
+        self.send(Command::SetReverb(convolver));
+    }
+
+    /// Switch the reverb off (the tail fades out).
+    pub fn clear_reverb(&self) {
+        self.send(Command::SetReverb(None));
+    }
+
+    /// Dry and room (reverb) gains, each clamped to 0..=1.5; non-finite
+    /// values are ignored. Ramped over 10 ms.
+    pub fn set_mix(&self, dry: f32, room: f32) {
+        if dry.is_finite() && room.is_finite() {
+            self.send(Command::SetMix {
+                dry: dry.clamp(0.0, 1.5),
+                room: room.clamp(0.0, 1.5),
+            });
         }
     }
 
@@ -527,6 +556,12 @@ struct Renderer {
     buses: Box<[Bus]>,
     limiter: Limiter,
     master: SmoothedGain,
+    reverb: Reverb,
+    pub(crate) reverb_garbage: Option<Producer<Box<Convolver>>>,
+    dry: SmoothedGain,
+    room: SmoothedGain,
+    wet_l: Box<[f32]>,
+    wet_r: Box<[f32]>,
     sample_rate: f32,
     params: ParamTable,
     rng: u64,
@@ -564,6 +599,12 @@ impl Renderer {
             buses: (0..MAX_BUSES).map(|_| Bus::new(sample_rate)).collect(),
             limiter: Limiter::new(sample_rate),
             master: SmoothedGain::new(1.0, sample_rate),
+            reverb: Reverb::new(sample_rate),
+            reverb_garbage: None,
+            dry: SmoothedGain::new(1.0, sample_rate),
+            room: SmoothedGain::new(0.0, sample_rate),
+            wet_l: zeros(BLOCK),
+            wet_r: zeros(BLOCK),
             sample_rate,
             params: ParamTable::new(),
             // xorshift64* must not start at 0.
@@ -650,6 +691,26 @@ impl Renderer {
                 *ml += l;
                 *mr += r;
             }
+        }
+        // 6b. Reverb: wet = convolution of the bus sum; out = dry*sum + room*wet.
+        if self.reverb.is_active() {
+            let (wet_l, wet_r) = (&mut self.wet_l[..frames], &mut self.wet_r[..frames]);
+            self.reverb.process(mix_l, mix_r, wet_l, wet_r);
+            self.room.process(wet_l, wet_r);
+            self.dry.process(mix_l, mix_r);
+            for ((ml, mr), (&wl, &wr)) in mix_l
+                .iter_mut()
+                .zip(mix_r.iter_mut())
+                .zip(wet_l.iter().zip(wet_r.iter()))
+            {
+                *ml += wl;
+                *mr += wr;
+            }
+            if let Some(done) = self.reverb.take_finished() {
+                Self::retire_convolver(&mut self.reverb_garbage, done);
+            }
+        } else {
+            self.dry.process(mix_l, mix_r);
         }
         self.master.process(mix_l, mix_r);
         // 7. Output peak (before the limiter, so values past its threshold show
@@ -800,6 +861,15 @@ impl Renderer {
                     }
                 }
                 Command::SetMaster(value) => self.master.set(value),
+                Command::SetReverb(convolver) => {
+                    if let Some(old) = self.reverb.swap(convolver) {
+                        Self::retire_convolver(&mut self.reverb_garbage, old);
+                    }
+                }
+                Command::SetMix { dry, room } => {
+                    self.dry.set(dry);
+                    self.room.set(room);
+                }
                 Command::SetMaxPolyphony(n) => self.pool.set_limit(n),
                 Command::SetSampleRate(rate) => self.set_sample_rate(rate as f32),
                 Command::SetParams {
@@ -813,6 +883,16 @@ impl Renderer {
                     }
                 }
             }
+        }
+    }
+
+    /// Hand a convolver back to the control side to be freed there. A full
+    /// ring (never expected: it holds 8) leaks it rather than free here.
+    fn retire_convolver(ring: &mut Option<Producer<Box<Convolver>>>, convolver: Box<Convolver>) {
+        match ring.as_mut().map(|ring| ring.push(convolver)) {
+            Some(Ok(())) => {}
+            Some(Err(PushError::Full(c))) => std::mem::forget(c),
+            None => {}
         }
     }
 
@@ -1007,6 +1087,9 @@ impl Renderer {
             bus.set_sample_rate(rate);
         }
         self.master.set_sample_rate(rate);
+        self.dry.set_sample_rate(rate);
+        self.room.set_sample_rate(rate);
+        self.reverb.set_sample_rate(rate);
         self.limiter.set_sample_rate(rate);
         self.sample_rate = rate;
     }

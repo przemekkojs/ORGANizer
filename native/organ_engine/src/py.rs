@@ -29,7 +29,7 @@ use crate::table::TableSource;
 use crate::{MAX_BUSES, MAX_POLYPHONY, MAX_SOURCES, SLOT_CAPACITY};
 
 /// Bumped on every incompatible change; `sound/native.py` checks it.
-const API_VERSION: u32 = 6;
+const API_VERSION: u32 = 7;
 
 type Format = (u64, u16, u16, bool, u16, u64);
 
@@ -426,6 +426,40 @@ impl PyEngine {
 
     fn set_master(&self, value: f32) -> PyResult<()> {
         self.with(|e| e.set_master(value))
+    }
+
+    /// Reverb impulse: two 1-D C-contiguous float32 buffers (pass the same one
+    /// for a mono impulse). The convolver is built with the GIL released.
+    fn set_reverb(
+        &self,
+        py: Python<'_>,
+        left: &Bound<'_, PyAny>,
+        right: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let mut channels: Vec<Vec<f32>> = Vec::with_capacity(2);
+        for (obj, what) in [(left, "left"), (right, "right")] {
+            let buf = f32_buffer(obj, what)?;
+            if buf.dimensions() != 1 || !buf.is_c_contiguous() {
+                return Err(PyValueError::new_err(format!(
+                    "{what} must be 1-D and C-contiguous"
+                )));
+            }
+            let (ptr, len) = (buf.buf_ptr() as usize, buf.item_count());
+            // SAFETY: a C-contiguous, aligned f32 export of `len` items that
+            // stays valid until `buf` drops at the end of this iteration.
+            let samples = unsafe { std::slice::from_raw_parts(ptr as *const f32, len) };
+            channels.push(samples.to_vec());
+        }
+        py.detach(|| self.with(|e| e.set_reverb(&channels[0], &channels[1])))
+    }
+
+    fn clear_reverb(&self) -> PyResult<()> {
+        self.with(|e| e.clear_reverb())
+    }
+
+    /// Dry and room gains (linear, each 0..=1.5).
+    fn set_mix(&self, dry: f32, room: f32) -> PyResult<()> {
+        self.with(|e| e.set_mix(dry, room))
     }
 
     fn set_max_polyphony(&self, n: u32) -> PyResult<()> {

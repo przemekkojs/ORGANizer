@@ -686,3 +686,94 @@ def test_swell_slider_sends_modulation(env, monkeypatch):
     slider.setValue(40)
     assert swell.value == 40
     assert synced
+
+
+# ---- reverb ------------------------------------------------------------------
+
+def test_reverb_widgets_list_the_bank_and_defaults(env):
+    window, _ = env
+    combo = _w(window, QComboBox, "engine-reverb")
+    assert [combo.itemData(i) for i in range(combo.count())] == [
+        "none", "builtin:small", "builtin:medium", "builtin:large"]
+    assert [combo.itemText(i) for i in range(combo.count())] == [
+        "None", "Small", "Medium", "Large"]
+    dry = _w(window, QSlider, "engine-reverb-dry")
+    room = _w(window, QSlider, "engine-reverb-room")
+    assert (dry.minimum(), dry.maximum(), dry.value()) == (0, 100, 100)
+    assert (room.minimum(), room.maximum(), room.value()) == (0, 100, 35)
+    assert _w(window, QLabel, "engine-reverb-room-label").text() == "35%"
+
+
+def test_choosing_a_reverb_saves_and_syncs(env, monkeypatch):
+    window, _ = env
+    _show_engine(window)
+    synced = _calls(monkeypatch, window.sound_service, "sync_reverb")
+    _choose(window, "engine-reverb", "builtin:large")
+    state = window.organ_service.state
+    assert (state.reverb_id, state.reverb_dry, state.reverb_room) == ("builtin:large", 100, 35)
+    assert synced
+
+
+def test_reverb_sliders_apply_when_not_dragged(env, monkeypatch):
+    window, _ = env
+    _show_engine(window)
+    synced = _calls(monkeypatch, window.sound_service, "sync_reverb")
+    _w(window, QSlider, "engine-reverb-room").setValue(60)
+    _w(window, QSlider, "engine-reverb-dry").setValue(70)
+    state = window.organ_service.state
+    assert (state.reverb_dry, state.reverb_room) == (70, 60)
+    assert len(synced) == 2
+    assert _w(window, QLabel, "engine-reverb-room-label").text() == "60%"
+
+
+def test_drag_applies_on_release_only(env, monkeypatch):
+    window, _ = env
+    _show_engine(window)
+    room = _w(window, QSlider, "engine-reverb-room")
+    synced = _calls(monkeypatch, window.sound_service, "sync_reverb")
+    room.setSliderDown(True)
+    room.setValue(80)
+    assert window.organ_service.state.reverb_room == 35 and synced == []
+    room.setSliderDown(False)
+    room.sliderReleased.emit()
+    assert window.organ_service.state.reverb_room == 80 and synced
+
+
+def test_widgets_follow_the_profile(env):
+    window, _ = env
+    window.organ_service.set_reverb("builtin:medium", 40, 90)
+    _show_engine(window)
+    window._refresh(Panel.ENGINE)
+    assert _w(window, QComboBox, "engine-reverb").currentData() == "builtin:medium"
+    assert _w(window, QSlider, "engine-reverb-dry").value() == 40
+    assert _w(window, QSlider, "engine-reverb-room").value() == 90
+
+
+def test_a_room_missing_from_the_bank_shows_none_with_a_message(env):
+    window, _ = env
+    window.organ_service.set_reverb("library:gone", 100, 35)
+    _show_engine(window)
+    window._refresh(Panel.ENGINE)
+    combo = _w(window, QComboBox, "engine-reverb")
+    assert combo.currentData() == "none"
+    assert "library:gone" in window.statusBar().currentMessage()
+    assert window.organ_service.state.reverb_id == "library:gone"  # kept, not destroyed
+
+
+def test_library_reverbs_appear_in_the_dropdown(env, tmp_path):
+    import numpy as np
+    from tests.voicelib.builders import write_wav
+    from voicelib.reverbs import ReverbLibrary
+    window, _ = env
+    window.sound_service._sampler_preferences = lambda: (tmp_path / "lib", 75)
+    _show_engine(window)
+    combo = _w(window, QComboBox, "engine-reverb")
+    assert combo.findData("library:cellar") < 0
+    wav = write_wav(tmp_path / "c.wav", (np.arange(4800) % 9 / 20).tolist())
+    ReverbLibrary(tmp_path / "lib").import_wav(wav, "Cellar")
+    window._library_reverbs_changed()
+    assert combo.findData("library:cellar") == 4
+    assert combo.itemText(4) == "Cellar"
+    window.organ_service.set_reverb("library:cellar", 100, 35)
+    window._refresh(Panel.ENGINE)
+    assert combo.currentData() == "library:cellar"

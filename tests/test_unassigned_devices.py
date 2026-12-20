@@ -116,8 +116,8 @@ def test_midi_service_ignores_unassigned_devices(tmp_path):
 
 
 def test_profile_version_is_5_and_older_versions_load(tmp_path):
-    assert ProfileStore.VERSION == 5
-    assert ProfileStore.SUPPORTED_VERSIONS == (1, 2, 3, 4, 5)
+    assert ProfileStore.VERSION == 6
+    assert ProfileStore.SUPPORTED_VERSIONS == (1, 2, 3, 4, 5, 6)
 
 
 def test_migration_accepts_v5_and_never_downgrades(tmp_path):
@@ -138,7 +138,7 @@ def test_migration_accepts_v5_and_never_downgrades(tmp_path):
         json.loads(p.read_text(encoding="utf-8")).get("version")
         for p in profiles_dir.glob("*.json")
     }
-    assert 5 in versions and not versions & {3, 4}
+    assert ProfileStore.VERSION in versions and not versions & {3, 4, 5}
 
 
 def test_send_cc_to_an_unassigned_swell_is_ignored(tmp_path):

@@ -303,3 +303,15 @@ def test_source_refs_are_neither_uploaded_nor_removed():
     assert start[1] == 41 and start[3] == 1.25
     mixer.close()
     assert engine.named("remove_source") == []
+
+
+def test_reverb_calls_reach_the_engine():
+    engine, mixer = make()
+    start = len(engine.calls)
+    mixer.set_reverb(np.zeros(4, dtype=np.float64), np.zeros(4, dtype=np.float32))
+    mixer.set_mix(1.0, 0.35)
+    mixer.clear_reverb()
+    names = [c[0] for c in engine.calls[start:]]
+    assert names == ["set_reverb", "set_mix", "clear_reverb"]
+    assert engine.calls[start] == ("set_reverb", (4, 4))
+    assert engine.calls[start + 1][1] == (1.0, 0.35)

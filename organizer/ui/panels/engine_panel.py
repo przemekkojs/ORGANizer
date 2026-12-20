@@ -145,6 +145,7 @@ class EnginePanel:
         volume_row.addWidget(self.engine_volume_label)
         form.addRow("Master volume:", volume_row)
 
+        self._build_engine_reverb(form)
         self._build_engine_profile_options(form)
 
         self.engine_status = QLabel()
@@ -178,6 +179,40 @@ class EnginePanel:
         self.engine_temperament.currentIndexChanged.connect(
             self._engine_temperament_changed)
         self.engine_tuning.valueChanged.connect(self._engine_tuning_edited)
+
+    def _build_engine_reverb(self, form: QFormLayout) -> None:
+        """Per-profile room and the Dry/Room levels (0..100)."""
+        self.engine_reverb = SafeComboBox()
+        self.engine_reverb.setObjectName("engine-reverb")
+        form.addRow("Reverb:", self.engine_reverb)
+        self.engine_reverb_dry, self.engine_reverb_dry_label = self._engine_level_slider(
+            form, "Dry:", "engine-reverb-dry")
+        self.engine_reverb_room, self.engine_reverb_room_label = self._engine_level_slider(
+            form, "Room:", "engine-reverb-room")
+        self._engine_fill_reverb()
+        self.engine_reverb.currentIndexChanged.connect(self._engine_reverb_changed)
+        for slider in (self.engine_reverb_dry, self.engine_reverb_room):
+            slider.valueChanged.connect(self._engine_reverb_slider_moved)
+            slider.sliderReleased.connect(self._engine_reverb_apply)
+
+    def _engine_level_slider(self, form: QFormLayout, title: str, name: str):
+        row = QHBoxLayout()
+        slider = QSlider(Qt.Orientation.Horizontal)
+        slider.setObjectName(name)
+        slider.setRange(0, 100)
+        label = QLabel("0%")
+        label.setObjectName(f"{name}-label")
+        label.setMinimumWidth(40)
+        row.addWidget(slider, 1)
+        row.addWidget(label)
+        form.addRow(title, row)
+        return slider, label
+
+    def _engine_fill_reverb(self) -> None:
+        self.engine_reverb.clear()
+        self.engine_reverb.addItem("None", "none")
+        for entry in self.sound_service.reverb_entries():
+            self.engine_reverb.addItem(entry.name, entry.id)
 
     def _build_engine_profile_options(self, form: QFormLayout) -> None:
         """Per-profile engine mode and tuning (sample memory: not yet)."""
@@ -231,6 +266,28 @@ class EnginePanel:
         self._sample_timer.setInterval(self.SAMPLE_DIALOG_DELAY_MS)
         self._sample_timer.timeout.connect(self._sample_dialog_open)
         self._sample_update()
+
+    def _render_engine_reverb(self) -> None:
+        """Sync the room and levels from the profile; a room the bank no
+        longer has shows as None (the stored id is kept) with a message."""
+        state = self.organ_service.state
+        widgets = (self.engine_reverb, self.engine_reverb_dry, self.engine_reverb_room)
+        for widget in widgets:
+            widget.blockSignals(True)
+        try:
+            self._engine_fill_reverb()
+            index = self.engine_reverb.findData(state.reverb_id)
+            if index < 0:
+                self.statusBar().showMessage(
+                    f'Reverb "{state.reverb_id}" is not available; playing without reverb.',
+                    8000)
+            self.engine_reverb.setCurrentIndex(max(index, 0))
+            self.engine_reverb_dry.setValue(state.reverb_dry)
+            self.engine_reverb_room.setValue(state.reverb_room)
+        finally:
+            for widget in widgets:
+                widget.blockSignals(False)
+        self._engine_reverb_labels()
 
     def _render_engine_profile_options(self, settings) -> None:
         state = self.organ_service.state
@@ -343,6 +400,7 @@ class EnginePanel:
         self._engine_flush_tuning()
         settings = self.sound_service.settings
         self._render_engine_profile_options(settings)
+        self._render_engine_reverb()
         widgets = (
             self.engine_driver, self.engine_device, self.engine_buffer,
             self.engine_rate, self.engine_polyphony, self.engine_volume,
@@ -453,6 +511,26 @@ class EnginePanel:
 
     def _engine_volume_label_update(self) -> None:
         self.engine_volume_label.setText(f"{self.engine_volume.value()}%")
+
+    # ---- reverb ------------------------------------------------------------
+    def _engine_reverb_labels(self) -> None:
+        self.engine_reverb_dry_label.setText(f"{self.engine_reverb_dry.value()}%")
+        self.engine_reverb_room_label.setText(f"{self.engine_reverb_room.value()}%")
+
+    def _engine_reverb_changed(self, _index: int) -> None:
+        self._engine_reverb_apply()
+
+    def _engine_reverb_slider_moved(self, _value: int) -> None:
+        self._engine_reverb_labels()
+        if not (self.engine_reverb_dry.isSliderDown()
+                or self.engine_reverb_room.isSliderDown()):  # drag applies on release
+            self._engine_reverb_apply()
+
+    def _engine_reverb_apply(self) -> None:
+        reverb_id = self.engine_reverb.currentData() or "none"
+        dry, room = self.engine_reverb_dry.value(), self.engine_reverb_room.value()
+        self._perform(lambda: self.organ_service.set_reverb(reverb_id, dry, room))
+        self.sound_service.sync_reverb()
 
     # ---- widget -> profile -----------------------------------------------
     def _engine_mode_changed(self, _index: int) -> None:

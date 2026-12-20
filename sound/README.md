@@ -81,7 +81,8 @@ audio thread, so changes are heard on held notes without a rebuild.
   every pipe and forget held notes; voices, keyboards and the drawn state
   stay), `TuningChanged` (A4, temperament), `ModulationChanged` (per keyboard
   `KeyboardModulation`: swell, `None` = open; tremolo), `Shutdown`, `FullSync`
-  (also `tuning`, `modulation`, `mode`). Engine -> app: `Stage`, `Ready`, `Failed`
+  (also `tuning`, `modulation`, `mode`, `reverb`), `ReverbChanged(reverb_id, dry, room)`
+  (bank id `none` / `builtin:<size>` / `library:<id>`, levels 0..100). Engine -> app: `Stage`, `Ready`, `Failed`
   (fatal), `StreamStatus(open, error, driver)`,
   `Stats(active_pipes, underruns, limiter_active)`.
 - `core.py`: `SoundEngineCore(mixer_factory)` with `handle(message)`; what
@@ -89,7 +90,20 @@ audio thread, so changes are heard on held notes without a rebuild.
   the current `tuning` and passes it to every `Voice`. `_install_mixer()` is the
   only place that replaces the mixer (sample-rate change, tuning change,
   `FullSync`); it frees the
-  old sources and reapplies the modulation.
+  old sources and reapplies the modulation. The reverb lives in the engine and
+  outlives a replaced mixer: the core sends the impulse only when the room or
+  the sample rate changed (`reverb_resolver(id, rate)` -> `(left, right)` or
+  `None`; unknown ids mean no reverb) and the levels only when they changed.
+
+## Reverb
+
+`organ_engine` has one stereo partitioned-FFT convolver (partition = `BLOCK`
+= 1024 frames, so the wet signal is ~21 ms late), after the bus sum and before
+master: `out = dry * sum + room * convolve(sum)`. `reverb/spec.py`
+(`ReverbSpec`, `BUILTIN_SPECS`), `reverb/generate.py` (`generate_impulse`:
+band-split noise with an RT60 per band, deterministic, unit energy, at most
+10 s) and `reverb/bank.py` (`ReverbEntry`, `builtin_entries`). Changing the room
+cross-fades (50 ms plus one partition).
 
 ## Process
 
@@ -138,6 +152,11 @@ audio thread, so changes are heard on held notes without a rebuild.
   while no stream is open.
 
 ## Measurements
+
+Reverb cost (`ORGANIZER_PERF=1`, same machine, 2000 pipes, 512 frames, Room
+35 %), p50/p99/max against 0.94/1.31/1.96 ms without: Small 1.07/1.46/2.26 ms,
+Medium 1.19/1.91/3.75 ms, Large 1.43/2.00/4.44 ms (period 10.67 ms), i.e. about
+0.5 ms per block (~5 % of one buffer period) for the 7.7 s impulse.
 
 2026-12-16, Intel Core i7-9700KF (8 cores, 8 threads), Windows 10 19045,
 release build of `organ_engine`, 48000 Hz, 60 s per run, silent. Load: 200

@@ -294,3 +294,45 @@ fn render_sample_sources_does_not_allocate_or_free() {
     assert_eq!(engine.stats().active, 0, "everything ended");
     engine.flush();
 }
+
+#[test]
+fn render_does_not_allocate_with_reverb() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let engine = Engine::new(EngineConfig {
+        sample_rate: 48000,
+        max_polyphony: 64,
+        threads: 1,
+        seed: 3,
+    });
+    let id = engine.add_source(sine(1)).unwrap();
+    for h in 1..=16u64 {
+        engine.start(h, id, 0, StartParams { rate: 0.01, gain: 0.05, pan: 0.0 });
+    }
+    let imp = |seed: u32| -> Vec<f32> {
+        (0..30000)
+            .map(|i| ((i as u32).wrapping_mul(seed) % 1000) as f32 * 1e-6)
+            .collect()
+    };
+    engine.set_mix(1.0, 0.4);
+    engine.set_reverb(&imp(7), &imp(11));
+    let mut out = vec![0.0f32; 1024];
+    // Everything built above is queued; the counted renders apply and use it,
+    // swap to a second impulse (queued before each window) and switch off.
+    for step in 0..3 {
+        match step {
+            1 => engine.set_reverb(&imp(13), &imp(17)),
+            2 => engine.clear_reverb(),
+            _ => {}
+        }
+        ALLOCS.store(0, Ordering::SeqCst);
+        DEALLOCS.store(0, Ordering::SeqCst);
+        COUNTING.store(true, Ordering::SeqCst);
+        for _ in 0..40 {
+            engine.render(&mut out, 2);
+        }
+        COUNTING.store(false, Ordering::SeqCst);
+        assert_eq!(ALLOCS.load(Ordering::SeqCst), 0, "step {step}");
+        assert_eq!(DEALLOCS.load(Ordering::SeqCst), 0, "step {step}");
+    }
+    engine.flush(); // retired convolvers are freed here, outside the window
+}

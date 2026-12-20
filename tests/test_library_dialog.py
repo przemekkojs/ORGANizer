@@ -215,3 +215,56 @@ def test_changed_voice_in_active_profile_reloads_samples(tmp_path, monkeypatch):
         assert calls == [1]
     finally:
         dispose_window(window, midi)
+
+
+# -- reverbs ---------------------------------------------------------------
+
+def _wav(path, frames=4800, rate=48000):
+    import numpy as np
+    from tests.voicelib.builders import write_wav
+    return write_wav(path, (np.arange(frames) % 11 / 30.0).tolist(), sample_rate=rate)
+
+
+def _dialog(tmp_path, **kw):
+    qt_app()
+    return LibraryDialog(tmp_path / "lib", tmp_path / "profiles", **kw)
+
+
+def test_reverb_list_add_remove_and_callbacks(tmp_path, monkeypatch):
+    changed = []
+    dialog = _dialog(tmp_path, on_reverbs_changed=lambda: changed.append(1))
+    assert dialog.reverb_list.count() == 0
+    assert not dialog.remove_reverb_button.isEnabled()
+    dialog.add_reverb_files([_wav(tmp_path / "Hall.wav"), _wav(tmp_path / "Crypt.wav", rate=44100)])
+    assert [dialog.reverb_list.item(i).text().split("  (")[0]
+            for i in range(dialog.reverb_list.count())] == ["Crypt", "Hall"]
+    assert changed == [1]
+    dialog.reverb_list.setCurrentRow(0)
+    assert dialog.remove_reverb_button.isEnabled()
+    monkeypatch.setattr(library_dialog, "confirm", lambda *a, **k: True)
+    dialog.remove_reverb_button.click()
+    assert dialog.reverb_list.count() == 1 and changed == [1, 1]
+    dialog.deleteLater()
+
+
+def test_unusable_impulses_are_reported_and_the_rest_imported(tmp_path, monkeypatch):
+    shown = []
+    monkeypatch.setattr(library_dialog, "show_message", lambda *a, **k: shown.append(a))
+    changed = []
+    dialog = _dialog(tmp_path, on_reverbs_changed=lambda: changed.append(1))
+    junk = tmp_path / "junk.wav"
+    junk.write_bytes(b"nope")
+    dialog.add_reverb_files([junk, _wav(tmp_path / "Hall.wav")])
+    assert dialog.reverb_list.count() == 1 and changed == [1]
+    assert shown and "junk.wav" in shown[0][2]
+    dialog.deleteLater()
+
+
+def test_declining_the_removal_keeps_the_reverb(tmp_path, monkeypatch):
+    dialog = _dialog(tmp_path)
+    dialog.add_reverb_files([_wav(tmp_path / "Hall.wav")])
+    dialog.reverb_list.setCurrentRow(0)
+    monkeypatch.setattr(library_dialog, "confirm", lambda *a, **k: False)
+    dialog.remove_reverb_button.click()
+    assert dialog.reverb_list.count() == 1
+    dialog.deleteLater()

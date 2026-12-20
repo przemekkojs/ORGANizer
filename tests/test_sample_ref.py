@@ -46,7 +46,7 @@ def test_set_voice_sample_changes_the_model(tmp_path):
 
 def test_profile_version_is_4_and_older_versions_load(tmp_path):
     service = OrganService(tmp_path / "organizer.json")
-    assert service.profile_store.VERSION == 5
+    assert service.profile_store.VERSION == 6
     keyboard = service.add_keyboard("Great", "Manual", "great")
     voice = service.add_voice(keyboard.object_id, "Principal")
     service.set_voice_sample(voice.voice_id, SampleVoiceRef("abc", "imp/a.voice"))
@@ -59,7 +59,7 @@ def test_profile_version_is_4_and_older_versions_load(tmp_path):
         path.write_text(json.dumps(data), encoding="utf-8")
     service.load_profile(profile_id)
     service.save_profile()
-    assert json.loads((directory / "P.json").read_text(encoding="utf-8"))["version"] == 5
+    assert json.loads((directory / "P.json").read_text(encoding="utf-8"))["version"] == 6
 
 
 def test_migration_accepts_v4_and_never_downgrades(tmp_path):
@@ -68,7 +68,7 @@ def test_migration_accepts_v4_and_never_downgrades(tmp_path):
     service.save_profile()
     reloaded = OrganService(tmp_path / "organizer.json")
     for path in reloaded.profile_store.directory.glob("*.json"):
-        assert json.loads(path.read_text(encoding="utf-8"))["version"] == 5
+        assert json.loads(path.read_text(encoding="utf-8"))["version"] == 6
 
 
 def test_sampler_is_selectable():
