@@ -49,7 +49,7 @@ def test_mixture_ratios(tmp_path):
 def test_rejected_sample_is_listed(tmp_path):
     folder = tmp_path / "samples" / "reed"
     folder.mkdir(parents=True)
-    t = np.arange(RATE) / RATE
+    t = np.arange(RATE // 50) / RATE
     x = 0.3 * np.sin(2 * np.pi * 261.63 * t)
     write_wav24(folder / "060-c.wav", np.stack([x, x], axis=1), RATE, loops=((100, 160),))
     rows = list(csv.DictReader(open(measure_type(tmp_path / "samples", "reed", tmp_path / "out"))))

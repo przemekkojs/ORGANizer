@@ -46,9 +46,17 @@ def test_f0_mismatch_warns(tmp_path):
     assert s.named_f0 == pytest.approx(261.63, rel=0.001)
 
 
-def test_short_steady_part_rejected(tmp_path):
+def test_short_loop_falls_back_to_envelope(tmp_path):
     p = tmp_path / "060.wav"
     write(p, tone(261.63, 1.0), loops=((20000, 20100),))
+    s = load_sample(p, "principal")
+    assert s.steady.stop - s.steady.start > 10000
+    assert any("too short" in w for w in s.warnings)
+
+
+def test_short_steady_part_rejected(tmp_path):
+    p = tmp_path / "060.wav"
+    write(p, tone(261.63, 0.02), loops=((20, 100),))
     with pytest.raises(ValueError, match="steady"):
         load_sample(p, "principal")
 

@@ -85,7 +85,8 @@ def _broad_f0(x: np.ndarray, rate: int) -> float | None:
     a, b, c = acf[k - 1], acf[k], acf[k + 1]
     denom = a - 2 * b + c
     shift = 0.5 * (a - c) / denom if denom != 0 else 0.0
-    return rate / (k + shift)
+    f = rate / (k + shift)
+    return f if np.isfinite(f) and f > 0 else None
 
 
 def load_sample(path: Path, voice_type: str) -> Sample:
@@ -100,14 +101,19 @@ def load_sample(path: Path, voice_type: str) -> Sample:
     warnings: list[str] = []
 
     loops = [(l.start, min(l.end, info.frames)) for l in info.loops if l.start < min(l.end, info.frames)]
+    named = named_frequency(midi, voice_type)
+    steady = None
     if loops:
         start, end = max(loops, key=lambda t: t[1] - t[0])
         steady = slice(start, end)
+        if end - start < min_steady_frames(rate, named):
+            warnings.append(f"loop of {end - start} frames is too short: steady part found from the envelope")
+            steady = None
     else:
         warnings.append("no loop markers: steady part found from the envelope")
+    if steady is None:
         steady = _envelope_steady(x, rate)
 
-    named = named_frequency(midi, voice_type)
     f0 = measure_pitch(path, info, named)
     if f0 is None:
         f0 = _broad_f0(x[steady], rate)

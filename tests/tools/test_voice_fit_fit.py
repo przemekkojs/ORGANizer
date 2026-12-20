@@ -80,3 +80,10 @@ def test_evaluator_splits_octaves(known_root):
     e = Evaluator(known_root, "principal")
     assert sorted(s.midi for s in e.held) == [36, 40, 44, 72, 76, 80]
     assert 60 in {s.midi for s in e.train}
+
+
+def test_second_run_is_a_fresh_study(known_root, tmp_path):
+    a = fit_type(known_root, "principal", trials=6, jobs=1, out=tmp_path, seed=3)
+    b = fit_type(known_root, "principal", trials=6, jobs=1, out=tmp_path, seed=3)
+    assert a.trials == b.trials == 6
+    assert b.shape_sc and set(b.shape_sc) >= set(b.train_sc)

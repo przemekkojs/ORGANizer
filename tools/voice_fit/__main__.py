@@ -68,8 +68,11 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "mixture":
         from tools.voice_fit.mixture_fit import fit_mixture
         fit = fit_mixture(Path(args.samples), args.trials, args.jobs, Path(args.out))
-        print(f"mixture: MIX_TOP_HZ={fit.mix_top_hz:.0f} RANK_FALL_DB={fit.rank_fall_db:.2f} "
-              f"plateau={fit.result.plateau} (set in sound/synth/mixture.py by hand; the spectrum goes through `report`)")
+        from tools.voice_fit.report import save_result
+        print(save_result(fit.result, Path(args.out) / "mixture-result.json"))
+        print(f"mixture: MIX_TOP_HZ={fit.mix_top_hz:.0f} RANK_FALL_DB={fit.rank_fall_db:.2f} plateau={fit.result.plateau}\n"
+              "set those two in sound/synth/mixture.py by hand; `report --type mixture` covers the spectrum only. "
+              "ladder.txt only gates the stage: rendering always uses mixture.LADDER.")
     elif args.command == "report":
         from tools.voice_fit.report import load_result, render_ab, write_patch, write_report
         from sound.synth.voicing import VOICINGS

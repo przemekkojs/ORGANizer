@@ -34,6 +34,7 @@ class FitResult:
     voice_type: str = ""
     trials: int = 0
     skipped: dict[int, str] = field(default_factory=dict)
+    shape_sc: dict[int, float] = field(default_factory=dict)  # per-note gain instead of one per type
 
 
 class EarlyStop:
@@ -96,6 +97,15 @@ class Evaluator:
         g = 10.0 ** (gain_db / 20.0)
         return float(np.mean([objective(self.refs[m], g * y) for m, y in syn.items()])), gain_db
 
+    def shape_only(self, candidate: TypeVoicing) -> dict[int, float]:
+        """SC with a gain per note: what is left when recording level differences are ignored."""
+        out = {}
+        for samples in (self.train, self.held):
+            for m, y in self.synth(candidate, samples).items():
+                g = 10.0 ** (fit_gain([self.refs[m]], [y]) / 20.0)
+                out[m] = spectral_convergence(self.refs[m], g * y)
+        return out
+
     def final(self, candidate: TypeVoicing) -> tuple[dict[int, float], dict[int, float], float]:
         syn_train = self.synth(candidate, self.train)
         gain_db = self.gain(syn_train)
@@ -142,8 +152,15 @@ def _run_study(kind: str, root: Path, voice_type: str, trials: int, jobs: int, o
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     name = f"{voice_type}-{kind}"
-    storage = f"sqlite:///{(out / (name + '.db')).as_posix()}"
-    optuna.create_study(study_name=name, storage=storage, direction="minimize", load_if_exists=True)
+    db = out / (name + ".db")
+    for n in range(100):  # every run starts a fresh study: old trials belong to other data or constants
+        try:
+            db.unlink(missing_ok=True)
+            break
+        except PermissionError:  # a study object of an earlier run still holds the file
+            db = out / f"{name}-{n + 2}.db"
+    storage = f"sqlite:///{db.as_posix()}"
+    optuna.create_study(study_name=name, storage=storage, direction="minimize")
     args = [(kind, str(root), voice_type, name, storage, seed + i, trials, params) for i in range(max(1, jobs))]
     if jobs <= 1:
         _worker(*args[0])
@@ -164,7 +181,8 @@ def fit_type(samples_root: Path, voice_type: str, trials: int, jobs: int, out: P
     mean_held = float(np.mean(list(held.values()))) if held else mean_train
     plateau = mean_held > PLATEAU_HOLDOUT_SC or mean_held - mean_train > PLATEAU_GAP
     done = [t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE]
-    return FitResult(train, held, best, gain_db, plateau, voice_type, len(done), evaluator.skipped)
+    return FitResult(train, held, best, gain_db, plateau, voice_type, len(done), evaluator.skipped,
+                     evaluator.shape_only(best))
 
 
 def fit_attack(samples_root: Path, voice_type: str, steady: TypeVoicing, trials: int, jobs: int,

@@ -204,7 +204,8 @@ hold-out is whole octaves (MIDI 36-47 and 72-83). The study stops when the best 
 less than 0.01 over 30 trials; a `plateau` flag (hold-out SC above 0.35 or 0.15 above the training
 SC) means the model cannot express the recording.
 
-Limits: the model is smooth (a power-law slope, a tilt, one formant); pipe-to-pipe irregularities
+Limits: one gain per type means note-to-note level differences in the recordings count as error;
+the report also gives the SC with a gain per note. The model is smooth (a power-law slope, a tilt, one formant); pipe-to-pipe irregularities
 (notches, a strong second harmonic) are outside it, so SC stays well above 0.01 on real samples.
 The attack fit identifies the fundamental band's time constant; the upper bands are below the
 noise. Mixture ranks must be on the engine ladder (`mixture.LADDER`); `mixture` warns otherwise.
