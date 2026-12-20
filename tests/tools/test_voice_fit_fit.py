@@ -1,0 +1,82 @@
+import dataclasses
+
+import numpy as np
+import optuna
+import pytest
+
+from sound.synth import voicing
+from tests.sound.conftest import load_native_or_skip
+from tools.voice_fit.fit import EarlyStop, Evaluator, fit_type
+from tools.voice_fit.render import render_note
+from tools.voice_fit.samples import Sample
+from voicelib.wav import write_wav24
+
+RATE = 48000
+NOTES = (36, 40, 44, 48, 52, 56, 60, 64, 68, 72, 76, 80, 84, 88)
+
+
+def write_note(folder, midi, x):
+    n = len(x)
+    write_wav24(folder / f"{midi:03d}-x.wav", np.stack([x, x], axis=1), RATE, loops=((n // 10, n - n // 10),))
+
+
+def f0_of(midi):
+    return 440.0 * 2.0 ** ((midi - 69) / 12.0)
+
+
+@pytest.fixture(scope="module")
+def known_root(tmp_path_factory):
+    """Principal notes rendered from a known voicing (slope 1.2, tilt 0.2)."""
+    load_native_or_skip()
+    root = tmp_path_factory.mktemp("known")
+    folder = root / "principal"
+    folder.mkdir()
+    base = voicing.VOICINGS["principal"]
+    truth = dataclasses.replace(base, params=dataclasses.replace(base.params, slope=1.2, tilt=0.2))
+    for midi in NOTES:
+        f0 = f0_of(midi)
+        s = Sample("principal", midi, None, RATE, np.zeros(1), slice(0, 1), slice(0, 1), f0, f0, ())
+        write_note(folder, midi, 0.5 * render_note(s, truth, 2.0) / 0.5 * 0.5)
+    return root
+
+
+@pytest.mark.slow
+def test_recovers_known_voicing(known_root, tmp_path):
+    result = fit_type(known_root, "principal", trials=60, jobs=2, out=tmp_path)
+    assert np.mean(list(result.holdout_sc.values())) < 0.1
+    assert abs(result.best.params.slope - 1.2) < 0.3
+    assert not result.plateau
+
+
+def test_early_stop():
+    study = optuna.create_study(sampler=optuna.samplers.RandomSampler(seed=0))
+    study.optimize(lambda t: t.suggest_float("x", 0, 1) * 0 + 1.0, n_trials=200, callbacks=[EarlyStop(30, 0.01)])
+    assert len(study.trials) < 60
+
+
+def test_plateau_flag(tmp_path):
+    """Odd harmonics only, flat: no smooth slope can express it."""
+    load_native_or_skip()
+    folder = tmp_path / "principal"
+    folder.mkdir()
+    for midi in NOTES:
+        f0 = f0_of(midi)
+        t = np.arange(RATE * 2) / RATE
+        x = sum(0.1 * np.sin(2 * np.pi * f0 * k * t) for k in range(1, 16, 2) if f0 * k < 20000)
+        write_note(folder, midi, x)
+    result = fit_type(tmp_path, "principal", trials=12, jobs=1, out=tmp_path / "out")
+    assert result.plateau is True
+    assert result.holdout_sc and result.train_sc
+
+
+def test_seed_reproducible(known_root, tmp_path):
+    a = fit_type(known_root, "principal", trials=10, jobs=1, out=tmp_path / "a", seed=7)
+    b = fit_type(known_root, "principal", trials=10, jobs=1, out=tmp_path / "b", seed=7)
+    assert a.best.params == b.best.params
+    assert a.train_sc == b.train_sc
+
+
+def test_evaluator_splits_octaves(known_root):
+    e = Evaluator(known_root, "principal")
+    assert sorted(s.midi for s in e.held) == [36, 40, 44, 72, 76, 80]
+    assert 60 in {s.midi for s in e.train}
