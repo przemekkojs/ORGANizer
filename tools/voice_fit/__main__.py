@@ -43,6 +43,11 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--out", default="renders/fit")
     b.add_argument("--min-len", type=int, default=6)
     b.add_argument("--ranks", type=int, default=None, help="ranks per segment (default: from ladder.txt)")
+    q = sub.add_parser("irregularity", help="listening test: smooth fit vs measured vs shuffled per-pipe irregularity")
+    q.add_argument("--type", required=True, choices=TYPES)
+    q.add_argument("--samples", default="fit_samples")
+    q.add_argument("--out", default="renders/fit/irregularity")
+    q.add_argument("--count", type=int, default=10)
     r = sub.add_parser("report", help="report, patch and A/B renders of a finished fit")
     r.add_argument("--type", required=True, choices=(*TYPES, "all"))
     r.add_argument("--samples", default="fit_samples")
@@ -72,6 +77,9 @@ def main(argv: list[str] | None = None) -> int:
             result, _ = load_result(path)
             attack = fit_attack(Path(args.samples), t, result.best, args.trials, args.jobs, Path(args.out))
             print(save_result(result, path, attack))
+    elif args.command == "irregularity":
+        from tools.voice_fit.irregularity import render_pack
+        print(render_pack(Path(args.samples), args.type, Path(args.out), args.count))
     elif args.command == "mixture-breaks":
         from tools.voice_fit import breaks
         from tools.voice_fit.samples import discover, load_sample
