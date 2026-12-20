@@ -49,3 +49,9 @@ QTableCornerButton::section {
     background-color: {{surface_elevated}};
     border: none;
 }
+
+/* Crescendo / Generals matrices: every second route row (label and cells)
+   carries stripe="odd" (organizer/ui/widgets/stripes.py). */
+*[stripe="odd"] {
+    background-color: {{row_stripe}};
+}

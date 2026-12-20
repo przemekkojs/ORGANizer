@@ -413,3 +413,15 @@ def test_spinbox_text_starts_where_combo_text_starts():
         assert abs(_first_text_column(double) - expected) <= 1
     finally:
         app.setStyleSheet(previous)
+
+
+def test_every_theme_defines_row_stripe_role():
+    from organizer.ui.theming.theme import OPTIONAL_COLOR_ROLES
+    assert "row_stripe" in OPTIONAL_COLOR_ROLES
+    for name in ("graphite", "light", "midnight"):
+        raw = json.loads((THEMES / name / "colors.json").read_text(encoding="utf-8"))
+        assert QColor(raw["row_stripe"]).isValid(), name
+        assert raw["row_stripe"] != raw["surface"], name
+        assert "stripe" in build_stylesheet(
+            STYLES, theme_mapping(load_theme(THEMES, name))
+        )

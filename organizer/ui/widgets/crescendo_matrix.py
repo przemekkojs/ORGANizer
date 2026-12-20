@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from organizer.ui.widgets.stripes import apply_stripe
 from organizer.models import (
     CrescendoStage,
     Coupler,
@@ -111,6 +112,7 @@ class CrescendoMatrix(QWidget):
             sections, unassigned_voices, couplers, tremolos
         )
         self._row_specs_cache = row_specs
+        ordinal = 0
         for row, (kind, label, route_kind, route_id) in enumerate(row_specs, 1):
             if kind == "section":
                 section = QLabel(label)
@@ -122,6 +124,8 @@ class CrescendoMatrix(QWidget):
                 matrix_layout.addWidget(divider, row, 0)
             else:
                 route_label = QLabel(label)
+                apply_stripe(route_label, ordinal)
+                ordinal += 1
                 route_label.setFixedHeight(self._ROUTE_HEIGHT)
                 route_label.setToolTip(
                     f"{route_kind.capitalize()} routing identifier: {route_id}"
@@ -252,9 +256,12 @@ class CrescendoMatrix(QWidget):
         self._number_column(entry, column)
 
         parent = self._matrix_content
+        ordinal = -1
         for row, (kind, _label, route_kind, route_id) in enumerate(
             self._row_specs_cache, 1
         ):
+            if kind == "route":
+                ordinal += 1
             if kind != "route" or route_kind is None or route_id is None:
                 continue
             action = {
@@ -265,6 +272,7 @@ class CrescendoMatrix(QWidget):
             checkbox = QCheckBox(parent)
             # Theme QSS centres the indicator in the fixed-size cell.
             checkbox.setObjectName("crescendo-cell")
+            apply_stripe(checkbox, ordinal)
             checkbox.setFixedSize(self._STAGE_WIDTH, self._ROUTE_HEIGHT)
             checkbox.setToolTip("Unchecked: deactivate; checked: activate.")
             checkbox.setChecked(bool(action))

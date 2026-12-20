@@ -226,3 +226,25 @@ def test_tremolo_row_per_keyboard_cascades_and_appends(built):
     ] == [False, True, True]
     matrix.append_stage(CrescendoStage("d", tremolo_actions={"great": True}))
     assert matrix.cell("d", "tremolo", "great").isChecked()
+
+
+def test_route_rows_alternate_stripes_and_sections_have_none():
+    from PySide6.QtWidgets import QLabel
+
+    matrix = _matrix([CrescendoStage("a")])
+    # Route order: voices 1, 2, 3, 4 then the coupler.
+    cells = [
+        matrix.cell("a", "voice", 1), matrix.cell("a", "voice", 2),
+        matrix.cell("a", "voice", 3), matrix.cell("a", "voice", 4),
+        matrix.cell("a", "coupler", ("great", "swell", 0)),
+    ]
+    assert [c.property("stripe") for c in cells] == [
+        "odd", "even", "odd", "even", "odd"]
+    labels = {l.text(): l for l in matrix.findChildren(QLabel)}
+    assert labels["Great"].property("stripe") is None  # a section row
+    stripes = [
+        l.property("stripe")
+        for l in matrix.findChildren(QLabel)
+        if l.property("stripe") is not None
+    ]
+    assert stripes == ["odd", "even", "odd", "even", "odd"]
