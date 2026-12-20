@@ -371,3 +371,45 @@ def test_arrow_down_file_exists_and_follows_theme():
         raise AssertionError("no opaque pixel")
 
     assert dominant(first) != dominant(second)
+
+
+# ---- text inset of spin boxes ---------------------------------------------
+
+def _first_text_column(widget) -> int:
+    widget.resize(200, 30)
+    widget.show()
+    QApplication.processEvents()
+    image = widget.grab().toImage()
+    background = image.pixelColor(100, 15)
+    for x in range(4, 120):
+        for y in range(9, 21):
+            c = image.pixelColor(x, y)
+            if (abs(c.red() - background.red()) + abs(c.green() - background.green())
+                    + abs(c.blue() - background.blue())) > 120:
+                return x
+    raise AssertionError("no text pixel")
+
+
+def test_spinbox_text_starts_where_combo_text_starts():
+    from PySide6.QtWidgets import QComboBox
+
+    from organizer.ui.widgets.safe_inputs import SafeDoubleSpinBox, SafeSpinBox
+
+    app = _app()
+    previous = app.styleSheet()
+    manager = ThemeManager()
+    manager.apply(app)
+    try:
+        combo = QComboBox()
+        combo.addItem("Wwww")
+        spin = SafeSpinBox()
+        spin.setRange(0, 99999)
+        spin.setValue(8888)
+        double = SafeDoubleSpinBox()
+        double.setRange(0, 99999)
+        double.setValue(8888)
+        expected = _first_text_column(combo)
+        assert abs(_first_text_column(spin) - expected) <= 1
+        assert abs(_first_text_column(double) - expected) <= 1
+    finally:
+        app.setStyleSheet(previous)

@@ -13,11 +13,25 @@ class SafeComboBox(QComboBox):
         event.ignore()
 
 
+# The spin box's inner line edit ignores the QSS padding, so its text sat flush
+# against the border while combo box and line edit text is inset. This extra
+# left margin puts it where a combo box's text starts (the theme's 8 px padding).
+SPIN_TEXT_INSET = 6
+
+
 class SafeSpinBox(QSpinBox):
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.lineEdit().setTextMargins(SPIN_TEXT_INSET, 0, 0, 0)
+
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
         event.ignore()
 
 
 class SafeDoubleSpinBox(QDoubleSpinBox):
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.lineEdit().setTextMargins(SPIN_TEXT_INSET, 0, 0, 0)
+
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
         event.ignore()
