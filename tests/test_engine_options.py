@@ -8,6 +8,8 @@ from organizer.models.engine_options import (
     SELECTABLE_TEMPERAMENTS,
     TEMPERAMENTS,
     effective_engine_mode,
+    read_level,
+    read_reverb_id,
 )
 from organizer.models.organ_objects import OrganState
 from organizer.ui.theming.settings import UiSettings
@@ -110,14 +112,64 @@ def test_set_tuning_validates_and_persists(tmp_path):
     assert (state["tuning_a4"], state["temperament"]) == (432.0, "vallotti")
 
 
-def test_profile_version_is_4(tmp_path):
+def test_default_reverb_is_not_written():
+    data = OrganState().to_dict()
+    assert not {"reverb_id", "reverb_dry", "reverb_room"} & set(data)
+
+
+def test_reverb_round_trip():
+    state = OrganState(reverb_id="builtin:large", reverb_dry=80, reverb_room=50)
+    data = state.to_dict()
+    assert (data["reverb_id"], data["reverb_dry"], data["reverb_room"]) == (
+        "builtin:large", 80, 50)
+    loaded = OrganState.from_dict(data)
+    assert (loaded.reverb_id, loaded.reverb_dry, loaded.reverb_room) == (
+        "builtin:large", 80, 50)
+
+
+@pytest.mark.parametrize("data", [
+    {"reverb_id": "", "reverb_dry": 101, "reverb_room": -1},
+    {"reverb_id": 3, "reverb_dry": True, "reverb_room": "x"},
+    {"reverb_id": None, "reverb_dry": 50.5, "reverb_room": float("nan")},
+])
+def test_invalid_reverb_falls_back_to_defaults(data):
+    state = OrganState.from_dict(data)
+    assert (state.reverb_id, state.reverb_dry, state.reverb_room) == ("none", 100, 35)
+
+
+def test_read_helpers():
+    assert read_reverb_id("library:x") == "library:x"
+    assert read_reverb_id(" ") == "none"
+    assert read_level(0, 7) == 0 and read_level(100, 7) == 100
+    assert read_level(100.0, 7) == 100
+    assert read_level(101, 7) == 7 and read_level(True, 7) == 7
+
+
+def test_set_reverb_validates_and_persists(tmp_path):
+    service = OrganService(tmp_path / "organizer.json")
+    for args in (("", 100, 35), (3, 100, 35), ("none", 101, 35), ("none", 100, -1),
+                 ("none", True, 35), ("none", 100, 35.5)):
+        with pytest.raises(ValueError):
+            service.set_reverb(*args)
+    profile_id = service.create_profile("P")
+    service.set_reverb("builtin:small", 90, 20)
+    state = service.profile_store.load_profile(profile_id)["state"]
+    assert (state["reverb_id"], state["reverb_dry"], state["reverb_room"]) == (
+        "builtin:small", 90, 20)
+    saves = []
+    service.profile_store.save_profile = lambda *a, **k: saves.append(a)
+    service.set_reverb("builtin:small", 90, 20)  # unchanged: no write
+    assert saves == []
+
+
+def test_profile_version_is_6(tmp_path):
     service = OrganService(tmp_path / "organizer.json")
     profile_id = service.create_profile("P")
     directory = service.profile_store.directory
     paths = list(directory.glob("*.json")) + [directory / ".last-used.json"]
     assert len(paths) >= 4
     for path in paths:
-        assert json.loads(path.read_text(encoding="utf-8"))["version"] == 5
+        assert json.loads(path.read_text(encoding="utf-8"))["version"] == 6
     for version in (1, 2, 3):
         for path in set(paths):
             data = json.loads(path.read_text(encoding="utf-8"))

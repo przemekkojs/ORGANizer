@@ -17,6 +17,10 @@ SELECTABLE_TEMPERAMENTS: dict[str, tuple[str, ...]] = {
 DEFAULT_ENGINE_MODE = "synth"
 DEFAULT_TEMPERAMENT = "equal"
 DEFAULT_TUNING_A4 = 440.0
+DEFAULT_REVERB_ID = "none"
+DEFAULT_REVERB_DRY = 100
+DEFAULT_REVERB_ROOM = 35
+MAX_LEVEL = 100
 MIN_TUNING_A4 = 380.0
 MAX_TUNING_A4 = 480.0
 
@@ -40,3 +44,25 @@ def read_tuning_a4(value) -> float:
     if not MIN_TUNING_A4 <= value <= MAX_TUNING_A4:
         return DEFAULT_TUNING_A4
     return float(value)
+
+
+def read_reverb_id(value) -> str:
+    """A bank id (``none``, ``builtin:<size>``, ``library:<id>``)."""
+    if isinstance(value, str) and value.strip():
+        return value
+    return DEFAULT_REVERB_ID
+
+
+def valid_level(value) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and value == value  # not NaN
+        and float(value).is_integer()
+        and 0 <= value <= MAX_LEVEL
+    )
+
+
+def read_level(value, default: int) -> int:
+    """A 0..100 whole-number level; anything else is ``default``."""
+    return int(value) if valid_level(value) else default
