@@ -1,0 +1,57 @@
+"""Render one note from a candidate voicing through the real core and engine."""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import dataclasses
+
+import numpy as np
+
+from sound.native import load_native
+from sound.synth import pipe, voicing
+from sound.tuning import MAX_A4, MIN_A4
+from tools import render_synth
+
+ANALYSIS_START_S = 0.5  # past the slowest attack band
+TAIL_S = 0.05
+
+
+@contextlib.contextmanager
+def installed(candidate: voicing.TypeVoicing, voice_type: str):
+    """Make ``candidate`` the voicing of ``voice_type`` without detune, drift or harmonic jitter."""
+    saved = voicing.VOICINGS[voice_type]
+    saved_jitter = pipe.HARMONIC_JITTER_DB
+    voicing.VOICINGS[voice_type] = dataclasses.replace(
+        candidate, detune_cents=0.0, drift_cents=0.0, drift_amp=0.0)
+    pipe.HARMONIC_JITTER_DB = 0.0
+    try:
+        yield
+    finally:
+        voicing.VOICINGS[voice_type] = saved
+        pipe.HARMONIC_JITTER_DB = saved_jitter
+
+
+def a4_for(sample) -> float:
+    """A4 that makes the note's rank sound at the sample's measured f0 (mixtures: 2' = key x 4)."""
+    key = sample.f0 / (4.0 if sample.voice_type == "mixture" else 1.0)
+    a4 = key / 2.0 ** ((sample.midi - 69) / 12.0)
+    if not MIN_A4 <= a4 <= MAX_A4:
+        raise ValueError(
+            f"{sample.path.name if sample.path else sample.midi}: needs A4 = {a4:.1f} Hz, "
+            f"outside {MIN_A4}..{MAX_A4}")
+    return a4
+
+
+def render_note(sample, candidate: voicing.TypeVoicing, hold_s: float) -> np.ndarray:
+    """Mono steady part (from 0.5 s to ``hold_s``) of ``sample``'s note at ``sample.rate``."""
+    if hold_s <= ANALYSIS_START_S:
+        raise ValueError("hold_s must exceed the 0.5 s analysis start")
+    args = argparse.Namespace(
+        rate=sample.rate, a4=a4_for(sample), temperament="equal", tail=TAIL_S, swell=None,
+        tremolo=False, legacy=False, name=sample.voice_type, type=sample.voice_type)
+    footage = "2" if sample.voice_type == "mixture" else "8"
+    events = [(0, render_synth.NoteEvent(render_synth.CHANNEL, sample.midi, True)),
+              (round(hold_s * sample.rate), render_synth.NoteEvent(render_synth.CHANNEL, sample.midi, False))]
+    with installed(candidate, sample.voice_type):
+        audio = render_synth.render(load_native(), args, {}, footage, events, hold_s)
+    return audio.astype(np.float64).mean(axis=1)[round(ANALYSIS_START_S * sample.rate):round(hold_s * sample.rate)]
