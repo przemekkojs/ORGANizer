@@ -5,6 +5,12 @@ import pytest
 from sound.synth.mixture import (LADDER, MIN_INDEX, MIX_TOP_HZ, base_index, composition,
                                  default_choruses, rank_gains)
 
+@pytest.fixture(autouse=True)
+def _formula(monkeypatch):
+    from sound.synth import mixture
+    monkeypatch.setattr(mixture, "BREAKS", {})
+
+
 FOOTAGES = [Fraction(4), Fraction(2), Fraction(4, 3), Fraction(1), Fraction(2, 3)]
 
 
@@ -52,3 +58,39 @@ def test_default_choruses():
     assert default_choruses(None) == 4
     assert default_choruses(Fraction(1)) == 3
     assert base_index(None) == 3
+
+
+TABLE = {(3, 4): ((36, (4, 6, 8, 12)), (48, (3, 4, 6, 8)), (60, (2, 3, 4, 6)))}
+
+
+def test_breaks_table_used(monkeypatch):
+    from sound.synth import mixture
+    monkeypatch.setattr(mixture, "BREAKS", TABLE)
+    got = {n: mixture.composition(n, Fraction(2), 4) for n in (20, 36, 47, 48, 59, 60, 90)}
+    assert got[20] == got[36] == got[47] == (4, 6, 8, 12)
+    assert got[48] == got[59] == (3, 4, 6, 8)
+    assert got[60] == got[90] == (2, 3, 4, 6)
+
+
+def test_breaks_ignored_for_other_chorus_count_or_footage(monkeypatch):
+    from sound.synth import mixture
+    monkeypatch.setattr(mixture, "BREAKS", TABLE)
+    assert len(mixture.composition(48, Fraction(2), 3)) == 3
+    assert mixture.composition(48, Fraction(2), 3) != (3, 4, 6, 8)
+    monkeypatch.setattr(mixture, "BREAKS", {})
+    formula = {f: mixture.composition(48, f, 4) for f in (Fraction(4), Fraction(4, 3), Fraction(1))}
+    monkeypatch.setattr(mixture, "BREAKS", TABLE)
+    for f, want in formula.items():  # the 2' table does not apply to other footages
+        assert mixture.composition(48, f, 4) == want
+
+
+def test_none_footage_uses_the_default_two_foot_table(monkeypatch):
+    from sound.synth import mixture
+    monkeypatch.setattr(mixture, "BREAKS", TABLE)
+    assert mixture.composition(48, None, 4) == (3, 4, 6, 8)
+
+
+def test_empty_breaks_keeps_formula(monkeypatch):
+    from sound.synth import mixture
+    monkeypatch.setattr(mixture, "BREAKS", {})
+    assert mixture.composition(36, Fraction(2), 4) == (4, 6, 8, 12)

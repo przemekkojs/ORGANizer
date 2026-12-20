@@ -26,6 +26,7 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("--trials", type=int, default=300)
     f.add_argument("--jobs", type=int, default=4)
     f.add_argument("--seed", type=int, default=1)
+    f.add_argument("--cutoff", action="store_true", help="also fit a per-register low-pass curve")
     a = sub.add_parser("attack", help="fit the attack on top of a steady fit (updates the result file)")
     a.add_argument("--type", required=True, choices=(*TYPES, "all"))
     a.add_argument("--samples", default="fit_samples")
@@ -37,6 +38,16 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--out", default="renders/fit")
     x.add_argument("--trials", type=int, default=300)
     x.add_argument("--jobs", type=int, default=4)
+    b = sub.add_parser("mixture-breaks", help="find a mixture's break notes and ranks per segment from its recordings")
+    b.add_argument("--samples", default="fit_samples")
+    b.add_argument("--out", default="renders/fit")
+    b.add_argument("--min-len", type=int, default=6)
+    b.add_argument("--ranks", type=int, default=None, help="ranks per segment (default: from ladder.txt)")
+    q = sub.add_parser("irregularity", help="listening test: smooth fit vs measured vs shuffled per-pipe irregularity")
+    q.add_argument("--type", required=True, choices=TYPES)
+    q.add_argument("--samples", default="fit_samples")
+    q.add_argument("--out", default="renders/fit/irregularity")
+    q.add_argument("--count", type=int, default=10)
     r = sub.add_parser("report", help="report, patch and A/B renders of a finished fit")
     r.add_argument("--type", required=True, choices=(*TYPES, "all"))
     r.add_argument("--samples", default="fit_samples")
@@ -55,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
         from tools.voice_fit.fit import fit_type
         from tools.voice_fit.report import save_result
         for t in _types(args.type):
-            result = fit_type(Path(args.samples), t, args.trials, args.jobs, Path(args.out), args.seed)
+            result = fit_type(Path(args.samples), t, args.trials, args.jobs, Path(args.out), args.seed, cutoff=args.cutoff)
             print(save_result(result, Path(args.out) / f"{t}-result.json"))
             print(f"{t}: {result.trials} trials, plateau={result.plateau}")
     elif args.command == "attack":
@@ -66,6 +77,24 @@ def main(argv: list[str] | None = None) -> int:
             result, _ = load_result(path)
             attack = fit_attack(Path(args.samples), t, result.best, args.trials, args.jobs, Path(args.out))
             print(save_result(result, path, attack))
+    elif args.command == "irregularity":
+        from tools.voice_fit.irregularity import render_pack
+        print(render_pack(Path(args.samples), args.type, Path(args.out), args.count))
+    elif args.command == "mixture-breaks":
+        from tools.voice_fit import breaks
+        from tools.voice_fit.samples import discover, load_sample
+        samples = [load_sample(p, "mixture") for p in discover(Path(args.samples), "mixture")]
+        from tools.voice_fit.mixture_fit import read_layout
+        layout = read_layout(Path(args.samples) / "mixture")
+        count = args.ranks or (layout[1] if layout else None)
+        segments = breaks.detect(samples, args.min_len, count=count)
+        from sound.core import parse_footage
+        footage = parse_footage(layout[0]) if layout else None  # no ladder.txt: the default 2'
+        key = breaks.layout_key(footage, len(segments[0].ranks))
+        print(f"layout key {key} (lowest-rank footage {layout[0] if layout else '2 (default)'}, {key[1]} ranks)")
+        print("\n".join(breaks.compare_with_formula(segments, footage)))
+        print(breaks.write_breaks(segments, Path(args.out)))
+        print(breaks.write_breaks_patch(segments, Path(args.out), key))
     elif args.command == "mixture":
         from tools.voice_fit.mixture_fit import fit_mixture
         fit = fit_mixture(Path(args.samples), args.trials, args.jobs, Path(args.out))

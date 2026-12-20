@@ -61,7 +61,9 @@ def read_layout(folder: Path) -> tuple[str, int] | None:
 def ladder_mismatch(ladder: tuple[float, ...]) -> str | None:
     """Text when the engine's consecutive-rank composition at the lowest key differs from ``ladder``."""
     wanted = sorted(round(8.0 / f, 2) for f in ladder)
-    got = mixture.composition(36, Fraction(ladder[0]).limit_denominator(12), min(len(ladder), 6))
+    from tools.voice_fit.render import formula_only
+    with formula_only():  # the formula, not the BREAKS table
+        got = mixture.composition(36, Fraction(ladder[0]).limit_denominator(12), min(len(ladder), 6))
     if [round(float(g), 2) for g in got] != wanted:
         return f"ladder.txt asks for harmonics {wanted} but the engine plays {list(got)} on the lowest keys"
     return None

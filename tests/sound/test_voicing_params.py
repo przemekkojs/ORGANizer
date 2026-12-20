@@ -46,3 +46,15 @@ def test_level_curve_interpolates_and_clamps():
     assert level_curve_gain(p, 60) == pytest.approx(2.0, rel=1e-4)
     assert level_curve_gain(p, 54) == pytest.approx(10 ** (3.0103 / 20), rel=1e-4)
     assert level_curve_gain(p, 20) == 1.0 and level_curve_gain(p, 120) == pytest.approx(0.5, rel=1e-4)
+
+
+def test_cutoff_gain_curve():
+    from sound.synth.voicing import SpectrumParams, cutoff_gain
+    p = SpectrumParams(cutoff_curve_hz=(100.0, 1000.0, 1000.0, 1000.0, 1000.0, 1000.0))
+    assert cutoff_gain(SpectrumParams(), 60, 5000.0) == 1.0
+    assert cutoff_gain(p, 36, 100.0) == pytest.approx(2 ** -0.5)
+    assert cutoff_gain(p, 36, 10.0) == pytest.approx(1.0, abs=1e-3)
+    assert cutoff_gain(p, 36, 1000.0) < 0.02  # 2nd order: 40 dB per decade
+    assert cutoff_gain(p, 24, 100.0) == cutoff_gain(p, 36, 100.0)  # flat below the first knot
+    # log-linear: half way between 100 and 1000 Hz is ~316 Hz at note 42
+    assert cutoff_gain(p, 42, 316.2) == pytest.approx(2 ** -0.5, rel=1e-2)

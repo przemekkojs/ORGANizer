@@ -71,13 +71,27 @@ def render_note(sample, candidate: voicing.TypeVoicing, hold_s: float,
 
 @contextlib.contextmanager
 def mixture_installed(top_hz: float, fall_db: float):
-    """Override ``mixture.MIX_TOP_HZ`` and ``mixture.RANK_FALL_DB`` (read at call time) for a render."""
+    """Override ``mixture.MIX_TOP_HZ`` and ``mixture.RANK_FALL_DB`` (read at call time) for a render.
+
+    The ``BREAKS`` table stays active (fits score what is played); while it covers a stop's rank
+    count, ``MIX_TOP_HZ`` has no effect on that stop.
+    """
     saved = mixture.MIX_TOP_HZ, mixture.RANK_FALL_DB
     mixture.MIX_TOP_HZ, mixture.RANK_FALL_DB = top_hz, fall_db
     try:
         yield
     finally:
         mixture.MIX_TOP_HZ, mixture.RANK_FALL_DB = saved
+
+
+@contextlib.contextmanager
+def formula_only():
+    """Compositions from the ``MIX_TOP_HZ`` formula, ignoring the ``BREAKS`` table."""
+    saved, mixture.BREAKS = mixture.BREAKS, {}
+    try:
+        yield
+    finally:
+        mixture.BREAKS = saved
 
 
 def analysis_f0(sample) -> float:
