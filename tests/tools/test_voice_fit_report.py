@@ -77,3 +77,15 @@ def test_ab_folders_created(tmp_path):
     out = render_ab(result_for("principal", slope=2.0), tmp_path / "samples", tmp_path / "ab")
     for label in ("A-current", "B-fitted"):
         assert sorted(p.name for p in (out / label).glob("*.wav")) == ["principal-048.wav", "principal-060.wav"]
+
+
+def test_patch_can_set_level(tmp_path):
+    r = result_for("flute", tilt=0.3)
+    r.gain_db = 6.0206
+    patch = write_patch(r, tmp_path / "out", apply_level=True)
+    assert git_apply(tmp_path, patch).returncode == 0
+    text = (tmp_path / "sound" / "synth" / "voicing.py").read_text()
+    namespace = {}
+    exec(compile(text, "voicing.py", "exec"), namespace)
+    assert namespace["VOICINGS"]["flute"].level == pytest.approx(0.85 * 2.0, rel=1e-3)
+    assert "level" not in write_patch(r, tmp_path / "o2").read_text().replace("level_curve", "")

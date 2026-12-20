@@ -197,7 +197,7 @@ Outputs go to `renders/fit/`. Nothing is written to `voicing.py`: apply the patc
 `B-fitted`.
 
 Metric: the spectral convergence `||ref - syn|| / ||ref||` of the time-averaged amplitudes of
-harmonics 1..32 (+ 0.02 x LSD in dB) of the steady part, with a least-squares gain per note (shape
+harmonics 1..32 (+ 0.02 x LSD in dB) of the steady part, with a least-squares gain per note (the samples are normalised per note; shape
 only; the recordings differ by several dB from note to note and the synth gives every note the
 same power, so the report lists each note's level as a curve the synth still lacks). After the
 smooth fit a per-harmonic correction table (`SpectrumParams.harmonic_db`, shared by all pitches)

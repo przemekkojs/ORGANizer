@@ -19,7 +19,7 @@ from tools.voice_fit.samples import discover, load_sample
 VOICING_REPO_PATH = "sound/synth/voicing.py"
 ATTACK_FIELDS = ("tau_ms", "overshoot", "overshoot_ms", "chiff_gain", "chiff_ms")
 # positional index of each field in a TypeVoicing(...) entry of VOICINGS
-_POSITION = {"params": 2, "tau_ms": 3, "overshoot": 4, "overshoot_ms": 5, "chiff_gain": 7, "chiff_ms": 10}
+_POSITION = {"level": 1, "params": 2, "tau_ms": 3, "overshoot": 4, "overshoot_ms": 5, "chiff_gain": 7, "chiff_ms": 10}
 
 
 def _num(v: float) -> str:
@@ -46,10 +46,13 @@ def _field_source(name: str, v: TypeVoicing) -> str:
     value = getattr(v, name) if name != "params" else v.params
     if name == "params":
         return _params_source(value)
+    if name == "level":
+        return f"{value:.4g}"
     return _tuple(value) if isinstance(value, tuple) else _num(value)
 
 
-def patched_source(src: str, voice_type: str, best: TypeVoicing, attack: TypeVoicing | None = None) -> str:
+def patched_source(src: str, voice_type: str, best: TypeVoicing, attack: TypeVoicing | None = None,
+                   level: float | None = None) -> str:
     """``src`` (voicing.py) with the fitted constants of ``voice_type`` written into its VOICINGS entry."""
     tree = ast.parse(src)
     call = None
@@ -71,6 +74,8 @@ def patched_source(src: str, voice_type: str, best: TypeVoicing, attack: TypeVoi
         return len(src[: offsets[line - 1]].encode("utf-8")) + col
 
     edits = [("params", best)] + [(n, attack) for n in ATTACK_FIELDS if attack is not None]
+    if level is not None:
+        edits.append(("level", dataclasses.replace(best, level=level)))
     spans = []
     for name, source in edits:
         node = call.args[_POSITION[name]]
@@ -81,12 +86,17 @@ def patched_source(src: str, voice_type: str, best: TypeVoicing, attack: TypeVoi
     return data.decode("utf-8")
 
 
+def suggested_level(result: FitResult) -> float:
+    """Type ``level`` that makes the median note as loud as the recordings (they are normalised alike in Hauptwerk)."""
+    return VOICINGS[result.voice_type].level * 10.0 ** (result.gain_db / 20.0)
+
+
 def write_patch(result: FitResult, out: Path, attack: TypeVoicing | None = None,
-                voicing_file: Path = render_synth.VOICING_FILE) -> Path:
+                voicing_file: Path = render_synth.VOICING_FILE, apply_level: bool = False) -> Path:
     """``<out>/<type>.patch``: unified diff of voicing.py, applicable with ``git apply`` from the repo root."""
     with open(voicing_file, newline="", encoding="utf-8") as f:
         old = f.read()
-    new = patched_source(old, result.voice_type, result.best, attack)
+    new = patched_source(old, result.voice_type, result.best, attack, suggested_level(result) if apply_level else None)
     diff = difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True),
                                 f"a/{VOICING_REPO_PATH}", f"b/{VOICING_REPO_PATH}")
     out = Path(out)
@@ -124,6 +134,9 @@ def write_report(result: FitResult, current: TypeVoicing, out: Path, attack: Typ
         lines.append("- skipped: " + "; ".join(f"{m}: {why}" for m, why in sorted(result.skipped.items())))
     worst = sorted([(sc, m, "train") for m, sc in result.train_sc.items()]
                    + [(sc, m, "hold-out") for m, sc in result.holdout_sc.items()], reverse=True)[:5]
+    lines += ["", f"- loudness: the fitted gain is {result.gain_db:+.2f} dB, so `level` {current.level:g} -> "
+              f"{suggested_level(result):.3g} would match the recordings' median note "
+              "(`report --apply-level` puts it in the patch; leave it if the types are balanced by ear)."]
     lines += ["", "## Worst notes", "", "| MIDI | set | SC |", "|---|---|---|"]
     lines += [f"| {m} | {kind} | {sc:.3f} |" for sc, m, kind in worst]
     lines += ["", "## Constants (current -> fitted)", "", "| name | current | fitted |", "|---|---|---|"]

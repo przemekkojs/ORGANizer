@@ -41,6 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--type", required=True, choices=(*TYPES, "all"))
     r.add_argument("--samples", default="fit_samples")
     r.add_argument("--out", default="renders/fit")
+    r.add_argument("--apply-level", action="store_true", help="also set the type's level from the fitted gain")
     return p
 
 
@@ -80,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
             result, attack = load_result(Path(args.out) / f"{t}-result.json")
             out = Path(args.out)
             print(write_report(result, VOICINGS[t], out, attack))
-            print(write_patch(result, out, attack))
+            print(write_patch(result, out, attack, apply_level=args.apply_level))
             print(render_ab(result, Path(args.samples), out / f"{t}-ab", attack))
     return 0
 
