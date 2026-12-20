@@ -5,6 +5,12 @@ import pytest
 from sound.synth.mixture import (LADDER, MIN_INDEX, MIX_TOP_HZ, base_index, composition,
                                  default_choruses, rank_gains)
 
+@pytest.fixture(autouse=True)
+def _formula(monkeypatch):
+    from sound.synth import mixture
+    monkeypatch.setattr(mixture, "BREAKS", ())
+
+
 FOOTAGES = [Fraction(4), Fraction(2), Fraction(4, 3), Fraction(1), Fraction(2, 3)]
 
 

@@ -71,7 +71,9 @@ def test_inaudible_pipe_has_no_layers():
     assert harmonic_weight(1, 30000.0, 44100) == 0.0
 
 
-def test_mixture_pipe_has_one_layer_per_rank():
+def test_mixture_pipe_has_one_layer_per_rank(monkeypatch):
+    from sound.synth import mixture
+    monkeypatch.setattr(mixture, "BREAKS", ())
     pipe = SynthPipe(5, "mixture", Fraction(2), 36, EQUAL_440, 48000, 4)
     layers = pipe.layers()
     assert len(layers) == 4

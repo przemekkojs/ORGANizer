@@ -13,7 +13,8 @@ MIN_INDEX = 1
 DEFAULT_INDEX = 3  # 2'
 RANK_FALL_DB = 1.82  # fitted (voice_fit); was 0.75
 # Detected segments (first note, ranks), sorted; empty = use the formula below.
-BREAKS: tuple[tuple[int, tuple[int, ...]], ...] = ()
+# From `python -m tools.voice_fit mixture-breaks` on the recorded 4-rank mixture.
+BREAKS: tuple[tuple[int, tuple[int, ...]], ...] = ((36, (4, 6, 8, 16)), (48, (3, 4, 6, 8)), (60, (2, 3, 4, 6)), (78, (1, 2, 3, 4)),)
 
 
 def base_index(footage: Fraction | None) -> int:
