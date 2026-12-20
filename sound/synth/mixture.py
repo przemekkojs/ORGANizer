@@ -7,10 +7,10 @@ from fractions import Fraction
 # Harmonic numbers of 8' (8', 4', 2 2/3', 2', 1 1/3', 1', 2/3', 1/2', 1/3', 1/4').
 # No 5th harmonic (1 3/5'): the recorded mixture measured for the voice fitter has none.
 LADDER = (1, 2, 3, 4, 6, 8, 12, 16, 24, 32)
-MIX_TOP_HZ = 5000.0
+MIX_TOP_HZ = 2534.0  # fitted (voice_fit); was 5000
 MIN_INDEX = 1
 DEFAULT_INDEX = 3  # 2'
-RANK_FALL_DB = 0.75
+RANK_FALL_DB = 1.82  # fitted (voice_fit); was 0.75
 
 
 def base_index(footage: Fraction | None) -> int:

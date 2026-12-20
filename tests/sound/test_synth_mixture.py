@@ -10,7 +10,9 @@ FOOTAGES = [Fraction(4), Fraction(2), Fraction(4, 3), Fraction(1), Fraction(2, 3
 
 def test_iv_two_foot_composition_and_break():
     assert composition(36, Fraction(2), 4) == (4, 6, 8, 12)
-    assert composition(72, Fraction(2), 4) == (3, 4, 6, 8)
+    assert composition(54, Fraction(2), 4) == (4, 6, 8, 12)
+    assert composition(60, Fraction(2), 4) == (3, 4, 6, 8)  # breaks back at c4 with MIX_TOP_HZ 2534
+    assert composition(66, Fraction(2), 4) == (2, 3, 4, 6)
 
 
 def test_breaks_only_on_c_and_f_sharp():

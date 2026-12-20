@@ -48,7 +48,7 @@ def test_patch_applies(tmp_path, voice_type):
 def test_patched_source_leaves_other_types_alone():
     src = render_synth.VOICING_FILE.read_text(encoding="utf-8")
     new = patched_source(src, "reed", result_for("reed", slope=0.9).best)
-    assert new.count("slope=1.7") == 1 and "slope=0.9" in new
+    assert new.count(f"slope={voicing.VOICINGS['mixture'].params.slope:.4g}") == 1 and "slope=0.9" in new
 
 
 def test_report_lists_plateau(tmp_path):
