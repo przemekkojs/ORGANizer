@@ -77,6 +77,9 @@ def test_every_tab_uses_theme_background(themed, app, tmp_path, name):
     window, midi = _make_window(app, tmp_path, settings)
     try:
         allowed = {manager.color(r).name() for r in ("background", "surface", "surface_elevated")}
+        # The Crescendo matrix fills its tab, so a scroll bar handle (role
+        # "border") may sit at the sampled corner.
+        allowed_scroll = allowed | {manager.color("border").name()}
         for index in range(window.tab_widget.count()):
             window.tab_widget.setCurrentIndex(index)
             app.processEvents()
@@ -85,7 +88,10 @@ def test_every_tab_uses_theme_background(themed, app, tmp_path, name):
                 (image.width() - 40, image.height() - 60),
                 (image.width() // 2, image.height() - 60),
             ):
-                assert image.pixelColor(x, y).name() in allowed, (
+                tab_allowed = (allowed_scroll
+                               if window.tab_widget.tabText(index) == "Crescendo"
+                               else allowed)
+                assert image.pixelColor(x, y).name() in tab_allowed, (
                     window.tab_widget.tabText(index), image.pixelColor(x, y).name()
                 )
     finally:
@@ -438,6 +444,7 @@ def test_meter_tooltips_per_bar_and_filter(themed, app, tmp_path):
         assert meters.tooltip_at(w // 2).startswith("RAM")
         assert meters.tooltip_at(w + 10 + w // 2).startswith("CPU")
         assert meters.tooltip_at(2 * (w + 10) + 1).startswith("Polyphony")
+        assert meters.tooltip_at(3 * (w + 10) + 1).startswith("Level")
         assert meters.tooltip_at(w + 2) is None
         assert meters.tooltip_at(-1) is None
         bar = window.menuBar()

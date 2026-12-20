@@ -1,7 +1,8 @@
 from types import SimpleNamespace
 
 from organizer.ui.meters import (
-    FALLBACK_CORES, ResourceSampler, level_state, meter_layout, poly_reading,
+    FALLBACK_CORES, ResourceSampler, level_reading, level_state, meter_layout,
+    poly_reading,
 )
 
 GB = 1024 ** 3
@@ -66,6 +67,25 @@ def test_poly_reading():
     assert poly_reading(20, 10).fraction == 1
 
 
+def test_level_reading_in_dbfs():
+    half = level_reading(0.5)
+    assert half.fraction == 0.5
+    assert "-6.0" in half.text and half.text.startswith("Level")
+    assert "-inf" in level_reading(0.0).text
+    assert level_reading(1.7).fraction == 1.0  # a clipping peak fills the bar
+    assert "+" in level_reading(2.0).text or "6.0" in level_reading(2.0).text
+
+
+def test_layout_for_four_bars_and_a_lamp():
+    assert meter_layout(1000, 100, 200, bars=4) is None
+    lay = meter_layout(1000, 100, 900, bars=4, extra=26)
+    assert lay.bar_width == 90
+    assert lay.x == (1000 - (4 * 90 + 3 * 10 + 26)) // 2
+    narrow = meter_layout(1000, 100, 400, bars=4, extra=26)
+    assert narrow is not None
+    assert 4 * narrow.bar_width + 3 * 10 + 26 <= 300
+
+
 def test_layout_centres_when_room():
     lay = meter_layout(1000, 100, 900)
     assert lay.bar_width == 90
@@ -111,12 +131,16 @@ def app():
 
 class FakeService(QObject):
     stats_changed = Signal(int, int)
+    level_changed = Signal(float)
+    limiter_changed = Signal(bool)
 
     def __init__(self, status="running", max_polyphony=16384):
         super().__init__()
         self.status = status
         self.settings = SimpleNamespace(max_polyphony=max_polyphony)
         self.active_pipes = 0
+        self.level = 0.0
+        self.limiter_active = False
 
 
 class FakeSampler:
@@ -135,13 +159,43 @@ def _meters(app, service=None):
     return parent, meters
 
 
-def test_meters_show_three_equal_bars(app):
+def test_meters_show_four_equal_bars_and_a_lamp(app):
+    from organizer.ui.meters import BAR_HEIGHT
     parent, meters = _meters(app)
     meters.place(1000, 100, 900)
     assert meters.isVisible()
-    assert set(meters.readings) == {"RAM", "CPU", "POLY"}
+    assert set(meters.readings) == {"RAM", "CPU", "POLY", "LEVEL"}
     assert meters.bar_width > 0
-    assert meters.width() == 3 * meters.bar_width + 2 * 10
+    assert meters.width() == 4 * meters.bar_width + 3 * 10 + 10 + BAR_HEIGHT
+
+
+def test_level_bar_follows_the_service_and_is_empty_when_stopped(app):
+    service = FakeService()
+    parent, meters = _meters(app, service)
+    service.level = 0.5
+    service.level_changed.emit(0.5)
+    assert meters.readings["LEVEL"].fraction == 0.5
+    stopped = FakeService(status="stopped")
+    parent2, meters2 = _meters(app, stopped)
+    stopped.level = 0.9
+    stopped.level_changed.emit(0.9)
+    assert meters2.readings["LEVEL"].fraction == 0.0
+    assert "-inf" in meters2.readings["LEVEL"].text
+
+
+def test_limiter_lamp_follows_limiter_changed_and_has_a_tooltip(app):
+    from organizer.ui.meters import BAR_HEIGHT
+    service = FakeService()
+    parent, meters = _meters(app, service)
+    meters.place(1000, 100, 900)
+    lamp_x = 4 * (meters.bar_width + 10) + BAR_HEIGHT // 2
+    assert not meters.limiter_lit
+    assert meters.tooltip_at(lamp_x) == "Limiter idle"
+    service.limiter_changed.emit(True)
+    assert meters.limiter_lit
+    assert meters.tooltip_at(lamp_x) == "Limiter active"
+    service.limiter_changed.emit(False)
+    assert not meters.limiter_lit
 
 
 def test_poly_bar_follows_stats(app):
