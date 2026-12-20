@@ -118,7 +118,8 @@ def window_minimized(window: QMainWindow) -> bool:
 
 class WindowChrome(QObject):
     def __init__(self, window: QMainWindow, sound_service=None,
-                 on_panic_registers=None, on_panic_keyboards=None) -> None:
+                 on_panic_registers=None, on_panic_keyboards=None,
+                 on_rescan=None) -> None:
         super().__init__(window)
         self._window = window
         self._alive = True
@@ -138,7 +139,11 @@ class WindowChrome(QObject):
         self.panic_keyboards_button = self._panic_button(
             "Panic K", "Panic Keyboards: release all notes",
             "panic-keyboards", on_panic_keyboards)
-        for button in (self.panic_registers_button, self.panic_keyboards_button,
+        self.rescan_button = self._text_button(
+            "Rescan MIDI", "Rescan the MIDI devices", "rescan-midi", "rescan",
+            on_rescan)
+        for button in (self.rescan_button, self.panic_registers_button,
+                       self.panic_keyboards_button,
                        self.minimize_button, self.fullscreen_button, self.close_button):
             layout.addWidget(button)
         window.menuBar().setCornerWidget(self.container, Qt.Corner.TopRightCorner)
@@ -173,9 +178,13 @@ class WindowChrome(QObject):
         return button
 
     def _panic_button(self, text: str, tooltip: str, name: str, handler) -> QToolButton:
+        return self._text_button(text, tooltip, name, "panic", handler)
+
+    def _text_button(self, text: str, tooltip: str, name: str, role: str,
+                     handler) -> QToolButton:
         button = QToolButton(self.container)
         button.setObjectName(name)
-        button.setProperty("role", "panic")
+        button.setProperty("role", role)
         button.setText(text)
         button.setToolTip(tooltip)
         button.setAccessibleName(tooltip)

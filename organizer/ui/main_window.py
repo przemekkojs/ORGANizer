@@ -25,6 +25,7 @@ from organizer.ui.dialogs.preferences_dialog import PreferencesDialog
 from organizer.ui.theming.manager import current_theme_manager
 from organizer.ui.theming.settings import UiSettings
 from organizer.ui.window_chrome import WindowChrome
+from organizer.ui.widgets.centered_status_bar import CenteredStatusBar
 from organizer.ui.dialogs.messages import show_warning
 from organizer.models import (
     COMBINATION_SET_CONTROL_ID,
@@ -132,27 +133,9 @@ class MainWindow(
     def _build_ui(self) -> None:
         central = QWidget()
         outer_layout = QVBoxLayout(central)
-        self.master_section, self.master_body = self._make_section(
-            "Master Controls"
-        )
-        self.rescan_button = QPushButton("Rescan MIDI")
-        self.scan_status = QLabel("Idle")
-        self.connection_status = QLabel("No scan yet")
-        self.application_status = QLabel("Ready")
-        self.through_button = QCheckBox("MIDI Through")
-        self.through_button.setChecked(self.midi_service.driver.router.midi_through)
-
-        master_layout = QHBoxLayout()
-        master_layout.addWidget(self.rescan_button)
-        master_layout.addWidget(QLabel("MIDI:"))
-        master_layout.addWidget(self.connection_status, 1)
-        master_layout.addWidget(QLabel("Application:"))
-        master_layout.addWidget(self.application_status, 1)
-        master_layout.addWidget(self.through_button)
-        master_layout.addWidget(self.scan_status)
-        self.master_body.addLayout(master_layout)
-        outer_layout.addWidget(self.master_section)
-
+        self.setStatusBar(CenteredStatusBar(self))
+        self._connection_text = "No scan yet"
+        self._scan_text = "Idle"
         self.tab_widget = QTabWidget()
         outer_layout.addWidget(self.tab_widget, 1)
 
@@ -282,7 +265,8 @@ class MainWindow(
         self.tab_widget.currentChanged.connect(self._on_tab_changed)
 
         self.setCentralWidget(central)
-        self.statusBar().showMessage("Ready")
+        self._refresh_idle_text()
+        self.statusBar().showMessage("Ready", 5000)
 
     def _add_panel_tab(
         self, title: str, sections: tuple[QWidget, ...], *, fill: bool = False
@@ -339,7 +323,9 @@ class MainWindow(
             self, self.sound_service,
             on_panic_registers=self._panic_registers,
             on_panic_keyboards=self._panic_keyboards,
+            on_rescan=lambda: self.midi_service.rescan(),
         )
+        self.rescan_button = self._chrome.rescan_button
 
     def _panic_registers(self) -> None:
         """Panic: Off on the wire at once, every register OFF in the model."""
@@ -382,8 +368,6 @@ class MainWindow(
             self._apply_register_button_size()
 
     def _connect_services(self) -> None:
-        self.rescan_button.clicked.connect(self.midi_service.rescan)
-        self.through_button.toggled.connect(self.midi_service.set_midi_through)
         self.midi_service.scan_state_changed.connect(self._scan_state_changed)
         self.midi_service.devices_changed.connect(self._devices_changed)
         self.midi_service.status_changed.connect(self._application_status_changed)
