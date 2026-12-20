@@ -65,7 +65,7 @@ class ControllersPanel:
             tremolos=self._crescendo_tremolo_rows(),
         )
         self.crescendo_matrix = matrix
-        self.crescendo_body.addWidget(matrix)
+        self.crescendo_body.addWidget(matrix, 1)
 
     def _render_swells(self) -> None:
         """Swells tab: Swell and General Swell cards."""

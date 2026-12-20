@@ -263,6 +263,7 @@ class MainWindow(
         self._add_panel_tab(
             "Crescendo",
             (self.crescendo_section,),
+            fill=True,  # the matrix scrolls itself, with pinned headers
         )
         self._add_panel_tab(
             "Generals",
@@ -283,13 +284,19 @@ class MainWindow(
         self.setCentralWidget(central)
         self.statusBar().showMessage("Ready")
 
-    def _add_panel_tab(self, title: str, sections: tuple[QWidget, ...]) -> None:
+    def _add_panel_tab(
+        self, title: str, sections: tuple[QWidget, ...], *, fill: bool = False
+    ) -> None:
+        """``fill``: the section takes all the height (a widget inside scrolls
+        itself); the page scrolls only when the window is too small for the
+        section's minimum height."""
         content = QWidget()
         layout = QVBoxLayout(content)
         layout.setContentsMargins(8, 8, 8, 8)
         for section in sections:
-            layout.addWidget(section)
-        layout.addStretch(1)
+            layout.addWidget(section, 1 if fill else 0)
+        if not fill:
+            layout.addStretch(1)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -420,7 +427,7 @@ class MainWindow(
         layout.addLayout(header)
         body = QVBoxLayout()
         body.setContentsMargins(6, 2, 6, 6)
-        layout.addLayout(body)
+        layout.addLayout(body, 1)
         return section, body
 
     def _sound_error(self, message: str) -> None:

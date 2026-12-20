@@ -119,6 +119,9 @@ class CrescendoPanel:
             self._stages_changed(
                 lambda matrix: matrix.append_stage(added[0])
             )
+            matrix = getattr(self, "crescendo_matrix", None)
+            if matrix is not None and shiboken_valid(matrix):
+                matrix.scroll_to_end()  # the Add button is far from the new stage
 
     def _incremental_crescendo_matrix(self):
         """The rendered matrix when a stage column can be changed in place:
