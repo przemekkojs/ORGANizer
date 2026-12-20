@@ -146,11 +146,11 @@ VOICINGS: dict[str, TypeVoicing] = {
         0.1435, 2, 8, 81.08, 0.018, 2, 2, 0.6, 1.2, (0.25, 0.7), 0.5, 0.03),
     "string": TypeVoicing(
         "string", 0.55,
-        SpectrumParams(slope=1.0, formant_hz=3000.0, formant_width_hz=1000.0, formant_gain=1.4, fundamental=0.7),
+        SpectrumParams(slope=1.913, tilt=0.3967, formant_hz=1517, formant_width_hz=1209, formant_gain=2.312, fundamental=0.7, level_curve_db=(3.6, 3.6, 2.8, 2.6, -6.5, -6.1)),
         (50, 34, 20, 12), (0, 0, 0.4, 1.0), 40, 130,
         0.06, 6, 5, 20, 0.014, 8, 1, 0.7, 1.5, (0.3, 0.9), 0.6, 0.025),
     "reed": TypeVoicing(
-        "reed", 1.1, SpectrumParams(slope=0.8, formant_hz=1500.0, formant_width_hz=900.0, formant_gain=1.5),
+        "reed", 1.1, SpectrumParams(slope=1.116, tilt=0.4215, formant_hz=2484, formant_width_hz=1931, formant_gain=4.489, harmonic_db=(-2.259, 2.27, 4.221, 4.995, 1.561, 4.189, 4.394, 2.452, -2.29, -4.262, -4.233, -2.806, -6.62, -6.971, -8.612, -7.638, -9.651, -9.917, -13.69, -13.48, -11.67, -11.33, -11.77, -11.12, -11.93, -11.13, -11.29, -8.03, -11.97, -12.5, -8.956, -13.08), level_curve_db=(2.6, 2.6, 3, 2.5, -4.4, -6.2)),
         (8, 6, 5, 5), (0.2, 0.2, 0.1, 0), 15, 70,
         0.04, 8, 2, 8, 0.006, 6, 1, 0.5, 0.8, (0.2, 0.5), 0.3, 0.015),
     "mixture": TypeVoicing(
