@@ -333,3 +333,41 @@ def test_settings_save_failure_is_not_fatal(tmp_path):
     blocker = tmp_path / "file"
     blocker.write_text("x", encoding="utf-8")
     UiSettings(blocker / "ui-settings.json").save_theme("light")
+
+
+# ---- combo box chevron ----------------------------------------------------
+
+def test_stylesheet_uses_arrow_image_not_border_triangle():
+    _app()
+    manager = ThemeManager()
+    sheet = manager.stylesheet()
+    arrow = sheet.split("QComboBox::down-arrow", 1)[1].split("}", 1)[0]
+    assert "image: url(" in arrow
+    assert "border-top: 5px solid" not in arrow
+
+
+def test_arrow_down_file_exists_and_follows_theme():
+    from PySide6.QtGui import QImage
+
+    _app()
+    manager = ThemeManager()
+    first = manager.arrow_down_path()
+    assert first.is_file()
+    manager.set_theme("light")
+    second = manager.arrow_down_path()
+    assert second.is_file()
+    assert manager.color("text_secondary") != QColor(
+        load_theme(THEMES, "graphite").colors["text_secondary"]
+    )
+
+    def dominant(path):
+        image = QImage(str(path))
+        assert not image.isNull()
+        for y in range(image.height()):
+            for x in range(image.width()):
+                color = image.pixelColor(x, y)
+                if color.alpha() > 200:
+                    return color.name()
+        raise AssertionError("no opaque pixel")
+
+    assert dominant(first) != dominant(second)
