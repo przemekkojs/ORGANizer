@@ -47,3 +47,9 @@ def tmp_library(tmp_path):
     root = tmp_path / "library"
     root.mkdir()
     return Library(root)
+
+
+@pytest.fixture(autouse=True)
+def _private_extraction_folder(tmp_path, monkeypatch):
+    """Archive extraction roots never go to the user's real %LOCALAPPDATA%."""
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))

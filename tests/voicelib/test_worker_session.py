@@ -195,13 +195,6 @@ def test_missing_source_is_a_source_failure(harness, tmp_path):
     assert h.until_final(1)[-1].kind == "source"
 
 
-def test_archives_kind_is_not_available_yet(harness):
-    h = harness()
-    h.send(OpenSource(1, ImportSourceSpec("archives", None, ("a.zip",))))
-    failed = h.until_final(1)[-1]
-    assert failed.kind == "source" and "not available" in failed.message
-
-
 def test_eof_ends_the_session(harness):
     h = harness()
     h.app_out.close()
@@ -289,3 +282,76 @@ def test_recompute_reports_extension_ram(harness, mini_set_short, tmp_library):
     h.send(Recompute(4, selected, frozenset({principal.stop_id})))
     totals = h.until_final(4)[-1]
     assert totals.extension_ram_16 > 0 and totals.extension_ram_24 > totals.extension_ram_16
+
+
+# -- zip archives (plan 9) ---------------------------------------------------
+
+def _zips(mini, tmp_path, split=False):
+    from tests.voicelib.archive_fixtures import zip_mini_set
+    return tuple(str(p) for p in zip_mini_set(mini.root, tmp_path / "zips", split=split))
+
+
+def _open_archives(h, archives, rid=1):
+    h.send(OpenSource(rid, ImportSourceSpec("archives", None, archives)))
+    return h.until_final(rid)
+
+
+def test_worker_start_sweeps_leftovers(harness, tmp_path):
+    from voicelib.archives.extract import new_extraction_root, temp_base
+    root = new_extraction_root()
+    (root / "x.wav").write_bytes(b"1")
+    root.with_name(root.name + ".owner").write_text("999999999")
+    harness()
+    deadline = time.monotonic() + 5
+    while root.exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert not root.exists() and not list(temp_base().glob("*.owner"))
+
+
+def test_archive_source_round_trip_through_the_worker(harness, mini_set, tmp_library, tmp_path):
+    h = harness()
+    got = _open_archives(h, _zips(mini_set, tmp_path, split=True))
+    assert isinstance(got[-1], SourceOpened) and got[-1].entries[0].organ == "Mini"
+    assert any(isinstance(m, ProgressReport) and m.progress.phase == "list" for m in got)
+    h.send(BuildPreview(2, str(got[-1].entries[0].path), None, str(tmp_library.root)))
+    ready = h.until_final(2)
+    assert isinstance(ready[-1], PreviewReady)
+    assert any(isinstance(m, ProgressReport) and m.progress.phase == "extract" for m in ready)
+    selected = frozenset(v.stop_id for v in ready[-1].summary.voices if v.selected)
+    assert selected
+    h.send(RunImport(3, ImportChoices(selected), str(tmp_library.root), frozenset()))
+    assert isinstance(h.until_final(3)[-1], ImportDone)
+
+
+def test_opening_another_source_closes_the_archive_source(harness, mini_set, tmp_path):
+    from voicelib.archives.extract import temp_base
+    h = harness()
+    _open_archives(h, _zips(mini_set, tmp_path))
+    assert list(temp_base().glob("*.owner"))
+    h.send(OpenSource(2, ImportSourceSpec("installed", str(mini_set.root))))
+    assert isinstance(h.until_final(2)[-1], SourceOpened)
+    assert not list(temp_base().glob("*.owner")) and not [p for p in temp_base().iterdir()]
+
+
+def test_eof_closes_the_archive_source(harness, mini_set, tmp_path):
+    from voicelib.archives.extract import temp_base
+    h = harness()
+    _open_archives(h, _zips(mini_set, tmp_path))
+    assert list(temp_base().glob("*.owner"))
+    h.app_out.close()  # the app is gone
+    h.thread.join(5)
+    assert not h.thread.is_alive()
+    assert not [p for p in temp_base().iterdir()]
+
+
+def test_broken_zip_is_a_source_failure(harness, tmp_path):
+    bad = tmp_path / "bad.zip"
+    bad.write_bytes(b"not a zip")
+    h = harness()
+    final = _open_archives(h, (str(bad),))[-1]
+    assert isinstance(final, Failed) and final.kind == "source"
+
+
+def test_missing_archive_file_is_a_source_failure(harness, tmp_path):
+    final = _open_archives(harness(), (str(tmp_path / "gone.zip"),))[-1]
+    assert isinstance(final, Failed) and final.kind == "source"

@@ -21,11 +21,12 @@ _REPARSE_POINT = 0x400
 _OWNER_SUFFIX = ".owner"
 
 
-def temp_base() -> Path:
+def temp_base(*, create: bool = True) -> Path:
     """A short folder (long paths are a problem on Windows): %LOCALAPPDATA%\\ORGANizer\\x."""
     local = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
     base = Path(local) / "ORGANizer" / "x"
-    base.mkdir(parents=True, exist_ok=True)
+    if create:
+        base.mkdir(parents=True, exist_ok=True)
     return base
 
 
@@ -85,7 +86,9 @@ def _owner_pid(owner: Path) -> int:
 def sweep_extraction_roots() -> list[str]:
     """Removes the folders (and owner files) of processes that are gone; returns errors."""
     errors: list[str] = []
-    base = temp_base()
+    base = temp_base(create=False)
+    if not base.is_dir():
+        return errors
     for entry in sorted(base.iterdir()):
         if entry.name.endswith(_OWNER_SUFFIX):
             folder = entry.with_name(entry.name[:-len(_OWNER_SUFFIX)])
