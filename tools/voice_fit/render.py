@@ -17,13 +17,14 @@ TAIL_S = 0.05
 
 
 @contextlib.contextmanager
-def installed(candidate: voicing.TypeVoicing, voice_type: str):
-    """Make ``candidate`` the voicing of ``voice_type`` without detune, drift or harmonic jitter."""
+def installed(candidate: voicing.TypeVoicing, voice_type: str, clean: bool = True):
+    """Make ``candidate`` the voicing of ``voice_type``; ``clean`` also removes detune, drift and harmonic jitter."""
     saved = voicing.VOICINGS[voice_type]
     saved_jitter = pipe.HARMONIC_JITTER_DB
-    voicing.VOICINGS[voice_type] = dataclasses.replace(
-        candidate, detune_cents=0.0, drift_cents=0.0, drift_amp=0.0)
-    pipe.HARMONIC_JITTER_DB = 0.0
+    if clean:
+        candidate = dataclasses.replace(candidate, detune_cents=0.0, drift_cents=0.0, drift_amp=0.0)
+        pipe.HARMONIC_JITTER_DB = 0.0
+    voicing.VOICINGS[voice_type] = candidate
     try:
         yield
     finally:

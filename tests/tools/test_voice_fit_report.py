@@ -1,0 +1,79 @@
+import dataclasses
+import shutil
+import subprocess
+
+import numpy as np
+import pytest
+
+from sound.synth import voicing
+from tests.sound.conftest import load_native_or_skip
+from tools import render_synth
+from tools.voice_fit.fit import FitResult
+from tools.voice_fit.report import load_result, patched_source, render_ab, save_result, write_patch, write_report
+from voicelib.wav import write_wav24
+
+RATE = 48000
+
+
+def result_for(voice_type, plateau=False, **params):
+    base = voicing.VOICINGS[voice_type]
+    best = dataclasses.replace(base, params=dataclasses.replace(base.params, **params))
+    return FitResult({60: 0.2, 64: 0.1}, {40: 0.5, 76: 0.4}, best, 1.5, plateau, voice_type, 42)
+
+
+def git_apply(tmp_path, patch, check=False):
+    target = tmp_path / "sound" / "synth"
+    target.mkdir(parents=True, exist_ok=True)
+    shutil.copy(render_synth.VOICING_FILE, target / "voicing.py")
+    cmd = ["git", "apply"] + (["--check"] if check else []) + [str(patch)]
+    return subprocess.run(cmd, cwd=tmp_path, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize("voice_type", sorted(voicing.VOICINGS))
+def test_patch_applies(tmp_path, voice_type):
+    params = {"slope": 1.234} if voice_type != "flute" else {"tail_slope": 3.1}
+    attack = dataclasses.replace(voicing.VOICINGS[voice_type], tau_ms=(21, 15, 11, 9), chiff_ms=19)
+    patch = write_patch(result_for(voice_type, tilt=0.31, **params), tmp_path / "out", attack)
+    done = git_apply(tmp_path, patch, check=True)
+    assert done.returncode == 0, done.stderr
+    assert git_apply(tmp_path, patch).returncode == 0
+    text = (tmp_path / "sound" / "synth" / "voicing.py").read_text()
+    assert "tilt=0.31" in text and "(21, 15, 11, 9)" in text
+    namespace = {}
+    exec(compile(text, "voicing.py", "exec"), namespace)  # still valid Python
+    assert namespace["VOICINGS"][voice_type].params.tilt == pytest.approx(0.31)
+    assert namespace["VOICINGS"][voice_type].tau_ms == (21, 15, 11, 9)
+
+
+def test_patched_source_leaves_other_types_alone():
+    src = render_synth.VOICING_FILE.read_text(encoding="utf-8")
+    new = patched_source(src, "reed", result_for("reed", slope=0.9).best)
+    assert new.count("slope=1.7") == 1 and "slope=0.9" in new
+
+
+def test_report_lists_plateau(tmp_path):
+    path = write_report(result_for("principal", plateau=True, slope=1.3), voicing.VOICINGS["principal"], tmp_path)
+    text = path.read_text()
+    assert "PLATEAU" in text and "| 40 | hold-out | 0.500 |" in text
+    assert "slope" in text and "1.5" in text and "1.3" in text
+
+
+def test_result_roundtrip(tmp_path):
+    attack = dataclasses.replace(voicing.VOICINGS["principal"], tau_ms=(21, 15, 11, 9))
+    r = result_for("principal", slope=1.3, tilt=0.2)
+    back, back_attack = load_result(save_result(r, tmp_path / "r.json", attack))
+    assert back.best.params == r.best.params and back.holdout_sc == r.holdout_sc
+    assert back_attack.tau_ms == (21, 15, 11, 9)
+
+
+def test_ab_folders_created(tmp_path):
+    load_native_or_skip()
+    folder = tmp_path / "samples" / "principal"
+    folder.mkdir(parents=True)
+    t = np.arange(RATE * 2) / RATE
+    for midi in (48, 60):
+        x = 0.3 * np.sin(2 * np.pi * 440 * 2 ** ((midi - 69) / 12) * t)
+        write_wav24(folder / f"{midi:03d}-x.wav", np.stack([x, x], axis=1), RATE, loops=((20000, 80000),))
+    out = render_ab(result_for("principal", slope=2.0), tmp_path / "samples", tmp_path / "ab")
+    for label in ("A-current", "B-fitted"):
+        assert sorted(p.name for p in (out / label).glob("*.wav")) == ["principal-048.wav", "principal-060.wav"]

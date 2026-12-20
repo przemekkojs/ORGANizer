@@ -19,6 +19,23 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("--type", required=True, choices=(*TYPES, "all"))
     m.add_argument("--samples", default="fit_samples")
     m.add_argument("--out", default="renders/fit")
+    f = sub.add_parser("fit", help="fit the steady-state spectrum (writes <out>/<type>-result.json)")
+    f.add_argument("--type", required=True, choices=(*TYPES, "all"))
+    f.add_argument("--samples", default="fit_samples")
+    f.add_argument("--out", default="renders/fit")
+    f.add_argument("--trials", type=int, default=300)
+    f.add_argument("--jobs", type=int, default=4)
+    f.add_argument("--seed", type=int, default=1)
+    a = sub.add_parser("attack", help="fit the attack on top of a steady fit (updates the result file)")
+    a.add_argument("--type", required=True, choices=(*TYPES, "all"))
+    a.add_argument("--samples", default="fit_samples")
+    a.add_argument("--out", default="renders/fit")
+    a.add_argument("--trials", type=int, default=300)
+    a.add_argument("--jobs", type=int, default=4)
+    r = sub.add_parser("report", help="report, patch and A/B renders of a finished fit")
+    r.add_argument("--type", required=True, choices=(*TYPES, "all"))
+    r.add_argument("--samples", default="fit_samples")
+    r.add_argument("--out", default="renders/fit")
     return p
 
 
@@ -28,6 +45,30 @@ def main(argv: list[str] | None = None) -> int:
         from tools.voice_fit.measure import measure_type
         for t in _types(args.type):
             print(measure_type(Path(args.samples), t, Path(args.out)))
+    elif args.command == "fit":
+        from tools.voice_fit.fit import fit_type
+        from tools.voice_fit.report import save_result
+        for t in _types(args.type):
+            result = fit_type(Path(args.samples), t, args.trials, args.jobs, Path(args.out), args.seed)
+            print(save_result(result, Path(args.out) / f"{t}-result.json"))
+            print(f"{t}: {result.trials} trials, plateau={result.plateau}")
+    elif args.command == "attack":
+        from tools.voice_fit.fit import fit_attack
+        from tools.voice_fit.report import load_result, save_result
+        for t in _types(args.type):
+            path = Path(args.out) / f"{t}-result.json"
+            result, _ = load_result(path)
+            attack = fit_attack(Path(args.samples), t, result.best, args.trials, args.jobs, Path(args.out))
+            print(save_result(result, path, attack))
+    elif args.command == "report":
+        from tools.voice_fit.report import load_result, render_ab, write_patch, write_report
+        from sound.synth.voicing import VOICINGS
+        for t in _types(args.type):
+            result, attack = load_result(Path(args.out) / f"{t}-result.json")
+            out = Path(args.out)
+            print(write_report(result, VOICINGS[t], out, attack))
+            print(write_patch(result, out, attack))
+            print(render_ab(result, Path(args.samples), out / f"{t}-ab", attack))
     return 0
 
 
