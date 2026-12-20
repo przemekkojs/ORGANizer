@@ -17,7 +17,7 @@ Kolejność w grupach: od największego zysku w stosunku do kosztu.
 4. Modelowanie fizyczne (waveguide) dla wybranych typów.
 
 ## Wspólne
-1. Pogłos splotowy (impulsy są już w instalacji Hauptwerka: `ImpulseResponseReverbs`).
+1. Pogłos: kształtowanie (czas zaniku, pasma, pre-delay), osobny pogłos/panorama per sekcja; format `.hbw` impulsów Hauptwerka jest zamknięty i nie jest czytany (patrz `voicelib/README.md`, "Reverbs").
 2. Rozmieszczenie piszczałek w przestrzeni stereo (układ C/Cis).
 3. Model wiatru (ugięcie ciśnienia przy tutti).
 4. Kradzież głosów według słyszalności zamiast wieku.

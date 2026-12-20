@@ -200,6 +200,26 @@ numpy-free; `dsp`, `render` and `extend` run in the import worker.
   8372 Hz are reused unshifted (a break back). Originals are never modified.
 - `python -m tools.dev.compass_listen <voice> --out <folder>` writes real/generated pairs.
 
+## Reverbs
+
+`reverbs.py` (numpy-free) keeps room impulses in `<library>/reverbs/<id>/`:
+`impulse.wav` (a copy of the chosen file) and `reverb.json` (`version` 1, `name`,
+`source_file`, optional `meta`: `rt60_ms`, `predelay_ms`, `level_db`,
+`wet_percent`, `supplier`). `ReverbLibrary(library_root)`: `reverbs()`, `find(id)`,
+`impulse_path(id)` (plain ids only), `import_wav(path, name=None)` (mono or
+stereo, 64 frames to 60 s, 8 kHz or more; `ReverbImportError` otherwise; the
+folder appears with one rename), `remove(id)`. The bank id is `library:<id>`.
+`Library` ignores the `reverbs` folder (it has no `import.json`).
+
+Hauptwerk's own reverbs (`ImpulseResponseReverbs`) are an XML definition
+(`.ImpulseResponseReverbDefinition_Hauptwerk_xml`: name, `ApproxRT60ReverbTimeMs`,
+`IncludedPredelayMs`, level adjust, default wet mix) plus the audio in `.hbw`
+files (header `HPW3`, 44.1/48/96 kHz variants), a closed format that is **not
+read**. A WAV with the same stem as such a definition (for instance an export
+the user has the right to make) gets its name and numbers from it. The engine
+process reads the WAV (`sound/reverb/library_impulse.py`: FFT resample, at most
+10 s, silent tail trimmed, unit energy).
+
 ## Survey of an installation
 
 ```powershell

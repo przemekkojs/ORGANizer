@@ -627,3 +627,26 @@ def test_default_reverb_levels_do_not_engage_the_limiter_on_tutti(native):
         assert stats.limiter_hits == 0, stats.output_peak_milli
     finally:
         engine.close()
+
+
+def test_a_library_room_leaves_a_tail(native, tmp_path):
+    import numpy as np
+    from sound.protocol import NoteEvent, ReverbChanged, SamplerConfig, VoiceAdded
+    from tests.voicelib.builders import write_wav
+    from voicelib.reverbs import ReverbLibrary
+    n = 48000
+    ir = np.random.default_rng(5).standard_normal(n) * np.exp(-6.9 * np.arange(n) / n)
+    ReverbLibrary(tmp_path / "lib").import_wav(
+        write_wav(tmp_path / "ir.wav", ir.tolist(), sample_rate=48000), "Chapel")
+    engine, core = _synth_core(native, [VoiceAdded(1, "P", "principal", "8")])
+    try:
+        core.handle(SamplerConfig(str(tmp_path / "lib"), 16, 75))
+        core.handle(ReverbChanged("library:chapel", 100, 100))
+        core.handle(NoteEvent(1, 60, True))
+        _render(engine, 1.0)
+        core.handle(NoteEvent(1, 60, False))
+        _render(engine, 0.4)
+        tail = _render(engine, 0.3)
+        assert float(np.sqrt(np.mean(tail ** 2))) > 1e-4
+    finally:
+        engine.close()

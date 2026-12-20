@@ -467,7 +467,10 @@ builds a new Sampler profile from it; **Import library** only fills the library.
    are not copied (the default unison coupler works as usual). The tuning is set
    to the set's own pitch, temperament *original*; change it on the Engine tab.
 
-**Settings > Sample library...** lists the imports, opens the folder and deletes
+**Settings > Sample library...** also has a **Reverbs** list: *Add reverb...* imports
+WAV impulse files (mono or stereo) as rooms for the Engine tab's Reverb dropdown, *Remove
+reverb...* deletes one (profiles that used it play without reverb). Hauptwerk's own
+`.hbw` impulses cannot be read. It lists the imports, opens the folder and deletes
 an import, warning first which profiles would go silent.
 
 ### Compass extension

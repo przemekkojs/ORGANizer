@@ -758,3 +758,22 @@ def test_a_room_missing_from_the_bank_shows_none_with_a_message(env):
     assert combo.currentData() == "none"
     assert "library:gone" in window.statusBar().currentMessage()
     assert window.organ_service.state.reverb_id == "library:gone"  # kept, not destroyed
+
+
+def test_library_reverbs_appear_in_the_dropdown(env, tmp_path):
+    import numpy as np
+    from tests.voicelib.builders import write_wav
+    from voicelib.reverbs import ReverbLibrary
+    window, _ = env
+    window.sound_service._sampler_preferences = lambda: (tmp_path / "lib", 75)
+    _show_engine(window)
+    combo = _w(window, QComboBox, "engine-reverb")
+    assert combo.findData("library:cellar") < 0
+    wav = write_wav(tmp_path / "c.wav", (np.arange(4800) % 9 / 20).tolist())
+    ReverbLibrary(tmp_path / "lib").import_wav(wav, "Cellar")
+    window._library_reverbs_changed()
+    assert combo.findData("library:cellar") == 4
+    assert combo.itemText(4) == "Cellar"
+    window.organ_service.set_reverb("library:cellar", 100, 35)
+    window._refresh(Panel.ENGINE)
+    assert combo.currentData() == "library:cellar"
