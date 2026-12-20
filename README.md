@@ -411,7 +411,13 @@ builds a new Sampler profile from it; **Import library** only fills the library.
 
 1. Pick the sample set folder. The installed Hauptwerk folder
    (`HauptwerkSampleSetsAndComponents`) is found on its own; use *Browse for a
-   folder...* for another one. RAR archives must be unpacked first.
+   folder...* for another one. *ZIP archives...* imports straight from one or
+   more `.zip` files (the definition and its packages may be in different
+   zips): only the files the chosen microphone perspective needs are unpacked,
+   into a temporary folder under `%LOCALAPPDATA%\ORGANizer\x` that is removed
+   afterwards. Free disk space for that selection plus 1 GB is required.
+   RAR and 7z archives are not supported: unpack them with your own tool and
+   browse to the folder.
 2. Choose the organ, then check the preview: voices are checked unless they look
    like noise; edit name, type, footage and Anches; pick the microphone
    perspective. The totals show disk and RAM (at the sample memory setting)

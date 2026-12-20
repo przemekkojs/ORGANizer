@@ -6,10 +6,14 @@ the only writer to the outbox. Every request gets exactly one final reply.
 """
 import threading
 import time
+import zipfile
 from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
+from voicelib.archives.extract import sweep_extraction_roots
+from voicelib.archives.safety import ArchiveError
+from voicelib.archives.source import ArchiveSource
 from voicelib.importer import InsufficientSpace, run_import
 from voicelib.library import Library
 from voicelib.odf.reader import DefinitionError
@@ -56,6 +60,7 @@ class WorkerSession:
         self._current: tuple[int, CancelToken] | None = None
         self._cancelled_ids: set[int] = set()
         self._source: SampleSetSource | None = None
+        self._archive_source: ArchiveSource | None = None
         self._preview: ImportPreview | None = None
         self._last_progress = (None, 0.0)
         # test-only: called with every progress report before rate limiting
@@ -91,6 +96,21 @@ class WorkerSession:
     # -- main thread ---------------------------------------------------
 
     def serve(self) -> None:
+        try:
+            sweep_extraction_roots()  # leftovers of a worker that crashed or was killed
+        except OSError:
+            pass
+        try:
+            self._serve()
+        finally:
+            self._close_archive_source()
+
+    def _close_archive_source(self) -> None:
+        source, self._archive_source = self._archive_source, None
+        if source is not None:
+            source.close()
+
+    def _serve(self) -> None:
         threading.Thread(target=self._read_loop, name="import-reader", daemon=True).start()
         while True:
             with self._cond:
@@ -116,6 +136,8 @@ class WorkerSession:
                 reply = Failed(rid, "space",
                                f"Not enough disk space: {exc.needed / _GIB:.1f} GB needed, "
                                f"{exc.free / _GIB:.1f} GB free.")
+            except (ArchiveError, zipfile.BadZipFile) as exc:
+                reply = Failed(rid, "source", str(exc) or type(exc).__name__)
             except DefinitionError as exc:
                 reply = Failed(rid, "source", str(exc))
             except Exception as exc:  # noqa: BLE001 - every request gets one reply
@@ -148,14 +170,20 @@ class WorkerSession:
     def _handle(self, request, token: CancelToken):
         rid = request.request_id
         if isinstance(request, OpenSource):
-            return self._open(request)
+            return self._open(request, token)
         if isinstance(request, BuildPreview):
             if self._source is None:
                 return Failed(rid, "source", "No source is open.")
             self._last_progress = (None, 0.0)
+            archive_problems = []
+            if self._archive_source is not None:
+                archive_problems = self._archive_source.prepare(
+                    Path(request.definition), request.perspective, self._progress_fn(rid),
+                    token)
             preview = build_preview(
                 self._source, Path(request.definition), perspective=request.perspective,
                 progress=self._progress_fn(rid), cancel=token)
+            preview.problems.extend(archive_problems)
             self._preview = preview
             existing = Library(Path(request.library_root)).imports_of(
                 preview.organ_id, preview.perspective)
@@ -202,11 +230,12 @@ class WorkerSession:
                 notes.append(f"{rel_path}: {type(error).__name__}: {error}")
         return CompassDone(rid, tuple(notes), tuple(changed))
 
-    def _open(self, request: OpenSource):
+    def _open(self, request: OpenSource, token: CancelToken):
         spec = request.spec
-        if spec.kind == "archives":  # plan 9 replaces this branch
-            return Failed(request.request_id, "source",
-                          "Archive import is not available yet.")
+        self._close_archive_source()
+        self._source = self._preview = None
+        if spec.kind == "archives":
+            return self._open_archives(request, token)
         root = Path(spec.root) if spec.root else None
         if root is None or not root.is_dir():
             return Failed(request.request_id, "source", f"Folder not found: {spec.root}")
@@ -216,7 +245,26 @@ class WorkerSession:
                           "This folder has no OrganDefinitions folder.")
         entries = scan_installation(source)
         self._source = source
-        self._preview = None
+        return SourceOpened(request.request_id, tuple(entries))
+
+    def _open_archives(self, request: OpenSource, token: CancelToken):
+        spec = request.spec
+        archives = [Path(a) for a in spec.archives]
+        missing = [a for a in archives if not a.is_file()]
+        if not archives or missing:
+            return Failed(request.request_id, "source",
+                          f"File not found: {missing[0]}" if missing else "No archive chosen.")
+        root = Path(spec.root) if spec.root else None
+        installed = root if root is not None and root.is_dir() else None
+        self._last_progress = (None, 0.0)
+        source = ArchiveSource(archives, installed_root=installed)
+        try:
+            entries = source.open(self._progress_fn(request.request_id), token)
+        except BaseException:
+            source.close()
+            raise
+        self._archive_source = source
+        self._source = source.sample_set_source()
         return SourceOpened(request.request_id, tuple(entries))
 
     def _import(self, request: RunImport, token: CancelToken):
