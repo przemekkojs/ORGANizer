@@ -142,6 +142,12 @@ class Evaluator:
         return sc(syn_train), sc(syn_held), type_gain, {m: g - type_gain for m, g in gains.items()}
 
 
+def _storage(url: str):
+    """SQLite storage that waits (60 s) for the lock instead of failing when workers collide."""
+    import optuna
+    return optuna.storages.RDBStorage(url, engine_kwargs={"connect_args": {"timeout": 60}})
+
+
 def _worker(kind: str, root: str, voice_type: str, name: str, storage: str, seed: int, trials: int,
             params: SpectrumParams) -> None:
     import optuna
@@ -167,7 +173,7 @@ def _worker(kind: str, root: str, voice_type: str, name: str, storage: str, seed
         stop = EarlyStop(tol=ATTACK_EARLY_TOL)
 
     sampler = optuna.samplers.TPESampler(seed=seed, multivariate=True)
-    study = optuna.load_study(study_name=name, storage=storage, sampler=sampler)
+    study = optuna.load_study(study_name=name, storage=_storage(storage), sampler=sampler)
     study.optimize(run, callbacks=[
         optuna.study.MaxTrialsCallback(trials, states=(optuna.trial.TrialState.COMPLETE,)), stop])
 
@@ -187,14 +193,14 @@ def _run_study(kind: str, root: Path, voice_type: str, trials: int, jobs: int, o
         except PermissionError:  # a study object of an earlier run still holds the file
             db = out / f"{name}-{n + 2}.db"
     storage = f"sqlite:///{db.as_posix()}"
-    optuna.create_study(study_name=name, storage=storage, direction="minimize")
+    optuna.create_study(study_name=name, storage=_storage(storage), direction="minimize")
     args = [(kind, str(root), voice_type, name, storage, seed + i, trials, params) for i in range(max(1, jobs))]
     if jobs <= 1:
         _worker(*args[0])
     else:
         with mp.get_context("spawn").Pool(jobs) as pool:
             pool.starmap(_worker, args)
-    return optuna.load_study(study_name=name, storage=storage)
+    return optuna.load_study(study_name=name, storage=_storage(storage))
 
 
 def _score(result_train: dict[int, float], held: dict[int, float]) -> float:
