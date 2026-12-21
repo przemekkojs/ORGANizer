@@ -147,6 +147,7 @@ class TypeVoicing:
     drift_rate_hz: tuple[float, float]
     drift_cents: float
     drift_amp: float
+    jitter_db: float = HARMONIC_JITTER_DB
     spectrum: Callable[[int, float], float] = field(init=False, compare=False, repr=False)
 
     def __post_init__(self) -> None:

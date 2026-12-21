@@ -11,13 +11,14 @@ from __future__ import annotations
 import argparse
 import contextlib
 import copy
+import dataclasses
 import json
 from pathlib import Path
 
 import numpy as np
 
 from sound.native import load_native
-from sound.synth import pipe, voicing
+from sound.synth import voicing
 from tools.dev import render_synth
 from tools.voice_fit.fit import Evaluator
 from tools.voice_fit.metric import fit_gain
@@ -62,13 +63,12 @@ def with_offsets(candidate: voicing.TypeVoicing, offsets_db: np.ndarray) -> voic
 
 @contextlib.contextmanager
 def _installed(candidate: voicing.TypeVoicing, voice_type: str):
-    saved, jitter = voicing.VOICINGS[voice_type], pipe.HARMONIC_JITTER_DB
-    voicing.VOICINGS[voice_type] = candidate
-    pipe.HARMONIC_JITTER_DB = 0.0
+    saved = voicing.VOICINGS[voice_type]
+    voicing.VOICINGS[voice_type] = dataclasses.replace(candidate, jitter_db=0.0)
     try:
         yield
     finally:
-        voicing.VOICINGS[voice_type], pipe.HARMONIC_JITTER_DB = saved, jitter
+        voicing.VOICINGS[voice_type] = saved
 
 
 def render_pack(samples_root: Path, voice_type: str, out: Path, count: int = 10, seed: int = 1) -> Path:

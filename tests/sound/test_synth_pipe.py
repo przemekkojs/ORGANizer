@@ -96,3 +96,16 @@ def test_tuning_moves_every_rank():
     b = SynthPipe(5, "mixture", Fraction(2), 48, Tuning(415.0), 48000, 4)
     for ra, rb in zip(a.ranks, b.ranks):
         assert rb[1] / ra[1] == pytest.approx(415.0 / 440.0)
+
+
+def test_default_jitter_db():
+    assert all(v.jitter_db == 0.8 for v in VOICINGS.values())
+
+
+def test_jitter_zero_changes_tables(monkeypatch):
+    import dataclasses
+    from sound.synth import voicing
+    default = build_pipe_data(1, "principal", 60, 261.63, 0, 1.0, 48000).tables
+    monkeypatch.setitem(voicing.VOICINGS, "principal", dataclasses.replace(VOICINGS["principal"], jitter_db=0.0))
+    flat = build_pipe_data(1, "principal", 60, 261.63, 0, 1.0, 48000).tables
+    assert not np.array_equal(default, flat)

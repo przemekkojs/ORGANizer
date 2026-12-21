@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from sound.synth import pipe, voicing
+from sound.synth import voicing
 from tools.voice_fit.metric import avg_spectrum
 from tools.voice_fit.render import installed, render_note
 from tools.voice_fit.samples import Sample, _broad_f0
@@ -44,13 +44,21 @@ def test_f0_matches_sample():
 
 def test_context_restores_state():
     before = voicing.VOICINGS["principal"]
-    jitter = pipe.HARMONIC_JITTER_DB
     with installed(steeper(), "principal"):
         assert voicing.VOICINGS["principal"].params.slope == 3.0
         assert voicing.VOICINGS["principal"].detune_cents == 0.0
-        assert pipe.HARMONIC_JITTER_DB == 0.0
+        assert voicing.VOICINGS["principal"].jitter_db == 0.0
     assert voicing.VOICINGS["principal"] is before
-    assert pipe.HARMONIC_JITTER_DB == jitter
+    assert before.jitter_db == voicing.HARMONIC_JITTER_DB
+
+
+def test_render_unclean_keeps_drift():
+    s = make()
+    v = voicing.VOICINGS["principal"]
+    clean = render_note(s, v, 1.0)
+    live = render_note(s, v, 1.0, clean=False)
+    assert not np.array_equal(clean, live)
+    assert np.array_equal(live, render_note(s, v, 1.0, clean=False))
 
 
 def test_candidate_changes_spectrum():
