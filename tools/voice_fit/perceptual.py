@@ -114,6 +114,12 @@ class PerceptualEvaluator:
     def score(self, candidate: TypeVoicing, split: str = "train", metric: str = "primary") -> float:
         return self._score(self._evaluate(candidate, split), metric)
 
+    def scores(self, candidate: TypeVoicing, split: str = "train") -> dict[str, float]:
+        """Both metrics and the noise excess of ``candidate`` from one set of renders."""
+        knots = self._evaluate(candidate, split)
+        return {"primary": self._score(knots, "primary"), "secondary": self._score(knots, "secondary"),
+                "noise_excess_db": self._excess(knots)}
+
     def noise_excess_db(self, candidate: TypeVoicing, split: str = "train") -> float:
         """Largest per-register excess (dB) of the synth's inter-harmonic floor over the recordings'."""
         return self._excess(self._evaluate(candidate, split))

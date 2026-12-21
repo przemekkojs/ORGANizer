@@ -26,6 +26,7 @@ MOD_CLIP = 1.5
 WEIGHT_POWER = 0.6
 STFT_SIZES = (256, 1024, 4096)
 MOD_NFFT = 8192
+GAMMATONE_SPAN = 40.0  # bandwidths either side of a band centre; the response beyond is below -100 dB
 
 
 @dataclass(frozen=True)
@@ -44,15 +45,19 @@ def erb_centres(count: int = ERB_BANDS, low: float = ERB_LOW_HZ, high: float = E
 def _modulation(x: np.ndarray, rate: int) -> tuple[np.ndarray, np.ndarray]:
     mod = np.zeros((ERB_BANDS, MOD_BANDS))
     level = np.zeros(ERB_BANDS)
-    n = sfft.next_fast_len(2 * len(x))
+    n = sfft.next_fast_len(len(x) + rate // 5)  # 0.2 s of padding is far longer than any band's impulse response
     spectrum = sfft.fft(x, n) * 2.0
-    spectrum[n // 2:] = 0.0  # analytic signal
-    freqs = np.arange(n) * rate / n
+    freqs = np.arange(n // 2) * rate / n
     for b, fc in enumerate(erb_centres()):
         if fc >= NYQUIST_FRACTION * rate:
             continue
         bandwidth = 1.019 * 24.7 * (1.0 + 0.00437 * fc)
-        env = np.abs(sfft.ifft(spectrum * (1.0 + 1j * (freqs - fc) / bandwidth) ** -4))[: len(x)]
+        lo = int(np.searchsorted(freqs, fc - GAMMATONE_SPAN * bandwidth))
+        hi = int(np.searchsorted(freqs, fc + GAMMATONE_SPAN * bandwidth))
+        pole = 1.0 / (1.0 + 1j * (freqs[lo:hi] - fc) / bandwidth)  # analytic band: positive frequencies only
+        banded = np.zeros(n, dtype=np.complex128)
+        banded[lo:hi] = spectrum[lo:hi] * (pole * pole) ** 2
+        env = np.abs(sfft.ifft(banded))[: len(x)]
         env = signal.resample_poly(env[int(ENV_SKIP_S * rate):], ENV_RATE, rate)
         mean = float(env.mean())
         if mean <= 1e-12:

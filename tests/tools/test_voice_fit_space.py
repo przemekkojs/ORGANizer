@@ -2,7 +2,7 @@ import optuna
 import pytest
 
 from sound.synth.voicing import LEVEL_KNOTS, VOICINGS
-from tools.voice_fit.space import NO_CUTOFF_HZ, suggest_perceptual
+from tools.voice_fit.space import NO_CUTOFF_HZ, baseline_params, suggest_perceptual
 
 
 def draw(voice_type, seed, n=5):
@@ -38,3 +38,15 @@ def test_new_fields_in_range(voice_type):
 def test_string_and_mixture_share_the_space():
     for voice_type in ("string", "mixture"):
         assert all(len(v.params.cutoff_curve_hz) in (0, 6) for v in draw(voice_type, 3))
+
+
+@pytest.mark.parametrize("voice_type", sorted(VOICINGS))
+def test_baseline_reproduces_the_current_voicing(voice_type):
+    base = VOICINGS[voice_type]
+    got = suggest_perceptual(optuna.trial.FixedTrial(baseline_params(voice_type, base)), voice_type, base)
+    for name in ("slope", "tilt", "formant_hz", "formant_width_hz", "formant_gain", "low_weights", "tail_slope"):
+        assert getattr(got.params, name) == pytest.approx(getattr(base.params, name), rel=1e-9)
+    for name in ("noise_gain", "noise_q", "noise_harmonic", "drift_cents", "drift_amp", "detune_cents", "jitter_db"):
+        assert getattr(got, name) == pytest.approx(getattr(base, name), rel=1e-9)
+    if not base.params.cutoff_curve_hz:
+        assert got.params.cutoff_curve_hz == ()

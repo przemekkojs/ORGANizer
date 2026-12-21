@@ -12,7 +12,7 @@ import numpy as np
 
 from sound.synth.voicing import LEVEL_KNOTS, VOICINGS, SpectrumParams, TypeVoicing, level_curve_gain
 from tools.dev import render_synth
-from tools.voice_fit.fit import FitResult
+from tools.voice_fit.fit import FitResult, PerceptualSummary
 from tools.voice_fit.render import a4_for, installed
 from tools.voice_fit.samples import discover, load_sample
 
@@ -222,7 +222,9 @@ def save_result(result: FitResult, path: Path, attack: TypeVoicing | None = None
     data = {"voice_type": result.voice_type, "trials": result.trials, "gain_db": result.gain_db,
             "plateau": result.plateau, "train_sc": result.train_sc, "holdout_sc": result.holdout_sc,
             "skipped": result.skipped, "level_db": result.level_db, "fixed_gain_sc": result.fixed_gain_sc, "params": dataclasses.asdict(result.best.params),
-            "attack": {k: getattr(attack, k) for k in ATTACK_FIELDS} if attack else None}
+            "attack": {k: getattr(attack, k) for k in ATTACK_FIELDS} if attack else None,
+            "perceptual": dataclasses.asdict(result.perceptual) if result.perceptual else None,
+            "noise": {k: getattr(result.best, k) for k in (*NOISE_FIELDS, "jitter_db")} if result.perceptual else None}
     Path(path).write_text(json.dumps(data, indent=1), encoding="utf-8")
     return Path(path)
 
@@ -235,6 +237,8 @@ def load_result(path: Path) -> tuple[FitResult, TypeVoicing | None]:
     p["level_curve_db"] = tuple(p.get("level_curve_db", ()))
     p["cutoff_curve_hz"] = tuple(p.get("cutoff_curve_hz", ()))
     best = dataclasses.replace(VOICINGS[d["voice_type"]], params=SpectrumParams(**p))
+    if d.get("noise"):
+        best = dataclasses.replace(best, **{k: tuple(v) if isinstance(v, list) else v for k, v in d["noise"].items()})
     attack = None
     if d["attack"]:
         attack = dataclasses.replace(best, **{k: tuple(v) if isinstance(v, list) else v for k, v in d["attack"].items()})
@@ -242,5 +246,6 @@ def load_result(path: Path) -> tuple[FitResult, TypeVoicing | None]:
                        best, d["gain_db"], d["plateau"], d["voice_type"], d["trials"],
                        {int(k): v for k, v in d["skipped"].items()},
                        {int(k): v for k, v in d.get("fixed_gain_sc", {}).items()},
-                       {int(k): v for k, v in d.get("level_db", {}).items()})
+                       {int(k): v for k, v in d.get("level_db", {}).items()},
+                       PerceptualSummary(**d["perceptual"]) if d.get("perceptual") else None)
     return result, attack

@@ -67,3 +67,34 @@ def suggest_perceptual(trial, voice_type: str, base: TypeVoicing) -> TypeVoicing
 
 def _around_scaled(trial, name: str, default: float, low: float, high: float, log: bool = False) -> float:
     return trial.suggest_float(name, default * low, default * high, log=log)
+
+
+def baseline_params(voice_type: str, base: TypeVoicing) -> dict[str, float]:
+    """The study parameters that reproduce ``base`` (clamped into the search ranges): the first trial of a study."""
+    p = base.params
+    out: dict[str, float] = {"tilt": min(max(p.tilt, TILT_RANGE[0]), TILT_RANGE[1])}
+
+    def around(name: str, value: float) -> None:
+        out[name] = min(max(value, value * SCALE[0]), value * SCALE[1])
+
+    if voice_type == "flute":
+        for n, w in zip((2, 3, 4), p.low_weights):
+            around(f"low{n}", w)
+        around("tail_slope", p.tail_slope)
+    else:
+        around("slope", p.slope)
+    if voice_type in ("reed", "string"):
+        around("formant_hz", p.formant_hz)
+        around("formant_width_hz", p.formant_width_hz)
+        around("formant_gain", p.formant_gain)
+    curve = p.cutoff_curve_hz or (NO_CUTOFF_HZ,) * len(LEVEL_KNOTS)
+    for i, k in enumerate(LEVEL_KNOTS):
+        out[f"cut{i}"] = min(max(curve[i], 2.0 * _knot_f0(k)), NO_CUTOFF_HZ)
+    out["noise_gain"] = min(max(base.noise_gain, base.noise_gain * 0.1), base.noise_gain * 4.0)
+    out["noise_q"] = base.noise_q
+    out["noise_harmonic"] = base.noise_harmonic
+    out["drift_cents"] = min(base.drift_cents, 2.0)
+    out["drift_amp"] = min(base.drift_amp, 0.06)
+    out["detune_cents"] = min(base.detune_cents, 3.0)
+    out["jitter_db"] = min(base.jitter_db, 2.0)
+    return out

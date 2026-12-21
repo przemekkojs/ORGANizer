@@ -10,10 +10,12 @@ import numpy as np
 
 from sound.synth.voicing import LEVEL_KNOTS, VOICINGS, SpectrumParams, TypeVoicing
 from tools.voice_fit.measure import steady_signal
+from tools.voice_fit.guards import static_check
 from tools.voice_fit.metric import avg_spectrum, fit_gain, objective, spectral_convergence
+from tools.voice_fit.perceptual import PerceptualEvaluator
 from tools.voice_fit.render import a4_for, analysis_f0, mixture_installed, render_note
 from tools.voice_fit.samples import HOLDOUT, discover, load_sample, split_octaves
-from tools.voice_fit.space import suggest, suggest_attack
+from tools.voice_fit.space import baseline_params, suggest, suggest_attack, suggest_perceptual
 
 HOLD_S = 2.0  # rendered note length; the analysed part is 0.5 s .. 2.0 s
 REF_S = 1.5   # the recording is cut to the same length
@@ -31,6 +33,23 @@ MIN_TABLE_NOTES = 3
 
 
 @dataclass
+class PerceptualSummary:
+    """Current vs fitted voicing under the perceptual metrics (per split: ``primary``, ``secondary``) and the guards."""
+
+    current: dict[str, dict[str, float]]
+    fitted: dict[str, dict[str, float]]
+    real_vs_real: float
+    real_vs_static: float
+    noise_excess_db: float
+    wins: bool
+
+
+def wins(current: dict[str, dict[str, float]], fitted: dict[str, dict[str, float]], split: str) -> bool:
+    """The fitted voicing beats the current one on both metrics of ``split``."""
+    return all(fitted[split][m] < current[split][m] for m in ("primary", "secondary"))
+
+
+@dataclass
 class FitResult:
     train_sc: dict[int, float]
     holdout_sc: dict[int, float]
@@ -42,6 +61,7 @@ class FitResult:
     skipped: dict[int, str] = field(default_factory=dict)
     fixed_gain_sc: dict[int, float] = field(default_factory=dict)  # SC with one gain for the whole type
     level_db: dict[int, float] = field(default_factory=dict)  # per-note level of the recording vs the type gain
+    perceptual: PerceptualSummary | None = None
 
 
 class EarlyStop:
@@ -201,7 +221,13 @@ def _worker(kind: str, root: str, voice_type: str, name: str, storage: str, seed
     import optuna
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     base = dataclasses.replace(VOICINGS[voice_type], params=params)
-    if kind in ("steady", "mixture"):
+    if kind == "perceptual":
+        perceptual = PerceptualEvaluator(Path(root), voice_type)
+
+        def run(trial):
+            return perceptual.objective(suggest_perceptual(trial, voice_type, base))
+        stop = EarlyStop()
+    elif kind in ("steady", "mixture"):
         evaluator = Evaluator(Path(root), voice_type)
 
         def run(trial):
@@ -241,7 +267,9 @@ def _run_study(kind: str, root: Path, voice_type: str, trials: int, jobs: int, o
         except PermissionError:  # a study object of an earlier run still holds the file
             db = out / f"{name}-{n + 2}.db"
     storage = f"sqlite:///{db.as_posix()}"
-    optuna.create_study(study_name=name, storage=_storage(storage), direction="minimize")
+    first = optuna.create_study(study_name=name, storage=_storage(storage), direction="minimize")
+    if kind == "perceptual":  # the study starts from the current voicing, so it can only improve on it
+        first.enqueue_trial(baseline_params(voice_type, dataclasses.replace(VOICINGS[voice_type], params=params)))
     args = [(kind, str(root), voice_type, name, storage, seed + i, trials, params) for i in range(max(1, jobs))]
     if jobs <= 1:
         _worker(*args[0])
@@ -296,6 +324,43 @@ def fit_type(samples_root: Path, voice_type: str, trials: int, jobs: int, out: P
     plateau = mean_held > PLATEAU_HOLDOUT_SC or mean_held - mean_train > PLATEAU_GAP
     return FitResult(train, held, best, gain_db, plateau, voice_type, done, evaluator.skipped,
                      evaluator.shape_only(best), levels)
+
+
+def fit_perceptual(samples_root: Path, voice_type: str, trials: int, jobs: int, out: Path, seed: int = 1,
+                   table: bool = True) -> FitResult:
+    """Fit spectrum, noise, drift, detune, jitter and the low-pass curve against the perceptual metric.
+
+    The harmonic table is kept only if it lowers the hold-out score; the level curve is set as in `fit_type`.
+    A fit that does not beat the current voicing on both hold-out metrics returns the current voicing.
+    """
+    import optuna
+    root = Path(samples_root)
+    base = VOICINGS[voice_type]
+    evaluator = PerceptualEvaluator(root, voice_type)
+    split = "held" if evaluator.knots("held") else "train"
+    study = _run_study("perceptual", root, voice_type, trials, jobs, out, seed, base.params)
+    done = len([t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE])
+    best = suggest_perceptual(optuna.trial.FixedTrial(study.best_trial.params), voice_type, base)
+    old = Evaluator(root, voice_type)
+    if table:
+        cand = dataclasses.replace(best, params=dataclasses.replace(best.params, harmonic_db=old.table_update(best)))
+        if evaluator.score(cand, split) < evaluator.score(best, split):
+            best = cand
+    train, held, gain_db, levels = old.final(best)
+    best = dataclasses.replace(best, params=dataclasses.replace(best.params, level_curve_db=old.level_curve(levels)))
+    splits = ("train", "held") if split == "held" else ("train",)
+    current = {sp: evaluator.scores(base, sp) for sp in splits}
+    fitted = {sp: evaluator.scores(best, sp) for sp in splits}
+    real, dead = static_check(evaluator)
+    won = wins(current, fitted, split)
+    summary = PerceptualSummary(current, fitted, real, dead, fitted[split]["noise_excess_db"], won)
+    result = FitResult(train, held, best if won else base, gain_db, False, voice_type, done, evaluator_skipped(old),
+                       old.shape_only(best), levels, summary)
+    return result
+
+
+def evaluator_skipped(evaluator: Evaluator) -> dict[int, str]:
+    return dict(evaluator.skipped)
 
 
 def fit_attack(samples_root: Path, voice_type: str, steady: TypeVoicing, trials: int, jobs: int,
