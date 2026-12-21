@@ -110,7 +110,18 @@ def suggested_level(result: FitResult) -> float:
 
 def write_patch(result: FitResult, out: Path, attack: TypeVoicing | None = None,
                 voicing_file: Path = render_synth.VOICING_FILE, apply_level: bool = False, noise: bool = False) -> Path:
-    """``<out>/<type>.patch``: unified diff of voicing.py, applicable with ``git apply`` from the repo root."""
+    """``<out>/<type>.patch``: unified diff of voicing.py, applicable with ``git apply`` from the repo root.
+
+    A perceptual result also writes the noise, drift, detune and jitter fields; one that keeps the current voicing
+    gives an empty patch.
+    """
+    if result.perceptual is not None and not result.perceptual.wins:
+        out = Path(out)
+        out.mkdir(parents=True, exist_ok=True)
+        path = out / f"{result.voice_type}.patch"
+        path.write_text("", encoding="utf-8")
+        return path
+    noise = noise or result.perceptual is not None
     with open(voicing_file, newline="", encoding="utf-8") as f:
         old = f.read()
     new = patched_source(old, result.voice_type, result.best, attack, suggested_level(result) if apply_level else None,
@@ -134,6 +145,22 @@ def _constants(v: TypeVoicing, attack: TypeVoicing | None) -> dict[str, object]:
     return out
 
 
+def _perceptual_lines(p: PerceptualSummary) -> list[str]:
+    lines = ["", "## Perceptual metrics", "",
+             "Lower is better; 1.0 is the typical distance between neighbouring recordings. `primary` (MFCC + modulation) "
+             "is optimised, `secondary` (multi-scale STFT + modulation) only checks.", "",
+             "| set | metric | current | fitted |", "|---|---|---|---|"]
+    for split in sorted(p.current):
+        for metric in ("primary", "secondary"):
+            lines.append(f"| {split} | {metric} | {p.current[split][metric]:.3f} | {p.fitted[split][metric]:.3f} |")
+    lines += ["", f"- static-copy guard: a recording is {p.real_vs_real:.2f} from its own other half and "
+                  f"{p.real_vs_static:.2f} from its static periodic copy (the first must be smaller)",
+              f"- noise between harmonics above the recordings': {p.noise_excess_db:.1f} dB (the fit is penalised above 1 dB)"]
+    if not p.wins:
+        lines += ["", "Keeps the current voicing: it does not win on both hold-out metrics."]
+    return lines
+
+
 def write_report(result: FitResult, current: TypeVoicing, out: Path, attack: TypeVoicing | None = None) -> Path:
     """Markdown summary: SC per note, constants before/after, plateau, worst notes, energy above h32."""
     out = Path(out)
@@ -148,6 +175,8 @@ def write_report(result: FitResult, current: TypeVoicing, out: Path, attack: Typ
     if result.plateau:
         lines.append("- **PLATEAU**: the model cannot express this recording well (hold-out SC high or far above "
                      "training SC); do not trust the constants blindly.")
+    if result.perceptual is not None:
+        lines += _perceptual_lines(result.perceptual)
     if result.skipped:
         lines.append("- skipped: " + "; ".join(f"{m}: {why}" for m, why in sorted(result.skipped.items())))
     worst = sorted([(sc, m, "train") for m, sc in result.train_sc.items()]

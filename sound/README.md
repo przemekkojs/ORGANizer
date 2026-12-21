@@ -213,6 +213,8 @@ python -m tools.voice_fit report --type principal             # report.md, <type
 python -m tools.voice_fit mixture                             # optional; needs fit_samples/mixture/ladder.txt
 ```
 
+`fit` and `mixture` score **perceptually** by default (`--metric sc` is the older spectral-convergence fit described below): MFCC-RMSE plus ERB modulation depth (`voice_fit/features.py`, `distance.py`) on the full audio, rendered as the app plays it (detune, drift and harmonic jitter on), per register (the mean features of the notes within +-6 semitones of each `LEVEL_KNOTS` knot, the synth rendered at the same notes). Each distance is divided by the typical distance between neighbouring recordings retuned to the same pitch, so 1.0 means "as different as another pipe of the same stop". The study starts from the current voicing (first trial), tunes the spectrum constants, `noise_gain/_harmonic/_q`, `drift_cents/_amp`, `detune_cents`, `jitter_db` (a `TypeVoicing` field, default 0.8) and the six cutoff knots (never below twice the knot's fundamental), and penalises noise between harmonics more than 1 dB above the recordings'. The report lists current vs fitted for a second, never optimised distance (multi-scale STFT + modulation) and a guard: a recording must be closer to its own other half than to its static periodic copy. A voicing that does not win on both hold-out metrics is not applied (empty patch). Evidence for the choice of metric: spec `docs/specs/2026-12-21-voice-fit-perceptual-design.md`.
+
 Outputs go to `renders/fit/`. Nothing is written to `voicing.py`: apply the patch with
 `git apply renders/fit/principal.patch` after listening to `principal-ab/A-current` against
 `B-fitted`.
@@ -231,7 +233,7 @@ hold-out is whole octaves (MIDI 36-47 and 72-83). The study stops when the best 
 less than 0.01 over 30 trials; a `plateau` flag (hold-out SC above 0.35 or 0.15 above the training
 SC) means the model cannot express the recording.
 
-Limits: the model is a smooth curve plus the shared table (a power-law slope, a tilt, one formant); pipe-to-pipe irregularities
+Limits (of the `sc` fit): the model is a smooth curve plus the shared table (a power-law slope, a tilt, one formant); pipe-to-pipe irregularities
 (notches, a strong second harmonic) are outside it, so SC stays well above 0.01 on real samples.
 The attack fit identifies the fundamental band's time constant; the upper bands are below the
 noise. Mixture ranks must be on the engine ladder (`mixture.LADDER`, no 5th harmonic), and the engine plays consecutive ranks of it, so `ladder.txt` must list a consecutive run (for example 2, 1 1/3, 1, 2/3); `mixture` warns otherwise.

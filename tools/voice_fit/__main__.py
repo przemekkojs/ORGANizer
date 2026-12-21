@@ -26,7 +26,9 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("--trials", type=int, default=300)
     f.add_argument("--jobs", type=int, default=4)
     f.add_argument("--seed", type=int, default=1)
-    f.add_argument("--cutoff", action="store_true", help="also fit a per-register low-pass curve")
+    f.add_argument("--cutoff", action="store_true", help="with --metric sc: also fit a per-register low-pass curve")
+    f.add_argument("--metric", choices=("perceptual", "sc"), default="perceptual",
+                   help="perceptual (default): MFCC + modulation, also tunes noise, drift, detune, jitter; sc: spectral convergence")
     a = sub.add_parser("attack", help="fit the attack on top of a steady fit (updates the result file)")
     a.add_argument("--type", required=True, choices=(*TYPES, "all"))
     a.add_argument("--samples", default="fit_samples")
@@ -38,6 +40,7 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--out", default="renders/fit")
     x.add_argument("--trials", type=int, default=300)
     x.add_argument("--jobs", type=int, default=4)
+    x.add_argument("--metric", choices=("perceptual", "sc"), default="perceptual")
     b = sub.add_parser("mixture-breaks", help="find a mixture's break notes and ranks per segment from its recordings")
     b.add_argument("--samples", default="fit_samples")
     b.add_argument("--out", default="renders/fit")
@@ -63,10 +66,13 @@ def main(argv: list[str] | None = None) -> int:
         for t in _types(args.type):
             print(measure_type(Path(args.samples), t, Path(args.out)))
     elif args.command == "fit":
-        from tools.voice_fit.fit import fit_type
+        from tools.voice_fit.fit import fit_perceptual, fit_type
         from tools.voice_fit.report import save_result
         for t in _types(args.type):
-            result = fit_type(Path(args.samples), t, args.trials, args.jobs, Path(args.out), args.seed, cutoff=args.cutoff)
+            if args.metric == "perceptual":
+                result = fit_perceptual(Path(args.samples), t, args.trials, args.jobs, Path(args.out), args.seed)
+            else:
+                result = fit_type(Path(args.samples), t, args.trials, args.jobs, Path(args.out), args.seed, cutoff=args.cutoff)
             print(save_result(result, Path(args.out) / f"{t}-result.json"))
             print(f"{t}: {result.trials} trials, plateau={result.plateau}")
     elif args.command == "attack":
@@ -97,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
         print(breaks.write_breaks_patch(segments, Path(args.out), key))
     elif args.command == "mixture":
         from tools.voice_fit.mixture_fit import fit_mixture
-        fit = fit_mixture(Path(args.samples), args.trials, args.jobs, Path(args.out))
+        fit = fit_mixture(Path(args.samples), args.trials, args.jobs, Path(args.out), metric=args.metric)
         from tools.voice_fit.report import save_result
         print(save_result(fit.result, Path(args.out) / "mixture-result.json"))
         print(f"mixture: MIX_TOP_HZ={fit.mix_top_hz:.0f} RANK_FALL_DB={fit.rank_fall_db:.2f} plateau={fit.result.plateau}\n"

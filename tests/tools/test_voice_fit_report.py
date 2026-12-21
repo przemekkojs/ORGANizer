@@ -8,7 +8,8 @@ import pytest
 from sound.synth import voicing
 from tests.sound.conftest import load_native_or_skip
 from tools.dev import render_synth
-from tools.voice_fit.fit import FitResult
+from tools.voice_fit.__main__ import build_parser
+from tools.voice_fit.fit import FitResult, PerceptualSummary
 from tools.voice_fit.report import load_result, patched_source, render_ab, save_result, write_patch, write_report
 from voicelib.wav import write_wav24
 
@@ -134,3 +135,41 @@ def test_noise_patch_applies(tmp_path):
     assert git_apply(tmp_path, patch).returncode == 0
     text = (tmp_path / "sound" / "synth" / "voicing.py").read_text()
     assert evaluated(text, "string").drift_cents == pytest.approx(0.8)
+
+
+def perceptual_result(wins=True):
+    summary = PerceptualSummary(
+        {"train": {"primary": 2.0, "secondary": 3.0, "noise_excess_db": 0.0}, "held": {"primary": 2.5, "secondary": 3.5, "noise_excess_db": 0.0}},
+        {"train": {"primary": 1.0, "secondary": 2.0, "noise_excess_db": 0.5}, "held": {"primary": 1.5, "secondary": 2.5, "noise_excess_db": 0.5}},
+        0.4, 2.2, 0.5, wins)
+    r = result_for("string", slope=1.3)
+    r.perceptual = summary
+    return r
+
+
+def test_report_has_perceptual_table(tmp_path):
+    text = write_report(perceptual_result(), voicing.VOICINGS["string"], tmp_path).read_text()
+    assert "primary" in text and "secondary" in text and "static" in text
+    assert "Keeps the current voicing" not in text
+
+
+def test_report_says_current_kept_when_not_winning(tmp_path):
+    text = write_report(perceptual_result(wins=False), voicing.VOICINGS["string"], tmp_path).read_text()
+    assert "Keeps the current voicing: it does not win on both hold-out metrics." in text
+
+
+def test_patch_contains_noise_fields_for_perceptual(tmp_path):
+    r = perceptual_result()
+    r.best = dataclasses.replace(r.best, drift_cents=0.77, jitter_db=1.2)
+    text = write_patch(r, tmp_path / "out").read_text()
+    assert "0.77" in text and "jitter_db=1.2" in text
+
+
+def test_patch_is_empty_when_current_is_kept(tmp_path):
+    assert write_patch(perceptual_result(wins=False), tmp_path / "out").read_text() == ""
+
+
+def test_parser_default_metric():
+    assert build_parser().parse_args(["fit", "--type", "string"]).metric == "perceptual"
+    assert build_parser().parse_args(["fit", "--type", "string", "--metric", "sc"]).metric == "sc"
+    assert build_parser().parse_args(["mixture"]).metric == "perceptual"
