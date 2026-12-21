@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import dataclasses
 import multiprocessing as mp
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -220,8 +221,20 @@ def _storage(url: str):
     return optuna.storages.RDBStorage(url, engine_kwargs={"connect_args": {"timeout": 60}})
 
 
+def _start_params(kind: str, voice_type: str, params: SpectrumParams) -> dict[str, float]:
+    """Study parameters that reproduce the current voicing (plus the current mixture constants)."""
+    start = baseline_params(voice_type, dataclasses.replace(VOICINGS[voice_type], params=params))
+    if kind == "perceptual-mixture":
+        start["mix_top_hz"] = min(max(mixture_module.MIX_TOP_HZ, MIX_TOP_RANGE[0]), MIX_TOP_RANGE[1])
+        start["rank_fall_db"] = min(max(mixture_module.RANK_FALL_DB, RANK_FALL_RANGE[0]), RANK_FALL_RANGE[1])
+    return start
+
+
+LEAD_WAIT_S = 900.0
+
+
 def _worker(kind: str, root: str, voice_type: str, name: str, storage: str, seed: int, trials: int,
-            params: SpectrumParams) -> None:
+            params: SpectrumParams, lead: bool = False) -> None:
     import optuna
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     base = dataclasses.replace(VOICINGS[voice_type], params=params)
@@ -255,6 +268,18 @@ def _worker(kind: str, root: str, voice_type: str, name: str, storage: str, seed
 
     sampler = optuna.samplers.TPESampler(seed=seed, multivariate=True)
     study = optuna.load_study(study_name=name, storage=_storage(storage), sampler=sampler)
+    if kind in ("perceptual", "perceptual-mixture"):
+        # The study starts from the current voicing, so it can only improve on it. One worker runs that trial first;
+        # the others wait until it is running, because two workers taking one waiting trial collide in the database.
+        if lead:
+            study.enqueue_trial(_start_params(kind, voice_type, params))
+            first = study.ask()
+            study.tell(first, run(first))
+        else:
+            deadline = time.monotonic() + LEAD_WAIT_S
+            while time.monotonic() < deadline and all(
+                    t.state == optuna.trial.TrialState.WAITING for t in study.get_trials(deepcopy=False)):
+                time.sleep(0.5)
     study.optimize(run, callbacks=[
         optuna.study.MaxTrialsCallback(trials, states=(optuna.trial.TrialState.COMPLETE,)), stop])
 
@@ -274,14 +299,8 @@ def _run_study(kind: str, root: Path, voice_type: str, trials: int, jobs: int, o
         except PermissionError:  # a study object of an earlier run still holds the file
             db = out / f"{name}-{n + 2}.db"
     storage = f"sqlite:///{db.as_posix()}"
-    first = optuna.create_study(study_name=name, storage=_storage(storage), direction="minimize")
-    if kind in ("perceptual", "perceptual-mixture"):  # the study starts from the current voicing, so it can only improve on it
-        start = baseline_params(voice_type, dataclasses.replace(VOICINGS[voice_type], params=params))
-        if kind == "perceptual-mixture":
-            start["mix_top_hz"] = min(max(mixture_module.MIX_TOP_HZ, MIX_TOP_RANGE[0]), MIX_TOP_RANGE[1])
-            start["rank_fall_db"] = min(max(mixture_module.RANK_FALL_DB, RANK_FALL_RANGE[0]), RANK_FALL_RANGE[1])
-        first.enqueue_trial(start)
-    args = [(kind, str(root), voice_type, name, storage, seed + i, trials, params) for i in range(max(1, jobs))]
+    optuna.create_study(study_name=name, storage=_storage(storage), direction="minimize")
+    args = [(kind, str(root), voice_type, name, storage, seed + i, trials, params, i == 0) for i in range(max(1, jobs))]
     if jobs <= 1:
         _worker(*args[0])
     else:

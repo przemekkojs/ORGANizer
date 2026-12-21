@@ -103,6 +103,9 @@ def test_old_result_file_loads(tmp_path):
 
 
 @pytest.mark.slow
-def test_two_jobs_run(root, tmp_path):
-    result = fit_perceptual(root, "principal", trials=4, jobs=2, out=tmp_path, table=False)
-    assert result.trials >= 4
+def test_four_jobs_share_one_study(root, tmp_path):
+    result = fit_perceptual(root, "principal", trials=10, jobs=4, out=tmp_path, table=False)
+    assert result.trials >= 10
+    study = optuna.load_study(study_name="principal-perceptual",
+                              storage=f"sqlite:///{(tmp_path / 'principal-perceptual.db').as_posix()}")
+    assert study.trials[0].params == pytest.approx(baseline_params("principal", PRISTINE))
