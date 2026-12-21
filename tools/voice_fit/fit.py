@@ -15,6 +15,7 @@ from tools.voice_fit.metric import avg_spectrum, fit_gain, objective, spectral_c
 from tools.voice_fit.perceptual import PerceptualEvaluator
 from tools.voice_fit.render import a4_for, analysis_f0, mixture_installed, render_note
 from tools.voice_fit.samples import HOLDOUT, discover, load_sample, split_octaves
+from sound.synth import mixture as mixture_module
 from tools.voice_fit.space import baseline_params, suggest, suggest_attack, suggest_perceptual
 
 HOLD_S = 2.0  # rendered note length; the analysed part is 0.5 s .. 2.0 s
@@ -30,6 +31,8 @@ CUTOFF_MAX_HZ = 16000.0
 TABLE_FLOOR = 10.0 ** (-70.0 / 20.0)  # harmonics below -70 dB of the note's peak are ignored
 TABLE_LIMIT_DB = 24.0
 MIN_TABLE_NOTES = 3
+MIX_TOP_RANGE = (2500.0, 10000.0)
+RANK_FALL_RANGE = (0.0, 3.0)
 
 
 @dataclass
@@ -62,6 +65,7 @@ class FitResult:
     fixed_gain_sc: dict[int, float] = field(default_factory=dict)  # SC with one gain for the whole type
     level_db: dict[int, float] = field(default_factory=dict)  # per-note level of the recording vs the type gain
     perceptual: PerceptualSummary | None = None
+    mix: tuple[float, float] | None = None  # (MIX_TOP_HZ, RANK_FALL_DB) of a perceptual mixture fit
 
 
 class EarlyStop:
@@ -221,10 +225,13 @@ def _worker(kind: str, root: str, voice_type: str, name: str, storage: str, seed
     import optuna
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     base = dataclasses.replace(VOICINGS[voice_type], params=params)
-    if kind == "perceptual":
+    if kind in ("perceptual", "perceptual-mixture"):
         perceptual = PerceptualEvaluator(Path(root), voice_type)
 
         def run(trial):
+            if kind == "perceptual-mixture":
+                perceptual.mix = (trial.suggest_float("mix_top_hz", *MIX_TOP_RANGE),
+                                  trial.suggest_float("rank_fall_db", *RANK_FALL_RANGE))
             return perceptual.objective(suggest_perceptual(trial, voice_type, base))
         stop = EarlyStop()
     elif kind in ("steady", "mixture"):
@@ -268,8 +275,12 @@ def _run_study(kind: str, root: Path, voice_type: str, trials: int, jobs: int, o
             db = out / f"{name}-{n + 2}.db"
     storage = f"sqlite:///{db.as_posix()}"
     first = optuna.create_study(study_name=name, storage=_storage(storage), direction="minimize")
-    if kind == "perceptual":  # the study starts from the current voicing, so it can only improve on it
-        first.enqueue_trial(baseline_params(voice_type, dataclasses.replace(VOICINGS[voice_type], params=params)))
+    if kind in ("perceptual", "perceptual-mixture"):  # the study starts from the current voicing, so it can only improve on it
+        start = baseline_params(voice_type, dataclasses.replace(VOICINGS[voice_type], params=params))
+        if kind == "perceptual-mixture":
+            start["mix_top_hz"] = min(max(mixture_module.MIX_TOP_HZ, MIX_TOP_RANGE[0]), MIX_TOP_RANGE[1])
+            start["rank_fall_db"] = min(max(mixture_module.RANK_FALL_DB, RANK_FALL_RANGE[0]), RANK_FALL_RANGE[1])
+        first.enqueue_trial(start)
     args = [(kind, str(root), voice_type, name, storage, seed + i, trials, params) for i in range(max(1, jobs))]
     if jobs <= 1:
         _worker(*args[0])
@@ -327,21 +338,27 @@ def fit_type(samples_root: Path, voice_type: str, trials: int, jobs: int, out: P
 
 
 def fit_perceptual(samples_root: Path, voice_type: str, trials: int, jobs: int, out: Path, seed: int = 1,
-                   table: bool = True) -> FitResult:
+                   table: bool = True, mixture_stage: bool = False) -> FitResult:
     """Fit spectrum, noise, drift, detune, jitter and the low-pass curve against the perceptual metric.
 
     The harmonic table is kept only if it lowers the hold-out score; the level curve is set as in `fit_type`.
     A fit that does not beat the current voicing on both hold-out metrics returns the current voicing.
+    ``mixture_stage`` also searches ``MIX_TOP_HZ`` and ``RANK_FALL_DB`` (returned in ``FitResult.mix``).
     """
     import optuna
     root = Path(samples_root)
     base = VOICINGS[voice_type]
     evaluator = PerceptualEvaluator(root, voice_type)
     split = "held" if evaluator.knots("held") else "train"
-    study = _run_study("perceptual", root, voice_type, trials, jobs, out, seed, base.params)
+    kind = "perceptual-mixture" if mixture_stage else "perceptual"
+    study = _run_study(kind, root, voice_type, trials, jobs, out, seed, base.params)
+    current_mix = (mixture_module.MIX_TOP_HZ, mixture_module.RANK_FALL_DB) if mixture_stage else None
+    fitted_mix = ((study.best_trial.params["mix_top_hz"], study.best_trial.params["rank_fall_db"])
+                  if mixture_stage else None)
     done = len([t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE])
     best = suggest_perceptual(optuna.trial.FixedTrial(study.best_trial.params), voice_type, base)
     old = Evaluator(root, voice_type)
+    evaluator.mix = old.mix = fitted_mix
     if table:
         cand = dataclasses.replace(best, params=dataclasses.replace(best.params, harmonic_db=old.table_update(best)))
         if evaluator.score(cand, split) < evaluator.score(best, split):
@@ -349,14 +366,15 @@ def fit_perceptual(samples_root: Path, voice_type: str, trials: int, jobs: int, 
     train, held, gain_db, levels = old.final(best)
     best = dataclasses.replace(best, params=dataclasses.replace(best.params, level_curve_db=old.level_curve(levels)))
     splits = ("train", "held") if split == "held" else ("train",)
+    evaluator.mix = current_mix
     current = {sp: evaluator.scores(base, sp) for sp in splits}
+    evaluator.mix = fitted_mix
     fitted = {sp: evaluator.scores(best, sp) for sp in splits}
     real, dead = static_check(evaluator)
     won = wins(current, fitted, split)
     summary = PerceptualSummary(current, fitted, real, dead, fitted[split]["noise_excess_db"], won)
-    result = FitResult(train, held, best if won else base, gain_db, False, voice_type, done, evaluator_skipped(old),
-                       old.shape_only(best), levels, summary)
-    return result
+    return FitResult(train, held, best if won else base, gain_db, False, voice_type, done, evaluator_skipped(old),
+                     old.shape_only(best), levels, summary, fitted_mix if won else current_mix)
 
 
 def evaluator_skipped(evaluator: Evaluator) -> dict[int, str]:

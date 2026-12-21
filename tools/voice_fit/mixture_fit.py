@@ -12,7 +12,7 @@ import optuna
 from sound.core import parse_footage
 from sound.synth import mixture
 from sound.synth.voicing import VOICINGS
-from tools.voice_fit.fit import (PLATEAU_GAP, PLATEAU_HOLDOUT_SC, Evaluator, FitResult, _run_study)
+from tools.voice_fit.fit import (PLATEAU_GAP, PLATEAU_HOLDOUT_SC, Evaluator, FitResult, _run_study, fit_perceptual)
 from tools.voice_fit.measure import mixture_ratios
 from tools.voice_fit.samples import discover, load_sample
 from tools.voice_fit.space import suggest
@@ -74,7 +74,8 @@ def unsupported_ranks(ladder: tuple[float, ...]) -> tuple[float, ...]:
     return tuple(h for h in (round(8.0 / f, 3) for f in ladder) if min(abs(h - n) for n in mixture.LADDER) > 0.02)
 
 
-def fit_mixture(samples_root: Path, trials: int, jobs: int, out: Path, seed: int = 1) -> MixtureFit:
+def fit_mixture(samples_root: Path, trials: int, jobs: int, out: Path, seed: int = 1,
+                metric: str = "perceptual") -> MixtureFit:
     folder = Path(samples_root) / "mixture"
     ladder = read_ladder(folder)
     if ladder is None:
@@ -87,6 +88,15 @@ def fit_mixture(samples_root: Path, trials: int, jobs: int, out: Path, seed: int
         raise SystemExit(
             f"mixture stage needs {folder / LADDER_FILE} (one rank footage per line, e.g. 3, 2, 1 3/5).\n"
             "Measured peak frequency ratios to the lowest peak:\n" + "\n".join(lines))
+    note = ladder_mismatch(ladder)
+    if note:
+        print(f"warning: {note} (the engine plays consecutive ranks of mixture.LADDER)", file=sys.stderr)
+    unsupported = unsupported_ranks(ladder)
+    if unsupported:
+        print(f"warning: the engine ladder cannot play ranks {unsupported} (harmonics of the 8' key)", file=sys.stderr)
+    if metric == "perceptual":
+        result = fit_perceptual(samples_root, "mixture", trials, jobs, out, seed, mixture_stage=True)
+        return MixtureFit(result, result.mix[0], result.mix[1], unsupported)
     base = VOICINGS["mixture"]
     study = _run_study("mixture", samples_root, "mixture", trials, jobs, out, seed, base.params)
     best = suggest(optuna.trial.FixedTrial(study.best_trial.params), "mixture", base)
@@ -99,10 +109,4 @@ def fit_mixture(samples_root: Path, trials: int, jobs: int, out: Path, seed: int
     done = [t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE]
     result = FitResult(train, held, best, gain_db, plateau, "mixture", len(done), evaluator.skipped,
                        evaluator.shape_only(best), levels)
-    note = ladder_mismatch(ladder)
-    if note:
-        print(f"warning: {note} (the engine plays consecutive ranks of mixture.LADDER)", file=sys.stderr)
-    unsupported = unsupported_ranks(ladder)
-    if unsupported:
-        print(f"warning: the engine ladder cannot play ranks {unsupported} (harmonics of the 8' key)", file=sys.stderr)
     return MixtureFit(result, evaluator.mix[0], evaluator.mix[1], unsupported)
