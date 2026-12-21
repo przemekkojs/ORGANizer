@@ -20,6 +20,9 @@ VOICING_REPO_PATH = "sound/synth/voicing.py"
 ATTACK_FIELDS = ("tau_ms", "overshoot", "overshoot_ms", "chiff_gain", "chiff_ms")
 # positional index of each field in a TypeVoicing(...) entry of VOICINGS
 _POSITION = {"level": 1, "params": 2, "tau_ms": 3, "overshoot": 4, "overshoot_ms": 5, "chiff_gain": 7, "chiff_ms": 10}
+NOISE_FIELDS = ("noise_gain", "noise_harmonic", "noise_q", "detune_cents", "drift_rate_hz", "drift_cents", "drift_amp")
+_POSITION.update({"noise_gain": 11, "noise_harmonic": 12, "noise_q": 13, "detune_cents": 15, "drift_rate_hz": 16,
+                  "drift_cents": 17, "drift_amp": 18})
 
 
 def _num(v: float) -> str:
@@ -52,8 +55,11 @@ def _field_source(name: str, v: TypeVoicing) -> str:
 
 
 def patched_source(src: str, voice_type: str, best: TypeVoicing, attack: TypeVoicing | None = None,
-                   level: float | None = None) -> str:
-    """``src`` (voicing.py) with the fitted constants of ``voice_type`` written into its VOICINGS entry."""
+                   level: float | None = None, noise: bool = False) -> str:
+    """``src`` (voicing.py) with the fitted constants of ``voice_type`` written into its VOICINGS entry.
+
+    ``noise`` also writes the noise, detune and drift fields and the ``jitter_db`` keyword of ``best``.
+    """
     tree = ast.parse(src)
     call = None
     for node in ast.walk(tree):
@@ -76,11 +82,22 @@ def patched_source(src: str, voice_type: str, best: TypeVoicing, attack: TypeVoi
     edits = [("params", best)] + [(n, attack) for n in ATTACK_FIELDS if attack is not None]
     if level is not None:
         edits.append(("level", dataclasses.replace(best, level=level)))
+    if noise:
+        edits += [(n, best) for n in NOISE_FIELDS]
     spans = []
     for name, source in edits:
         node = call.args[_POSITION[name]]
         spans.append((pos(node.lineno, node.col_offset), pos(node.end_lineno, node.end_col_offset),
                       _field_source(name, source)))
+    if noise:
+        text = f"{best.jitter_db:.4g}"
+        keyword = next((k for k in call.keywords if k.arg == "jitter_db"), None)
+        if keyword is not None:
+            spans.append((pos(keyword.value.lineno, keyword.value.col_offset),
+                          pos(keyword.value.end_lineno, keyword.value.end_col_offset), text))
+        else:
+            end = pos(call.end_lineno, call.end_col_offset) - 1  # before the closing parenthesis
+            spans.append((end, end, f", jitter_db={text}"))
     for start, end, text in sorted(spans, reverse=True):
         data = data[:start] + text.encode("utf-8") + data[end:]
     return data.decode("utf-8")
@@ -92,11 +109,12 @@ def suggested_level(result: FitResult) -> float:
 
 
 def write_patch(result: FitResult, out: Path, attack: TypeVoicing | None = None,
-                voicing_file: Path = render_synth.VOICING_FILE, apply_level: bool = False) -> Path:
+                voicing_file: Path = render_synth.VOICING_FILE, apply_level: bool = False, noise: bool = False) -> Path:
     """``<out>/<type>.patch``: unified diff of voicing.py, applicable with ``git apply`` from the repo root."""
     with open(voicing_file, newline="", encoding="utf-8") as f:
         old = f.read()
-    new = patched_source(old, result.voice_type, result.best, attack, suggested_level(result) if apply_level else None)
+    new = patched_source(old, result.voice_type, result.best, attack, suggested_level(result) if apply_level else None,
+                         noise)
     diff = difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True),
                                 f"a/{VOICING_REPO_PATH}", f"b/{VOICING_REPO_PATH}")
     out = Path(out)

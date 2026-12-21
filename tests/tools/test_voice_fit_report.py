@@ -89,3 +89,48 @@ def test_patch_can_set_level(tmp_path):
     exec(compile(text, "voicing.py", "exec"), namespace)
     assert namespace["VOICINGS"]["flute"].level == pytest.approx(0.85 * 2.0, rel=1e-3)
     assert "level" not in write_patch(r, tmp_path / "o2").read_text().replace("level_curve", "")
+
+
+NOISE_FIELDS = dict(noise_gain=0.0123, noise_harmonic=5, noise_q=2.5, detune_cents=1.7, drift_rate_hz=(0.2, 0.9),
+                    drift_cents=0.8, drift_amp=0.031, jitter_db=1.4)
+
+
+def noisy_best(voice_type="string"):
+    return dataclasses.replace(voicing.VOICINGS[voice_type], **NOISE_FIELDS)
+
+
+def evaluated(src, voice_type):
+    namespace = {}
+    exec(compile(src, "voicing.py", "exec"), namespace)
+    return namespace["VOICINGS"][voice_type]
+
+
+@pytest.mark.parametrize("voice_type", sorted(voicing.VOICINGS))
+def test_noise_fields_round_trip(voice_type):
+    src = render_synth.VOICING_FILE.read_text(encoding="utf-8")
+    got = evaluated(patched_source(src, voice_type, noisy_best(voice_type), noise=True), voice_type)
+    for name, value in NOISE_FIELDS.items():
+        assert getattr(got, name) == pytest.approx(value, rel=1e-3), name
+
+
+def test_jitter_keyword_added_then_replaced():
+    src = render_synth.VOICING_FILE.read_text(encoding="utf-8")
+    once = patched_source(src, "string", noisy_best(), noise=True)
+    twice = patched_source(once, "string", dataclasses.replace(noisy_best(), jitter_db=0.3), noise=True)
+    assert once.count("jitter_db=") == 1 and twice.count("jitter_db=") == 1
+    assert evaluated(twice, "string").jitter_db == pytest.approx(0.3)
+
+
+def test_default_call_unchanged_without_noise_flag():
+    src = render_synth.VOICING_FILE.read_text(encoding="utf-8")
+    best = result_for("string", slope=1.5).best
+    assert patched_source(src, "string", best) == patched_source(src, "string", best, noise=False)
+    assert "jitter_db=" not in patched_source(src, "string", best)
+
+
+def test_noise_patch_applies(tmp_path):
+    result = FitResult({60: 0.2}, {40: 0.5}, noisy_best(), 0.0, False, "string", 1)
+    patch = write_patch(result, tmp_path / "out", noise=True)
+    assert git_apply(tmp_path, patch).returncode == 0
+    text = (tmp_path / "sound" / "synth" / "voicing.py").read_text()
+    assert evaluated(text, "string").drift_cents == pytest.approx(0.8)
