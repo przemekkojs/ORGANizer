@@ -1,0 +1,40 @@
+import optuna
+import pytest
+
+from sound.synth.voicing import LEVEL_KNOTS, VOICINGS
+from tools.voice_fit.space import NO_CUTOFF_HZ, suggest_perceptual
+
+
+def draw(voice_type, seed, n=5):
+    study = optuna.create_study(sampler=optuna.samplers.RandomSampler(seed=seed))
+    out = []
+    study.optimize(lambda t: out.append(suggest_perceptual(t, voice_type, VOICINGS[voice_type])) or 0.0, n_trials=n)
+    return out
+
+
+@pytest.mark.parametrize("voice_type", sorted(VOICINGS))
+def test_cutoff_knots_stay_above_twice_f0(voice_type):
+    for v in draw(voice_type, 1, 30):
+        curve = v.params.cutoff_curve_hz
+        if not curve:
+            continue
+        assert len(curve) == len(LEVEL_KNOTS)
+        for knot, fc in zip(LEVEL_KNOTS, curve):
+            assert fc >= 2.0 * 440.0 * 2.0 ** ((knot - 69) / 12.0) - 1.0
+            assert fc <= NO_CUTOFF_HZ + 1.0
+
+
+@pytest.mark.parametrize("voice_type", sorted(VOICINGS))
+def test_new_fields_in_range(voice_type):
+    base = VOICINGS[voice_type]
+    for v in draw(voice_type, 2, 30):
+        assert 0.1 * base.noise_gain * 0.999 <= v.noise_gain <= 4.0 * base.noise_gain * 1.001
+        assert 0.5 * base.noise_q * 0.999 <= v.noise_q <= 2.0 * base.noise_q * 1.001
+        assert 0.5 * base.noise_harmonic * 0.999 <= v.noise_harmonic <= 2.0 * base.noise_harmonic * 1.001
+        assert 0.0 <= v.drift_cents <= 2.0 and 0.0 <= v.drift_amp <= 0.06
+        assert 0.0 <= v.detune_cents <= 3.0 and 0.0 <= v.jitter_db <= 2.0
+
+
+def test_string_and_mixture_share_the_space():
+    for voice_type in ("string", "mixture"):
+        assert all(len(v.params.cutoff_curve_hz) in (0, 6) for v in draw(voice_type, 3))

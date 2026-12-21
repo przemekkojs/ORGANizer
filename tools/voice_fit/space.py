@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import dataclasses
 
-from sound.synth.voicing import TypeVoicing
+from sound.synth.voicing import LEVEL_KNOTS, TypeVoicing
 
 TILT_RANGE = (0.0, 1.2)
 SCALE = (0.5, 2.0)  # bounds are the default times these
+NO_CUTOFF_HZ = 16000.0
 
 
 def _around(trial, name: str, default: float, log: bool = False) -> float:
@@ -39,3 +40,30 @@ def suggest_attack(trial, base: TypeVoicing) -> TypeVoicing:
         overshoot_ms=trial.suggest_float("over_ms", base.overshoot_ms * 0.25, base.overshoot_ms * 4.0, log=True),
         chiff_gain=trial.suggest_float("chiff_gain", 0.0, max(0.3, base.chiff_gain * 3.0)),
         chiff_ms=trial.suggest_float("chiff_ms", base.chiff_ms * 0.25, base.chiff_ms * 4.0, log=True))
+
+
+def _knot_f0(midi: int) -> float:
+    return 440.0 * 2.0 ** ((midi - 69) / 12.0)
+
+
+def suggest_perceptual(trial, voice_type: str, base: TypeVoicing) -> TypeVoicing:
+    """The spectrum space of `suggest` plus noise, drift, detune, jitter and a low-pass curve (>= 2 x f0 at every knot)."""
+    spectral = suggest(trial, voice_type, base)
+    cutoff = tuple(trial.suggest_float(f"cut{i}", 2.0 * _knot_f0(k), NO_CUTOFF_HZ, log=True)
+                   for i, k in enumerate(LEVEL_KNOTS))
+    if all(c >= NO_CUTOFF_HZ * 0.999 for c in cutoff):
+        cutoff = ()
+    params = dataclasses.replace(spectral.params, cutoff_curve_hz=tuple(round(c) for c in cutoff))
+    return dataclasses.replace(
+        spectral, params=params,
+        noise_gain=_around_scaled(trial, "noise_gain", base.noise_gain, 0.1, 4.0, log=True),
+        noise_q=_around_scaled(trial, "noise_q", base.noise_q, 0.5, 2.0),
+        noise_harmonic=_around_scaled(trial, "noise_harmonic", base.noise_harmonic, 0.5, 2.0),
+        drift_cents=trial.suggest_float("drift_cents", 0.0, 2.0),
+        drift_amp=trial.suggest_float("drift_amp", 0.0, 0.06),
+        detune_cents=trial.suggest_float("detune_cents", 0.0, 3.0),
+        jitter_db=trial.suggest_float("jitter_db", 0.0, 2.0))
+
+
+def _around_scaled(trial, name: str, default: float, low: float, high: float, log: bool = False) -> float:
+    return trial.suggest_float(name, default * low, default * high, log=log)
