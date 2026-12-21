@@ -32,6 +32,7 @@ CUTOFF_MAX_HZ = 16000.0
 TABLE_FLOOR = 10.0 ** (-70.0 / 20.0)  # harmonics below -70 dB of the note's peak are ignored
 TABLE_LIMIT_DB = 24.0
 MIN_TABLE_NOTES = 3
+PERCEPTUAL_EARLY_WINDOW = 100  # ~25 parameters: a window of 30 stopped studies that were still improving
 MIX_TOP_RANGE = (2500.0, 10000.0)
 RANK_FALL_RANGE = (0.0, 3.0)
 
@@ -246,7 +247,7 @@ def _worker(kind: str, root: str, voice_type: str, name: str, storage: str, seed
                 perceptual.mix = (trial.suggest_float("mix_top_hz", *MIX_TOP_RANGE),
                                   trial.suggest_float("rank_fall_db", *RANK_FALL_RANGE))
             return perceptual.objective(suggest_perceptual(trial, voice_type, base))
-        stop = EarlyStop()
+        stop = EarlyStop(window=PERCEPTUAL_EARLY_WINDOW)
     elif kind in ("steady", "mixture"):
         evaluator = Evaluator(Path(root), voice_type)
 
