@@ -1,3 +1,4 @@
 optuna
 matplotlib
 scipy
+librosa
