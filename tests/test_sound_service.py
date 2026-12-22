@@ -19,6 +19,7 @@ from sound.protocol import (  # noqa: E402
     AudioConfigChanged, ReleaseAll, STREAM_STOPPED, SettingsChanged, Shutdown, Stage,
     Stats, StreamStatus, VoiceAdded, VoiceChanged, VoiceRemoved,
     KeyboardModulation, ModulationChanged, TuningChanged,
+    KeyboardPlacement, PlacementChanged,
 )
 from sound.settings import SoundSettings, SoundSettingsStore  # noqa: E402
 
@@ -896,3 +897,45 @@ def test_reverb_entries_include_the_library_rooms(setup, tmp_path):
     assert [e.id for e in entries][-1] == "library:old-hall"
     assert (entries[-1].name, entries[-1].kind) == ("Old Hall", "library")
     assert [e.id for e in entries[:3]] == ["builtin:small", "builtin:medium", "builtin:large"]
+
+
+def test_full_sync_carries_width_and_placement(setup):
+    pedal = setup.organ.add_keyboard("Pedal", "Pedal", "pedal-device")
+    setup.organ.set_voice_width(setup.v1.voice_id, 30)
+    setup.run()
+    assert wait_for(lambda: setup.process.messages(FullSync))
+    sync = setup.process.messages(FullSync)[0]
+    assert [voice.width for voice in sync.voices] == [30, 0]
+    assert sync.placement == PlacementChanged((
+        KeyboardPlacement(setup.great.object_id, "center", "middle", "middle", False),
+        KeyboardPlacement(pedal.object_id, "center", "bottom", "middle", True)))
+    setup.service.sync()
+    time.sleep(0.05)
+    assert setup.process.messages(PlacementChanged) == []
+
+
+def test_width_and_position_changes_send_only_their_own_message(setup):
+    setup.run()
+    setup.organ.set_voice_width(setup.v1.voice_id, -50)
+    setup.service.sync()
+    assert wait_for(lambda: setup.process.messages(VoiceChanged))
+    assert [m.width for m in setup.process.messages(VoiceChanged)] == [-50]
+    setup.organ.set_keyboard_position(setup.great.object_id, "depth", "far")
+    setup.service.sync()
+    assert wait_for(lambda: setup.process.messages(PlacementChanged))
+    time.sleep(0.05)
+    assert setup.process.messages(PlacementChanged)[0].keyboards[0].depth == "far"
+    assert setup.process.messages(KeyboardsChanged) == []
+    assert len(setup.process.messages(VoiceChanged)) == 1
+
+
+def test_a_restart_sends_the_current_width_and_placement(setup):
+    setup.run()
+    setup.organ.set_voice_width(setup.v1.voice_id, 70)
+    setup.organ.set_keyboard_position(setup.great.object_id, "lr", "left")
+    setup.service.stop()
+    setup.run()
+    assert wait_for(lambda: setup.process.messages(FullSync))
+    sync = setup.process.messages(FullSync)[0]
+    assert sync.voices[0].width == 70
+    assert sync.placement.keyboards[0].lr == "left"

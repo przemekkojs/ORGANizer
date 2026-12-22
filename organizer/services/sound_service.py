@@ -56,7 +56,7 @@ from sound.protocol import (
     LoadCancel,
     LoadFinished,
     LoadProgress,
-    ModulationChanged,
+    KeyboardPlacement, PlacementChanged, ModulationChanged,
     NoteEvent,
     Ready,
     ReleaseAll,
@@ -200,7 +200,8 @@ def _voice_message(cls, voice):
                           float(ref.cents)) if ref is not None else None)
     synth = effective_params(voice.name, voice.voice_type.value, None, voice.synth)
     return cls(voice.voice_id, voice.name, voice.voice_type.value, voice.footage,
-               synth=tuple(sorted(synth.items())), sample=sample)
+               synth=tuple(sorted(synth.items())), sample=sample,
+               width=voice.width)
 
 
 def _default_sampler_preferences() -> tuple[Path, int]:
@@ -255,6 +256,7 @@ class SoundService(QObject):
         self._sent_tuning: TuningChanged | None = None
         self._sent_reverb: ReverbChanged | None = None
         self._sent_modulation: ModulationChanged | None = None
+        self._sent_placement: PlacementChanged | None = None
         self._timer = QTimer(self)
         self._timer.setInterval(POLL_INTERVAL_MS)
         self._timer.timeout.connect(self.poll)
@@ -403,6 +405,7 @@ class SoundService(QObject):
         self._sent_tuning = None
         self._sent_reverb = None
         self._sent_modulation = None
+        self._sent_placement = None
         self._sent_sampler_config = None
         self._clear_sampler_status()
         if session is not None:
@@ -580,6 +583,14 @@ class SoundService(QObject):
                                  else None)))
         return ModulationChanged(keyboards=tuple(entries))
 
+    def _placement(self) -> PlacementChanged:
+        entries = []
+        for keyboard in self._organ.state.keyboards:
+            at = keyboard.placement()
+            entries.append(KeyboardPlacement(
+                keyboard.object_id, at.lr, at.height, at.depth, at.pedal))
+        return PlacementChanged(tuple(entries))
+
     def sync_registry(self) -> None:
         """The profile was replaced or its mode changed: stop, start, or send
         the whole state (clears held keys)."""
@@ -596,13 +607,14 @@ class SoundService(QObject):
         self.sync_sampler_config()  # the engine needs the library before the voices
         voices, keyboards = self._snapshot()
         drawn, tuning, modulation = self._drawn(), self._tuning(), self._modulation()
-        reverb = self._reverb()
+        reverb, placement = self._reverb(), self._placement()
         self._send(FullSync(voices=tuple(voices.values()), keyboards=keyboards,
                             drawn=drawn, tuning=tuning, modulation=modulation,
-                            mode=self.engine_mode, reverb=reverb))
+                            mode=self.engine_mode, reverb=reverb, placement=placement))
         self._sent_voices, self._sent_keyboards, self._sent_drawn = voices, keyboards, drawn
         self._sent_tuning, self._sent_modulation = tuning, modulation
         self._sent_reverb = reverb
+        self._sent_placement = placement
 
     def sync_structure(self) -> None:
         """Send voice/keyboard differences from the last sent snapshot."""
@@ -619,7 +631,8 @@ class SoundService(QObject):
             elif previous != added:
                 self._send(VoiceChanged(added.voice_id, added.name,
                                         added.voice_type, added.footage,
-                                        synth=added.synth, sample=added.sample))
+                                        synth=added.synth, sample=added.sample,
+                                        width=added.width))
         self._sent_voices = voices
         if keyboards != self._sent_keyboards:
             self._send(keyboards)
@@ -701,12 +714,22 @@ class SoundService(QObject):
             self._send(modulation)
             self._sent_modulation = modulation
 
+    def sync_placement(self) -> None:
+        """Send ``PlacementChanged`` if a keyboard was moved."""
+        if not self._ready:
+            return
+        placement = self._placement()
+        if placement != self._sent_placement:
+            self._send(placement)
+            self._sent_placement = placement
+
     def sync(self) -> None:
         self.sync_structure()
         self.sync_drawn()
         self.sync_tuning()
         self.sync_reverb()
         self.sync_modulation()
+        self.sync_placement()
 
     def release_all(self) -> None:
         """Release every sounding pipe (MIDI input stopped or was lost, so
