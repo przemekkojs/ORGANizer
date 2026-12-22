@@ -23,6 +23,7 @@ class VoiceAdded:
     footage: str | None
     sample: VoiceSample | None = None
     synth: tuple[tuple[str, float], ...] = ()
+    width: int = 0  # -100..100: how far the pipes stand apart (sound.spatial)
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,7 @@ class VoiceChanged:
     footage: str | None
     sample: VoiceSample | None = None
     synth: tuple[tuple[str, float], ...] = ()
+    width: int = 0  # -100..100: how far the pipes stand apart (sound.spatial)
 
 
 @dataclass(frozen=True)
@@ -158,6 +160,21 @@ class ModulationChanged:
 
 
 @dataclass(frozen=True)
+class KeyboardPlacement:
+    keyboard_id: str
+    lr: str  # sound.spatial.LEFT_RIGHT
+    height: str  # sound.spatial.HEIGHTS
+    depth: str  # sound.spatial.DEPTHS
+    pedal: bool
+
+
+@dataclass(frozen=True)
+class PlacementChanged:
+    """Every keyboard. Apart from ``KeyboardsChanged``, which restarts held keys."""
+    keyboards: tuple[KeyboardPlacement, ...]
+
+
+@dataclass(frozen=True)
 class Shutdown:
     pass
 
@@ -171,6 +188,7 @@ class FullSync:
     modulation: ModulationChanged = ModulationChanged(())
     mode: str = "synth"
     reverb: ReverbChanged = ReverbChanged("none", 100, 0)
+    placement: PlacementChanged = PlacementChanged(())
 
 
 # -- engine -> app ------------------------------------------------------

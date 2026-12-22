@@ -99,9 +99,9 @@ def build_pipe_data(voice_id: int, voice_type: str, note: int, frequency: float,
     s[L.S_NOISE_GAIN] = v.noise_gain * TARGET_RMS * v.level * rank_gain * jitter(0.15)
     s[L.S_NOISE_FREQ] = min(0.4 * sr, max(200.0, f0 * v.noise_harmonic))
     s[L.S_NOISE_Q] = v.noise_q
-    side = 1.0 if note % 2 == 0 else -1.0
-    u = rnd.uniform(0.0, 1.0)
-    s[L.S_PAN] = side * v.pan_spread * (0.4 + 0.6 * u) * min(1.0, max(0.0, (note - 24) / 36.0))
+    # The core places each pipe (sound.spatial): S_PAN stays 0. The draw is kept
+    # so the later random values do not move.
+    rnd.uniform(0.0, 1.0)
     s[L.S_DETUNE] = v.detune_cents * rnd.uniform(-1.0, 1.0)
     s[L.S_DRIFT_RATE] = rnd.uniform(*v.drift_rate_hz)
     s[L.S_DRIFT_PITCH] = v.drift_cents

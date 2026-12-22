@@ -10,6 +10,7 @@ from sound.protocol import (
 from sound.sample_loader import SamplesLoaded
 from sound.sampler_voice import LoadedLayer, LoadedVoice, SampledPipe
 from sound.samples import SourceRef
+from sound.spatial import pipe_pan
 from voicelib.pitch import SourceTuning
 from tests.sound.fakes import MixerFactory, RecordingLoader
 
@@ -193,3 +194,12 @@ def test_removed_voice_frees_its_samples_through_a_job(rig):
     rig.handle(VoiceRemoved(1))
     rig.core.flush_pending()
     assert rig.loader.jobs[-1].voices == {}
+
+
+def test_sampled_notes_are_panned_by_note_and_width(rig):
+    rig.handle(full_sync(), VoiceChanged(1, "P", "principal", "8", VoiceSample("lib", "a.voice"),
+                                         width=40))
+    rig.core.flush_pending()
+    rig.handle(rig.result(voices={1: loaded_voice()}), NoteEvent(1, 60, True))
+    (key, pan), = rig.mixer.pans.items()
+    assert pan == pytest.approx(pipe_pan(key[2], 40, 0.0))

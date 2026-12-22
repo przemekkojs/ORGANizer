@@ -17,6 +17,7 @@ import numpy as np
 
 from sound.samples import SourceRef
 from sound.sources import SynthData, TableData
+from sound.spatial import NEUTRAL_CUES, BusCues
 
 # Per-pipe gain: one 8' pipe sounds at about -33 dBFS RMS (0.02-0.04), so a
 # large chord stays below the engine's limiter.
@@ -32,6 +33,10 @@ BUS_TREMOLO_RATE = 5
 BUS_TREMOLO_PITCH = 6
 BUS_TREMOLO_AMP = 7
 BUS_TREMOLO_TONE = 8
+BUS_LOW_SHELF = 9
+BUS_HIGH_SHELF = 10
+BUS_DELAY = 11
+BUS_SEND = 12
 
 Key = tuple[str, int, int]
 Uploader = Callable[[Any, object], int]  # (engine, data) -> source id
@@ -57,6 +62,10 @@ def register_uploader(kind: type, upload: Uploader) -> None:
     UPLOADERS[kind] = upload
 
 
+def _clamp_pan(pan: float) -> float:
+    return max(-1.0, min(1.0, pan))
+
+
 class NativeMixer:
     # Shared by every mixer of the process: a mixer that replaces another on
     # the same engine must not reuse a handle that is still releasing.
@@ -66,6 +75,7 @@ class NativeMixer:
         self._engine = engine
         self.sample_rate = int(sample_rate)
         self._held: dict[Key, tuple[int, ...]] = {}
+        self._layer_pans: dict[Key, tuple[float, ...]] = {}  # of the held keys
         self._sources: dict[Hashable, int] = {}
         self._buses: dict[str, int] = {}
         engine.set_sample_rate(self.sample_rate)
@@ -74,7 +84,7 @@ class NativeMixer:
         for bus in range(MAX_BUSES):
             self._reset_bus(bus)
 
-    def note_on(self, key: Key, pipe, gain: float = DEFAULT_GAIN) -> None:
+    def note_on(self, key: Key, pipe, gain: float = DEFAULT_GAIN, pan: float = 0.0) -> None:
         if not pipe.audible:
             return
         # Upload first: a failure leaves no half-started key.
@@ -85,9 +95,27 @@ class NativeMixer:
         for layer, source_id in layers:
             handle = next(self._handles)
             self._engine.start(handle, source_id, bus, layer.rate,
-                               gain * layer.gain, layer.pan)
+                               gain * layer.gain, _clamp_pan(layer.pan + pan))
             handles.append(handle)
         self._held[key] = tuple(handles)
+        self._layer_pans[key] = tuple(layer.pan for layer, _source_id in layers)
+
+    def set_pan(self, key: Key, pan: float) -> None:
+        """Move a held key's pipe; released instances keep their place."""
+        for handle, layer_pan in zip(self._held.get(key, ()), self._layer_pans.get(key, ())):
+            self._engine.set_pan(handle, _clamp_pan(layer_pan + pan))
+
+    def set_placement(self, keyboard_id: str, cues: BusCues) -> None:
+        self._set_cues(self.bus_for(keyboard_id), cues)
+
+    def _set_cues(self, bus: int, cues: BusCues) -> None:
+        for param, value in (
+                (BUS_GAIN, cues.gain),
+                (BUS_LOW_SHELF, cues.low_db),
+                (BUS_HIGH_SHELF, cues.high_db),
+                (BUS_DELAY, cues.delay_ms),
+                (BUS_SEND, cues.send)):
+            self._engine.set_bus_param(bus, param, value)
 
     def prepare(self, pipe) -> None:
         """Upload every layer's source without starting it."""
@@ -101,12 +129,14 @@ class NativeMixer:
                                      bool(glide))
 
     def note_off(self, key: Key) -> None:
+        self._layer_pans.pop(key, None)
         for handle in self._held.pop(key, ()):
             self._engine.release(handle)
 
     def release_all(self) -> None:
         self._engine.release_all()
         self._held.clear()
+        self._layer_pans.clear()
 
     def set_master(self, value: float) -> None:
         self._engine.set_master(value)
@@ -162,7 +192,7 @@ class NativeMixer:
         self._engine.set_bus_param(bus, BUS_SWELL_WET, params.wet)
 
     def _reset_bus(self, bus: int) -> None:
-        self._engine.set_bus_param(bus, BUS_GAIN, 1.0)
+        self._set_cues(bus, NEUTRAL_CUES)
         self._set_swell(bus, OPEN_SWELL)
         for param, value in (
                 (BUS_TREMOLO_ON, 0.0),

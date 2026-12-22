@@ -14,7 +14,7 @@ from fractions import Fraction
 from sound.native_mixer import DEFAULT_GAIN, NativeMixer
 from sound.protocol import (
     DrawnState, FullSync, KeyboardModulation, KeyboardsChanged, LoadCancel,
-    ModulationChanged, NoteEvent, ReleaseAll, ReverbChanged, SamplerConfig,
+    ModulationChanged, NoteEvent, PlacementChanged, ReleaseAll, ReverbChanged, SamplerConfig,
     SamplerStatus, SettingsChanged, Shutdown, TuningChanged, VoiceAdded, VoiceChanged,
     VoiceRemoved, VoiceSample,
 )
@@ -22,6 +22,7 @@ from sound.synth.params import live_block
 from sound.sample_loader import LoadJob, SamplesLoaded
 from sound.sampler_voice import SamplerVoice, SilentVoice
 from sound.reverb.resolve import Resolver, default_resolver
+from sound.spatial import NEUTRAL_CUES, BusCues, Placement, bus_cues, pipe_pan
 from sound.tuning import EQUAL_440, Tuning
 from sound.voice import Voice
 
@@ -80,6 +81,8 @@ class SoundEngineCore:
         self.tuning: Tuning = EQUAL_440
         self.mode = "synth"
         self._modulation: dict[str, KeyboardModulation] = {}
+        self._width: dict[int, int] = {}  # by voice id
+        self._placement: dict[str, Placement] = {}  # by keyboard id
         self._reverb = ReverbChanged("none", 100, 0)
         self._reverb_resolver = reverb_resolver
         self._reverb_cache: tuple[tuple[str, int, str], object] | None = None
@@ -107,6 +110,7 @@ class SoundEngineCore:
             TuningChanged: self._tuning_changed,
             ReverbChanged: self._reverb_changed,
             ModulationChanged: self._modulation_changed,
+            PlacementChanged: self._placement_changed,
             SamplerConfig: self._sampler_config,
             LoadCancel: self._load_cancel,
             SamplesLoaded: self._samples_loaded,
@@ -131,6 +135,7 @@ class SoundEngineCore:
             self._voice_changed(msg)
             return
         self._samples[msg.voice_id] = msg.sample
+        self._width[msg.voice_id] = msg.width
         if self.mode == "sampler":
             self._voices[msg.voice_id] = SilentVoice(msg.voice_id, msg.name)
             if msg.sample is not None:
@@ -147,8 +152,11 @@ class SoundEngineCore:
         voice = self._voices.get(msg.voice_id)
         if voice is None:
             self._voice_added(VoiceAdded(msg.voice_id, msg.name, msg.voice_type,
-                                         msg.footage, msg.sample, msg.synth))
+                                         msg.footage, msg.sample, msg.synth, msg.width))
             return
+        if msg.width != self._width.get(msg.voice_id, 0):
+            self._width[msg.voice_id] = msg.width
+            self._repan(lambda key: key[1] == msg.voice_id)
         old_sample = self._samples.get(msg.voice_id)
         self._samples[msg.voice_id] = msg.sample
         if self.mode == "sampler":
@@ -196,6 +204,7 @@ class SoundEngineCore:
             self._sync()
 
     def _voice_removed(self, msg: VoiceRemoved) -> None:
+        self._width.pop(msg.voice_id, None)
         if self._voices.pop(msg.voice_id, None) is not None:
             if self._samples.pop(msg.voice_id, None) is not None and self.mode == "sampler":
                 self._pending_job = True
@@ -222,6 +231,8 @@ class SoundEngineCore:
         for kb_id in new:
             if kb_id in added and kb_id in self._modulation:
                 self._apply_modulation(self._modulation[kb_id])
+            if kb_id in added and kb_id in self._placement:
+                self._mixer.set_placement(kb_id, self._cues(kb_id))
         self._channel_kb = {ch: kb_id for kb_id, (ch, _) in new.items()}
         for channel in list(self._held):
             if channel not in self._channel_kb:
@@ -326,6 +337,32 @@ class SoundEngineCore:
                 self._apply_modulation(
                     entry or KeyboardModulation(kb_id, None, False))
 
+    # -- placement ------------------------------------------------------
+
+    def _placement_changed(self, msg: PlacementChanged) -> None:
+        old = self._placement
+        self._placement = {p.keyboard_id: Placement(p.lr, p.height, p.depth, p.pedal)
+                           for p in msg.keyboards}
+        changed = {kb_id for kb_id in self._keyboards
+                   if self._placement.get(kb_id) != old.get(kb_id)}
+        for kb_id in self._keyboards:
+            if kb_id in changed:
+                self._mixer.set_placement(kb_id, self._cues(kb_id))
+        self._repan(lambda key: key[0] in changed)
+
+    def _cues(self, keyboard_id: str) -> BusCues:
+        placement = self._placement.get(keyboard_id)
+        return NEUTRAL_CUES if placement is None else bus_cues(placement)
+
+    def _pan(self, key: Key) -> float:
+        return pipe_pan(key[2], self._width.get(key[1], 0), self._cues(key[0]).pan_offset)
+
+    def _repan(self, matches: Callable[[Key], bool]) -> None:
+        """Move the sounding keys that match; nothing restarts."""
+        for key in self._sounding:
+            if matches(key):
+                self._mixer.set_pan(key, self._pan(key))
+
     def _shutdown(self, msg: Shutdown) -> None:
         self._release_all()
         self.shut_down = True
@@ -343,6 +380,8 @@ class SoundEngineCore:
         self._channel_kb = {}
         self._drawn = frozenset()
         self._modulation = {}
+        self._width = {}
+        self._placement = {}
         self.tuning = Tuning(msg.tuning.a4, msg.tuning.temperament)
         self.mode = msg.mode
         self._reverb = msg.reverb
@@ -353,6 +392,7 @@ class SoundEngineCore:
             self._pending_job = True  # leaving sampler mode: free the bank
         for voice in msg.voices:
             self._voice_added(voice)
+        self._placement_changed(msg.placement)  # before any note starts
         self._keyboards_changed(msg.keyboards)
         self._modulation_changed(msg.modulation)
         self._drawn_state(msg.drawn)
@@ -455,6 +495,8 @@ class SoundEngineCore:
         for kb_id in self._keyboards:
             if kb_id in self._modulation:
                 self._apply_modulation(self._modulation[kb_id])
+            if kb_id in self._placement:
+                self._mixer.set_placement(kb_id, self._cues(kb_id))
         self._resend_blocks()
 
     def _resend_blocks(self) -> None:
@@ -534,7 +576,8 @@ class SoundEngineCore:
 
     def _start(self, key: Key) -> None:
         pipe = self._voices[key[1]].pipe(key[2])
-        self._mixer.note_on(key, pipe, getattr(pipe, "mixer_gain", DEFAULT_GAIN))
+        self._mixer.note_on(key, pipe, getattr(pipe, "mixer_gain", DEFAULT_GAIN),
+                            pan=self._pan(key))
         self._sounding[key] = pipe
 
     def _stop(self, key: Key) -> None:

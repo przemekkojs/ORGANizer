@@ -9,6 +9,7 @@ from sound import native_mixer
 from sound.native_mixer import MAX_BUSES, NativeMixer, register_uploader
 from sound.pipes import FluePrincipalPipe
 from sound.sources import Layer, TableData
+from sound.spatial import BusCues
 from tests.sound.fakes import FakeNativeEngine
 
 SR = 48000
@@ -191,7 +192,8 @@ def test_remove_sources_removes_only_matching_keys():
     assert engine.named("start")[-2][1] == 2  # re-uploaded under a new id
 
 
-DEFAULTS = {0: 1.0, 1: 1.0, 2: 20000.0, 3: 0.0, 4: 0.0, 5: 5.6, 6: 10.0, 7: 0.18, 8: 0.15}
+DEFAULTS = {0: 1.0, 1: 1.0, 2: 20000.0, 3: 0.0, 4: 0.0, 5: 5.6, 6: 10.0, 7: 0.18, 8: 0.15,
+            9: 0.0, 10: 0.0, 11: 0.0, 12: 1.0}
 
 
 def bus_params(calls):
@@ -201,7 +203,7 @@ def bus_params(calls):
 def test_new_mixer_resets_every_bus():
     engine, _ = make()
     calls = engine.named("set_bus_param")
-    assert len(calls) == MAX_BUSES * 9
+    assert len(calls) == MAX_BUSES * len(DEFAULTS)
     assert bus_params(calls) == {(bus, param): value for bus in range(MAX_BUSES)
                                  for param, value in DEFAULTS.items()}
 
@@ -315,3 +317,36 @@ def test_reverb_calls_reach_the_engine():
     assert names == ["set_reverb", "set_mix", "clear_reverb"]
     assert engine.calls[start] == ("set_reverb", (4, 4))
     assert engine.calls[start + 1][1] == (1.0, 0.35)
+
+
+def test_note_on_adds_the_pipe_pan_to_the_layer_pan():
+    engine, mixer = make()
+    mixer.note_on(KEY, _TwoLayers(), gain=0.1, pan=0.5)
+    assert [args[5] for args in engine.named("start")] == [-0.5, 1.0]  # clamped
+
+
+def test_set_pan_moves_every_layer_of_a_held_key_only():
+    engine, mixer = make()
+    mixer.note_on(KEY, _TwoLayers())
+    mixer.set_pan(KEY, 0.25)
+    assert engine.named("set_pan") == [(1, -0.75), (2, 1.0)]
+    mixer.note_off(KEY)
+    mixer.set_pan(KEY, 0.5)
+    assert len(engine.named("set_pan")) == 2
+
+
+def test_set_placement_drives_the_bus_and_release_bus_resets_it():
+    engine, mixer = make()
+    start = len(engine.named("set_bus_param"))
+    mixer.set_placement("GO", BusCues(1.5, 4.0, -2.0, 8.0, 1.5, 35.0))
+    bus = mixer.bus_for("GO")
+    assert engine.named("set_bus_param")[start:] == [
+        (bus, native_mixer.BUS_GAIN, 1.5), (bus, native_mixer.BUS_LOW_SHELF, 4.0),
+        (bus, native_mixer.BUS_HIGH_SHELF, -2.0), (bus, native_mixer.BUS_DELAY, 8.0),
+        (bus, native_mixer.BUS_SEND, 1.5)]
+    mixer.release_bus("GO")
+    reset = dict((param, value) for b, param, value in engine.named("set_bus_param")[start:]
+                 if b == bus)
+    assert (reset[native_mixer.BUS_GAIN], reset[native_mixer.BUS_LOW_SHELF],
+            reset[native_mixer.BUS_HIGH_SHELF], reset[native_mixer.BUS_DELAY],
+            reset[native_mixer.BUS_SEND]) == (1.0, 0.0, 0.0, 0.0, 1.0)

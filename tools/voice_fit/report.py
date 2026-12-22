@@ -21,8 +21,8 @@ ATTACK_FIELDS = ("tau_ms", "overshoot", "overshoot_ms", "chiff_gain", "chiff_ms"
 # positional index of each field in a TypeVoicing(...) entry of VOICINGS
 _POSITION = {"level": 1, "params": 2, "tau_ms": 3, "overshoot": 4, "overshoot_ms": 5, "chiff_gain": 7, "chiff_ms": 10}
 NOISE_FIELDS = ("noise_gain", "noise_harmonic", "noise_q", "detune_cents", "drift_rate_hz", "drift_cents", "drift_amp")
-_POSITION.update({"noise_gain": 11, "noise_harmonic": 12, "noise_q": 13, "detune_cents": 15, "drift_rate_hz": 16,
-                  "drift_cents": 17, "drift_amp": 18})
+_POSITION.update({"noise_gain": 11, "noise_harmonic": 12, "noise_q": 13, "detune_cents": 14, "drift_rate_hz": 15,
+                  "drift_cents": 16, "drift_amp": 17})
 
 
 def _num(v: float) -> str:

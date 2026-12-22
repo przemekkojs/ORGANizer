@@ -56,16 +56,13 @@ def test_steady_rms_matches_the_type_level(voice_type):
 
 
 def test_statics_follow_the_layout():
-    v = voicing_for("principal")
     for note in range(24, 96):
         s = build(note=note, freq=440 * 2 ** ((note - 69) / 12)).statics
         assert s[L.S_OCTAVE_POS] == pytest.approx((note - 60) / 12)
-        assert (s[L.S_PAN] >= 0) == (note % 2 == 0) or s[L.S_PAN] == 0
-        assert abs(s[L.S_PAN]) <= v.pan_spread + 1e-6
+        assert s[L.S_PAN] == 0.0  # the core places the pipes (sound.spatial)
     low = build(note=36, freq=65.41).statics
     high = build(note=84, freq=1046.5).statics
     assert low[L.S_TAU0] > high[L.S_TAU0]
-    assert build(note=20, freq=25.96).statics[L.S_PAN] == 0.0
 
 
 def test_inaudible_pipe_has_no_layers():

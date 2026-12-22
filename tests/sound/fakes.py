@@ -23,10 +23,13 @@ class RecordingMixer:
         self.tremolo_rates: dict = {}
         self.removed: list = []  # the predicates given to remove_sources
         self.gains: dict = {}
+        self.pans: dict = {}
+        self.placements: dict = {}
 
-    def note_on(self, key, pipe, gain: float = DEFAULT_GAIN) -> None:
+    def note_on(self, key, pipe, gain: float = DEFAULT_GAIN, pan: float = 0.0) -> None:
         self.calls.append(("on", key, pipe))
         self.gains[key] = gain
+        self.pans[key] = pan
         self.sounding[key] = pipe
 
     def note_off(self, key) -> None:
@@ -55,6 +58,14 @@ class RecordingMixer:
     def set_modulation(self, keyboard_id, swell, tremolo, **extra) -> None:
         self.calls.append(("set_modulation", keyboard_id, swell, tremolo))
         self.tremolo_rates[keyboard_id] = extra.get("tremolo_rate_hz")
+
+    def set_pan(self, key, pan: float) -> None:
+        self.calls.append(("set_pan", key, pan))
+        self.pans[key] = pan
+
+    def set_placement(self, keyboard_id, cues) -> None:
+        self.calls.append(("set_placement", keyboard_id, cues))
+        self.placements[keyboard_id] = cues
 
     def release_bus(self, keyboard_id) -> None:
         self.calls.append(("release_bus", keyboard_id))
@@ -181,6 +192,9 @@ class FakeNativeEngine:
               gain: float, pan: float = 0.0) -> None:
         self._record("start", handle, source_id, bus, rate, gain, pan)
         self._held.add(handle)
+
+    def set_pan(self, handle: int, pan: float) -> None:
+        self._record("set_pan", handle, pan)
 
     def release(self, handle: int) -> None:
         self._record("release", handle)
