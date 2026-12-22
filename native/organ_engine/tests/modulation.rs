@@ -238,6 +238,6 @@ fn non_finite_and_unknown_params_are_ignored() {
     set(&b, BusParam::SwellWet, f32::INFINITY);
     set(&b, BusParam::TremoloOn, f32::NAN);
     assert_eq!(render(&a, SR, 0.2), render(&b, SR, 0.2));
-    assert_eq!(BusParam::from_index(9), None);
-    assert_eq!(BusParam::from_index(8), Some(BusParam::TremoloTone));
+    assert_eq!(BusParam::from_index(13), None);
+    assert_eq!(BusParam::from_index(12), Some(BusParam::Send));
 }

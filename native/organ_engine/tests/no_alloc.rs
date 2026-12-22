@@ -76,6 +76,10 @@ fn check_render_does_not_allocate(
             (BusParam::TremoloPitch, 25.0),
             (BusParam::TremoloAmp, 0.3),
             (BusParam::TremoloTone, 0.5),
+            (BusParam::LowShelf, 4.0),
+            (BusParam::HighShelf, -4.0),
+            (BusParam::Delay, 8.0),
+            (BusParam::Send, 1.5),
         ];
         for bus in 0..8 {
             for (param, value) in values {

@@ -168,7 +168,7 @@ def test_set_bus_param_rejects_unknown_param(native):
     try:
         engine.set_bus_param(0, native.BUS_TREMOLO_TONE, 0.5)
         with pytest.raises(ValueError):
-            engine.set_bus_param(0, 9, 1.0)
+            engine.set_bus_param(0, 13, 1.0)
     finally:
         engine.close()
 

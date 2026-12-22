@@ -2,6 +2,7 @@
 
 pub mod bus;
 pub mod command;
+pub mod delay;
 pub mod denormal;
 pub mod engine;
 pub mod handles;
@@ -12,6 +13,7 @@ pub mod reverb;
 pub mod sample;
 pub mod sample_load;
 pub mod sample_mem;
+pub mod shelf;
 pub mod source;
 pub mod stats;
 pub mod svf;

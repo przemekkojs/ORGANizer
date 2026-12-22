@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use organ_engine::reverb::{Convolver, Reverb};
 use organ_engine::source::{BlockCtx, ReleaseMode, Source, StartParams, VoiceState};
-use organ_engine::{Engine, EngineConfig, BLOCK};
+use organ_engine::{BusParam, Engine, EngineConfig, BLOCK};
 
 const SR: u32 = 48000;
 
@@ -197,3 +197,27 @@ fn dry_and_room_zero_is_silence() {
     let out = render(&e, 20000);
     assert!(out[10000..].iter().all(|&v| v == 0.0));
 }
+
+#[test]
+fn send_scales_only_the_reverb() {
+    let total = |send: Option<f32>, room: f32| {
+        let e = engine();
+        e.set_reverb(&[0.5], &[0.5]);
+        e.set_mix(1.0, room);
+        if let Some(send) = send {
+            e.set_bus_param(0, BusParam::Send, send);
+        }
+        render(&e, 9600).split_off(2 * 9000)
+    };
+    let dry = total(None, 0.0);
+    let full = total(None, 1.0);
+    let none = total(Some(0.0), 1.0);
+    let more = total(Some(1.5), 1.0);
+    for i in 0..dry.len() {
+        let wet = full[i] - dry[i];
+        assert!(wet > 0.01, "the reverb is heard: {wet}");
+        assert!((none[i] - dry[i]).abs() < 1e-6);
+        assert!((more[i] - dry[i] - 1.5 * wet).abs() < 1e-6);
+    }
+}
+

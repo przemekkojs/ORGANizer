@@ -625,6 +625,10 @@ fn organ_engine(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("BUS_TREMOLO_PITCH", BusParam::TremoloPitch as u32)?;
     module.add("BUS_TREMOLO_AMP", BusParam::TremoloAmp as u32)?;
     module.add("BUS_TREMOLO_TONE", BusParam::TremoloTone as u32)?;
+    module.add("BUS_LOW_SHELF", BusParam::LowShelf as u32)?;
+    module.add("BUS_HIGH_SHELF", BusParam::HighShelf as u32)?;
+    module.add("BUS_DELAY", BusParam::Delay as u32)?;
+    module.add("BUS_SEND", BusParam::Send as u32)?;
     module.add_class::<PyEngine>()?;
     module.add_class::<PyEngineStats>()?;
     Ok(())

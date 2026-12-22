@@ -593,6 +593,9 @@ struct Renderer {
     room: SmoothedGain,
     wet_l: Box<[f32]>,
     wet_r: Box<[f32]>,
+    /// The reverb input: each bus times its send.
+    send_l: Box<[f32]>,
+    send_r: Box<[f32]>,
     sample_rate: f32,
     params: ParamTable,
     rng: u64,
@@ -636,6 +639,8 @@ impl Renderer {
             room: SmoothedGain::new(0.0, sample_rate),
             wet_l: zeros(BLOCK),
             wet_r: zeros(BLOCK),
+            send_l: zeros(BLOCK),
+            send_r: zeros(BLOCK),
             sample_rate,
             params: ParamTable::new(),
             // xorshift64* must not start at 0.
@@ -706,6 +711,9 @@ impl Renderer {
         let (mix_l, mix_r) = (&mut self.mix_l[..frames], &mut self.mix_r[..frames]);
         mix_l.fill(0.0);
         mix_r.fill(0.0);
+        let (send_l, send_r) = (&mut self.send_l[..frames], &mut self.send_r[..frames]);
+        send_l.fill(0.0);
+        send_r.fill(0.0);
         for (bus, chunk) in self
             .buses
             .iter_mut()
@@ -714,6 +722,7 @@ impl Renderer {
             let (al, ar) = chunk.split_at_mut(BLOCK);
             let (al, ar) = (&mut al[..frames], &mut ar[..frames]);
             bus.process(al, ar);
+            bus.add_send(al, ar, send_l, send_r);
             for ((ml, mr), (&l, &r)) in mix_l
                 .iter_mut()
                 .zip(mix_r.iter_mut())
@@ -723,10 +732,10 @@ impl Renderer {
                 *mr += r;
             }
         }
-        // 6b. Reverb: wet = convolution of the bus sum; out = dry*sum + room*wet.
+        // 6b. Reverb: wet = convolution of the bus sends; out = dry*sum + room*wet.
         if self.reverb.is_active() {
             let (wet_l, wet_r) = (&mut self.wet_l[..frames], &mut self.wet_r[..frames]);
-            self.reverb.process(mix_l, mix_r, wet_l, wet_r);
+            self.reverb.process(send_l, send_r, wet_l, wet_r);
             self.room.process(wet_l, wet_r);
             self.dry.process(mix_l, mix_r);
             for ((ml, mr), (&wl, &wr)) in mix_l

@@ -1,10 +1,16 @@
-//! Output buses (one per keyboard): tremolo, swell and gain.
+//! Output buses (one per keyboard): tremolo, swell, placement (shelves, gain,
+//! delay) and the reverb send.
 
+use crate::delay::Delay;
+use crate::shelf::{Shelf, ShelfKind};
 use crate::svf::{Svf, SvfCoefs};
 use crate::BLOCK;
 
 /// Gain smoothing time.
 pub const GAIN_RAMP_MS: f32 = 10.0;
+/// Corners of the placement shelves.
+pub const LOW_SHELF_HZ: f32 = 200.0;
+pub const HIGH_SHELF_HZ: f32 = 4000.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u32)]
@@ -27,12 +33,20 @@ pub enum BusParam {
     TremoloAmp = 7,
     /// 0..=1, depth of the tone dip.
     TremoloTone = 8,
+    /// dB, -24..=24.
+    LowShelf = 9,
+    /// dB, -24..=24.
+    HighShelf = 10,
+    /// Milliseconds, 0..=20.
+    Delay = 11,
+    /// Linear, 0..=2: how much of the bus feeds the reverb.
+    Send = 12,
 }
 
 impl BusParam {
     pub fn from_index(i: u32) -> Option<BusParam> {
         use BusParam::*;
-        const ALL: [BusParam; 9] = [
+        const ALL: [BusParam; 13] = [
             Gain,
             SwellGain,
             SwellCutoff,
@@ -42,6 +56,10 @@ impl BusParam {
             TremoloPitch,
             TremoloAmp,
             TremoloTone,
+            LowShelf,
+            HighShelf,
+            Delay,
+            Send,
         ];
         ALL.get(i as usize).copied()
     }
@@ -80,6 +98,23 @@ impl SmoothedGain {
         let ratio = self.sample_rate / sample_rate.max(1.0);
         self.sample_rate = sample_rate.max(1.0);
         self.step *= ratio;
+    }
+
+    /// Add `l`/`r` times the gain to `out_l`/`out_r`, advancing the ramp.
+    pub fn add_into(&mut self, l: &[f32], r: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
+        let snap = 0.5 * self.step.abs();
+        let out = out_l.iter_mut().zip(out_r.iter_mut());
+        for ((a, b), (&x, &y)) in out.zip(l.iter().zip(r)) {
+            if self.step != 0.0 {
+                self.gain += self.step;
+                if (self.target - self.gain) * self.step.signum() <= snap {
+                    self.gain = self.target;
+                    self.step = 0.0;
+                }
+            }
+            *a += x * self.gain;
+            *b += y * self.gain;
+        }
     }
 
     /// Multiply `l`/`r` in place, advancing the ramp one step per frame.
@@ -205,6 +240,10 @@ pub struct Bus {
     gain: SmoothedGain,
     swell: Swell,
     tremolo: Tremolo,
+    low_shelf: Shelf,
+    high_shelf: Shelf,
+    delay: Delay,
+    send: SmoothedGain,
     /// Per-frame pitch factor for `BlockCtx.pitch`, filled by `prepare`.
     pitch: Box<[f32; BLOCK]>,
     pitch_active: bool,
@@ -240,6 +279,10 @@ impl Bus {
                 lp_l: 0.0,
                 lp_r: 0.0,
             },
+            low_shelf: Shelf::new(ShelfKind::Low, LOW_SHELF_HZ),
+            high_shelf: Shelf::new(ShelfKind::High, HIGH_SHELF_HZ),
+            delay: Delay::new(),
+            send: SmoothedGain::new(1.0, sample_rate),
             pitch: Box::new([1.0; BLOCK]),
             pitch_active: false,
             sample_rate: 1.0,
@@ -268,6 +311,10 @@ impl Bus {
             BusParam::TremoloPitch => self.tremolo.pitch_cents = value.clamp(0.0, 100.0),
             BusParam::TremoloAmp => self.tremolo.amp = value.clamp(0.0, 0.9),
             BusParam::TremoloTone => self.tremolo.tone = unit,
+            BusParam::LowShelf => self.low_shelf.set(value),
+            BusParam::HighShelf => self.high_shelf.set(value),
+            BusParam::Delay => self.delay.set(value),
+            BusParam::Send => self.send.set(value.clamp(0.0, 2.0)),
         }
     }
 
@@ -277,6 +324,8 @@ impl Bus {
         let sample_rate = sample_rate.max(1.0);
         self.sample_rate = sample_rate;
         self.gain.set_sample_rate(sample_rate);
+        self.send.set_sample_rate(sample_rate);
+        self.delay.set_sample_rate(sample_rate);
         self.swell.k = 1.0 - (-1.0 / (SWELL_SMOOTH_MS as f64 * 0.001 * sample_rate as f64)).exp();
         self.tremolo.lp_k = 1.0 - (-std::f32::consts::TAU * TREMOLO_TONE_HZ / sample_rate).exp();
     }
@@ -317,7 +366,12 @@ impl Bus {
         self.pitch_active.then(|| &self.pitch[..frames])
     }
 
-    /// Apply tremolo, swell and gain to the bus sum in place. While the
+    /// Add the processed bus to the reverb input, scaled by its send.
+    pub fn add_send(&mut self, l: &[f32], r: &[f32], send_l: &mut [f32], send_r: &mut [f32]) {
+        self.send.add_into(l, r, send_l, send_r);
+    }
+
+    /// Apply tremolo, swell, shelves, gain and delay to the bus sum in place. While the
     /// tremolo runs, `l`/`r` are the frames of the last `prepare`.
     pub fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
         let t = &mut self.tremolo;
@@ -338,7 +392,10 @@ impl Bus {
             (t.lp_l, t.lp_r) = (0.0, 0.0);
         }
         self.swell.process(l, r, self.sample_rate);
+        self.low_shelf.process(l, r, self.sample_rate);
+        self.high_shelf.process(l, r, self.sample_rate);
         self.gain.process(l, r);
+        self.delay.process(l, r, self.sample_rate);
     }
 }
 
@@ -410,5 +467,90 @@ mod tests {
             }
         }
         assert!((top - (100.0f32 / 1200.0).exp2()).abs() < 1e-5, "{top}");
+    }
+
+    const SR: f32 = 48000.0;
+
+    /// Run `x` through the bus in blocks of `BLOCK`; returns the left output.
+    fn run(bus: &mut Bus, x: &[f32]) -> Vec<f32> {
+        let mut l = x.to_vec();
+        let mut r = x.to_vec();
+        for (a, b) in l.chunks_mut(BLOCK).zip(r.chunks_mut(BLOCK)) {
+            bus.process(a, b);
+        }
+        assert_eq!(l, r);
+        l
+    }
+
+    fn tone(hz: f32, frames: usize) -> Vec<f32> {
+        (0..frames)
+            .map(|i| 0.5 * (std::f64::consts::TAU * hz as f64 * i as f64 / SR as f64).sin() as f32)
+            .collect()
+    }
+
+    /// Settled level change at `hz`, in dB.
+    fn response(param: BusParam, db: f32, hz: f32) -> f32 {
+        let mut bus = Bus::new(SR);
+        bus.set_param(param, db);
+        let x = tone(hz, 96000);
+        let y = run(&mut bus, &x);
+        let rms = |v: &[f32]| (v.iter().map(|s| (s * s) as f64).sum::<f64>() / v.len() as f64).sqrt();
+        (20.0 * (rms(&y[48000..]) / rms(&x[48000..])).log10()) as f32
+    }
+
+    #[test]
+    fn flat_shelves_are_bit_exact() {
+        let mut bus = Bus::new(SR);
+        bus.set_param(BusParam::LowShelf, 0.0);
+        bus.set_param(BusParam::HighShelf, 0.0);
+        let x = tone(300.0, 4096);
+        assert_eq!(run(&mut bus, &x), x);
+    }
+
+    #[test]
+    fn low_shelf_lifts_bass_only() {
+        assert!((response(BusParam::LowShelf, 8.0, 40.0) - 8.0).abs() < 0.5);
+        assert!(response(BusParam::LowShelf, 8.0, 4000.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn high_shelf_cuts_treble_only() {
+        assert!((response(BusParam::HighShelf, -4.0, 16000.0) + 4.0).abs() < 0.5);
+        assert!(response(BusParam::HighShelf, -4.0, 200.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn delay_shifts_by_ms() {
+        let mut bus = Bus::new(SR);
+        bus.set_param(BusParam::Delay, 8.0);
+        run(&mut bus, &vec![0.0; 4096]);
+        let mut x = vec![0.0; 2048];
+        x[10] = 1.0;
+        let y = run(&mut bus, &x);
+        assert_eq!(y.iter().position(|&v| v != 0.0), Some(394));
+        assert_eq!(y[394], 1.0);
+    }
+
+    #[test]
+    fn delay_change_crossfades() {
+        let mut bus = Bus::new(SR);
+        let x = tone(100.0, 9600);
+        let step = |v: &[f32]| v.windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
+        let mut y = run(&mut bus, &x[..4800]);
+        bus.set_param(BusParam::Delay, 8.0);
+        y.extend(run(&mut bus, &x[4800..]));
+        assert!(step(&y) <= 2.0 * step(&x), "{} {}", step(&y), step(&x));
+        assert!((y[9599] - x[9599 - 384]).abs() < 1e-6);
+    }
+
+    #[test]
+    fn delay_drains_after_silence() {
+        let mut bus = Bus::new(SR);
+        bus.set_param(BusParam::Delay, 20.0);
+        run(&mut bus, &vec![0.0; 4096]);
+        let y = run(&mut bus, &[0.5; 100]);
+        assert!(y.iter().all(|&v| v == 0.0));
+        let tail = run(&mut bus, &vec![0.0; 2048]);
+        assert_eq!(tail.iter().filter(|&&v| v == 0.5).count(), 100);
     }
 }
