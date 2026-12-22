@@ -80,7 +80,7 @@ Offsets from the defaults. `vol` in dB; `br` (brightness), `ag` (aggression, use
 | Fagott, Fagot | -1 | -0.20 | 0 | 0 | |
 | Dulzian, Dulcian, Rankett | -5 | -0.30 | 0 | 0 | nasal 0.7 |
 | Regal | -7 | 0 | 0 | 0 | nasal 1.0 |
-| Vox Humana, Vox Humaine | -7 | 0 | 0 | 0 | nasal 1.0, beat 7 |
+| Vox Humana, Vox Humaine | -7 | 0 | 0 | 0 | nasal 1.0, detune +7 |
 
 | suffix | vol | br | ag |
 |---|---|---|---|
@@ -94,19 +94,17 @@ the ranges of `PARAM_SPECS`.
 
 ## New synth parameters
 
-All three are built into the pipe tables in Python (`sound/synth/pipe.py`), so a change rebuilds the voice's
+All of them are built into the pipe tables in Python (`sound/synth/pipe.py`), so a change rebuilds the voice's
 pipes (held notes restart, as for `choruses`). They appear under Advanced in "Parameters...".
 
 | parameter | range | meaning |
 |---|---|---|
 | `detune_cents` | -30..30 | the whole voice is tuned off concert pitch (beats against other voices) |
-| `beat_cents` | 0..20 | a second, detuned copy of each pipe in the same voice, so it undulates on its own |
 | `quint` | 0..1 | raises the 3rd harmonic |
 | `nasal` | 0..1 | a formant around 1.2 kHz |
 
-Vox Celeste uses `detune_cents` and beats when drawn with Aeoline, as on a real organ. Vox Humana uses
-`beat_cents`, because it should undulate by itself. The copy doubles that voice's pipe count, and its level is
-split so loudness does not change.
+Vox Celeste and Vox Humana use `detune_cents`: one set of pipes each, so they undulate only when drawn with
+another voice (Vox Celeste with Aeoline), as on a real organ.
 
 ## Storage, precedence and UI
 
