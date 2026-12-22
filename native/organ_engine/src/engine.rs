@@ -235,6 +235,14 @@ impl Engine {
         });
     }
 
+    /// Move the instance to a new pan over `PAN_RAMP_MS`. An unknown handle
+    /// and a non-finite pan are ignored.
+    pub fn set_pan(&self, handle: u64, pan: f32) {
+        if handle != 0 && pan.is_finite() {
+            self.send(Command::SetPan { handle, pan });
+        }
+    }
+
     pub fn release(&self, handle: u64) {
         self.send(Command::Release(handle));
     }
@@ -459,6 +467,18 @@ impl<T> SharedMut<T> {
     }
 }
 
+/// Time a `set_pan` change takes.
+const PAN_RAMP_MS: f32 = 20.0;
+
+/// Balance law (the far side fades out), scaled so the power stays that of a
+/// centred instance.
+fn pan_gains(gain: f32, pan: f32) -> (f32, f32) {
+    let pan = pan.clamp(-1.0, 1.0);
+    let (l, r) = ((1.0 - pan).min(1.0), (1.0 + pan).min(1.0));
+    let k = (2.0 / (l * l + r * r)).sqrt();
+    (gain * l * k, gain * r * k)
+}
+
 /// Frames of a linear ramp of `ms` milliseconds, at least one.
 fn ramp_frames(ms: f32, sample_rate: f32) -> f32 {
     (ms * 0.001 * sample_rate).max(1.0)
@@ -506,7 +526,7 @@ fn render_slot(
         .iter_mut()
         .zip(&mut ar[..n])
         .zip(sl[..n].iter().zip(&sr[..n]));
-    if step == 0.0 {
+    if step == 0.0 && slot.pan_left == 0 {
         let (a, b) = (env * gl, env * gr);
         for ((ol, or), (&xl, &xr)) in frames_in {
             *ol += xl * a;
@@ -516,6 +536,7 @@ fn render_slot(
         // A fade snaps to 0 within half a step, so f32 rounding never leaves
         // a residue sounding into the next block.
         let snap = if step < 0.0 { -0.5 * step } else { 0.0 };
+        let (mut gl, mut gr, mut left) = (gl, gr, slot.pan_left);
         for ((ol, or), (&xl, &xr)) in frames_in {
             env += step;
             if env >= 1.0 {
@@ -523,9 +544,19 @@ fn render_slot(
             } else if env < snap {
                 env = 0.0;
             }
+            if left > 0 {
+                left -= 1;
+                if left == 0 {
+                    (gl, gr) = (slot.to_l, slot.to_r);
+                } else {
+                    gl += slot.step_l;
+                    gr += slot.step_r;
+                }
+            }
             *ol += xl * env * gl;
             *or += xr * env * gr;
         }
+        (slot.gain_l, slot.gain_r, slot.pan_left) = (gl, gr, left);
         if step > 0.0 && env >= 1.0 {
             step = 0.0;
         } else if step < 0.0 && env <= 0.0 {
@@ -850,6 +881,7 @@ impl Renderer {
                     bus,
                     params,
                 } => self.start(handle, source, bus, &params),
+                Command::SetPan { handle, pan } => self.set_slot_pan(handle, pan),
                 Command::Release(handle) => {
                     if let Some(s) = self.handles.get(handle) {
                         self.release_slot(s as usize);
@@ -1041,9 +1073,8 @@ impl Renderer {
         slot.source = source;
         slot.bus = bus;
         slot.handle = handle;
-        let pan = params.pan.clamp(-1.0, 1.0);
-        slot.gain_l = params.gain * (1.0 - pan).min(1.0);
-        slot.gain_r = params.gain * (1.0 + pan).min(1.0);
+        slot.gain = params.gain;
+        (slot.gain_l, slot.gain_r) = pan_gains(params.gain, params.pan);
         let attack = src.attack_ms() * 0.001 * sample_rate;
         if attack >= 1.0 {
             slot.env = 0.0;
@@ -1055,6 +1086,19 @@ impl Renderer {
         src.start(&mut slot.voice, params, random);
         refcount[i] += 1;
         handles.insert(handle, s as u32);
+    }
+
+    /// Ramp from the current gains, so a change during a ramp never jumps.
+    fn set_slot_pan(&mut self, handle: u64, pan: f32) {
+        let Some(s) = self.handles.get(handle) else {
+            return;
+        };
+        let frames = ramp_frames(PAN_RAMP_MS, self.sample_rate).round().max(1.0);
+        let slot = self.pool.slot_mut(s as usize);
+        (slot.to_l, slot.to_r) = pan_gains(slot.gain, pan);
+        slot.step_l = (slot.to_l - slot.gain_l) / frames;
+        slot.step_r = (slot.to_r - slot.gain_r) / frames;
+        slot.pan_left = frames as u32;
     }
 
     /// Key up of a sounding slot; others are left alone.

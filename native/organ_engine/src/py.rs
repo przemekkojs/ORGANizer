@@ -29,7 +29,7 @@ use crate::table::TableSource;
 use crate::{MAX_BUSES, MAX_POLYPHONY, MAX_SOURCES, SLOT_CAPACITY};
 
 /// Bumped on every incompatible change; `sound/native.py` checks it.
-const API_VERSION: u32 = 7;
+const API_VERSION: u32 = 8;
 
 type Format = (u64, u16, u16, bool, u16, u64);
 
@@ -414,6 +414,14 @@ impl PyEngine {
                 StartParams { rate, gain, pan },
             )
         })
+    }
+
+    /// Move a sounding instance to a new pan (-1..1) over about 20 ms.
+    fn set_pan(&self, handle: u64, pan: f32) -> PyResult<()> {
+        if !pan.is_finite() {
+            return Err(PyValueError::new_err("pan must be finite"));
+        }
+        self.with(|e| e.set_pan(handle, pan))
     }
 
     fn release(&self, handle: u64) -> PyResult<()> {

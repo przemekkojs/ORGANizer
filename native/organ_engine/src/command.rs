@@ -40,6 +40,11 @@ pub enum Command {
         params: StartParams,
     },
     Release(u64),
+    /// Move a sounding instance to a new pan.
+    SetPan {
+        handle: u64,
+        pan: f32,
+    },
     ReleaseAll,
     SetMaster(f32),
     /// Install a convolver (`None` = reverb off); the old one goes back

@@ -36,6 +36,14 @@ pub struct Slot {
     pub finished: bool,
     pub gain_l: f32,
     pub gain_r: f32,
+    /// Gain before the pan; `gain_l` / `gain_r` are derived from it.
+    pub gain: f32,
+    /// A pan ramp: its target, per-frame step and remaining frames (0 = none).
+    pub to_l: f32,
+    pub to_r: f32,
+    pub step_l: f32,
+    pub step_r: f32,
+    pub pan_left: u32,
     pub voice: VoiceState,
     prev: u32,
     next: u32,
@@ -53,6 +61,12 @@ impl Slot {
         finished: false,
         gain_l: 0.0,
         gain_r: 0.0,
+        gain: 0.0,
+        to_l: 0.0,
+        to_r: 0.0,
+        step_l: 0.0,
+        step_r: 0.0,
+        pan_left: 0,
         voice: VoiceState {
             pos: 0.0,
             pos2: 0.0,

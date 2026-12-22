@@ -650,3 +650,13 @@ def test_a_library_room_leaves_a_tail(native, tmp_path):
         assert float(np.sqrt(np.mean(tail ** 2))) > 1e-4
     finally:
         engine.close()
+
+
+def test_set_pan_rejects_non_finite(native):
+    engine = make_engine(native)
+    try:
+        engine.set_pan(1, 0.5)  # an unknown handle is ignored
+        with pytest.raises(ValueError, match="finite"):
+            engine.set_pan(1, float("nan"))
+    finally:
+        engine.close()
