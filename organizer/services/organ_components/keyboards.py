@@ -10,6 +10,7 @@ from organizer.models import (
 )
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import new_id, required_name
+from sound.spatial import DEPTHS, HEIGHTS, LEFT_RIGHT, Placement, default_height
 
 
 class KeyboardManager:
@@ -129,6 +130,24 @@ class KeyboardManager:
                     other.swell_id = None
         keyboard.swell_id = swell_id
         self._ctx.host.save()
+
+    def set_keyboard_position(self, object_id: str, axis: str, value: str) -> None:
+        """Where the keyboard stands; the default of its type is stored as None."""
+        keyboard = next(
+            (k for k in self._ctx.state.keyboards if k.object_id == object_id),
+            None,
+        )
+        if keyboard is None:
+            raise ValueError(f"Unknown keyboard: {object_id}")
+        defaults = Placement(height=default_height(keyboard.keyboard_type == "Pedal"))
+        values = {"lr": LEFT_RIGHT, "height": HEIGHTS, "depth": DEPTHS}.get(axis)
+        if values is None or value not in values:
+            raise ValueError(f"Invalid keyboard position: {axis} {value}")
+        stored = None if value == getattr(defaults, axis) else value
+        if getattr(keyboard, f"position_{axis}") == stored:
+            return
+        setattr(keyboard, f"position_{axis}", stored)
+        self._ctx.host.save_deferred()
 
     def assign_keyboard(
         self, object_id: str, device_id: str, channel: int

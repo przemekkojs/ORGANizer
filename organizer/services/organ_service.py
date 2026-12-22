@@ -215,6 +215,9 @@ class OrganService:
     def rename_keyboard(self, object_id: str, name: str) -> None:
         return self._keyboards.rename_keyboard(object_id, name)
 
+    def set_keyboard_position(self, object_id: str, axis: str, value: str) -> None:
+        return self._keyboards.set_keyboard_position(object_id, axis, value)
+
     def assign_keyboard(
         self, object_id: str, device_id: str, channel: int
     ) -> None:
@@ -534,6 +537,9 @@ class OrganService:
 
     def set_voice_synth(self, voice_id: int, params) -> None:
         return self._voices.set_voice_synth(voice_id, params)
+
+    def set_voice_width(self, voice_id: int, width: int) -> None:
+        return self._voices.set_voice_width(voice_id, width)
 
     def set_voice_sample(self, voice_id: int, ref: SampleVoiceRef | None) -> None:
         return self._voices.set_voice_sample(voice_id, ref)

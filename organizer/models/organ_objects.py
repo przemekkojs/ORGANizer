@@ -19,6 +19,8 @@ from organizer.models.engine_options import (
 )
 from organizer.models.sample_ref import SampleVoiceRef, read_sample_ref
 from organizer.models.voice_types import VoiceType
+from sound.spatial import (DEPTHS, HEIGHTS, LEFT_RIGHT, MAX_WIDTH, Placement,
+                           default_height)
 from sound.synth.params import clean_overrides
 
 logger = logging.getLogger(__name__)
@@ -36,6 +38,17 @@ COUPLER_NOTES_PER_DESTINATION = 21
 _COUPLER_SHIFT_NOTE_OFFSETS = {0: 0, 12: 1, -12: 2}
 
 
+_POSITION_VALUES = (("position_lr", LEFT_RIGHT), ("position_height", HEIGHTS),
+                    ("position_depth", DEPTHS))
+
+
+def _width(value: object) -> int:
+    """A stored width, clamped; anything else is 0."""
+    if not isinstance(value, int) or isinstance(value, bool):
+        return 0
+    return max(-MAX_WIDTH, min(MAX_WIDTH, value))
+
+
 @dataclass
 class OrganKeyboard:
     object_id: str
@@ -49,9 +62,19 @@ class OrganKeyboard:
     mixture_off: bool = False
     # Optional swell shown in this keyboard's Console header (persisted).
     swell_id: str | None = None
+    # Where the keyboard stands (sound.spatial); None = the default of its type.
+    position_lr: str | None = None
+    position_height: str | None = None
+    position_depth: str | None = None
     # Runtime only (never persisted): group switches, ON = group sounds.
     anches_on: bool = field(default=True, compare=False)
     fonds_on: bool = field(default=True, compare=False)
+
+    def placement(self) -> Placement:
+        pedal = self.keyboard_type == "Pedal"
+        return Placement(self.position_lr or "center",
+                         self.position_height or default_height(pedal),
+                         self.position_depth or "middle", pedal)
 
 
 @dataclass
@@ -106,6 +129,8 @@ class Voice:
     cancelled: bool = field(default=False, repr=False, compare=False)
     # Sampler mode: the library voice this register plays (optional, additive).
     sample: SampleVoiceRef | None = None
+    # -100..100: how far the pipes stand apart (sound.spatial).
+    width: int = 0
 
     @property
     def drawn(self) -> bool:
@@ -312,6 +337,8 @@ class OrganState:
                         else item.voice_ids
                     ),
                     **({"swell_id": item.swell_id} if item.swell_id else {}),
+                    **{key: getattr(item, key) for key, _values in _POSITION_VALUES
+                       if getattr(item, key)},
                 }
                 for item in self.keyboards
             ],
@@ -323,6 +350,7 @@ class OrganState:
                     "footage": voice.footage,
                     "anches": voice.anches,
                     **({"synth": dict(voice.synth)} if voice.synth else {}),
+                    **({"width": voice.width} if voice.width else {}),
                     "enabled": voice.enabled,
                     "crescendo_enabled": voice.crescendo_enabled,
                     "legacy_midi_message": voice.legacy_midi_message,
@@ -474,6 +502,7 @@ class OrganState:
                     footage=_footage(item.get("footage")),
                     anches=_boolean(item, "anches", False),
                     synth=clean_overrides(item.get("synth")),
+                    width=_width(item.get("width")),
                     enabled=_boolean(item, "enabled", False),
                     crescendo_enabled=_boolean(
                         item, "crescendo_enabled", False
@@ -558,6 +587,8 @@ class OrganState:
                         and item["swell_id"]
                         else None
                     ),
+                    **{key: item[key] for key, values in _POSITION_VALUES
+                       if isinstance(item.get(key), str) and item[key] in values},
                 )
             )
 
