@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from fractions import Fraction
 
 import numpy as np
@@ -34,8 +35,15 @@ def pitch_scale(f0: float, exponent: float) -> float:
     return min(3.0, max(0.4, (261.63 / f0) ** exponent))
 
 
+QUINT_GAIN = 3.0      # extra amplitude of harmonic 3 at quint 1
+NASAL_GAIN = 3.0      # extra amplitude at the formant centre at nasal 1
+NASAL_HZ = 1200.0
+NASAL_OCTAVES = 0.5   # formant width (one sigma)
+
+
 def build_pipe_data(voice_id: int, voice_type: str, note: int, frequency: float, rank: int,
-                    rank_gain: float, sample_rate: int) -> SynthData | None:
+                    rank_gain: float, sample_rate: int, quint: float = 0.0,
+                    nasal: float = 0.0) -> SynthData | None:
     f0 = frequency
     if harmonic_weight(1, f0, sample_rate) <= 0.0:
         return None
@@ -46,6 +54,10 @@ def build_pipe_data(voice_id: int, voice_type: str, note: int, frequency: float,
     phases = [rnd.uniform(0.0, 2.0 * math.pi) for _ in range(L.MAX_HARMONIC)]
     amps = [v.spectrum(n, f0) * pitch_tilt(n, f0, v.params.tilt) * cutoff_gain(v.params, note, n * f0) * 10.0 ** (jit_db[n - 1] / 20.0) * harmonic_weight(n, f0, sample_rate)
             for n in range(1, L.MAX_HARMONIC + 1)]
+    amps[2] *= 1.0 + QUINT_GAIN * quint
+    if nasal:
+        amps = [a * (1.0 + NASAL_GAIN * nasal * math.exp(-0.5 * (math.log2((i + 1) * f0 / NASAL_HZ) / NASAL_OCTAVES) ** 2))
+                for i, a in enumerate(amps)]
     power = 0.5 * sum(a * a for a in amps)
     target = TARGET_RMS * v.level * rank_gain
     scale = target / math.sqrt(power) if power > 0 else 0.0
@@ -90,11 +102,15 @@ class SynthPipe:
     """What ``Voice.pipe(note)`` returns for a synth voice."""
 
     def __init__(self, voice_id: int, voice_type: str, footage: Fraction | None, note: int,
-                 tuning: Tuning, sample_rate: int, choruses: int) -> None:
+                 tuning: Tuning, sample_rate: int, choruses: int,
+                 params: Mapping[str, float] | None = None) -> None:
         self.voice_id = voice_id
         self.voice_type = voice_type
         self.note = note
         self.sample_rate = sample_rate
+        params = params or {}
+        self.quint, self.nasal = float(params.get("quint", 0.0)), float(params.get("nasal", 0.0))
+        detune = 2.0 ** (float(params.get("detune_cents", 0.0)) / 1200.0)
         if voice_type == "mixture":
             harmonics = mixture.composition(note, footage, choruses)
             gains = mixture.rank_gains(harmonics)
@@ -102,6 +118,7 @@ class SynthPipe:
             self.ranks = tuple((h, key * h, g) for h, g in zip(harmonics, gains))
         else:
             self.ranks = ((0, tuning.pipe_frequency(note, footage), 1.0),)
+        self.ranks = tuple((h, f * detune, g) for h, f, g in self.ranks)
         self._audible = tuple(r for r in self.ranks
                               if harmonic_weight(1, r[1], sample_rate) > 0.0)
         self.audible = bool(self._audible)
@@ -116,7 +133,7 @@ class SynthPipe:
         for h, freq, gain in self._audible:
             def build(h=h, freq=freq, gain=gain):
                 return build_pipe_data(self.voice_id, self.voice_type, self.note, freq, h,
-                                       gain, self.sample_rate)
+                                       gain, self.sample_rate, self.quint, self.nasal)
             out.append(Layer(("synth", self.voice_id, self.note, h), build,
                              freq / self.sample_rate, 1.0))
         return tuple(out)

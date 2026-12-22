@@ -31,7 +31,13 @@ PARAM_SPECS: dict[str, ParamSpec] = {
     "release": ParamSpec(0.25, 4.0, 1.0, "Release time", advanced=True),
     "progression": ParamSpec(-1.0, 1.0, 0.0, "Bass-treble progression", advanced=True),
     "choruses": ParamSpec(0, 6, 0, "Mixture choruses (0 = auto)", advanced=True, integer=True),
+    "detune_cents": ParamSpec(-30.0, 30.0, 0.0, "Detune", advanced=True),
+    "quint": ParamSpec(0.0, 1.0, 0.0, "Quint", advanced=True),
+    "nasal": ParamSpec(0.0, 1.0, 0.0, "Nasal", advanced=True),
 }
+
+# Built into the pipe tables: a change rebuilds the voice's pipes.
+BUILT_PARAMS = ("detune_cents", "quint", "nasal")
 
 BRIGHT_DB_PER_BAND = 5.0
 SHARP_DB = 3.0

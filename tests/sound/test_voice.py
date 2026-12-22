@@ -42,3 +42,11 @@ def test_set_synth_reports_chorus_changes_only_for_mixtures():
     assert len(mix.pipe(48).ranks) == 5
     p = Voice(2, "P", "principal", Fraction(8), 44100)
     assert p.set_synth({"choruses": 5}) is False
+
+
+@pytest.mark.parametrize("name", ["detune_cents", "quint", "nasal"])
+def test_timbre_params_rebuild_pipes(name):
+    v = Voice(1, "P", "principal", Fraction(8), 48000)
+    first = v.pipe(60)
+    assert v.set_synth({name: 0.5}) is True and v.pipe(60) is not first
+    assert v.set_synth({}) is True

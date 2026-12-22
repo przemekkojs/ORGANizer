@@ -125,3 +125,32 @@ def test_mixture_pipe_builds_a_non_integer_rank():
 def test_integer_ranks_keep_their_random_sequence():
     expected = random.Random((7 * 1_000_003 + 3 * 1009 + 60) ^ VARIATION_SALT).random()
     assert pipe_random(7, 3, 60).random() == expected
+
+
+def _pipe(**params):
+    return SynthPipe(1, "principal", Fraction(8), 60, EQUAL_440, 48000, 0, params)
+
+
+def _harmonics(pipe):
+    tables = pipe.layers()[0].build().tables
+    return np.abs(np.fft.rfft(tables, axis=1)).sum(axis=0)[1:33]
+
+
+def test_zero_timbre_params_leave_tables_unchanged():
+    assert np.array_equal(_harmonics(_pipe()), _harmonics(_pipe(quint=0.0, nasal=0.0)))
+
+
+def test_detune_shifts_the_pipe_frequency():
+    assert _pipe(detune_cents=7.0).frequency == pytest.approx(_pipe().frequency * 2 ** (7 / 1200))
+
+
+def test_quint_raises_the_third_harmonic_at_equal_power():
+    a, b = _harmonics(_pipe()), _harmonics(_pipe(quint=1.0))
+    assert b[2] / b[0] == pytest.approx(4.0 * a[2] / a[0], rel=1e-3)
+    assert np.sum(b ** 2) == pytest.approx(np.sum(a ** 2), rel=1e-3)
+
+
+def test_nasal_lifts_harmonics_around_1200_hz():
+    a, b = _harmonics(_pipe()), _harmonics(_pipe(nasal=1.0))
+    assert b[4] / b[0] > 2.0 * a[4] / a[0]  # 5 x 261.6 Hz
+    assert np.sum(b ** 2) == pytest.approx(np.sum(a ** 2), rel=1e-3)

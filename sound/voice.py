@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from fractions import Fraction
 
-from sound.synth.params import choruses_for, clean_params
+from sound.synth.params import BUILT_PARAMS, choruses_for, clean_params
 from sound.synth.pipe import SynthPipe
 from sound.tuning import EQUAL_440, Tuning
 
@@ -34,7 +34,7 @@ class Voice:
         if p is None:
             p = self._cache[note] = SynthPipe(
                 self.voice_id, self.voice_type, self.footage, note, self.tuning,
-                self.sample_rate, self.choruses)
+                self.sample_rate, self.choruses, self.synth)
         return p
 
     def update(self, name=_UNSET, voice_type=_UNSET, footage=_UNSET) -> None:
@@ -48,12 +48,14 @@ class Voice:
         self._cache.clear()
 
     def set_synth(self, params: Mapping[str, float] | None) -> bool:
-        """Store the parameters; ``True`` when the pipes must be rebuilt (a mixture
-        whose chorus count changed). Other parameters are live and need no rebuild."""
+        """Store the parameters; ``True`` when the pipes must be rebuilt (a built-in
+        parameter or a mixture's chorus count changed). The others are live."""
+        built = [self.synth.get(k) for k in BUILT_PARAMS]
         self.synth = clean_params(params or {})
+        retimbred = built != [self.synth.get(k) for k in BUILT_PARAMS]
         choruses = choruses_for(self.footage, self.synth)
-        rebuild = choruses != self.choruses and self.voice_type == "mixture"
-        if choruses != self.choruses:
+        rebuild = retimbred or (choruses != self.choruses and self.voice_type == "mixture")
+        if retimbred or choruses != self.choruses:
             self._cache.clear()
         self.choruses = choruses
         return rebuild
