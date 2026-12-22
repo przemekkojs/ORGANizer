@@ -196,9 +196,11 @@ def test_key_sounds_both_drawn_voices_at_their_footage(rig):
     floor = float(np.median(s))
     assert rig.peak(s, C4) > 100 * floor
     assert rig.peak(s, QUINT) > 100 * floor
-    # The Quinte (pure sine) dominates 3 x C4 over the Principal's 3rd harmonic.
-    assert rig.peak(s, QUINT) > rig.peak(s, C4)
-    assert int(np.argmax(s)) == pytest.approx(QUINT, abs=2)
+    # 3 x C4 is the Quinte's own pitch, far above the Principal's 3rd harmonic.
+    # (Same note, same place: the two voices share one stereo position.)
+    rig.organ.set_voice_enabled(rig.quint.voice_id, False)
+    rig.sync()
+    assert rig.peak(s, QUINT) > 3 * rig.peak(rig.spectrum(), QUINT)
 
     rig.play("Great", on=False)
     assert rig.peak(rig.spectrum(), C4) < 1e-6

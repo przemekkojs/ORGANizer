@@ -137,7 +137,7 @@ class VoiceManager:
         if voice.width == width:
             return
         voice.width = width
-        self._ctx.host.save_deferred()
+        self._ctx.host.save_profile_deferred()
 
     def set_voice_sample(self, voice_id: int, ref) -> None:
         """Model change only (no MIDI request, no save), like ``update_voice``."""

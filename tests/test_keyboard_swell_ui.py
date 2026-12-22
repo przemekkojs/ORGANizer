@@ -59,14 +59,16 @@ def test_choosing_none_clears_it(env):
 def test_device_and_swell_combos_share_one_row(env):
     from PySide6.QtWidgets import QApplication
 
+    from organizer.ui.widgets.device_combo import DeviceComboBox
+
     window, _, _ = env
     window.resize(1200, 800)
     window.show()
     window.tab_widget.setCurrentIndex(1)  # Keyboards
     QApplication.processEvents()
     swell = _combo(window)
-    device = window.findChildren(QComboBox)
-    device = [c for c in device if c is not swell and c.parent() is swell.parent()]
+    device = [c for c in window.findChildren(DeviceComboBox)
+              if c.parent() is swell.parent()]
     assert device, "device combo missing"
     centre = lambda w: w.mapTo(window, w.rect().center())  # noqa: E731
     assert abs(centre(device[-1]).y() - centre(swell).y()) <= 2

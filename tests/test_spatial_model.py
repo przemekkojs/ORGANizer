@@ -103,3 +103,39 @@ def test_deferred_changes_reach_the_profile_with_version_7(tmp_path):
     assert reloaded.state.voices[voice.voice_id].width == -40
     assert _keyboard(reloaded.state, great.object_id).position_depth == "near"
     assert reloaded.profile_store.VERSION == 7
+
+
+def _with_profile(tmp_path):
+    organ = OrganService(tmp_path / "organizer.json")
+    profile = organ.create_empty_profile("P")
+    great = organ.add_keyboard("Great", "Manual", "great-device")
+    voice = organ.add_voice(great.object_id, "Principal")
+    organ.save_profile()
+    return organ, profile, great.object_id, voice.voice_id
+
+
+def _reopened(tmp_path, voice_id, keyboard_id):
+    state = OrganService(tmp_path / "organizer.json").state
+    return state.voices[voice_id].width, _keyboard(state, keyboard_id).position_lr
+
+
+def test_width_and_position_survive_a_restart_of_an_active_profile(tmp_path):
+    organ, _profile, keyboard_id, voice_id = _with_profile(tmp_path)
+    organ.set_voice_width(voice_id, 60)
+    organ.set_keyboard_position(keyboard_id, "lr", "left")
+    organ.flush()  # what closing the window does
+    assert _reopened(tmp_path, voice_id, keyboard_id) == (60, "left")
+
+
+def test_a_position_is_written_at_once(tmp_path):
+    organ, _profile, keyboard_id, voice_id = _with_profile(tmp_path)
+    organ.set_keyboard_position(keyboard_id, "lr", "right")
+    assert _reopened(tmp_path, voice_id, keyboard_id) == (0, "right")
+
+
+def test_switching_profiles_keeps_the_width(tmp_path):
+    organ, profile, _keyboard_id, voice_id = _with_profile(tmp_path)
+    organ.set_voice_width(voice_id, -30)
+    organ.create_empty_profile("Other")
+    organ.load_profile(profile)
+    assert organ.state.voices[voice_id].width == -30

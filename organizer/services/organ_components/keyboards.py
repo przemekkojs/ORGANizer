@@ -147,7 +147,10 @@ class KeyboardManager:
         if getattr(keyboard, f"position_{axis}") == stored:
             return
         setattr(keyboard, f"position_{axis}", stored)
-        self._ctx.host.save_deferred()
+        # A setting, like the tuning: into the active profile at once.
+        self._ctx.host.save()
+        if self._ctx.host.active_profile_id is not None:
+            self._ctx.host._persist_active_profile()
 
     def assign_keyboard(
         self, object_id: str, device_id: str, channel: int

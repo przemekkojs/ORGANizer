@@ -641,15 +641,24 @@ class OrganService:
         return self._midi_assignments._prune_midi_assignments()
 
     _dirty = False
+    _profile_dirty = False
 
     def save_deferred(self) -> None:
         """Mark the state changed without writing; ``flush`` (on close) or any
         later ``save`` persists it. For high-rate changes like slider values."""
         self._dirty = True
 
+    def save_profile_deferred(self) -> None:
+        """``save_deferred`` for a sound setting that also belongs in the active
+        profile: ``flush`` writes it there."""
+        self.save_deferred()
+        self._profile_dirty = True
+
     def flush(self) -> None:
         if self._dirty:
             self.save()
+        if self._profile_dirty and self.active_profile_id is not None:
+            self._persist_active_profile()
 
     def save(self) -> None:
         self._dirty = False

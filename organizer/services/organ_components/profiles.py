@@ -29,6 +29,7 @@ class ProfileManager:
         return profiles
 
     def create_profile(self, name: str) -> str:
+        self._ctx.host.flush()
         name = required_name(name)
         self._ctx.host._sync_crescendo_routes()
         profile_id = uuid.uuid4().hex
@@ -117,6 +118,7 @@ class ProfileManager:
         return profile_id
 
     def create_empty_profile(self, name: str) -> str:
+        self._ctx.host.flush()
         name = required_name(name)
         profile_id = uuid.uuid4().hex
         config_id = uuid.uuid4().hex
@@ -180,6 +182,7 @@ class ProfileManager:
         self._ctx.profile_store.set_last_used_profile(self._ctx.active_profile_id)
 
     def load_profile(self, profile_id: str) -> None:
+        self._ctx.host.flush()
         data = self._ctx.profile_store.load_profile(profile_id)
         state_data = dict(data["state"])
         slots = data["slots"]
@@ -279,6 +282,7 @@ class ProfileManager:
         if self._ctx.active_profile_id is None or self._ctx.active_profile_name is None:
             raise ValueError("Create or load an instrument profile first")
         self._ctx.host._sync_crescendo_routes()
+        self._ctx.host._profile_dirty = False  # written below
         state_data = self._ctx.state.to_dict()
         crescendo_configs = [
             {
@@ -351,6 +355,7 @@ class ProfileManager:
         )
 
     def import_configuration(self, path: str | Path) -> None:
+        self._ctx.host.flush()
         data = ConfigStore(path).load()
         organizer = data.get("organizer", {})
         if not isinstance(organizer, dict):

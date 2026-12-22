@@ -660,3 +660,12 @@ def test_set_pan_rejects_non_finite(native):
             engine.set_pan(1, float("nan"))
     finally:
         engine.close()
+
+
+def test_bus_constants_match_the_build(native):
+    from sound import native_mixer
+
+    names = [name for name in dir(native_mixer) if name.startswith("BUS_")]
+    assert len(names) == 13
+    for name in names:
+        assert getattr(native, name) == getattr(native_mixer, name), name
