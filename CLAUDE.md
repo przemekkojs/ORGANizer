@@ -8,6 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 python -m pip install -r requirements-dev.txt   # runtime (requirements.txt: python-rtmidi, PySide6, numpy, sounddevice, psutil) + pytest, maturin (Python 3.11+)
 python tools/build_engine.py               # build the Rust sound core into native/organ_engine/build/site (needs a Rust toolchain)
 python tools/build_engine.py --check       # is that build present and current?
+python tools/build_app.py                  # Windows package in dist/ (folder + ZIP; packaging/organizer.spec; `ORGANizer.exe --self-test` checks it)
 cargo test --manifest-path native/organ_engine/Cargo.toml   # crate tests (no Python needed)
 python -m organizer.main                     # run the Qt app (also: python main.py)
 python -m pytest                             # all tests

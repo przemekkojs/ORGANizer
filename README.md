@@ -20,6 +20,33 @@ this checkout and needs a [Rust toolchain](https://rustup.rs) (1.80 or newer).
 Run it again after the engine sources change. Without a build the app runs, but
 the engine reports an error and makes no sound.
 
+## Build the Windows package
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python tools/build_engine.py
+python tools/build_app.py
+```
+
+The result is the folder `dist/ORGANizer/` and `dist/ORGANizer-<version>-win64.zip`
+(the version is `__version__` in `organizer/__init__.py`). The script refuses to
+package a missing or outdated sound engine, and asks you to close ORGANizer if
+the previous build is running.
+
+To use the package, unpack the ZIP anywhere and run `ORGANizer.exe`; Python and
+Rust are not needed. loopMIDI and Hauptwerk are installed separately. Settings,
+profiles and the voice library stay in `~/.organizer`, so an update is replacing
+the program folder.
+
+To check a package (sound engine and sample-set import) without the window:
+
+```powershell
+.\dist\ORGANizer\ORGANizer.exe --self-test report.json <sample set folder> <empty library folder>
+```
+
+The exit code is 0 when both work; `report.json` has the details. The sample set
+folder is one that contains `OrganDefinitions` and `OrganInstallationPackages`.
+
 ## loopMIDI setup
 
 ORGANizer talks to Hauptwerk through two loopMIDI ports, which replace the old
