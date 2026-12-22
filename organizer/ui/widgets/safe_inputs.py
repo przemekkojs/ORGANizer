@@ -1,11 +1,11 @@
-"""Combo and spin boxes that ignore the mouse wheel.
+"""Combo boxes, spin boxes and sliders that ignore the mouse wheel.
 
 Scrolling a panel with the pointer over one of these must scroll the panel,
 never change the setting under it. The event is ignored (even when the widget
 has focus), so Qt hands it to the parent scroll area; keys still work.
 """
-from PySide6.QtGui import QWheelEvent
-from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QSpinBox
+from PySide6.QtGui import QMouseEvent, QWheelEvent
+from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QSlider, QSpinBox
 
 
 class SafeComboBox(QComboBox):
@@ -35,3 +35,14 @@ class SafeDoubleSpinBox(QDoubleSpinBox):
 
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
         event.ignore()
+
+
+class SafeSlider(QSlider):
+    """Also returns to 0 on a double click."""
+
+    def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
+        event.ignore()
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        self.setValue(0)
+        event.accept()

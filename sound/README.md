@@ -56,10 +56,11 @@ audio thread, so changes are heard on held notes without a rebuild.
 - `sources.py`: `TableData` (table, attack, release), `SynthData` (tables, statics, block, sample rate) and `Layer` (source key,
   builder, rate, gain, pan); a pipe's `layers()` returns what it plays.
 - `native.py`: `load_native()` / `create_engine()` import the build from
-  `native/organ_engine/build/site` and check `API_VERSION` (6)
+  `native/organ_engine/build/site` and check `API_VERSION` (8)
   (`NativeEngineUnavailable` otherwise); `source_hash()` detects stale builds.
 - `native_mixer.py`: `NativeMixer(engine, sample_rate, max_polyphony)` with
-  `note_on(key, pipe, gain=DEFAULT_GAIN)`, `note_off`, `release_all`,
+  `note_on(key, pipe, gain=DEFAULT_GAIN, pan=0.0)`, `set_pan(key, pan)` (held keys),
+  `set_placement(keyboard_id, cues)`, `note_off`, `release_all`,
   `set_master`, `set_max_polyphony`, `prepare(pipe)` (upload without starting),
   `set_param_block(block, values, glide=True)`, `set_modulation(keyboard_id, swell,
   tremolo)`, `release_bus`, `remove_sources(predicate)` and `close`. Each
@@ -74,6 +75,18 @@ audio thread, so changes are heard on held notes without a rebuild.
   buffer-descriptor allocation and an uncontended read lock, and waiting on the
   render threads yields the CPU after 20 us.
 
+## Placement
+
+`spatial.py` (numpy-free) holds every number: `pipe_pan(note, width, offset)`
+(C side left, C# side right, one step of 100 further out per note pair below 96;
+width 100 adds 70, width -100 is the centre) and `bus_cues(Placement)` (gain,
+200 Hz and 4 kHz shelves, delay, reverb send, pan offset; a pedal keyboard gets
++4 dB and +4 dB of bass). The pan is per pipe: `Engine.start(..., pan)`, and
+`set_pan(handle, pan)` moves a sounding one over 20 ms. The engine's balance law
+keeps the power of a centred pipe. The rest is per keyboard bus
+(`BUS_LOW_SHELF`, `BUS_HIGH_SHELF`, `BUS_DELAY` up to 20 ms, `BUS_SEND`, and
+`BUS_GAIN`); the delay changes by cross-fading, without a pitch glide.
+
 ## Protocol and core
 
 - `protocol.py`: frozen, picklable messages. App -> engine: `VoiceAdded`,
@@ -82,8 +95,9 @@ audio thread, so changes are heard on held notes without a rebuild.
   `AudioConfigChanged` (device, buffer size, driver), `ReleaseAll` (release
   every pipe and forget held notes; voices, keyboards and the drawn state
   stay), `TuningChanged` (A4, temperament), `ModulationChanged` (per keyboard
-  `KeyboardModulation`: swell, `None` = open; tremolo), `Shutdown`, `FullSync`
-  (also `tuning`, `modulation`, `mode`, `reverb`), `ReverbChanged(reverb_id, dry, room)`
+  `KeyboardModulation`: swell, `None` = open; tremolo), `PlacementChanged` (per
+  keyboard `KeyboardPlacement`; voices carry their `width`), `Shutdown`, `FullSync`
+  (also `tuning`, `modulation`, `mode`, `reverb`, `placement`), `ReverbChanged(reverb_id, dry, room)`
   (bank id `none` / `builtin:<size>` / `library:<id>`, levels 0..100). Engine -> app: `Stage`, `Ready`, `Failed`
   (fatal), `StreamStatus(open, error, driver)`,
   `Stats(active_pipes, underruns, limiter_active)`.
@@ -101,7 +115,8 @@ audio thread, so changes are heard on held notes without a rebuild.
 
 `organ_engine` has one stereo partitioned-FFT convolver (partition = `BLOCK`
 = 1024 frames, so the wet signal is ~21 ms late), after the bus sum and before
-master: `out = dry * sum + room * convolve(sum)`. `reverb/spec.py`
+master: `out = dry * sum + room * convolve(sends)`, where each bus adds itself
+times its send to `sends`. `reverb/spec.py`
 (`ReverbSpec`, `BUILTIN_SPECS`), `reverb/generate.py` (`generate_impulse`:
 band-split noise with an RT60 per band, deterministic, unit energy, at most
 10 s) and `reverb/bank.py` (`ReverbEntry`, `builtin_entries`). Changing the room

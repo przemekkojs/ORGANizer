@@ -1,4 +1,7 @@
-from PySide6.QtWidgets import QCheckBox, QLabel, QPushButton, QWidget
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QWheelEvent
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QCheckBox, QLabel, QPushButton, QSlider, QWidget
 
 from organizer.models import VoiceType
 from organizer.ui.widgets.console_toggle import GroupSwitchTile
@@ -157,5 +160,60 @@ def test_tremolo_toggle_is_midi_assignable(tmp_path):
         assert opened == [
             (midi_control_id("tremolo", great.object_id), "Great: Tremolo")
         ]
+    finally:
+        _close(window, midi)
+
+
+def _sliders(window, voice_id):
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    return window.findChildren(QSlider, f"voice-width-{voice_id}")
+
+
+def test_voice_row_has_a_width_slider_that_sets_the_width(tmp_path, monkeypatch):
+    _app, organ, midi, window, _great, _s, reed, *_ = _build(tmp_path)
+    try:
+        organ.set_voice_width(reed.voice_id, -20)
+        window._render_all()
+        slider, = _sliders(window, reed.voice_id)
+        assert (slider.minimum(), slider.maximum(), slider.value()) == (-100, 100, -20)
+        value = slider.parent().findChild(QLabel, "voice-width-value")
+        assert value.text() == "-20"
+        synced = []
+        monkeypatch.setattr(window.sound_service, "sync", lambda: synced.append(True))
+        window.reset_render_stats()
+        slider.setValue(60)
+        assert reed.width == 60 and value.text() == "60" and synced
+        assert not window.render_stats
+    finally:
+        _close(window, midi)
+
+
+def test_width_sliders_of_a_shared_voice_stay_in_step(tmp_path):
+    _app, organ, midi, window, _great, swell, reed, *_ = _build(tmp_path)
+    try:
+        organ.assign_voice(swell.object_id, reed.voice_id)
+        window._render_all()
+        first, second = _sliders(window, reed.voice_id)
+        first.setValue(45)
+        assert second.value() == 45
+        assert second.parent().findChild(QLabel, "voice-width-value").text() == "45"
+        QTest.mouseDClick(second, Qt.MouseButton.LeftButton)
+        assert (first.value(), second.value(), reed.width) == (0, 0, 0)
+    finally:
+        _close(window, midi)
+
+
+def test_width_slider_ignores_the_wheel(tmp_path):
+    _app, organ, midi, window, _great, _s, reed, *_ = _build(tmp_path)
+    try:
+        slider, = _sliders(window, reed.voice_id)
+        event = QWheelEvent(
+            QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, 120),
+            Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase, False)
+        slider.wheelEvent(event)
+        assert slider.value() == 0 and not event.isAccepted()
     finally:
         _close(window, midi)

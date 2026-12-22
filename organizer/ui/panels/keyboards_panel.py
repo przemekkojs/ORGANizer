@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 
 from midi.device import MidiDeviceInfo
 from organizer.ui.render_scope import Panel
+from sound.spatial import DEPTHS, HEIGHTS, LEFT_RIGHT
 from organizer.models import is_assigned
 from organizer.ui.dialogs.messages import ask_text
 from organizer.models import (
@@ -100,11 +101,44 @@ class KeyboardsPanel:
                     self._change_keyboard_swell(item, combo.currentData())
             )
             layout.addLayout(row)
+            layout.addLayout(self._position_row(keyboard))
             device_combo.currentIndexChanged.connect(
                 lambda _index, item=keyboard, combo=device_combo:
                     self._change_keyboard_device(item, combo.selected_device_id)
             )
             self.keyboard_body.addWidget(card)
+
+    def _position_row(self, keyboard: OrganKeyboard) -> QHBoxLayout:
+        """Where the keyboard stands (sound.spatial)."""
+        placement = keyboard.placement()
+        row = QHBoxLayout()
+        for axis, title, values in (
+                ("lr", "Left-right", LEFT_RIGHT),
+                ("height", "Height", HEIGHTS),
+                ("depth", "Depth", DEPTHS)):
+            combo = SafeComboBox()
+            combo.setObjectName(f"keyboard-position-{axis}")
+            for value in values:
+                combo.addItem(value.capitalize(), value)
+            combo.setCurrentIndex(combo.findData(getattr(placement, axis)))
+            combo.currentIndexChanged.connect(
+                lambda _index, item=keyboard, axis_item=axis, box=combo:
+                    self._change_keyboard_position(item, axis_item, box.currentData())
+            )
+            row.addWidget(QLabel(title))
+            row.addWidget(combo, 1)
+        return row
+
+    def _change_keyboard_position(
+        self, keyboard: OrganKeyboard, axis: str, value: str
+    ) -> None:
+        # Only its own combo shows the position: nothing to render.
+        if self._perform(
+            lambda: self.organ_service.set_keyboard_position(
+                keyboard.object_id, axis, value
+            )
+        ):
+            self.sound_service.sync()
 
     def _render_couplers(self) -> None:
         state = self.organ_service.state

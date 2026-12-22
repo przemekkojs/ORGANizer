@@ -357,6 +357,22 @@ in this session (slider, MIDI or General Swell) and its **Tremolo** switch adds 
 
 The sound is chosen per profile in **Simulation** (Synthesizer, Sampler or Off). A4 (380-480 Hz) and the temperament tune the keys.
 
+### Where the pipes stand
+
+Every voice stands like an organ case, on a C side (even notes, left) and a C#
+side (odd notes, right), the largest pipes outermost. The **Width** slider of a
+voice in Registers (-100..100, double-click: 0) pushes its pipes further apart
+or, below 0, draws them to the centre. It is one value per voice, on every
+keyboard that carries it.
+
+Each card on the Keyboards tab places its keyboard: **Left-right** (Left,
+Center, Right) moves it across the stereo image, **Height** (Bottom, Middle,
+Top) and **Depth** (Near, Middle, Far) change its level, tone and a delay of a
+few milliseconds; a far keyboard also reaches the reverb more. Everything is
+centred by default and a Pedal keyboard stands at the bottom. A Pedal keyboard
+is also louder, overall and in the bass. All of this applies to the Synthesizer
+and the Sampler.
+
 It also works without Hauptwerk: while the loopMIDI ports are missing and the
 Simulation is not Off, registers, Generals and Crescendo change in the app at once,
 and nothing is sent to or awaited from Hauptwerk (assigned devices still

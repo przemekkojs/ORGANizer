@@ -96,6 +96,7 @@ class MainWindow(
         self.setWindowIcon(QIcon(str(Path(__file__).resolve().parent / "favicon.ico")))
         self._controller_views: dict[str, tuple[QSlider, QLabel]] = {}
         self._voice_toggles: dict[int, list[QCheckBox]] = {}
+        self._width_controls: dict[int, list[tuple[QSlider, QLabel]]] = {}
         self._synth_dialogs: dict[int, SynthParamsDialog] = {}
         self._canceler_toggles: dict[
             tuple[str, str], list[GroupSwitchTile]
@@ -590,6 +591,7 @@ class MainWindow(
         if panel is Panel.VOICES:
             return (
                 self._voice_toggles,
+                self._width_controls,
                 self._canceler_toggles,
                 self._tremolo_toggles,
                 self._coupler_toggles,

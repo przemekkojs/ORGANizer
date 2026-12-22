@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from organizer.ui.render_scope import Panel
+from sound.spatial import MAX_WIDTH
 from organizer.ui.dialogs.messages import ask_item, show_warning
 from organizer.models import (
     OrganKeyboard,
@@ -28,6 +29,10 @@ from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
 from organizer.ui.dialogs.synth_params_dialog import SynthParamsDialog
 from organizer.ui.dialogs.voice_dialog import VoiceDialog
 from organizer.ui.widgets.console_toggle import SWITCHES, GroupSwitchTile
+from organizer.ui.widgets.safe_inputs import SafeSlider
+
+_WIDTH_SLIDER_PX = 140
+
 
 class VoicesPanel:
     def _render_voices(self) -> None:
@@ -254,9 +259,40 @@ class VoicesPanel:
         marker = self._silent_marker(voice)
         if marker is not None:
             layout.addWidget(marker)
+        self._add_width_slider(layout, voice)
         layout.addWidget(edit)
         layout.addWidget(remove)
         return row
+
+    def _add_width_slider(self, layout: QHBoxLayout, voice: Voice) -> None:
+        slider = SafeSlider(Qt.Orientation.Horizontal)
+        slider.setObjectName(f"voice-width-{voice.voice_id}")
+        slider.setRange(-MAX_WIDTH, MAX_WIDTH)
+        slider.setValue(voice.width)
+        slider.setFixedWidth(_WIDTH_SLIDER_PX)
+        slider.setToolTip("How far the pipes stand apart. Double-click: 0.")
+        value = QLabel(str(voice.width))
+        value.setObjectName("voice-width-value")
+        value.setMinimumWidth(value.fontMetrics().horizontalAdvance("-100"))
+        value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        slider.valueChanged.connect(
+            lambda width, voice_id=voice.voice_id: self._width_changed(voice_id, width))
+        self._width_controls.setdefault(voice.voice_id, []).append((slider, value))
+        layout.addWidget(QLabel("Width"))
+        layout.addWidget(slider)
+        layout.addWidget(value)
+
+    def _width_changed(self, voice_id: int, width: int) -> None:
+        if not self._perform(
+                lambda: self.organ_service.set_voice_width(voice_id, width)):
+            return
+        # A shared voice has a row on every keyboard that carries it.
+        for slider, value in self._width_controls.get(voice_id, []):
+            slider.blockSignals(True)
+            slider.setValue(width)
+            slider.blockSignals(False)
+            value.setText(str(width))
+        self.sound_service.sync()
 
     def _canceler_row(self, scope: str, scope_label: str) -> QWidget:
         """R, M, A, F tiles: R/M checked = engaged (silencing), A/F checked =

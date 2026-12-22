@@ -150,6 +150,14 @@ def change_keyboard_swell(w, o, mp, _t):
     w._change_keyboard_swell(_keyboard(o), _swell(o).object_id)
 
 
+def change_keyboard_position(w, o, mp, _t):
+    w._change_keyboard_position(_keyboard(o), "depth", "far")
+
+
+def change_voice_width(w, o, mp, _t):
+    w._width_changed(next(iter(o.state.voices)), 40)
+
+
 def add_swell(w, o, mp, _t):
     mp.setattr(PANELS + "controllers_panel.AddControllerDialog", _Dialog)
     w._add_controller("Swell")
@@ -449,6 +457,8 @@ CASES = [
      "keyboard/host based, not device based"),
     (change_keyboard_swell, {K},
      "swell picker on the card only; the Console rebuilds via its fingerprint"),
+    (change_keyboard_position, set(), "only its own combo shows the position"),
+    (change_voice_width, set(), "the width sliders of the voice sync themselves"),
     (add_swell, {C, K},
      "Swell card; General Swell cards and keyboard swell pickers list the Swells"),
     (add_general_swell, {C}, "General Swell card on the Swells tab"),
