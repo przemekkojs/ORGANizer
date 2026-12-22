@@ -68,6 +68,7 @@ class SpectrumParams:
     harmonic_db: correction in dB for harmonics 1..len (shared by every pitch); () = none.
     level_curve_db: level of the key in dB at MIDI notes `LEVEL_KNOTS` (linear in between, flat outside); () = flat.
     cutoff_curve_hz: low-pass cutoff in Hz at MIDI notes `LEVEL_KNOTS` (log-linear in between, flat outside); () = none.
+    upper_db: harmonics above 32 (to `UPPER_HARMONIC`) at the formula's level plus this many dB; None = none.
     """
 
     slope: float = 1.0
@@ -81,6 +82,7 @@ class SpectrumParams:
     harmonic_db: tuple[float, ...] = ()
     level_curve_db: tuple[float, ...] = ()
     cutoff_curve_hz: tuple[float, ...] = ()
+    upper_db: float | None = None
 
 
 def make_spectrum(voice_type: str, p: SpectrumParams) -> Callable[[int, float], float]:
@@ -169,7 +171,7 @@ VOICINGS: dict[str, TypeVoicing] = {
         (50, 34, 20, 12), (0, 0, 0.4, 1.0), 40, 130,
         0.06, 6, 5, 20, 0.014, 8, 1, 0.7, 1.5, (0.3, 0.9), 0.6, 0.025),
     "reed": TypeVoicing(
-        "reed", 1.1, SpectrumParams(slope=1.116, tilt=0.4215, formant_hz=2484, formant_width_hz=1931, formant_gain=4.489, harmonic_db=(-2.259, 2.27, 4.221, 4.995, 1.561, 4.189, 4.394, 2.452, -2.29, -4.262, -4.233, -2.806, -6.62, -6.971, -8.612, -7.638, -9.651, -9.917, -13.69, -13.48, -11.67, -11.33, -11.77, -11.12, -11.93, -11.13, -11.29, -8.03, -11.97, -12.5, -8.956, -13.08), level_curve_db=(2.6, 2.6, 3, 2.5, -4.4, -6.2)),
+        "reed", 1.1, SpectrumParams(upper_db=-18, slope=1.116, tilt=0.4215, formant_hz=2484, formant_width_hz=1931, formant_gain=4.489, harmonic_db=(-2.259, 2.27, 4.221, 4.995, 1.561, 4.189, 4.394, 2.452, -2.29, -4.262, -4.233, -2.806, -6.62, -6.971, -8.612, -7.638, -9.651, -9.917, -13.69, -13.48, -11.67, -11.33, -11.77, -11.12, -11.93, -11.13, -11.29, -8.03, -11.97, -12.5, -8.956, -13.08), level_curve_db=(2.6, 2.6, 3, 2.5, -4.4, -6.2)),
         (8, 6, 5, 5), (0.2, 0.2, 0.1, 0), 15, 70,
         0.04, 8, 2, 8, 0.006, 6, 1, 0.5, 0.8, (0.2, 0.5), 0.3, 0.015),
     "mixture": TypeVoicing(

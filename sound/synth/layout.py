@@ -3,6 +3,7 @@
 BANDS = ((1,), (2, 3, 4), tuple(range(5, 11)), tuple(range(11, 33)))
 TABLE_LEN = 2048
 MAX_HARMONIC = 32
+UPPER_HARMONIC = 128  # with `SpectrumParams.upper_db` the fourth band table goes up to here
 
 STATIC_LEN = 23
 S_TAU0 = 0          # 0..3 attack time constant per band

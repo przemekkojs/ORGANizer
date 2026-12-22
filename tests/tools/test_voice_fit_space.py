@@ -57,3 +57,16 @@ def test_noise_can_be_switched_practically_off(voice_type):
     trial = optuna.create_study().ask()
     suggest_perceptual(trial, voice_type, VOICINGS[voice_type])
     assert trial.distributions["noise_gain"].low <= 0.001 * VOICINGS[voice_type].noise_gain * 1.001
+
+
+def test_upper_db_is_searched_only_where_the_type_has_it():
+    import optuna
+    from sound.synth.voicing import VOICINGS
+    from tools.voice_fit.space import baseline_params, suggest_perceptual
+
+    for kind, expected in (("reed", True), ("principal", False)):
+        base = VOICINGS[kind]
+        start = baseline_params(kind, base)
+        assert ("upper_db" in start) is expected
+        got = suggest_perceptual(optuna.trial.FixedTrial(start), kind, base)
+        assert got.params.upper_db == base.params.upper_db

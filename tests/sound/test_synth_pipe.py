@@ -25,7 +25,8 @@ def test_no_harmonic_reaches_nyquist_with_modulation_headroom(sr):
                     data = layer.build()
                     f0 = layer.rate * sr
                     spectrum = np.abs(np.fft.rfft(data.tables, axis=1))
-                    assert spectrum[:, 33:].max() < 1e-3 * max(spectrum.max(), 1e-9)
+                    if VOICINGS[voice_type].params.upper_db is None:
+                        assert spectrum[:, 33:].max() < 1e-3 * max(spectrum.max(), 1e-9)
                     for b in range(4):
                         for n in np.nonzero(spectrum[b] > 1e-4 * spectrum.max())[0]:
                             assert n * f0 * 2 ** (HEADROOM_CENTS / 1200) <= 0.45 * sr + 1e-6
@@ -154,3 +155,38 @@ def test_nasal_lifts_harmonics_around_1200_hz():
     a, b = _harmonics(_pipe()), _harmonics(_pipe(nasal=1.0))
     assert b[4] / b[0] > 2.0 * a[4] / a[0]  # 5 x 261.6 Hz
     assert np.sum(b ** 2) == pytest.approx(np.sum(a ** 2), rel=1e-3)
+
+
+def _reed_bins(monkeypatch, upper_db, note=36, freq=65.41):
+    import dataclasses
+    from sound.synth import voicing
+    base = VOICINGS["reed"]
+    monkeypatch.setitem(voicing.VOICINGS, "reed", dataclasses.replace(
+        base, params=dataclasses.replace(base.params, upper_db=upper_db)))
+    data = build(voice_type="reed", note=note, freq=freq)
+    return data, np.fft.rfft(data.tables, axis=1).sum(axis=0)
+
+
+def test_upper_db_adds_harmonics_above_32_and_keeps_the_lower_ones(monkeypatch):
+    plain, a = _reed_bins(monkeypatch, None)
+    full, b = _reed_bins(monkeypatch, 0.0)
+    assert np.abs(a[33:]).max() < 1e-3 * np.abs(a).max()
+    assert np.abs(b[33:129]).min() > 0 and np.abs(b[129:]).max() < 1e-3 * np.abs(b).max()
+    np.testing.assert_allclose(b[2:33] / b[1], a[2:33] / a[1], rtol=1e-4)  # same ratios and phases
+    assert np.sum(full.tables.sum(axis=0) ** 2) == pytest.approx(np.sum(plain.tables.sum(axis=0) ** 2), rel=1e-4)
+    assert np.array_equal(plain.statics, full.statics)
+
+
+def test_upper_db_scales_the_new_harmonics(monkeypatch):
+    _, a = _reed_bins(monkeypatch, 0.0)
+    _, b = _reed_bins(monkeypatch, -20.0)
+    np.testing.assert_allclose(np.abs(b[33:129] / b[1]), 0.1 * np.abs(a[33:129] / a[1]), rtol=1e-4)
+
+
+def test_upper_harmonics_stop_below_nyquist(monkeypatch):
+    _, bins = _reed_bins(monkeypatch, 0.0, note=84, freq=1046.5)
+    assert np.abs(bins[int(0.45 * 48000 / 1046.5) + 1:]).max() < 1e-3 * np.abs(bins).max()
+
+
+def test_only_reeds_have_harmonics_above_32():
+    assert {t for t, v in VOICINGS.items() if v.params.upper_db is not None} == {"reed"}

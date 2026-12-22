@@ -6,6 +6,7 @@ import dataclasses
 from sound.synth.voicing import LEVEL_KNOTS, TypeVoicing
 
 TILT_RANGE = (0.0, 1.2)
+UPPER_DB_RANGE = (-36.0, 0.0)
 SCALE = (0.5, 2.0)  # bounds are the default times these
 NO_CUTOFF_HZ = 16000.0
 NOISE_GAIN_MIN = 0.001  # x the current noise gain: -60 dB, i.e. practically none
@@ -55,6 +56,8 @@ def suggest_perceptual(trial, voice_type: str, base: TypeVoicing) -> TypeVoicing
     if all(c >= NO_CUTOFF_HZ * 0.999 for c in cutoff):
         cutoff = ()
     params = dataclasses.replace(spectral.params, cutoff_curve_hz=tuple(round(c) for c in cutoff))
+    if base.params.upper_db is not None:
+        params = dataclasses.replace(params, upper_db=trial.suggest_float("upper_db", *UPPER_DB_RANGE))
     return dataclasses.replace(
         spectral, params=params,
         noise_gain=_around_scaled(trial, "noise_gain", base.noise_gain, NOISE_GAIN_MIN, 4.0, log=True),
@@ -98,4 +101,6 @@ def baseline_params(voice_type: str, base: TypeVoicing) -> dict[str, float]:
     out["drift_amp"] = min(base.drift_amp, 0.06)
     out["detune_cents"] = min(base.detune_cents, 3.0)
     out["jitter_db"] = min(base.jitter_db, 2.0)
+    if p.upper_db is not None:
+        out["upper_db"] = min(max(p.upper_db, UPPER_DB_RANGE[0]), UPPER_DB_RANGE[1])
     return out

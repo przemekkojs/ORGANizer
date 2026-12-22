@@ -196,6 +196,12 @@ Rust test `perf_1000_synth_instances_512_frames`: p50 1.446 ms, p99 2.478 ms
 
 `Stats.peak` (engine -> app, 4x per second): the loudest output sample since the previous `Stats`, taken before the limiter (1.0 = 0 dBFS; above `0.891` the limiter is working). Rust `StatsSnapshot.output_peak_milli` is read-and-reset by `Engine.stats()`; `API_VERSION` 6.
 
+### Harmonics above 32
+
+A type with `SpectrumParams.upper_db` (reed) also gets harmonics 33..128 (`layout.UPPER_HARMONIC`), at the
+formula's level plus that many dB, inside the fourth band table, so it costs nothing while playing; only building
+the tables is slower. Low reed notes need them: at 65 Hz harmonic 32 is only 2.1 kHz.
+
 ## Voice fitting
 
 `tools/voice_fit` fits the per-type steady-state spectrum constants of `sound/synth/voicing.py`

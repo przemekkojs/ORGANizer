@@ -39,6 +39,7 @@ QUINT_GAIN = 3.0      # extra amplitude of harmonic 3 at quint 1
 NASAL_GAIN = 3.0      # extra amplitude at the formant centre at nasal 1
 NASAL_HZ = 1200.0
 NASAL_OCTAVES = 0.5   # formant width (one sigma)
+UPPER_STREAM = 1000.0  # rank offset of the random stream of harmonics above 32
 
 
 def build_pipe_data(voice_id: int, voice_type: str, note: int, frequency: float, rank: int,
@@ -54,6 +55,15 @@ def build_pipe_data(voice_id: int, voice_type: str, note: int, frequency: float,
     phases = [rnd.uniform(0.0, 2.0 * math.pi) for _ in range(L.MAX_HARMONIC)]
     amps = [v.spectrum(n, f0) * pitch_tilt(n, f0, v.params.tilt) * cutoff_gain(v.params, note, n * f0) * 10.0 ** (jit_db[n - 1] / 20.0) * harmonic_weight(n, f0, sample_rate)
             for n in range(1, L.MAX_HARMONIC + 1)]
+    if v.params.upper_db is not None:
+        # Its own random stream, so harmonics 1..32 and the statics stay as they are without it.
+        extra = pipe_random(voice_id, rank + UPPER_STREAM, note)
+        level = 10.0 ** (v.params.upper_db / 20.0)
+        for n in range(L.MAX_HARMONIC + 1, L.UPPER_HARMONIC + 1):
+            gain = 10.0 ** (extra.uniform(-v.jitter_db, v.jitter_db) / 20.0)
+            phases.append(extra.uniform(0.0, 2.0 * math.pi))
+            amps.append(v.spectrum(n, f0) * pitch_tilt(n, f0, v.params.tilt) * cutoff_gain(v.params, note, n * f0)
+                        * level * gain * harmonic_weight(n, f0, sample_rate))
     amps[2] *= 1.0 + QUINT_GAIN * quint
     if nasal:
         amps = [a * (1.0 + NASAL_GAIN * nasal * math.exp(-0.5 * (math.log2((i + 1) * f0 / NASAL_HZ) / NASAL_OCTAVES) ** 2))
@@ -63,6 +73,8 @@ def build_pipe_data(voice_id: int, voice_type: str, note: int, frequency: float,
     scale = target / math.sqrt(power) if power > 0 else 0.0
     spec = np.zeros((len(L.BANDS), L.TABLE_LEN // 2 + 1), dtype=np.complex128)
     for b, band in enumerate(L.BANDS):
+        if b == len(L.BANDS) - 1:
+            band = range(band[0], len(amps) + 1)
         for n in band:
             spec[b, n] = -0.5j * L.TABLE_LEN * amps[n - 1] * scale * complex(
                 math.cos(phases[n - 1]), math.sin(phases[n - 1]))
