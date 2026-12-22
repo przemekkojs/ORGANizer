@@ -4,7 +4,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QComboBox, QPushButton, QSlider  # noqa: E402
+from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QPushButton, QSlider  # noqa: E402
 
 from organizer.models.voice_types import VoiceType  # noqa: E402
 from organizer.services.midi_service import MidiService  # noqa: E402
@@ -117,3 +117,43 @@ def test_dialog_closes_when_the_voice_is_removed(env):
     window._refresh()
     assert voice.voice_id not in window._synth_dialogs
     assert not dialog.isVisible()
+
+
+def _named(env, name):
+    window, organ, voice, *_ = env
+    voice.name = name
+    return window, organ, voice, SynthParamsDialog(voice, organ, window.sound_service, window)
+
+
+def test_dialog_shows_the_name_preset_and_stores_nothing(env):
+    window, organ, voice, dialog = _named(env, "Dulzian")
+    assert _slider(dialog, "synth-brightness").value() == 20
+    assert _slider(dialog, "synth-volume").value() == -10
+    assert _slider(dialog, "synth-nasal").value() == 70
+    dialog.close()
+    assert voice.synth == {}
+
+
+def test_only_the_touched_parameter_is_stored(env):
+    window, organ, voice, dialog = _named(env, "Dulzian")
+    _slider(dialog, "synth-volume").setValue(-4)
+    assert voice.synth == {"volume_db": -2.0}
+    _slider(dialog, "synth-brightness").setValue(50)
+    assert voice.synth == {"volume_db": -2.0, "brightness": 0.5}
+
+
+def test_reset_returns_to_the_suggestion(env):
+    window, organ, voice, dialog = _named(env, "Dulzian")
+    _slider(dialog, "synth-brightness").setValue(80)
+    button = dialog.findChild(QPushButton, "synth-reset")
+    assert button.text() == "Reset to suggestion"
+    button.click()
+    assert voice.synth == {}
+    assert _slider(dialog, "synth-brightness").value() == 20
+
+
+def test_dialog_names_the_matched_family(env):
+    window, organ, voice, dialog = _named(env, "Principal major")
+    assert dialog.findChild(QLabel, "synth-from-name").text() == "From name: Principal, major"
+    _w, _o, _v, plain = _named(env, "Głos")
+    assert plain.findChild(QLabel, "synth-from-name").isHidden()

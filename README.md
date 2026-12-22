@@ -421,10 +421,18 @@ Registers tab and choose **Parameters...**. The dialog (one per voice, it stays
 open beside the app) has sliders for **Aggression** (attack, chiff,
 sharpness), **Brightness** (share of the upper harmonics), **Width** (stereo
 spread, slight detune, undulation) and **Volume**; **Advanced** adds noise,
-attack and release times, the bass-treble progression and, for mixtures, the
-number of choruses (Auto = by footage). Changes are heard at once, also on held
-notes, and are stored in the profile. **Reset to defaults** clears them,
+attack and release times, the bass-treble progression, **Detune** (the voice is
+tuned off concert pitch, so it undulates against other voices), **Quint**,
+**Nasal** and, for mixtures, the number of choruses (Auto = by footage). Changes are heard at once, also on held
+notes, and are stored in the profile. **Reset to suggestion** clears them,
 **Revert** restores the values the dialog opened with.
+
+A voice also sounds as its **name** suggests: `Prinzipal`, `Montre`, `Doppelgedackt`,
+`Vox Celeste`, `Krummhorn` and the other common stop names have their own settings
+(`sound/synth/presets.py`), and one suffix, `solo`, `major`, `minor` or `klein`,
+corrects them; `5x`, `5 fach` or `5 f` sets the ranks of a mixture. The dialog shows
+the matched family. A slider you move wins over the name; the others keep following it.
+Voice type and footage are never changed, and an unknown name changes nothing.
 `python -m tools.dev.render_synth --type principal --notes 36,60` renders WAV
 files of the current sound for listening.
 

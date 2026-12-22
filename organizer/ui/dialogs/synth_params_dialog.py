@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from organizer.models.voice_types import voice_label
 from organizer.ui.dialogs.base_dialog import BaseDialog
 from sound.synth.params import PARAM_SPECS, resolved
+from sound.synth.presets import effective_params, suggest
 from organizer.ui.widgets.safe_inputs import SafeComboBox
 
 # name -> (minimum, maximum, slider value -> parameter, parameter -> slider value, label text)
@@ -31,22 +32,34 @@ _SLIDERS: dict[str, tuple[int, int, Callable[[int], float], Callable[[float], in
                lambda x: f"x{x:.2f}"),
     "release": (-200, 200, lambda v: 2 ** (v / 100), lambda x: round(100 * math.log2(x)),
                 lambda x: f"x{x:.2f}"),
+    "detune_cents": (-30, 30, float, round, lambda x: f"{x:+.0f} ct"),
+    "quint": (0, 100, lambda v: v / 100, lambda x: round(x * 100), lambda x: f"{x * 100:.0f} %"),
+    "nasal": (0, 100, lambda v: v / 100, lambda x: round(x * 100), lambda x: f"{x * 100:.0f} %"),
     "progression": (-100, 100, lambda v: v / 100, lambda x: round(x * 100), lambda x: f"{x * 100:+.0f} %"),
 }
 _MAIN = ("aggression", "brightness", "width", "volume_db")
-_ADVANCED = ("noise", "attack", "release", "progression")
+_ADVANCED = ("noise", "attack", "release", "progression", "detune_cents", "quint", "nasal")
 
 
 class SynthParamsDialog(BaseDialog):
     def __init__(self, voice, organ_service, sound_service, parent=None) -> None:
         super().__init__(f"Parameters: {voice_label(voice)}", parent, modal=False)
         self.voice_id = voice.voice_id
+        self._voice = voice
         self._organ = organ_service
         self._sound = sound_service
         self._opening = dict(voice.synth)
         self._sliders: dict[str, QSlider] = {}
         self._labels: dict[str, QLabel] = {}
         self.choruses: QComboBox | None = None
+
+        found = suggest(voice.name, voice.voice_type.value, None)
+        self.from_name = QLabel()
+        self.from_name.setObjectName("synth-from-name")
+        if found:
+            self.from_name.setText("From name: " + ", ".join(filter(None, (found.family, found.suffix))))
+        self.content_layout.addWidget(self.from_name)
+        self.from_name.setVisible(found is not None)
 
         grid = QGridLayout()
         grid.setColumnStretch(1, 1)
@@ -76,13 +89,13 @@ class SynthParamsDialog(BaseDialog):
             self.choruses.addItem("Auto", 0)
             for count in range(2, 7):
                 self.choruses.addItem(str(count), count)
-            self.choruses.currentIndexChanged.connect(self._changed)
+            self.choruses.currentIndexChanged.connect(lambda _i: self._changed("choruses"))
             advanced_grid.addWidget(self.choruses, row, 1, 1, 2)
         self.advanced.setVisible(False)
         self.content_layout.addWidget(self.advanced)
         self.advanced_toggle.toggled.connect(self.advanced.setVisible)
 
-        self.reset_button = self.add_button("Reset to defaults")
+        self.reset_button = self.add_button("Reset to suggestion")
         self.reset_button.setObjectName("synth-reset")
         self.reset_button.clicked.connect(lambda: self._apply({}))
         self.revert_button = self.add_button("Revert")
@@ -99,7 +112,7 @@ class SynthParamsDialog(BaseDialog):
         slider.setRange(low, high)
         label = QLabel()
         label.setMinimumWidth(64)
-        slider.valueChanged.connect(self._changed)
+        slider.valueChanged.connect(lambda _v, n=name: self._changed(n))
         grid.addWidget(QLabel(PARAM_SPECS[name].label), row, 0)
         grid.addWidget(slider, row, 1)
         grid.addWidget(label, row, 2)
@@ -107,15 +120,15 @@ class SynthParamsDialog(BaseDialog):
         self._labels[name] = label
 
     # -- values ----------------------------------------------------------
-    def values(self) -> dict[str, float]:
-        out = {name: _SLIDERS[name][2](slider.value()) for name, slider in self._sliders.items()}
-        if self.choruses is not None:
-            out["choruses"] = float(self.choruses.currentData())
-        return out
+    def _value(self, name: str) -> float:
+        if name == "choruses":
+            return float(self.choruses.currentData())
+        return _SLIDERS[name][2](self._sliders[name].value())
 
-    def _load(self, params) -> None:
-        """Show ``params`` without sending anything."""
-        full = resolved(params)
+    def _load(self, overrides) -> None:
+        """Show what the voice sounds like with ``overrides``, without sending anything."""
+        voice = self._voice
+        full = resolved(effective_params(voice.name, voice.voice_type.value, None, overrides))
         for name, slider in self._sliders.items():
             slider.blockSignals(True)
             slider.setValue(_SLIDERS[name][3](full[name]))
@@ -130,14 +143,15 @@ class SynthParamsDialog(BaseDialog):
         for name, slider in self._sliders.items():
             self._labels[name].setText(_SLIDERS[name][4](_SLIDERS[name][2](slider.value())))
 
-    def _changed(self, *_args) -> None:
+    def _changed(self, name: str) -> None:
+        """Store the one parameter that was touched; the rest keep following the name."""
         self._update_labels()
-        self._commit(self.values())
+        self._commit({**self._voice.synth, name: self._value(name)})
 
-    def _apply(self, params) -> None:
-        self._load(params)
-        self._commit(dict(params))
+    def _apply(self, overrides) -> None:
+        self._load(overrides)
+        self._commit(dict(overrides))
 
-    def _commit(self, values: dict[str, float]) -> None:
-        self._organ.set_voice_synth(self.voice_id, values)
+    def _commit(self, overrides: dict[str, float]) -> None:
+        self._organ.set_voice_synth(self.voice_id, overrides)
         self._sound.sync_structure()

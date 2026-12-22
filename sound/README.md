@@ -36,10 +36,12 @@ audio thread, so changes are heard on held notes without a rebuild.
 
 - `layout.py` (indices, mirrors `synth.rs`), `voicing.py` (per-type constants
   and spectra; the file voicing edits go to), `params.py` (`PARAM_SPECS`,
-  `clean_params`, `live_block`, `choruses_for`), `mixture.py` (composition and
+  `clean_params`, `clean_overrides`, `live_block`, `choruses_for`), `presets.py`
+  (`suggest`, `effective_params`: the sound a stop name suggests), `mixture.py` (composition and
   breaks), `variation.py` (`pipe_random(voice, rank, note)`): numpy-free, so the
   app can import them. `pipe.py` (numpy): `build_pipe_data`, `SynthPipe`.
-- Changing type, footage or a mixture's chorus count rebuilds the voice's
+- Changing type, footage, `detune_cents`, `quint`, `nasal` (built into the pipe
+  tables) or a mixture's chorus count rebuilds the voice's
   sources (`NativeMixer.remove_sources`; held notes restart); everything else is
   a live block update. `SoundEngineCore.idle(budget_s)` builds and uploads the
   pipes of drawn voices (notes 36..96) ahead of the first key, 4 ms at most per
