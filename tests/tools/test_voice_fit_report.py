@@ -118,7 +118,8 @@ def test_jitter_keyword_added_then_replaced():
     src = render_synth.VOICING_FILE.read_text(encoding="utf-8")
     once = patched_source(src, "string", noisy_best(), noise=True)
     twice = patched_source(once, "string", dataclasses.replace(noisy_best(), jitter_db=0.3), noise=True)
-    assert once.count("jitter_db=") == 1 and twice.count("jitter_db=") == 1
+    had = src.count("jitter_db=")  # other types may already carry it
+    assert once.count("jitter_db=") == had + 1 and twice.count("jitter_db=") == had + 1
     assert evaluated(twice, "string").jitter_db == pytest.approx(0.3)
 
 
@@ -126,7 +127,7 @@ def test_default_call_unchanged_without_noise_flag():
     src = render_synth.VOICING_FILE.read_text(encoding="utf-8")
     best = result_for("string", slope=1.5).best
     assert patched_source(src, "string", best) == patched_source(src, "string", best, noise=False)
-    assert "jitter_db=" not in patched_source(src, "string", best)
+    assert patched_source(src, "string", best).count("jitter_db=") == src.count("jitter_db=")
 
 
 def test_noise_patch_applies(tmp_path):

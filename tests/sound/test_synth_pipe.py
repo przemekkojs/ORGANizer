@@ -102,7 +102,9 @@ def test_tuning_moves_every_rank():
 
 
 def test_default_jitter_db():
-    assert all(v.jitter_db == 0.8 for v in VOICINGS.values())
+    fitted = {"principal", "mixture"}  # these carry a fitted value
+    assert all(v.jitter_db == 0.8 for t, v in VOICINGS.items() if t not in fitted)
+    assert all(0.0 < VOICINGS[t].jitter_db < 3.0 for t in fitted)
 
 
 def test_jitter_zero_changes_tables(monkeypatch):

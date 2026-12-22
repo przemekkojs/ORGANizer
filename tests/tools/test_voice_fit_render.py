@@ -49,7 +49,7 @@ def test_context_restores_state():
         assert voicing.VOICINGS["principal"].detune_cents == 0.0
         assert voicing.VOICINGS["principal"].jitter_db == 0.0
     assert voicing.VOICINGS["principal"] is before
-    assert before.jitter_db == voicing.HARMONIC_JITTER_DB
+    assert before.jitter_db > 0.0
 
 
 def test_render_unclean_keeps_drift():

@@ -552,7 +552,7 @@ def test_brightness_raises_upper_energy(native):
         finally:
             engine.close()
     db = 10 * np.log10(results[1.0][0] / results[0.0][0])
-    assert db > 8, db  # 10 before the fitted (steeper) principal spectrum
+    assert db > 6, db  # 10, then 8 as fits made the principal steeper and added a low-pass curve
     assert abs(20 * np.log10(results[1.0][1] / results[0.0][1])) < 1.5
 
 
