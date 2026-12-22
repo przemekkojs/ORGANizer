@@ -45,7 +45,7 @@ class SynthParamsDialog(BaseDialog):
     def __init__(self, voice, organ_service, sound_service, parent=None) -> None:
         super().__init__(f"Parameters: {voice_label(voice)}", parent, modal=False)
         self.voice_id = voice.voice_id
-        self._voice = voice
+        self.voice = voice
         self._organ = organ_service
         self._sound = sound_service
         self._opening = dict(voice.synth)
@@ -125,9 +125,13 @@ class SynthParamsDialog(BaseDialog):
             return float(self.choruses.currentData())
         return _SLIDERS[name][2](self._sliders[name].value())
 
+    def _current(self):
+        """The voice as the state holds it now: loading a config or a profile replaces the objects."""
+        return self._organ.state.voices.get(self.voice_id, self.voice)
+
     def _load(self, overrides) -> None:
         """Show what the voice sounds like with ``overrides``, without sending anything."""
-        voice = self._voice
+        voice = self._current()
         full = resolved(effective_params(voice.name, voice.voice_type.value, None, overrides))
         for name, slider in self._sliders.items():
             slider.blockSignals(True)
@@ -146,7 +150,7 @@ class SynthParamsDialog(BaseDialog):
     def _changed(self, name: str) -> None:
         """Store the one parameter that was touched; the rest keep following the name."""
         self._update_labels()
-        self._commit({**self._voice.synth, name: self._value(name)})
+        self._commit({**self._current().synth, name: self._value(name)})
 
     def _apply(self, overrides) -> None:
         self._load(overrides)

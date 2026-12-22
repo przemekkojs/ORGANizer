@@ -53,3 +53,26 @@ def test_hand_values_win_even_at_the_default():
     got = effective_params("Dulzian", "reed", None, {"brightness": 0.5, "volume_db": 2.0})
     assert "brightness" not in got and got["volume_db"] == 2.0 and got["nasal"] == 0.7
     assert effective_params("Głos", "reed", None, {}) == {}
+
+
+@pytest.mark.parametrize("name", ["Stopped Diapason", "Stop'd Diapason", "Stopt Diapason", "Stop Diapason",
+                                  "Diapason Stopped", "Diapason Bouché", "Stopped-Diapason"])
+def test_stopped_diapason_spellings_are_not_principals(name):
+    assert suggest(name, "flute", None) is None
+
+
+@pytest.mark.parametrize("name,count", [
+    ("Cornet V", 5), ("Scharf IV", 4), ("Mixtur VI", 6), ("II. Mixtur IV 2'", 4), ("Mixtur 5-fach", 5),
+    ("Mixtur 12 fach", 6), ("Mixtur 10x", 6), ("Mixtur", 4)])
+def test_rank_count_notations(name, count):
+    assert suggest(name, "mixture", Fraction(2)).params["choruses"] == count
+
+
+@pytest.mark.parametrize("name,family", [
+    ("Trompette harm.", "Trompette harmonique"), ("Flute harm.", "Flute harmonique"),
+    ("Flûte Traversière", "Traversflöte"), ("Flute trav.", "Traversflöte"), ("Travers-Flöte", "Traversflöte"),
+    ("Holz-Flöte", "Holzflöte"), ("Doppel-Gedackt", "Doppelgedackt"), ("Sub-Bass", "Subbass"),
+    ("Echo-Bass", "Echobass"), ("Äoline", "Aeoline"), ("Æoline", "Aeoline"), ("Vox Cœlestis", "Vox Celeste"),
+    ("Vox caelestis", "Vox Celeste")])
+def test_abbreviations_hyphens_and_ligatures(name, family):
+    assert suggest(name, "flute", None).family == family

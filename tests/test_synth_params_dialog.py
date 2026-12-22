@@ -1,4 +1,5 @@
 """Register context menu and the live Parameters dialog."""
+import dataclasses
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -157,3 +158,20 @@ def test_dialog_names_the_matched_family(env):
     assert dialog.findChild(QLabel, "synth-from-name").text() == "From name: Principal, major"
     _w, _o, _v, plain = _named(env, "Głos")
     assert plain.findChild(QLabel, "synth-from-name").isHidden()
+
+
+def test_an_edit_goes_to_the_current_voice_after_the_state_is_replaced(env):
+    window, organ, voice, *_ = env
+    dialog = SynthParamsDialog(voice, organ, window.sound_service, window)
+    current = dataclasses.replace(voice, synth={"brightness": 0.8})
+    organ.state.voices[voice.voice_id] = current
+    _slider(dialog, "synth-volume").setValue(-4)
+    assert current.synth == {"brightness": 0.8, "volume_db": -2.0}
+
+
+def test_dialog_of_a_replaced_voice_is_closed(env):
+    window, organ, voice, *_ = env
+    window._open_synth_params(voice)
+    organ.state.voices[voice.voice_id] = dataclasses.replace(voice)
+    window._close_stale_synth_dialogs()
+    assert voice.voice_id not in window._synth_dialogs

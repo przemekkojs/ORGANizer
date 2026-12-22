@@ -34,9 +34,9 @@ _FAMILIES = (
     _family("Scharf", r"\bscharff?\b", br=0.08, choruses=3),
     _family("Cymbel", r"\b(?:cymbel|zimbel)", vol=-1, br=0.12, choruses=3),
     _family("Cornett", r"\bcornett?\b", choruses=3),
-    _family("Vox Celeste", r"\b(?:celeste|c(?:o|oe)elestis|celestis)\b", vol=-9, br=-0.12, ag=-0.15, detune_cents=7),
+    _family("Vox Celeste", r"\b(?:celeste|c(?:o|oe|a|ae)?elestis)\b", vol=-9, br=-0.12, ag=-0.15, detune_cents=7),
     _family("Vox Humana", r"\bvo(?:x|ix) huma(?:na|ine)\b", vol=-7, nasal=1.0, detune_cents=7),
-    _family("Trompette harmonique", r"\btromp\w* harmoni|\bharmonic trumpet\b", vol=-1, br=-0.08, ag=-0.05),
+    _family("Trompette harmonique", r"\btromp\w* harm(?:oni|\b)|\bharmonic trumpet\b", vol=-1, br=-0.08, ag=-0.05),
     _family("Trompette", r"\b(?:trompet|trumpet)", vol=1, br=0.12, ag=0.10),
     _family("Clairon", r"\bclairon\b", vol=1, br=0.20, ag=0.10),
     _family("Bombarde", r"\b(?:bombard|posaun)", vol=4, br=-0.18, ag=0.15, wd=0.10),
@@ -46,8 +46,8 @@ _FAMILIES = (
     _family("Fagott", r"\bfagott?\b", vol=-1, br=-0.20),
     _family("Dulzian", r"\b(?:dulzian|dulcian\b|rankett)", vol=-5, br=-0.30, nasal=0.7),
     _family("Regal", r"\bregal", vol=-7, nasal=1.0),
-    _family("Flute harmonique", rf"\b{_FLOTE}e? harmoni|\bharmonic flute\b", vol=1, br=0.05, ag=0.20, wd=0.10),
-    _family("Traversflöte", rf"\btravers ?{_FLOTE}", br=0.12, ag=0.20),
+    _family("Flute harmonique", rf"\b{_FLOTE}e? harm(?:oni|\b)|\bharmonic flute\b", vol=1, br=0.05, ag=0.20, wd=0.10),
+    _family("Traversflöte", rf"\btravers ?{_FLOTE}|\b{_FLOTE}e? trav(?:ers|\b)", br=0.12, ag=0.20),
     _family("Holzflöte", rf"\b(?:holz|hohl) ?(?:{_FLOTE}|gedackt)", br=-0.05, wd=0.10),
     _family("Doppelgedackt", r"\bdoppel ?ged", vol=2, br=-0.20),
     _family("Gedackt", r"\bged(?:ackt|akt|act)"),
@@ -60,7 +60,7 @@ _FAMILIES = (
     _family("Gemshorn", r"\bgemshorn", vol=-3, br=-0.10),
     _family("Gamba", r"\bgamb[ae]", vol=2, br=0.05, ag=0.20),
     _family("Salicional", r"\b(?:salicional|salicet)", vol=-1),
-    _family("Aeoline", r"\ba?eoline", vol=-9, br=-0.12, ag=-0.15),
+    _family("Aeoline", r"\b(?:aeoline|aoline|eoline)", vol=-9, br=-0.12, ag=-0.15),
     _family("Contrabass", r"\b(?:contra|kontra) ?bass", vol=2),
     _family("Cello", r"\b(?:violon)?cell?o\b"),
     _family("Violon", r"\bviolon(?:bass)?\b", vol=1),
@@ -80,13 +80,26 @@ _SUFFIXES = {"solo": {"volume_db": 3.0, "aggression": 0.15},
              "minor": {"brightness": -0.06, "aggression": -0.08},
              "klein": {"volume_db": -9.0}}
 _SUFFIX = re.compile(r"\b(solo|major|minor|klein)\b")
-_RANKS = re.compile(r"(\d)\s*(?:x|fach|f\.?)(?![a-z])")
-_NONE = re.compile(r"\bstopped diapason\b")   # a flute, not a principal
+# Rank count: "5x", "5 fach", "5 f", or a Roman numeral that is not a division tag ("II. Mixtur IV").
+_RANKS = re.compile(r"(?<![\d/])(\d{1,2}) ?(?:x|fach|f\.?)(?![a-z])")
+_ROMAN = re.compile(r"\b(xii|xi|x|ix|viii|vii|vi|iv|v|iii|ii)\b(?!\.)")
+_ROMAN_VALUES = {r: i for i, r in enumerate("ii iii iv v vi vii viii ix x xi xii".split(), start=2)}
+# A stopped flute, not a principal.
+_NONE = re.compile(r"\bstop(?:ped|t|'d|’d)? diapason\b|\bdiapason (?:stopped|bouche)\b")
 
 
 def _fold(name: str) -> str:
-    text = unicodedata.normalize("NFKD", name.casefold().replace("ł", "l"))
+    text = name.casefold().replace("ł", "l").replace("æ", "ae").replace("œ", "oe").replace("-", " ")
+    text = unicodedata.normalize("NFKD", text)
     return "".join(c for c in text if not unicodedata.combining(c))
+
+
+def _rank_count(text: str) -> int | None:
+    digits = _RANKS.search(text)
+    if digits:
+        return int(digits.group(1))
+    roman = _ROMAN.findall(text)
+    return _ROMAN_VALUES[roman[-1]] if roman else None
 
 
 def suggest(name: str, voice_type: str, footage: Fraction | None) -> Suggestion | None:
@@ -112,9 +125,7 @@ def suggest(name: str, voice_type: str, footage: Fraction | None) -> Suggestion 
         spec = PARAM_SPECS[key]
         params[key] = round(min(spec.maximum, max(spec.minimum, spec.default + value)), 4)
     if voice_type == "mixture":
-        count = _RANKS.search(text)
-        if count:
-            chorus = int(count.group(1))
+        chorus = _rank_count(text) or chorus
         if chorus:
             params["choruses"] = float(min(6, max(2, chorus)))
     return Suggestion(family, suffix, params)
