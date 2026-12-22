@@ -38,14 +38,18 @@ Rust are not needed. loopMIDI and Hauptwerk are installed separately. Settings,
 profiles and the voice library stay in `~/.organizer`, so an update is replacing
 the program folder.
 
-To check a package (sound engine and sample-set import) without the window:
+To check a package (sound engine and sample-set import) without the window,
+run this in PowerShell (`ORGANizer.exe` has no console, so the shell has to be
+told to wait for it):
 
 ```powershell
-.\dist\ORGANizer\ORGANizer.exe --self-test report.json <sample set folder> <empty library folder>
+$check = Start-Process .\dist\ORGANizer\ORGANizer.exe -Wait -PassThru -ArgumentList '--self-test', 'report.json', '"C:\path\to\small set"', '"C:\path\to\empty library"'
+$check.ExitCode
 ```
 
 The exit code is 0 when both work; `report.json` has the details. The sample set
-folder is one that contains `OrganDefinitions` and `OrganInstallationPackages`.
+folder contains `OrganDefinitions` and `OrganInstallationPackages`. The first
+organ in it is imported in full into the library folder, so use a small set.
 
 ## loopMIDI setup
 

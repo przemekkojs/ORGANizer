@@ -24,6 +24,16 @@ def _receive(child: Any, deadline: float) -> Any:
     raise TimeoutError("no answer from the child process")
 
 
+def _reply(child: Any, request: Any, done: Callable[[Any], bool]) -> Any:
+    """Send ``request`` and wait for the message ``done`` accepts. The time
+    limit is for silence: a long import keeps reporting its progress."""
+    child.send(request)
+    while True:
+        message = _receive(child, time.monotonic() + TIMEOUT_S)
+        if done(message):
+            return message
+
+
 def _finish(child: Any, shutdown: Any) -> None:
     try:
         child.send(shutdown)
@@ -67,14 +77,12 @@ def _check_import(sample_root: Path, library_root: Path) -> str:
     worker = _SpawnedWorker()
 
     def ask(request: Any, reply: type) -> Any:
-        deadline = time.monotonic() + TIMEOUT_S
-        worker.send(request)
-        while True:
-            message = _receive(worker, deadline)
+        def done(message: Any) -> bool:
             if isinstance(message, wp.Failed):
                 raise RuntimeError(message.message)
-            if isinstance(message, reply):
-                return message
+            return isinstance(message, reply)
+
+        return _reply(worker, request, done)
 
     try:
         spec = wp.ImportSourceSpec("installed", root=str(sample_root))

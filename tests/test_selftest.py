@@ -3,6 +3,7 @@ import ast
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -59,3 +60,27 @@ def test_self_test_reports_a_bad_sample_root(tmp_path):
     code, report = _self_test(tmp_path, tmp_path / "nothing-here")
     assert code == 1
     assert report["import"]["ok"] is False and report["import"]["detail"]
+
+
+def test_a_long_import_that_keeps_reporting_is_not_a_timeout(monkeypatch):
+    from organizer import selftest
+
+    monkeypatch.setattr(selftest, "TIMEOUT_S", 0.3)
+
+    class BusyWorker:
+        """Sends five progress messages, 0.1 s apart, then the reply."""
+
+        def __init__(self):
+            self.messages = ["progress"] * 5 + ["done"]
+
+        def poll(self):
+            time.sleep(0.1)
+            return True
+
+        def recv(self):
+            return self.messages.pop(0)
+
+        def send(self, message):
+            pass
+
+    assert selftest._reply(BusyWorker(), "request", lambda m: m == "done") == "done"
