@@ -11,5 +11,6 @@ def test_about_shows_the_application_version():
 
 def test_about_describes_the_application():
     qt_app()
-    text = AboutPage().description_label.text()
+    page = AboutPage()
+    text = page.description_label.text()
     assert "organ console" in text and "Lorem" not in text
