@@ -8,6 +8,7 @@ import pytest
 from sound.synth import voicing
 from tests.sound.conftest import load_native_or_skip
 from tests.tools.test_voice_fit_perceptual import PRISTINE, RATE, tweaked, write_set
+from tools.voice_fit import fit as fit_module
 from tools.voice_fit.fit import FitResult, PerceptualSummary, fit_perceptual, wins
 from tools.voice_fit.guards import static_check, static_copy
 from tools.voice_fit.features import interharmonic_db
@@ -21,7 +22,7 @@ def _pristine(monkeypatch):
     monkeypatch.setitem(voicing.VOICINGS, "principal", PRISTINE)
 
 
-SMALL = [n for base in (48, 60, 72, 84) for n in (base, base + 1, base + 2)]
+SMALL = [n for base in (48, 60, 72, 84) for n in range(base, base + 5)]  # two held notes (every third) per register
 TRUTH = dataclasses.replace(tweaked(slope=1.1, tilt=0.3), jitter_db=1.5, drift_cents=1.5, drift_amp=0.05,
                             noise_gain=PRISTINE.noise_gain * 3.0, detune_cents=2.0)
 
@@ -51,13 +52,23 @@ def test_scores_has_both_metrics_and_noise(root):
     assert all(np.isfinite(v) for v in scores.values())
 
 
-def test_fit_perceptual_starts_from_current_and_summarises(root, tmp_path):
+def test_fit_perceptual_starts_from_current_and_summarises(root, tmp_path, monkeypatch):
+    splits = []
+
+    class Spy(fit_module.Evaluator):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            splits.append({s.midi for s in self.held})
+
+    monkeypatch.setattr(fit_module, "Evaluator", Spy)
     result = fit_perceptual(root, "principal", trials=3, jobs=1, out=tmp_path, table=False)
     p = result.perceptual
     assert p is not None and set(p.current) == set(p.fitted) == {"train", "held"}
     assert p.real_vs_real < p.real_vs_static
     first = optuna.load_study(study_name="principal-perceptual", storage=f"sqlite:///{(tmp_path / 'principal-perceptual.db').as_posix()}").trials[0]
     assert first.params == pytest.approx(baseline_params("principal", PRISTINE))
+    # the level curve and harmonic table must not be trained on the notes the fit is judged on
+    assert splits and splits[0] == {s.midi for s in PerceptualEvaluator(root, "principal").held}
 
 
 def test_wins_needs_both_metrics():

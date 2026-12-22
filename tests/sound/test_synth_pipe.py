@@ -1,3 +1,6 @@
+import random
+from sound.synth.variation import VARIATION_SALT, pipe_random
+from sound.voice import Voice
 from fractions import Fraction
 
 import numpy as np
@@ -109,3 +112,14 @@ def test_jitter_zero_changes_tables(monkeypatch):
     monkeypatch.setitem(voicing.VOICINGS, "principal", dataclasses.replace(VOICINGS["principal"], jitter_db=0.0))
     flat = build_pipe_data(1, "principal", 60, 261.63, 0, 1.0, 48000).tables
     assert not np.array_equal(default, flat)
+
+
+def test_mixture_pipe_builds_a_non_integer_rank():
+    pipe = Voice(1, "M", "mixture", Fraction(2), 48000).pipe(80)
+    assert [r[0] for r in pipe.ranks] == [1.5, 2, 3, 4]
+    assert len([layer.build() for layer in pipe.layers()]) == 4
+
+
+def test_integer_ranks_keep_their_random_sequence():
+    expected = random.Random((7 * 1_000_003 + 3 * 1009 + 60) ^ VARIATION_SALT).random()
+    assert pipe_random(7, 3, 60).random() == expected

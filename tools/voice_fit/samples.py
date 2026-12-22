@@ -14,6 +14,9 @@ from voicelib.wav import read_frames, read_wav_info
 ATTACK_S = 0.3
 F0_WARN_CENTS = 30.0
 HOLDOUT = (range(36, 48), range(72, 84))
+# The perceptual fit holds out every third note: its parameters are per register, so whole held octaves would
+# leave the registers inside them without a training note.
+PERCEPTUAL_HOLDOUT = (range(1, 128, 3),)
 _NAME = re.compile(r"^(\d{3})")
 
 

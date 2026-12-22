@@ -169,7 +169,7 @@ def detect(samples, min_len: int = 6, penalty: float | None = None,
 
 MIXTURE_REPO_PATH = "sound/synth/mixture.py"
 _BREAKS_LINE = re.compile(r"^BREAKS: dict\[.*\] = (\{.*\})\r?$", re.M)
-BREAKS_ANNOTATION = "dict[tuple[int, int], tuple[tuple[int, tuple[int, ...]], ...]]"
+BREAKS_ANNOTATION = "dict[tuple[int, int], tuple[tuple[int, tuple[float, ...]], ...]]"
 
 
 def layout_key(footage, count: int) -> tuple[int, int]:

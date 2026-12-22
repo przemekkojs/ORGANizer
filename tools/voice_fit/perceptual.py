@@ -13,7 +13,7 @@ from tools.voice_fit.distance import Scales, neighbour_scales, primary, secondar
 from tools.voice_fit.features import Features, average, extract, interharmonic_db
 from tools.voice_fit.measure import steady_signal
 from tools.voice_fit.render import a4_for, analysis_f0, mixture_installed, render_note
-from tools.voice_fit.samples import HOLDOUT, Sample, discover, load_sample, split_octaves
+from tools.voice_fit.samples import PERCEPTUAL_HOLDOUT, Sample, discover, load_sample, split_octaves
 
 HOLD_S = 2.0   # rendered note length; the analysed part is 0.5 s .. 2.0 s
 REF_S = 1.5    # the recording is cut to the same length
@@ -41,7 +41,7 @@ class PerceptualEvaluator:
 
     mix: tuple[float, float] | None = None  # (MIX_TOP_HZ, RANK_FALL_DB) for the mixture stage
 
-    def __init__(self, root: Path, voice_type: str, holdout=HOLDOUT, step: int = 3) -> None:
+    def __init__(self, root: Path, voice_type: str, holdout=PERCEPTUAL_HOLDOUT, step: int = 3) -> None:
         self.voice_type = voice_type
         self.step = max(1, step)
         samples = []

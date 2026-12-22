@@ -2,7 +2,7 @@ from fractions import Fraction
 
 import pytest
 
-from sound.synth.mixture import (LADDER, MIN_INDEX, MIX_TOP_HZ, base_index, composition,
+from sound.synth.mixture import (BREAKS, LADDER, MIN_INDEX, MIX_TOP_HZ, base_index, composition,
                                  default_choruses, rank_gains)
 
 @pytest.fixture(autouse=True)
@@ -94,3 +94,12 @@ def test_empty_breaks_keeps_formula(monkeypatch):
     from sound.synth import mixture
     monkeypatch.setattr(mixture, "BREAKS", {})
     assert mixture.composition(36, Fraction(2), 4) == (4, 6, 8, 12)
+
+
+def test_recorded_mixture_breaks_to_a_fifth_and_a_third_rank_in_the_treble(monkeypatch):
+    """The recording plays 5 1/3' (harmonic 1.5 of 8') from F#5 up, which the rank ladder lacks."""
+    monkeypatch.setattr("sound.synth.mixture.BREAKS", BREAKS)  # the autouse fixture empties it
+    assert composition(77, Fraction(2), 4) == (2, 3, 4, 6)
+    assert composition(78, Fraction(2), 4) == (1.5, 2, 3, 4)
+    assert composition(83, Fraction(2), 4) == (1.5, 2, 3, 4)
+    assert composition(84, Fraction(2), 4) == (1, 1.5, 2, 3)

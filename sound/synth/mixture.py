@@ -14,8 +14,10 @@ DEFAULT_INDEX = 3  # 2'
 RANK_FALL_DB = 1.82  # fitted (voice_fit); was 0.75
 # Detected segments per stop layout: {(index into LADDER of the lowest rank at the lowest keys, rank count):
 # ((first note, ranks), ...)}, sorted by note; a layout without an entry uses the formula below.
+# Ranks in this table may be off the ladder: the recorded mixture has 5 1/3' (1.5) from F#5 up. That rank was
+# read from the recordings' spectrum by hand; `mixture-breaks` only finds ladder ranks and would drop it.
 # From `python -m tools.voice_fit mixture-breaks`; (3, 4) = the recorded 2', 4-rank mixture.
-BREAKS: dict[tuple[int, int], tuple[tuple[int, tuple[int, ...]], ...]] = {(3, 4): ((36, (4, 6, 8, 12)), (48, (3, 4, 6, 8)), (60, (2, 3, 4, 6)), (78, (1, 2, 3, 4)),)}
+BREAKS: dict[tuple[int, int], tuple[tuple[int, tuple[float, ...]], ...]] = {(3, 4): ((36, (4, 6, 8, 12)), (48, (3, 4, 6, 8)), (60, (2, 3, 4, 6)), (78, (1.5, 2, 3, 4)), (84, (1, 1.5, 2, 3)),)}
 
 
 def base_index(footage: Fraction | None) -> int:
@@ -29,7 +31,7 @@ def default_choruses(footage: Fraction | None) -> int:
     return 4 if footage is None or footage >= 2 else 3
 
 
-def composition(note: int, footage: Fraction | None, choruses: int) -> tuple[int, ...]:
+def composition(note: int, footage: Fraction | None, choruses: int) -> tuple[float, ...]:
     c = max(1, min(int(choruses), len(LADDER)))
     table = BREAKS.get((base_index(footage), c))
     if table:
@@ -44,7 +46,7 @@ def composition(note: int, footage: Fraction | None, choruses: int) -> tuple[int
     return LADDER[s:s + c]
 
 
-def rank_gains(ranks: tuple[int, ...]) -> tuple[float, ...]:
+def rank_gains(ranks: tuple[float, ...]) -> tuple[float, ...]:
     raw = [10.0 ** (-RANK_FALL_DB * i / 20.0) for i in range(len(ranks))]
     norm = math.sqrt(sum(g * g for g in raw)) or 1.0
     return tuple(g / norm for g in raw)

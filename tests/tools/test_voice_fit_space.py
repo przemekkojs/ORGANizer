@@ -28,7 +28,7 @@ def test_cutoff_knots_stay_above_twice_f0(voice_type):
 def test_new_fields_in_range(voice_type):
     base = VOICINGS[voice_type]
     for v in draw(voice_type, 2, 30):
-        assert 0.1 * base.noise_gain * 0.999 <= v.noise_gain <= 4.0 * base.noise_gain * 1.001
+        assert 0.001 * base.noise_gain * 0.999 <= v.noise_gain <= 4.0 * base.noise_gain * 1.001
         assert 0.5 * base.noise_q * 0.999 <= v.noise_q <= 2.0 * base.noise_q * 1.001
         assert 0.5 * base.noise_harmonic * 0.999 <= v.noise_harmonic <= 2.0 * base.noise_harmonic * 1.001
         assert 0.0 <= v.drift_cents <= 2.0 and 0.0 <= v.drift_amp <= 0.06
@@ -50,3 +50,10 @@ def test_baseline_reproduces_the_current_voicing(voice_type):
         assert getattr(got, name) == pytest.approx(getattr(base, name), rel=1e-9)
     if not base.params.cutoff_curve_hz:
         assert got.params.cutoff_curve_hz == ()
+
+
+@pytest.mark.parametrize("voice_type", sorted(VOICINGS))
+def test_noise_can_be_switched_practically_off(voice_type):
+    trial = optuna.create_study().ask()
+    suggest_perceptual(trial, voice_type, VOICINGS[voice_type])
+    assert trial.distributions["noise_gain"].low <= 0.001 * VOICINGS[voice_type].noise_gain * 1.001

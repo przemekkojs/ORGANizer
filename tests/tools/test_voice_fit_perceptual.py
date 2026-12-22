@@ -7,7 +7,7 @@ from sound.synth import voicing
 from tests.sound.conftest import load_native_or_skip
 from tools.voice_fit.perceptual import SILENT_PENALTY, PerceptualEvaluator
 from tools.voice_fit.render import render_note
-from tools.voice_fit.samples import HOLDOUT, Sample
+from tools.voice_fit.samples import PERCEPTUAL_HOLDOUT, Sample
 from voicelib.wav import write_wav24
 
 RATE = 48000
@@ -84,6 +84,13 @@ def test_held_split_uses_held_notes(evaluator):
     held = evaluator.knots("held")
     assert held
     for notes in held.values():
-        assert all(any(s.midi in r for r in HOLDOUT) for s in notes)
+        assert all(any(s.midi in r for r in PERCEPTUAL_HOLDOUT) for s in notes)
         assert len(notes) >= 2
-    assert evaluator.knots("train")
+
+
+def test_held_notes_are_interleaved_with_training_notes(evaluator):
+    """A whole held octave would leave the register knot inside it without a training note."""
+    train = [s.midi for s in evaluator.train]
+    assert evaluator.held
+    for s in evaluator.held:
+        assert min(abs(s.midi - m) for m in train) <= 3

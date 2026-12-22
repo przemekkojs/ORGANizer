@@ -15,7 +15,7 @@ from tools.voice_fit.guards import static_check
 from tools.voice_fit.metric import avg_spectrum, fit_gain, objective, spectral_convergence
 from tools.voice_fit.perceptual import PerceptualEvaluator
 from tools.voice_fit.render import a4_for, analysis_f0, mixture_installed, render_note
-from tools.voice_fit.samples import HOLDOUT, discover, load_sample, split_octaves
+from tools.voice_fit.samples import HOLDOUT, PERCEPTUAL_HOLDOUT, discover, load_sample, split_octaves
 from sound.synth import mixture as mixture_module
 from tools.voice_fit.space import baseline_params, suggest, suggest_attack, suggest_perceptual
 
@@ -377,7 +377,7 @@ def fit_perceptual(samples_root: Path, voice_type: str, trials: int, jobs: int, 
                   if mixture_stage else None)
     done = len([t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE])
     best = suggest_perceptual(optuna.trial.FixedTrial(study.best_trial.params), voice_type, base)
-    old = Evaluator(root, voice_type)
+    old = Evaluator(root, voice_type, holdout=PERCEPTUAL_HOLDOUT)
     evaluator.mix = old.mix = fitted_mix
     if table:
         cand = dataclasses.replace(best, params=dataclasses.replace(best.params, harmonic_db=old.table_update(best)))

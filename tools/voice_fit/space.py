@@ -8,6 +8,7 @@ from sound.synth.voicing import LEVEL_KNOTS, TypeVoicing
 TILT_RANGE = (0.0, 1.2)
 SCALE = (0.5, 2.0)  # bounds are the default times these
 NO_CUTOFF_HZ = 16000.0
+NOISE_GAIN_MIN = 0.001  # x the current noise gain: -60 dB, i.e. practically none
 
 
 def _around(trial, name: str, default: float, log: bool = False) -> float:
@@ -56,7 +57,7 @@ def suggest_perceptual(trial, voice_type: str, base: TypeVoicing) -> TypeVoicing
     params = dataclasses.replace(spectral.params, cutoff_curve_hz=tuple(round(c) for c in cutoff))
     return dataclasses.replace(
         spectral, params=params,
-        noise_gain=_around_scaled(trial, "noise_gain", base.noise_gain, 0.1, 4.0, log=True),
+        noise_gain=_around_scaled(trial, "noise_gain", base.noise_gain, NOISE_GAIN_MIN, 4.0, log=True),
         noise_q=_around_scaled(trial, "noise_q", base.noise_q, 0.5, 2.0),
         noise_harmonic=_around_scaled(trial, "noise_harmonic", base.noise_harmonic, 0.5, 2.0),
         drift_cents=trial.suggest_float("drift_cents", 0.0, 2.0),
@@ -90,7 +91,7 @@ def baseline_params(voice_type: str, base: TypeVoicing) -> dict[str, float]:
     curve = p.cutoff_curve_hz or (NO_CUTOFF_HZ,) * len(LEVEL_KNOTS)
     for i, k in enumerate(LEVEL_KNOTS):
         out[f"cut{i}"] = min(max(curve[i], 2.0 * _knot_f0(k)), NO_CUTOFF_HZ)
-    out["noise_gain"] = min(max(base.noise_gain, base.noise_gain * 0.1), base.noise_gain * 4.0)
+    out["noise_gain"] = base.noise_gain
     out["noise_q"] = base.noise_q
     out["noise_harmonic"] = base.noise_harmonic
     out["drift_cents"] = min(base.drift_cents, 2.0)
