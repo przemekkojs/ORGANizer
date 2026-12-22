@@ -44,6 +44,7 @@ from voicelib.library import default_library_root
 from voicelib.reverbs import ReverbLibrary
 
 from organizer.models.engine_options import effective_engine_mode, read_temperament, read_tuning_a4
+from sound.synth.presets import effective_params
 from sound.protocol import (
     STREAM_STOPPED,
     AudioConfigChanged,
@@ -197,8 +198,9 @@ def _voice_message(cls, voice):
     ref = voice.sample
     sample = (VoiceSample(ref.library_voice_id, ref.rel_path, float(ref.volume_db),
                           float(ref.cents)) if ref is not None else None)
+    synth = effective_params(voice.name, voice.voice_type.value, None, voice.synth)
     return cls(voice.voice_id, voice.name, voice.voice_type.value, voice.footage,
-               synth=tuple(sorted(voice.synth.items())), sample=sample)
+               synth=tuple(sorted(synth.items())), sample=sample)
 
 
 def _default_sampler_preferences() -> tuple[Path, int]:

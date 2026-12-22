@@ -3,7 +3,7 @@ from organizer.models import SampleVoiceRef, Voice, VoiceType, midi_control_id, 
 from organizer.models.voice_types import UNSET, normalize_footage
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import required_name
-from sound.synth.params import clean_params
+from sound.synth.params import clean_overrides
 
 
 class VoiceManager:
@@ -123,7 +123,7 @@ class VoiceManager:
     def set_voice_synth(self, voice_id: int, params) -> None:
         """Store the cleaned synth parameters; the write is deferred (slider edits)."""
         voice = self._voice(voice_id)
-        cleaned = clean_params(params)
+        cleaned = clean_overrides(params)
         if cleaned == voice.synth:
             return
         voice.synth = cleaned

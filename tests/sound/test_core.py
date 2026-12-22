@@ -599,3 +599,12 @@ def test_reverb_message_pickles():
     from sound.protocol import ReverbChanged
     msg = ReverbChanged("library:x", 10, 20)
     assert pickle.loads(pickle.dumps(msg)) == msg
+
+
+def test_dropping_a_detune_restarts_the_held_note_at_concert_pitch():
+    core, f = make_core(voices=(VoiceAdded(1, "P", "principal", "8", synth=(("detune_cents", 7.0),)),), drawn=(1,))
+    core.handle(NoteEvent(1, 69, True))
+    core.handle(VoiceChanged(1, "P", "principal", "8"))
+    on = [c for c in f.mixer.calls if c[0] == "on"]
+    assert on[-1][2].frequency == pytest.approx(440.0)
+    assert on[0][2].frequency == pytest.approx(440.0 * 2 ** (7 / 1200))

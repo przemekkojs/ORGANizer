@@ -46,6 +46,11 @@ TREBLE_DB_PER_OCTAVE = 3.0
 
 def clean_params(raw: object) -> dict[str, float]:
     """Known keys, finite numbers, clamped; defaults are dropped."""
+    return {k: v for k, v in clean_overrides(raw).items() if v != PARAM_SPECS[k].default}
+
+
+def clean_overrides(raw: object) -> dict[str, float]:
+    """Like `clean_params`, but a value equal to the default is kept: it overrides a name preset."""
     if not isinstance(raw, Mapping):
         return {}
     out: dict[str, float] = {}
@@ -61,8 +66,7 @@ def clean_params(raw: object) -> dict[str, float]:
             value = float(round(value))
             if value == 1.0:
                 value = 2.0
-        if value != spec.default:
-            out[key] = value
+        out[key] = value
     return out
 
 

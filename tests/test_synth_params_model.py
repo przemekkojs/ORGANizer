@@ -10,7 +10,8 @@ import pytest  # noqa: E402
 
 from organizer.models.voice_types import VoiceType  # noqa: E402
 from organizer.services.organ_service import OrganService  # noqa: E402
-from sound.protocol import VoiceChanged  # noqa: E402
+from organizer.services.sound_service import _voice_message  # noqa: E402
+from sound.protocol import VoiceAdded, VoiceChanged  # noqa: E402
 from tests.test_sound_service import Setup, wait_for  # noqa: E402
 
 
@@ -40,9 +41,8 @@ def test_synth_params_round_trip(tmp_path):
     assert reloaded.state.voices[voice.voice_id].synth == {"brightness": 0.8}
 
 
-def test_defaults_are_not_written(tmp_path):
+def test_untouched_parameters_are_not_written(tmp_path):
     organ, voice = make(tmp_path)
-    organ.set_voice_synth(voice.voice_id, {"brightness": 0.5})
     assert voice.synth == {}
     item = next(v for v in organ.state.to_dict()["voices"] if v["id"] == voice.voice_id)
     assert "synth" not in item
@@ -97,7 +97,7 @@ def test_param_edit_sends_voice_changed(tmp_path):
     assert wait_for(lambda: setup.process.messages(VoiceChanged))
     changed = setup.process.messages(VoiceChanged)
     assert changed == [VoiceChanged(setup.v1.voice_id, "Principal", "principal", "8",
-                                    synth=(("brightness", 0.8),))]
+                                    synth=(("brightness", 0.8), ("volume_db", 2.0)))]  # the name adds +2 dB
 
 
 def test_app_process_stays_numpy_free():
@@ -105,3 +105,19 @@ def test_app_process_stays_numpy_free():
             "organizer.services.sound_service; "
             "sys.exit(1 if 'numpy' in sys.modules else 0)")
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
+
+
+def test_a_hand_value_equal_to_the_default_is_kept(tmp_path):
+    organ, voice = make(tmp_path)
+    organ.set_voice_synth(voice.voice_id, {"brightness": 0.5})
+    organ.save()
+    reloaded = OrganService(tmp_path / "organizer.json")
+    assert reloaded.state.voices[voice.voice_id].synth == {"brightness": 0.5}
+
+
+def test_voice_message_carries_the_name_preset(tmp_path):
+    organ, voice = make(tmp_path)
+    voice.name = "Dulzian"
+    assert dict(_voice_message(VoiceAdded, voice).synth)["nasal"] == 0.7
+    voice.name = "Głos"
+    assert _voice_message(VoiceChanged, voice).synth == ()

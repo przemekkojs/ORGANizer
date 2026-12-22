@@ -155,6 +155,9 @@ class Setup:
             listener(channel, note, on)
 
 
+PRINCIPAL_PRESET = (("volume_db", 2.0),)  # sent because of the voice's name
+
+
 @pytest.fixture
 def setup(tmp_path):
     s = Setup(tmp_path)
@@ -244,8 +247,8 @@ def test_ready_sends_one_full_sync(setup):
     assert len(syncs) == 1
     sync = syncs[0]
     assert sync.voices == (
-        VoiceAdded(setup.v1.voice_id, "Principal", "principal", "8"),
-        VoiceAdded(setup.v2.voice_id, "Quint", "flute", "2 2/3"),
+        VoiceAdded(setup.v1.voice_id, "Principal", "principal", "8", synth=PRINCIPAL_PRESET),
+        VoiceAdded(setup.v2.voice_id, "Quint", "flute", "2 2/3", synth=(("brightness", 0.42),)),
     )
     assert sync.keyboards == KeyboardsChanged((
         (setup.great.object_id, setup.great.channel,
@@ -294,7 +297,8 @@ def test_structure_changes_are_incremental(setup):
     setup.service.sync()
     assert wait_for(lambda: setup.process.messages(KeyboardsChanged))
     assert setup.process.messages(VoiceAdded) == [
-        VoiceAdded(v3.voice_id, "Trumpet", "reed", "8")]
+        VoiceAdded(v3.voice_id, "Trumpet", "reed", "8",
+                   synth=(("aggression", 0.6), ("brightness", 0.62), ("volume_db", 1.0)))]
     assert setup.process.messages(KeyboardsChanged)[-1].keyboards[0][2] == (
         setup.v1.voice_id, setup.v2.voice_id, v3.voice_id)
     assert len(setup.process.messages(FullSync)) == 1
@@ -303,7 +307,8 @@ def test_structure_changes_are_incremental(setup):
     setup.service.sync()
     assert wait_for(lambda: setup.process.messages(VoiceChanged))
     assert setup.process.messages(VoiceChanged) == [
-        VoiceChanged(setup.v1.voice_id, "Principal Major", "principal", "8")]
+        VoiceChanged(setup.v1.voice_id, "Principal Major", "principal", "8",
+                     synth=(("aggression", 0.58), ("brightness", 0.56), ("volume_db", 2.0)))]
 
     setup.organ.remove_voice(setup.great.object_id, v3.voice_id)
     setup.service.sync()
