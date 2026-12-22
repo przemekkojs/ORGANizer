@@ -201,6 +201,8 @@ Rust test `perf_1000_synth_instances_512_frames`: p50 1.446 ms, p99 2.478 ms
 A type with `SpectrumParams.upper_db` (reed) also gets harmonics 33..128 (`layout.UPPER_HARMONIC`), at the
 formula's level plus that many dB, inside the fourth band table, so it costs nothing while playing; only building
 the tables is slower. Low reed notes need them: at 65 Hz harmonic 32 is only 2.1 kHz.
+On the recorded reed (held notes, every third) `upper_db=-18` moved primary/secondary from 2.12/1.93 to
+1.60/1.62 without any refit; a refit after that did not beat it (2026-12-22).
 
 ## Voice fitting
 
