@@ -10,11 +10,11 @@ from organizer import __version__
 APP_TITLE = "ORGANizer"
 GITHUB_URL = "https://github.com/przemekkojs/ORGANizer"
 DESCRIPTION = (
-    "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod "
-    "tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim "
-    "veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea "
-    "commodo consequat."
-)  # placeholder
+    "ORGANizer is a virtual organ console for Windows. It manages keyboards, "
+    "registers, couplers, Generals, combinations and Crescendo over MIDI, "
+    "works together with Hauptwerk, and has its own sound engine that can "
+    "synthesize pipes or play imported sample sets."
+)
 
 
 class AboutPage(QWidget):
