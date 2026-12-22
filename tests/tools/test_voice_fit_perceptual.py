@@ -5,7 +5,7 @@ import pytest
 
 from sound.synth import voicing
 from tests.sound.conftest import load_native_or_skip
-from tools.voice_fit.perceptual import SILENT_PENALTY, PerceptualEvaluator
+from tools.voice_fit.perceptual import SILENT_PENALTY, PerceptualEvaluator, cutoff_roughness
 from tools.voice_fit.render import render_note
 from tools.voice_fit.samples import PERCEPTUAL_HOLDOUT, Sample
 from voicelib.wav import write_wav24
@@ -94,3 +94,18 @@ def test_held_notes_are_interleaved_with_training_notes(evaluator):
     assert evaluator.held
     for s in evaluator.held:
         assert min(abs(s.midi - m) for m in train) <= 3
+
+
+def test_cutoff_roughness_ignores_steady_trends_and_counts_zigzags():
+    assert cutoff_roughness(()) == 0.0
+    assert cutoff_roughness((1000, 2000, 4000, 8000, 16000, 16000)) == pytest.approx(0.5)  # only the final bend
+    assert cutoff_roughness((8000,) * 6) == 0.0
+    # one dark register between open ones: second differences 3, -6, 3 octaves
+    assert cutoff_roughness((8000, 8000, 1000, 8000, 8000, 8000)) == pytest.approx(2.5 + 5.5 + 2.5)
+
+
+def test_objective_penalises_a_jagged_cutoff_curve(evaluator):
+    jagged = tweaked(cutoff_curve_hz=(16000, 16000, 4000, 16000, 16000, 16000))
+    extra = evaluator.objective(jagged) - evaluator.score(jagged, "train")
+    noise = 0.5 * max(0.0, evaluator.noise_excess_db(jagged) - 1.0)
+    assert extra - noise == pytest.approx(0.1 * cutoff_roughness(jagged.params.cutoff_curve_hz))

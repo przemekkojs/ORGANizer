@@ -20,10 +20,20 @@ REF_S = 1.5    # the recording is cut to the same length
 WINDOW = 6     # semitones either side of a register knot
 NOISE_TOLERANCE_DB = 1.0
 NOISE_PENALTY = 0.5   # score units per dB above the tolerance
+ROUGHNESS_TOLERANCE_OCT = 0.5  # second difference of the cutoff curve between neighbouring knots
+ROUGHNESS_PENALTY = 0.1        # score units per octave above the tolerance
 SILENT_PENALTY = 10.0
 SILENT_RMS = 1e-7
 
 _METRICS: dict[str, Callable[[Features, Features, Scales], float]] = {"primary": primary, "secondary": secondary}
+
+
+def cutoff_roughness(curve: tuple[float, ...]) -> float:
+    """Octaves by which the low-pass curve bends from knot to knot beyond the tolerance; a steady trend costs nothing."""
+    if len(curve) < 3:
+        return 0.0
+    bends = np.abs(np.diff(np.log2(curve), 2))
+    return float(np.maximum(bends - ROUGHNESS_TOLERANCE_OCT, 0.0).sum())
 
 
 @dataclass(frozen=True)
@@ -125,6 +135,7 @@ class PerceptualEvaluator:
         return self._excess(self._evaluate(candidate, split))
 
     def objective(self, candidate: TypeVoicing) -> float:
-        """What the study minimises: the training score plus a penalty for noise above the recordings'."""
+        """What the study minimises: the training score plus penalties for extra noise and a jagged cutoff curve."""
         knots = self._evaluate(candidate, "train")
-        return self._score(knots, "primary") + NOISE_PENALTY * max(0.0, self._excess(knots) - NOISE_TOLERANCE_DB)
+        return (self._score(knots, "primary") + NOISE_PENALTY * max(0.0, self._excess(knots) - NOISE_TOLERANCE_DB)
+                + ROUGHNESS_PENALTY * cutoff_roughness(candidate.params.cutoff_curve_hz))
