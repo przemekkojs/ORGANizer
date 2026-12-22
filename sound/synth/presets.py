@@ -1,0 +1,127 @@
+"""The sound a stop name suggests, as synth parameter values (no numpy).
+
+Values are offsets from the defaults, chosen by hand (see the design of 2026-12-22).
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Mapping
+from dataclasses import dataclass
+from fractions import Fraction
+
+from sound.synth.params import PARAM_SPECS, clean_params
+
+
+@dataclass(frozen=True)
+class Suggestion:
+    family: str
+    suffix: str | None
+    params: dict[str, float]
+
+
+def _family(family: str, pattern: str, vol: float = 0.0, br: float = 0.0, ag: float = 0.0, wd: float = 0.0,
+            **other: float):
+    offsets = {"volume_db": vol, "brightness": br, "aggression": ag, "width": wd, **other}
+    return family, re.compile(pattern), offsets
+
+
+_FLOTE = r"fl(?:o|oe|u)t"   # flote, floete, flute (accents are folded first)
+
+# Specific names before the general ones they contain; patterns start at a word.
+_FAMILIES = (
+    _family("Mixtur", r"\bmixtur", choruses=4),
+    _family("Scharf", r"\bscharff?\b", br=0.08, choruses=3),
+    _family("Cymbel", r"\b(?:cymbel|zimbel)", vol=-1, br=0.12, choruses=3),
+    _family("Cornett", r"\bcornett?\b", choruses=3),
+    _family("Vox Celeste", r"\b(?:celeste|c(?:o|oe)elestis|celestis)\b", vol=-9, br=-0.12, ag=-0.15, detune_cents=7),
+    _family("Vox Humana", r"\bvo(?:x|ix) huma(?:na|ine)\b", vol=-7, nasal=1.0, detune_cents=7),
+    _family("Trompette harmonique", r"\btromp\w* harmoni|\bharmonic trumpet\b", vol=-1, br=-0.08, ag=-0.05),
+    _family("Trompette", r"\b(?:trompet|trumpet)", vol=1, br=0.12, ag=0.10),
+    _family("Clairon", r"\bclairon\b", vol=1, br=0.20, ag=0.10),
+    _family("Bombarde", r"\b(?:bombard|posaun)", vol=4, br=-0.18, ag=0.15, wd=0.10),
+    _family("Krummhorn", r"\b(?:krumm?horn|cromorne)", vol=-3, br=0.02, ag=0.10, nasal=0.5),
+    _family("Oboe", r"\b(?:oboe|hautbois)", vol=-2, nasal=0.25),
+    _family("Clarinet", r"\b(?:clarinet|klarnet)", vol=-1, br=-0.06, ag=-0.05, wd=0.15),
+    _family("Fagott", r"\bfagott?\b", vol=-1, br=-0.20),
+    _family("Dulzian", r"\b(?:dulzian|dulcian\b|rankett)", vol=-5, br=-0.30, nasal=0.7),
+    _family("Regal", r"\bregal", vol=-7, nasal=1.0),
+    _family("Flute harmonique", rf"\b{_FLOTE}e? harmoni|\bharmonic flute\b", vol=1, br=0.05, ag=0.20, wd=0.10),
+    _family("Traversflöte", rf"\btravers ?{_FLOTE}", br=0.12, ag=0.20),
+    _family("Holzflöte", rf"\b(?:holz|hohl) ?(?:{_FLOTE}|gedackt)", br=-0.05, wd=0.10),
+    _family("Doppelgedackt", r"\bdoppel ?ged", vol=2, br=-0.20),
+    _family("Gedackt", r"\bged(?:ackt|akt|act)"),
+    _family("Flöte", rf"\b{_FLOTE}(?:e|en)?(?:bass)?\b", vol=1, br=0.05, ag=0.05),
+    _family("Quintade", r"\bquintat|\bquintade", vol=-3, quint=0.6),
+    _family("Quint", r"\bquint(?:e|bass)?\b", br=-0.08),
+    _family("Untersatz", r"\buntersatz", vol=3),
+    _family("Subbass", r"\bsub ?bass?\b|\bsubbass", vol=2),
+    _family("Echobass", r"\b(?:echo|zart) ?bass", vol=-6, br=-0.08, ag=-0.10),
+    _family("Gemshorn", r"\bgemshorn", vol=-3, br=-0.10),
+    _family("Gamba", r"\bgamb[ae]", vol=2, br=0.05, ag=0.20),
+    _family("Salicional", r"\b(?:salicional|salicet)", vol=-1),
+    _family("Aeoline", r"\ba?eoline", vol=-9, br=-0.12, ag=-0.15),
+    _family("Contrabass", r"\b(?:contra|kontra) ?bass", vol=2),
+    _family("Cello", r"\b(?:violon)?cell?o\b"),
+    _family("Violon", r"\bviolon(?:bass)?\b", vol=1),
+    _family("Montre", r"\bmontre\b", vol=2, br=-0.08, wd=0.25),
+    _family("Diapason", r"\bdiapason\b", vol=2, wd=0.15),
+    _family("Principal", r"\b(?:principal|prinzipal|pryncypal)", vol=2),
+    _family("Octav", r"\bo[ck]tav(?:e|bass)?\b"),
+    _family("Choral", r"\bchoral(?:bass)?\b"),
+)
+# Schalmey is both a string and a reed: the voice type decides.
+_SCHALMEY = re.compile(r"\bschalm(?:ey|ei|ay|ai)\b")
+_SCHALMEY_STRING = _family("Schalmey", "", vol=-1, br=0.15, ag=-0.15)[2]
+_SCHALMEY_REED = _family("Schalmey", "", vol=-1, br=0.02, nasal=0.2)[2]
+
+_SUFFIXES = {"solo": {"volume_db": 3.0, "aggression": 0.15},
+             "major": {"brightness": 0.06, "aggression": 0.08},
+             "minor": {"brightness": -0.06, "aggression": -0.08},
+             "klein": {"volume_db": -9.0}}
+_SUFFIX = re.compile(r"\b(solo|major|minor|klein)\b")
+_RANKS = re.compile(r"(\d)\s*(?:x|fach|f\.?)(?![a-z])")
+_NONE = re.compile(r"\bstopped diapason\b")   # a flute, not a principal
+
+
+def _fold(name: str) -> str:
+    text = unicodedata.normalize("NFKD", name.casefold().replace("ł", "l"))
+    return "".join(c for c in text if not unicodedata.combining(c))
+
+
+def suggest(name: str, voice_type: str, footage: Fraction | None) -> Suggestion | None:
+    """The preset of ``name``, as parameter values; ``None`` for a name that suggests nothing."""
+    text = _fold(name)
+    if _NONE.search(text):
+        return None
+    if _SCHALMEY.search(text):
+        family, offsets = "Schalmey", _SCHALMEY_STRING if voice_type == "string" else _SCHALMEY_REED
+    else:
+        found = next(((f, o) for f, pattern, o in _FAMILIES if pattern.search(text)), None)
+        if found is None:
+            return None
+        family, offsets = found
+    offsets = dict(offsets)
+    chorus = offsets.pop("choruses", None)
+    suffix = _SUFFIX.search(text)
+    suffix = suffix.group(1) if suffix else None
+    for key, value in _SUFFIXES.get(suffix, {}).items():
+        offsets[key] = offsets.get(key, 0.0) + value
+    params = {}
+    for key, value in offsets.items():
+        spec = PARAM_SPECS[key]
+        params[key] = round(min(spec.maximum, max(spec.minimum, spec.default + value)), 4)
+    if voice_type == "mixture":
+        count = _RANKS.search(text)
+        if count:
+            chorus = int(count.group(1))
+        if chorus:
+            params["choruses"] = float(min(6, max(2, chorus)))
+    return Suggestion(family, suffix, params)
+
+
+def effective_params(name: str, voice_type: str, footage: Fraction | None,
+                     overrides: Mapping[str, float]) -> dict[str, float]:
+    """The name's preset with the hand settings on top, in the form the engine takes."""
+    found = suggest(name, voice_type, footage)
+    return clean_params({**(found.params if found else {}), **overrides})
