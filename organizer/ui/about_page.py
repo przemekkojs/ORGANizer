@@ -5,6 +5,8 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
+from organizer import __version__
+
 APP_TITLE = "ORGANizer"
 GITHUB_URL = "https://github.com/przemekkojs/ORGANizer"
 DESCRIPTION = (
@@ -30,6 +32,10 @@ class AboutPage(QWidget):
         font.setBold(True)
         self.title_label.setFont(font)
         layout.addWidget(self.title_label)
+
+        self.version_label = QLabel(f"Version {__version__}")
+        self.version_label.setObjectName("about-version")
+        layout.addWidget(self.version_label)
 
         self.description_label = QLabel(DESCRIPTION)
         self.description_label.setObjectName("about-description")
