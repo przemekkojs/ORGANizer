@@ -163,3 +163,29 @@ def test_mixture_fit_uses_key_harmonics(tmp_path, native):
     result = fit(request)
     assert len(result.correction) == 6 and len(result.correction[0]) == 32
     assert np.isfinite(np.array(result.correction)).all()
+
+
+@pytest.mark.parametrize("seconds", [0.4, 0.7, 1.7])
+def test_noise_only_on_every_key_fails(tmp_path, native, seconds):
+    """0.2 to 1.5 s of independent white noise per key: no key holds a tone."""
+    request = _request(tmp_path, {k: (0.0,) for k in range(36, 97)}, noise=0.05,
+                       seconds=seconds)
+    with pytest.raises(ValueError, match="tone"):
+        fit(request)
+
+
+def test_mixture_recorded_off_its_slot_is_read_at_its_own_pitch(tmp_path, native):
+    amps = {k: (0.02, 0.05, 0.03, 0.04, 0.0, 0.02, 0.0, 0.02) for k in (48, 60, 72)}
+    kwargs = dict(voice_type="mixture", footage="2", choruses=4)
+    on = fit(_request(tmp_path / "a", amps, **kwargs))
+    off = fit(_request(tmp_path / "b", amps, f0_by_key={k: hz(k + 1) for k in amps}, **kwargs))
+    assert np.abs(np.array(on.correction)[:, :8] - np.array(off.correction)[:, :8]).max() < 1.5
+    assert off.volume_db == pytest.approx(on.volume_db, abs=0.7)
+
+
+def test_mixture_keeps_its_noise(tmp_path, native):
+    """The ranks of a mixture fall between the key's harmonics: that is not breath."""
+    amps = {k: (0.02, 0.05, 0.03, 0.04) for k in (48, 60, 72)}
+    _library, rel = make_library(tmp_path, amps, voice_type="mixture", footage="2", noise=0.01)
+    result = fit(FitRequest(str(tmp_path), rel, "mixture", "2", 4, noise=0.3))
+    assert result.noise == 0.3

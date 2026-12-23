@@ -275,4 +275,6 @@ In synth mode a voice can be fitted to one library voice (`sound/fit/`). The fit
 per harmonic 1..32 at MIDI 36, 48, 60, 72, 84, 96 (limited to +-24), plus the Volume, Noise and
 Attack sliders. It runs in its own process and reads the steady part of the recordings; the
 reverb of a recording becomes part of the timbre, and release, chiff and the irregularity from
-pipe to pipe are not fitted.
+pipe to pipe are not fitted. A mixture keeps its Noise, because its ranks fall between the
+key's harmonics. Noise and Attack often end at a slider limit: recordings carry more wind and
+room than the synth's noise gives, and speak more slowly.

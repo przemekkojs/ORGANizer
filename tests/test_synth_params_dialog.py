@@ -189,3 +189,18 @@ def test_dialog_shows_the_fit_and_reloads(env):
     assert _slider(dialog, "synth-volume").value() == -12
     dialog.revert_button.click()  # reverts to the values after the fit
     assert voice.synth["volume_db"] == -6.0
+
+
+def test_reset_is_not_offered_on_a_fitted_voice(env):
+    """Reset would drop the measured volume (up to 18 dB louder) and keep the correction."""
+    window, organ, voice, *_ = env
+    dialog = SynthParamsDialog(voice, organ, window.sound_service, window)
+    organ.apply_voice_fit(voice.voice_id, tuple((0.0,) * 32 for _ in range(6)),
+                          {"volume_db": -18.0, "noise": 0.2, "attack": 1.0}, "Lib 8'")
+    dialog.reload()
+    assert not dialog.reset_button.isEnabled()
+    dialog.reset_button.click()
+    assert voice.synth["volume_db"] == -18.0
+    organ.remove_voice_fit(voice.voice_id)
+    dialog.reload()
+    assert dialog.reset_button.isEnabled()

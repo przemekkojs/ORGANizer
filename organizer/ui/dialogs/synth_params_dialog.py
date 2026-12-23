@@ -113,6 +113,8 @@ class SynthParamsDialog(BaseDialog):
         self._opening = dict(voice.synth)
         self.fitted.setText(f"Fitted to {voice.fit.source}" if voice.fit else "")
         self.fitted.setVisible(voice.fit is not None)
+        # Reset would drop the measured values and keep the correction; "Remove fit" undoes both.
+        self.reset_button.setEnabled(voice.fit is None)
         self._load(self._opening)
 
     # -- building --------------------------------------------------------

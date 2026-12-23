@@ -13,6 +13,7 @@ class FitRequest:
     voice_type: str       # of the synth voice
     footage: str | None
     choruses: int         # the voice's parameter, 0 = auto
+    noise: float = 0.5    # the voice's Noise, kept where the fit cannot measure it
 
 
 @dataclass(frozen=True)

@@ -133,7 +133,8 @@ class FitDialog(BaseDialog):
         params = effective_params(voice.name, voice.voice_type.value, None, voice.synth)
         self._source = ref.name
         self._request = FitRequest(str(self._root), ref.rel_path, voice.voice_type.value,
-                                   voice.footage, int(params.get("choruses", 0)))
+                                   voice.footage, int(params.get("choruses", 0)),
+                                   float(params.get("noise", 0.5)))
         self.report_label.hide()
         self.progress_bar.setRange(0, 0)
         self.progress_bar.show()

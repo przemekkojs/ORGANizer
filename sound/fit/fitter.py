@@ -22,6 +22,7 @@ from voicelib.voicefile import VoiceFormatError
 SAMPLE_RATE = 48000
 KNOT_REACH = 6            # semitones: a recording speaks for the knots this close
 TONE_OVER_FLOOR = 2.0     # a harmonic is heard when it is this far above the noise floor
+NOTE_OVER_FLOOR = 5.0     # a note holds a tone when one harmonic stands this far above it
 _MODEL_VOICE = 1          # jitter is off, so any id gives the same amplitudes
 _NOISE_AT = 0.5           # the slider value the synth's noise is measured at
 _STEADY_S = 0.5           # the synth's steady part starts here
@@ -57,8 +58,8 @@ def _compare(note: Note, model: np.ndarray):
     floor = np.maximum(note.floor / DEFAULT_GAIN, _TINY)
     if not np.isfinite(a).any():
         return None
-    strongest = int(np.nanargmax(a))
-    if not a[strongest] > TONE_OVER_FLOOR * floor[strongest]:
+    # Peaks and floor from one spectrum: noise alone does not reach this.
+    if not np.any(note.peaks / DEFAULT_GAIN > NOTE_OVER_FLOOR * floor):
         return None
     # What the recording lacks is lowered to its floor, never raised to it.
     target = np.where(a > TONE_OVER_FLOOR * floor, a, np.minimum(floor, model))
@@ -129,7 +130,8 @@ def _noise_and_attack(request: FitRequest, choruses: int, notes: dict[int, Note]
         steady = int(_STEADY_S * SAMPLE_RATE)
         low, high = (_noise_to_harmonics(measure(r[steady:], SAMPLE_RATE, f0, request.voice_type)[2])
                      for r in renders)
-        if high > low:
+        # A mixture's ranks fall between the key's harmonics and would read as noise.
+        if high > low and request.voice_type != "mixture":
             mul = np.sqrt(max(0.0, _noise_to_harmonics(note.noise_ratio) - low) / (high - low))
             noises.append(float(np.clip(np.sqrt(mul) / 2.0, 0.0, 1.0)))
         model_attack = attack_time(renders[1], SAMPLE_RATE, f0,
@@ -138,7 +140,9 @@ def _noise_and_attack(request: FitRequest, choruses: int, notes: dict[int, Note]
             spec = PARAM_SPECS["attack"]
             attacks.append(float(np.clip(note.attack_s / model_attack, spec.minimum, spec.maximum)))
         step()
-    noise = float(np.median(noises)) if noises else PARAM_SPECS["noise"].default
+    unmeasured = (request.noise if request.voice_type == "mixture"
+                  else PARAM_SPECS["noise"].default)
+    noise = float(np.median(noises)) if noises else unmeasured
     attack = float(np.median(attacks)) if attacks else PARAM_SPECS["attack"].default
     return round(noise, 3), round(attack, 3)
 
