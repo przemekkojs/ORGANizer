@@ -1,0 +1,22 @@
+\plainchapter{Connecting an external program}{ORGANizer can be the console of Hauptwerk or GrandOrgue. Both have been tested; other programs that are played over MIDI should work as well.}
+In this documentation the external program is called the \emph{host}.
+
+\section{Setting up the connection}
+\begin{steps}
+\item Create the two virtual ports, section~\ref{sec:loopmidi}.
+\item In the host, enable \file{ORGANizer-Output} as a MIDI input and \file{ORGANizer-Input} as a MIDI output.
+\item Start ORGANizer. The status bar shows the result of the MIDI scan.
+\item In the host, assign its stops, couplers, swells and keyboards to the MIDI messages listed in chapter~\ref{ch:midi}.
+\end{steps}
+
+\section{What is sent}
+Keyboard notes are sent on the channel of the keyboard, after ORGANizer's couplers have been applied. Stops and couplers are sent as Note On and Note Off, swells and the Crescendo as Control Change messages.
+
+\section{Confirmation by the host}
+By default ORGANizer does not wait for the host: a change applies at once (or as soon as your own controllers confirm it), and if the host sends the same message back it is simply absorbed. Changes made inside the host and sent on \file{ORGANizer-Input} update ORGANizer.
+
+For a stricter link, tick \ui{Receive host confirmation} in the MIDI assignment of a control, or \ui{Host confirmation} on a swell or Crescendo. The change then applies only after the host has sent the exact same message back within one second.
+
+\begin{note}
+With confirmation on, a host that does not send messages back will make every such change time out.
+\end{note}

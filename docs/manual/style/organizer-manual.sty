@@ -128,7 +128,7 @@
     \fill[midnight](0,-12.8) rectangle (210,-101);
     \draw[border,line width=.6pt](0,-13)--(210,-13);
     \node[fill=sage,rounded corners=1.6mm,minimum width=18mm,minimum height=12mm,inner sep=0,anchor=north west] at (20,-42.5) {\fontsize{19}{19}\selectfont\color{midnight}\bfseries\thechapter};
-    \node[anchor=north west,inner sep=0,text width=138mm] at (46,-43.6) {\RaggedRight\fontsize{33}{38}\selectfont\bfseries\color{white}#1\par
+    \node[anchor=north west,inner sep=0,text width=138mm] at (46,-43.6) {\RaggedRight\hyphenpenalty=10000\exhyphenpenalty=10000\fontsize{33}{38}\selectfont\bfseries\color{white}#1\par
        \vspace{6mm}\fontsize{10.6}{17}\selectfont\mdseries\color{light}\rightskip=14mm plus 20mm #2\par};
   \end{tikzpicture}\vspace*{74mm}}
 
@@ -186,5 +186,8 @@
 
 
 \graphicspath{{../images/}}
+% A chapter about one tab of the application: that tab is lit in the page head.
+\newcommand\tabchapter[3]{\clearpage\renewcommand\currenttab{#1}\manualchapter{#2}{#3}}
+\newcommand\plainchapter[2]{\tabchapter{}{#1}{#2}}
 \input{../style/logo.tex}
 \input{../style/cover.tex}

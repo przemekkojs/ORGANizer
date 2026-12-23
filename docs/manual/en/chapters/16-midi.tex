@@ -1,0 +1,23 @@
+\plainchapter{MIDI reference}{The messages ORGANizer uses, for setting up a host or building your own console.}
+\label{ch:midi}
+Channels are numbered 1 to 16.
+\begin{manualtable}{Channels}{KY}{Channel & Use}
+1--11, 16 & Keyboards and other devices\\\rowrule
+12 & Couplers\\\rowrule
+13 & Combinations device\\\rowrule
+14, 15 & Voices\\
+\end{manualtable}
+
+\section{Stops and couplers}
+Note On means on, Note Off means off; velocity is ignored, and Note On with velocity 0 is not treated as Off.
+
+Each voice has a fixed number from 0 to 255, given when it is created and unchanged by renaming. Voices 0--127 use channel 14 and voices 128--255 channel 15; the note is the voice number modulo 128.
+
+On channel 12 the coupler note is $21 \times d + 3 \times s + k$, where $d$ is the slot of the destination keyboard, $s$ the slot of the source keyboard (both counted from 0, kept for the life of a keyboard) and $k$ is 0 for unison, 1 for super and 2 for sub.
+
+\section{Continuous controllers}
+Swells, General Swells and the Crescendo send Control Change messages with the number set on the controller.
+
+\section{Returning messages}
+A device with a configured MIDI output that is assigned to a control, on the same message the control uses, is expected to return it unchanged within one second. If the assignment uses a different channel or note, the device only receives the resulting state and is not waited for.
+

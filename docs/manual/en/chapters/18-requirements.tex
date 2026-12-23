@@ -1,0 +1,23 @@
+\plainchapter{Requirements}{Figures are approximate and were measured on an Intel Core i7-9700KF with Windows 10, at 48 kHz and 512 samples.}
+\section{Platforms}
+\begin{manualtable}{Supported platforms}{KY}{Platform & Status}
+Windows 10 64-bit, 1809 or newer & Supported\\\rowrule
+Windows 11 64-bit & Supported\\\rowrule
+Older Windows, 32-bit Windows & Not supported\\\rowrule
+Windows 11 on ARM & Untested; MIDI drivers may not work\\\rowrule
+Windows 10 on ARM & Not supported\\\rowrule
+Linux, macOS & No packaged version\\
+\end{manualtable}
+The processor must be a 64-bit Intel or AMD with SSE4.2 and POPCNT: Intel Core from 2008 or AMD from 2011.
+
+\section{Memory and processor}
+With the engine off ORGANizer uses about 150\,MB of RAM and hardly any processor time.
+
+The synthesizer load below, given as a share of one processor core, is for all voices drawn and ten keys held, with reverb. Processor suggestions for other models are estimates and have not been tested.
+\begin{manualtable}{Synthesizer mode}{NNNY}{Voices & RAM & One core & Processor}
+5--10 & 0.4\,GB & 7--15\,\% & any dual-core x64\\\rowrule
+20 & 0.45\,GB & 30\,\% & dual-core, Core i3 6th gen.\\\rowrule
+50 & 0.55\,GB & 70\,\% & quad-core, Core i5 or Ryzen 3\\\rowrule
+100 & 0.7\,GB & 150\,\% & six cores or more\\
+\end{manualtable}
+4\,GB of RAM is enough for the synthesizer. In Sampler mode the RAM needed depends on the size of the loaded samples; the import preview shows it. By default loading stops at 75\,\% of installed RAM.

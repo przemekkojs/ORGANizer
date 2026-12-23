@@ -1,0 +1,24 @@
+\tabchapter{Engine}{Engine}{The built-in sound engine. It plays the drawn voices of the keyboard you press, alone or alongside a host.}
+\begin{manualfigure}{engine.png}{The Engine tab}{fig:engine}{\figmark{.50}{.21}{1}\figmark{.50}{.43}{2}\figmark{.50}{.527}{3}\figmark{.50}{.70}{4}}
+\item Audio output: driver, device, buffer size, sample rate, polyphony limit and master volume.
+\item Reverb and the levels of the direct (\ui{Dry}) and reverberated (\ui{Room}) sound.
+\item Simulation mode, tuning and temperament.
+\item State of the engine, and the limiter lamp.
+\end{manualfigure}
+
+\section{Simulation}
+\begin{manualtable}{Simulation modes}{KY}{Mode & Sound}
+\ui{Synthesizer} & Pipes synthesized from the type and footage of each voice. No samples needed.\\\rowrule
+\ui{Sampler} & Recorded voices from your sample library.\\\rowrule
+\ui{Off} & The engine does not run.\\
+\end{manualtable}
+The mode, tuning, temperament and reverb are saved in the profile.
+
+\section{Audio}
+\ui{Windows default (shared)} uses the normal Windows mixer. \ui{WASAPI exclusive} gives the lowest latency and takes the device for itself; if it cannot be opened, ORGANizer switches back to shared and tells you. If you hear crackling, increase the buffer size.
+
+\section{Tuning and reverb}
+A4 can be set from 380 to 480\,Hz. Reverb offers three built-in rooms (Small, Medium, Large) and the impulse responses you add in the sample library.
+
+\section{Samples}
+\ui{Sample memory} chooses 16 or 24 bit storage, \ui{Load samples} loads again. Samples are loaded into RAM; loading stops rather than exceed the limit set in the preferences.

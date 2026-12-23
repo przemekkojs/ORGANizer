@@ -1,0 +1,18 @@
+\plainchapter{Troubleshooting}{The most common problems and what to check.}
+\label{ch:troubleshooting}
+\subsection{Windows will not start the application}
+The executable is not code-signed yet. Choose \ui{More info}, then \ui{Run anyway}.
+\subsection{No sound from the built-in engine}
+Check that \ui{Simulation} is not \ui{Off}, the \ui{Status} shows the engine running, the right \ui{Audio device} is selected and the volume is up. A voice must be drawn on the keyboard you play, and the keyboard's own coupler (for example \emph{Great/Great}) must be on. In Sampler mode the voice needs a sample voice that has finished loading.
+\subsection{A port is reported missing}
+Create the two ports with the exact names in loopMIDI, then click \ui{Rescan MIDI}.
+\subsection{Changes are refused or time out}
+Something that should send a message back did not. Check the devices that have a MIDI output configured, and the \ui{Receive host confirmation} settings.
+\subsection{A keyboard does not respond}
+Check the device on the \apptab{Keyboards} tab. Then check its input in the \ui{MIDI} menu under \ui{Manage MIDI Device Endpoints...}, and rescan.
+\subsection{A note or stop is stuck}
+Use \ui{Panic K} for notes and \ui{Panic R} for stops.
+\subsection{Crackling or dropouts}
+Increase the buffer size, lower the polyphony limit, or close other programs.
+\subsection{Reporting a problem}
+Open an issue at \url{https://github.com/przemekkojs/ORGANizer/issues}. State the version, your Windows version and the steps that lead to the problem.

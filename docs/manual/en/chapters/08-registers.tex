@@ -1,0 +1,54 @@
+\tabchapter{Registers}{Registers}{Couplers at the top, then the voices of every keyboard.}
+\section{Voices}
+\begin{manualfigure}{registers-voices.png}{The voices of a keyboard}{fig:registers}{\figmark{.165}{.17}{1}\figmark{.17}{.30}{2}\figmark{.135}{.364}{3}\figmark{.66}{.364}{4}\figmark{.80}{.256}{5}}
+\item Group switches for all keyboards.
+\item Group switches of this keyboard.
+\item The toggle of a voice. A tick means the stop is drawn.
+\item \ui{Width}: how far apart the pipes of the voice stand in the stereo image. Double-click to return to 0.
+\item \ui{Assign Existing} puts a voice of another keyboard here as well; \ui{Add Voice} creates one.
+\end{manualfigure}
+
+A voice has a name, a type (Flue -- Flute, Flue -- String, Flue -- Principal, Mixture or Reed), an optional footage such as \file{8} or \file{2 2/3}, and may be marked \ui{Anches}. \ui{Edit} changes these, \ui{Remove} takes the voice off the keyboard. An instrument holds up to 256 voices, and one voice may be carried by several keyboards.
+
+\section{Group switches}
+\begin{manualtable}{Group switches}{SNY}{Switch & Name & Effect}
+R & Reeds off & When engaged, reed voices are silent.\\\rowrule
+M & Mixtures off & When engaged, mixture voices are silent.\\\rowrule
+A & Anches & When switched off, voices marked Anches are silent.\\\rowrule
+F & Fonds & When switched off, all other voices are silent.\\
+\end{manualtable}
+The switches silence voices without changing which stops are drawn. R and M take priority over A and F. A and F start switched on each time.
+
+\section{Tremolo}
+Under \emph{Accessoires} every keyboard has a \ui{Tremolo}. It can be assigned to a MIDI note and is stored in Generals, combinations and Crescendo stages like a voice.
+
+\section{Couplers}
+Couplers are grouped by destination keyboard. \emph{Swell/Great} couples the Swell to the Great; \emph{Super} and \emph{Sub} add the octave above or below. The unison coupler of a keyboard with itself (for example \emph{Great/Great}) is on by default: without it the keyboard's own keys do not sound.
+
+\section{Right-click menu of a voice}
+\ui{Assign MIDI...} connects a physical control, section~\ref{sec:assign}. Depending on the Simulation mode there is also \ui{Parameters...} or \ui{Sample voice...}.
+
+\subsection{Parameters of a synthesized voice}
+\begin{minipage}{.4\linewidth}
+\includegraphics[width=\linewidth]{voice-parameters.png}
+\end{minipage}\par
+The sliders set \ui{Aggression} (attack, chiff, sharpness), \ui{Brightness}, \ui{Width} and \ui{Volume}. \ui{Advanced} adds noise, attack and release, the bass--treble progression, detune, quint, nasal and, for mixtures, the number of choruses. Changes are heard at once.
+
+Common stop names, such as \emph{Montre}, \emph{Vox Celeste} or \emph{Krummhorn}, bring their own settings; the dialog shows which family was recognised. A slider you move overrides the name. \ui{Reset to suggestion} removes your changes, \ui{Revert} restores the values the dialog opened with.
+
+\subsection{Sample voice}
+In Sampler mode this chooses a voice from the sample library, with its own volume in dB and tuning in cents. A voice without one is marked as having no samples and stays silent.
+
+\section{Assigning a physical control}
+\label{sec:assign}
+The same dialog serves voices, couplers, Generals, tremolos, combination buttons and the \ui{Send OUT} box of swells and Crescendo.
+\begin{steps}
+\item Right-click the control.
+\item Click \ui{Scan} and press the button or stop on your device.
+\item Save. \ui{Clear assignment} removes it.
+\end{steps}
+Note On switches the control on, Note Off switches it off. Devices with an output also receive the state, so lamps follow the application.
+
+\begin{warning}
+A device that has a MIDI output configured and is assigned on the same channel and note as the control's own message must send each message back exactly, within one second. Otherwise the change is cancelled. A device without an output is never waited for.
+\end{warning}

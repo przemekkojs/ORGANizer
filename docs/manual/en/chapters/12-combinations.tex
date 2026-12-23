@@ -1,0 +1,22 @@
+\tabchapter{Combinations}{Combinations}{Numbered slots that store a registration, organised in named sets.}
+\begin{manualfigure}{combinations.png}{The Combinations tab}{fig:combinations}{\figmark{.50}{.27}{1}\figmark{.50}{.415}{2}\figmark{.62}{.50}{3}\figmark{.985}{.64}{4}\figmark{.985}{.69}{5}}
+\item The Combinations object: the MIDI device of your pistons. One can be added.
+\item Combination sets of the profile: load, create, save, rename, delete. Each holds slots 0000 to 9999.
+\item \ui{Cancel}, \ui{Reset}, \ui{Trigger} and the step buttons.
+\item Truncation buttons, which set the last one to four digits of the number to zero.
+\item Digits. \ui{0}--\ui{9} set the last digit; \ui{T0}--\ui{T9} set it and recall the slot.
+\end{manualfigure}
+
+\begin{manualtable}{Combination buttons}{KY}{Button & What it does}
+\ui{+}, \ui{-}, $\pm$10, $\pm$100, $\pm$1000 & Select another number without recalling it.\\\rowrule
+\ui{Trigger} & Recalls the selected number.\\\rowrule
+\ui{Reset} & Switches stops off; unison couplers return to on.\\\rowrule
+\ui{Cancel} & Resets, then recalls 0000.\\\rowrule
+\ui{Set} + digit & Saves the current registration.\\
+\end{manualtable}
+
+A recall applies the stored state exactly, also over what the Crescendo currently holds. All buttons can be assigned to MIDI controls.
+
+\begin{note}
+In this version \ui{Set} followed by a digit saves to slots 0000--0009 only, whatever number is selected.
+\end{note}

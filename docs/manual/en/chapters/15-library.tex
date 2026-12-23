@@ -1,0 +1,35 @@
+\plainchapter{Sample library and composite instruments}{Import sample sets once, then combine their voices freely into instruments of your own.}
+\label{ch:library}
+\section{The idea}
+An imported set does not stay a closed instrument. Its voices go into one library, next to the voices of every other set you have imported, and a profile can use any of them. A composite organ is simply a profile whose voices come from different places.
+
+\section{Building a composite instrument}
+\begin{steps}
+\item On the \apptab{Instrument} tab import each set with \ui{Import library}.
+\item Create an empty profile and add your keyboards.
+\item Set \ui{Simulation} to \ui{Sampler} on the \apptab{Engine} tab.
+\item Add the voices you want on each keyboard.
+\item Right-click a voice, choose \ui{Sample voice...} and pick the library voice. Set its volume and tuning to balance it with its neighbours.
+\item Choose one temperament, one A4 and one reverb for the whole instrument.
+\end{steps}
+You can also start with \ui{Create from samples} and then replace or add single voices from other sets.
+
+\section{Importing a sample set}
+ORGANizer reads Hauptwerk sample sets; Hauptwerk does not have to be running, and the original set is only read.
+\begin{steps}
+\item Click \ui{Create from samples} (new instrument) or \ui{Import library}.
+\item Choose the source: an installed sample set folder, another folder, or one or more \file{.zip} archives. From archives only the files needed are unpacked, temporarily; you need that much free space plus 1\,GB. RAR and 7z must be unpacked first.
+\item Choose the organ and the microphone perspective. Check the voices, edit names, types and footage, and read the disk and RAM totals.
+\item Start the import. It can be stopped at any time and then leaves the library unchanged. A report lists skipped files.
+\end{steps}
+\ui{Create from samples} builds keyboards, stops and swells from the set and takes over tuning and tremulant rate. Couplers are not copied, and the keyboards have no MIDI devices yet: assign them when asked or later. A profile holds at most 256 voices on six keyboards.
+
+\begin{warning}
+Copying samples into the library is subject to the licence of the sample set. Making sure you are allowed to do it is your responsibility.
+\end{warning}
+
+\section{Extending the compass}
+Ranks that stop short of the top key can be given the missing keys (up to c4, pedal f1). They are generated from the pipe an octave lower and marked as generated; the recordings are not modified. Turn this on in the import preview, or later with \ui{Extend compass...} in the library; \ui{Remove generated pipes} undoes it.
+
+\section{Managing the library}
+\menupath{Settings}{Sample library...} lists the imports, opens the library folder, deletes imports (naming the profiles that would become silent) and manages reverbs: WAV impulse files, mono or stereo. Hauptwerk's own reverb files cannot be read.

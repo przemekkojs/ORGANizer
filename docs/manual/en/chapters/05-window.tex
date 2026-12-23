@@ -1,0 +1,21 @@
+\plainchapter{The main window}{The parts that stay in view on every tab.}
+\begin{manualfigure}{keyboards.png}{The main window}{fig:window}{\figmark{.16}{.022}{1}\figmark{.31}{.022}{2}\figmark{.83}{.06}{3}\figmark{.77}{.068}{4}\figmark{.74}{.984}{5}}
+\item Menus: \ui{File} (save, export and import the configuration, open the configuration folder, quit), \ui{MIDI} (rescan, manage device endpoints) and \ui{Settings} (preferences, sample library).
+\item Meters: RAM, CPU, POLY (sounding pipes against the polyphony limit) and LEVEL (output peak in dBFS) with a limiter lamp. Hover a meter to see its values. They are hidden if the window is too narrow.
+\item \ui{Rescan MIDI}, \ui{Panic R} and \ui{Panic K}.
+\item The tabs, described one by one in the following chapters. \apptab{About} shows the version and a link to the project page.
+\item Status bar with the MIDI connection and scan state.
+\end{manualfigure}
+
+\section{Panic buttons}
+Both act at once and wait for no confirmation.
+\begin{itemize}
+\item \ui{Panic R} (registers) turns off every stop, coupler and tremolo, deactivates the active General and the Crescendo, and sends the corresponding Off messages. Fonds, Anches, Reed and Mixture switches stay as they are.
+\item \ui{Panic K} (keyboards) sends Note Off for all notes on the keyboard channels, silences the built-in engine and forgets held keys.
+\end{itemize}
+
+\section{MIDI devices}
+\menupath{MIDI}{Manage MIDI Device Endpoints...} lists your devices. A device has an input and an output, assigned separately; similarly named ports are never paired automatically. \ui{Add Device} creates an entry, and \ui{Apply Endpoint Assignments} saves your choice.
+
+\section{Preferences}
+\menupath{Settings}{Preferences...} sets the theme (Graphite, Light or Midnight), the register button size (Compact, Medium or Large), the RAM usage above which samples are no longer loaded, and the folder of the sample library.
