@@ -284,6 +284,17 @@ class MidiService(QObject):
         """The virtual host (Hauptwerk) ports opened without error."""
         return not self.driver.virtual_midi_error
 
+    def missing_host_ports(self) -> tuple[str, ...]:
+        """Names of the loopMIDI host ports that did not open."""
+        return tuple(
+            name
+            for name, available in (
+                (self.driver.input_port_name, self.driver.virtual_input_available),
+                (self.driver.output_port_name, self.driver.virtual_output_available),
+            )
+            if not available
+        )
+
     def set_local_sound(self, predicate: Callable[[], bool]) -> None:
         """Tell whether the built-in sound engine plays (called on engine
         threads too, so it must only read attributes). With it on and the

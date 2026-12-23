@@ -102,12 +102,15 @@ class ProfilesPanel:
                 10000,
             )
             return
+        missing = self.midi_service.missing_host_ports()
+        names = " and ".join(f"'{name}'" for name in missing)
+        noun, verb = ("port", "is") if len(missing) == 1 else ("ports", "are")
         show_warning(
             self,
-            "ORGANizer Virtual MIDI port unavailable",
-            "The ORGANizer Virtual MIDI port is missing or unavailable.\n\n"
-            "Create a loopMIDI port named 'ORGANizer' and restart ORGANizer "
-            "to enable virtual MIDI communication.\n\n"
+            f"loopMIDI {noun} unavailable",
+            f"The loopMIDI {noun} {names} {verb} missing or unavailable.\n\n"
+            f"Create the {noun} {names} in loopMIDI and restart ORGANizer "
+            "to enable communication with Hauptwerk.\n\n"
             f"Details: {detail}",
         )
 

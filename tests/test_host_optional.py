@@ -7,6 +7,8 @@ confirm apply model-only, and nothing is sent to its missing ports. With the
 host up, or with the engine off, behaviour is exactly as before.
 """
 
+import pytest
+
 from midi.device import MidiDeviceInfo
 from midi.messages import ControlKey
 from organizer.models import MidiControlAssignment, midi_control_id
@@ -248,6 +250,9 @@ class _ProfilesWindow:
         from types import SimpleNamespace
 
         self.sound_service = SimpleNamespace(plays_locally=lambda: plays_locally)
+        self.midi_service = SimpleNamespace(
+            missing_host_ports=lambda: ("ORGANizer-Input",)
+        )
         self.bar = _StatusBar()
 
     def statusBar(self) -> _StatusBar:  # noqa: N802
@@ -275,6 +280,45 @@ def test_missing_host_ports_only_show_a_status_when_engine_plays(monkeypatch):
     window = _ProfilesWindow(plays_locally=False)
     profiles_panel.ProfilesPanel._show_virtual_midi_unavailable(window, "boom")
     assert len(warnings) == 1 and window.bar.messages == []
+
+
+@pytest.mark.parametrize(
+    ("ports", "missing"),
+    [
+        (("Keys",), ("ORGANizer-Input", "ORGANizer-Output")),
+        (("ORGANizer-Output",), ("ORGANizer-Input",)),
+        (("ORGANizer-Input",), ("ORGANizer-Output",)),
+    ],
+)
+def test_missing_port_warning_names_the_missing_ports(
+    tmp_path, monkeypatch, ports, missing
+):
+    from organizer.ui.panels import profiles_panel
+
+    warnings = []
+    monkeypatch.setattr(
+        profiles_panel, "show_warning", lambda *args: warnings.append(args)
+    )
+    _organ, _voices, _rtmidi, service, _errors = _service(tmp_path, ports=ports)
+    window = _ProfilesWindow(plays_locally=False)
+    window.midi_service = service
+    try:
+        service.driver.start()
+        profiles_panel.ProfilesPanel._show_virtual_midi_unavailable(window, "boom")
+    finally:
+        service.shutdown()
+
+    (_parent, title, text) = warnings[0]
+    named = " and ".join(f"'{name}'" for name in missing)
+    noun = "port" if len(missing) == 1 else "ports"
+    assert title == f"loopMIDI {noun} unavailable"
+    assert text == (
+        f"The loopMIDI {noun} {named} {'is' if len(missing) == 1 else 'are'} "
+        "missing or unavailable.\n\n"
+        f"Create the {noun} {named} in loopMIDI and restart ORGANizer to "
+        "enable communication with Hauptwerk.\n\n"
+        "Details: boom"
+    )
 
 
 def test_registers_available_follows_host_or_local_sound(tmp_path):
