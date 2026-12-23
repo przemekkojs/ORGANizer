@@ -1,0 +1,10 @@
+% The cover: Midnight, logo, name, version top right, copyright at the bottom.
+\newcommand\manualcover{\thispagestyle{empty}%
+  \begin{tikzpicture}[remember picture,overlay,x=1mm,y=1mm]
+  \fill[midnight](current page.south west) rectangle (current page.north east);
+  \node[anchor=north east,inner xsep=3.4mm,inner ysep=2mm,rounded corners=1.2mm,draw=slate,line width=.6pt] at ([shift={(-18,-18)}]current page.north east) {\fontsize{9.5}{11}\selectfont\color{light}Version \manualversion};
+  \node[inner sep=0] at ([yshift=20mm]current page.center) {\organizerlogo{104mm}};
+  \node[inner sep=0] at ([yshift=-48mm]current page.center) {\fontsize{42}{46}\selectfont\color{white}\bfseries ORGANizer};
+  \node[inner sep=0] at ([yshift=-64mm]current page.center) {\fontsize{13}{15}\selectfont\color{slate}User manual};
+  \node[anchor=south,inner sep=0] at ([yshift=18mm]current page.south) {\fontsize{9.5}{11}\selectfont\color{muted}© Przemysław Kojs 2026};
+  \end{tikzpicture}\clearpage}

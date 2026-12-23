@@ -1,0 +1,190 @@
+% The ORGANizer manual style (theme "Console"): the app's own look on paper.
+\ProvidesPackage{organizer-manual}
+\providecommand\manualversion{dev} % tools/build_docs.py writes version.tex
+\RequirePackage{fontspec,xcolor,tikz,graphicx,array,tabularx,booktabs,enumitem,caption,needspace,ragged2e,etoolbox,microtype,longtable}
+\RequirePackage{scrlayer-scrpage}
+\RequirePackage[hidelinks,pdfusetitle]{hyperref}
+\usetikzlibrary{calc}
+\pretolerance=500 \tolerance=1500 \emergencystretch=1.5em
+\clubpenalty=10000 \widowpenalty=10000
+\raggedbottom \frenchspacing \finalhyphendemerits=100000000
+% table columns; themes set the widths
+\newlength\shortcol \newlength\namecol \newlength\keycol
+\newcolumntype{S}{p{\shortcol}} \newcolumntype{N}{p{\namecol}} \newcolumntype{K}{p{\keycol}}
+\newcolumntype{Y}{>{\RaggedRight\arraybackslash}X}
+
+% --- Midnight, as in organizer/themes/midnight/colors.json
+\definecolor{midnight}{HTML}{111419}
+\definecolor{surface}{HTML}{171B21}
+\definecolor{elevated}{HTML}{222831}
+\definecolor{border}{HTML}{2B323B}
+\definecolor{light}{HTML}{D5DAE0}
+\definecolor{muted}{HTML}{8A93A0}
+\definecolor{slate}{HTML}{8FA3B8}
+\definecolor{sage}{HTML}{7E9C8E}
+\definecolor{brass}{HTML}{B09A6B}
+\definecolor{reed}{HTML}{E0566A}
+% --- the same hues darkened until they read as text on white
+\definecolor{slateink}{HTML}{3D5269}
+\definecolor{brassink}{HTML}{6E5A2B}
+\definecolor{reedink}{HTML}{A3283C}
+\definecolor{greyink}{HTML}{59626E}
+\definecolor{hair}{HTML}{C9D0D8}
+\definecolor{mist}{HTML}{F0F3F6}
+\definecolor{brassmist}{HTML}{F6F1E4}
+
+\newfontfamily\appfont{Inter}[BoldFont={Inter Bold}]
+\newcommand\ft[1]{#1′}
+
+% --- semantic commands: themes redefine these
+\newcommand\ui[1]{\textbf{#1}}         % button or field
+\newcommand\apptab[1]{\textbf{#1}}     % tab name
+\newcommand\menupath[2]{\textbf{#1} > \textbf{#2}}
+\newcommand\key[1]{\fbox{#1}}
+\newcommand\stopname[1]{#1}            % voice (flue)
+\newcommand\reedname[1]{\stopname{#1}} % voice (reed)
+\newcommand\file[1]{{\ttfamily #1}}
+\NewDocumentCommand\annot{m}{(#1)}             % annotation number in the text
+\newcommand\figannot[1]{\annot{#1}}    % annotation number on a figure
+\newcommand\currenttab{}
+
+% --- chapters: theme defines \chapteropener{title}{intro}
+\newcommand\chaptertitle{}
+\newcommand\manualchapter[2]{%
+  \clearpage\refstepcounter{chapter}%
+  \addcontentsline{toc}{chapter}{\protect\numberline{\thechapter}#1}%
+  \gdef\chaptertitle{#1}\chapteropener{#1}{#2}\par\nobreak\@afterindentfalse\@afterheading}
+
+% --- contents: theme defines \tocchapter / \tocsection {number}{title}{page}
+\newcommand\toclines{%
+  \begingroup
+  \renewcommand\contentsline[4]{\ifcsdef{toc##1}{\toc@split##2\@nil{##1}{##3}{##4}}{}}%
+  \@starttoc{toc}\endgroup}
+\def\toc@split\numberline#1#2\@nil#3#4#5{%
+  \par\csname tocskip#3\endcsname\noindent
+  \ifstrempty{#5}{\csname toc#3\endcsname{#1}{#2}{#4}}%
+    {\hyperlink{#5}{\csname toc#3\endcsname{#1}{#2}{#4}}}\par}
+\newcommand\tocskipchapter{}
+\newcommand\tocskipsection{}
+% --- table header: {A & B} becomes \headcell{A}&\headcell{B}; theme defines \headcell
+\ExplSyntaxOn
+\seq_new:N \l_manual_head_seq
+\newcommand\preparehead[1]{
+  \seq_set_split:Nnn \l_manual_head_seq { & } { #1 }
+  \seq_set_map:NNn \l_manual_head_seq \l_manual_head_seq { \exp_not:n { \headcell {##1} } }
+  \tl_set:Nx \headrow { \seq_use:Nn \l_manual_head_seq { & } } }
+\ExplSyntaxOff
+
+
+\setmainfont{Inter}[BoldFont={Inter Bold},ItalicFont={Inter},ItalicFeatures={FakeSlant=0.18}]
+\setmonofont{Fira Mono}[Scale=.95]
+\AtBeginDocument{\fontsize{9.6}{15.2}\selectfont\color{elevated}}
+\AtBeginDocument{\setlength\parindent{0pt}\setlength\parskip{7.6pt}}
+\newcommand\hang{26mm}
+\setlength\shortcol{14mm}\setlength\namecol{25mm}\setlength\keycol{30mm}
+
+% --- inline styles
+\newcommand\capsulestrut{\vrule width0pt height6.6pt depth1.9pt\relax}
+\newcommand\capsule[3]{\tikz[baseline=(n.base)]\node[inner xsep=1.5mm,inner ysep=.7mm,rounded corners=.9mm,#1](n)
+  {\fontsize{8.4}{8.4}\selectfont\color{#2}\capsulestrut #3};}
+\renewcommand\ui[1]{\capsule{fill=mist,draw=hair,line width=.4pt}{midnight}{#1}}
+\renewcommand\stopname[1]{\capsule{fill=sage}{midnight}{\bfseries #1}}
+\renewcommand\key[1]{\tikz[baseline=(n.base)]{\node[inner xsep=1.7mm,inner ysep=.7mm,rounded corners=.9mm,draw=greyink,line width=.5pt](n)
+  {\fontsize{8.4}{8.4}\selectfont\color{midnight}\capsulestrut #1};
+  \draw[greyink,line width=1.3pt]([xshift=.7mm,yshift=.25mm]n.south west)--([xshift=-.7mm,yshift=.25mm]n.south east);}}
+\renewcommand\menupath[2]{\ui{#1}~\textcolor{greyink}{→}~\ui{#2}}
+\RenewDocumentCommand\annot{m}{\tikz[baseline=(n.base)]\node[circle,fill=midnight,minimum size=5mm,inner sep=0](n){\fontsize{8}{8}\selectfont\color{white}\bfseries #1};}
+\renewcommand\figannot[1]{\tikz\node[circle,fill=white,minimum size=5.4mm,inner sep=0]{\fontsize{8.6}{9}\selectfont\color{midnight}\bfseries #1};}
+
+% --- the application's tab bar as running head; the tab being described is lit
+\newcommand\tabstrip{%
+  \begin{tikzpicture}[remember picture,overlay,x=1mm,y=1mm,shift={(current page.north west)}]
+  \fill[midnight] (0,0) rectangle (210,-13);
+  \foreach \n/\x/\w in {Instrument/19/19,Keyboards/38/19,Registers/57/18,Swells/73.5/14,Crescendo/90/19,Generals/108/17,Combinations/129/24,Engine/149/15,Console/165/17,About/181/14}{%
+    \edef\this{\n}\ifx\this\currenttab
+      \fill[sage,rounded corners=.9mm] ({\x+4.5-\w/2},-3.4) rectangle ({\x+4.5+\w/2},-9.6);
+      \node[inner sep=0,anchor=base] at (\x+4.5,-7.4) {\fontsize{7.2}{8}\selectfont\color{midnight}\bfseries\n};
+    \else
+      \node[inner sep=0,anchor=base] at (\x+4.5,-7.4) {\fontsize{7.2}{8}\selectfont\color{muted}\n};
+    \fi}
+  \end{tikzpicture}}
+\clearpairofpagestyles
+\pagestyle{scrheadings}
+\setkomafont{pageheadfoot}{\normalfont}
+\setkomafont{pagefoot}{\normalfont\fontsize{8}{10}\selectfont\color{greyink}}
+\ihead{\ifnum\value{page}>1 \tabstrip\fi}
+\ifoot{\chaptertitle}\ofoot{{\bfseries\color{midnight}\thepage}}
+
+% --- headings, numbers hang in the margin
+\RedeclareSectionCommand[beforeskip=9mm,afterskip=2.2mm,font=\normalfont\fontsize{17}{21}\selectfont\bfseries\color{midnight}]{section}
+\RedeclareSectionCommand[beforeskip=6mm,afterskip=.8mm,font=\normalfont\fontsize{10.8}{14}\selectfont\bfseries\color{midnight}]{subsection}
+\setcounter{secnumdepth}{1}
+\renewcommand\sectionformat{\thesection}
+\renewcommand\sectionlinesformat[4]{\Ifstr{#1}{section}%
+  {\makebox[0pt][r]{\makebox[\hang][l]{\mdseries\color{greyink}#3}}#4}{#4}}
+
+\newcommand\chapteropener[2]{%
+  \begin{tikzpicture}[remember picture,overlay,x=1mm,y=1mm,shift={(current page.north west)}]
+    \fill[midnight](0,-12.8) rectangle (210,-101);
+    \draw[border,line width=.6pt](0,-13)--(210,-13);
+    \node[fill=sage,rounded corners=1.6mm,minimum width=18mm,minimum height=12mm,inner sep=0,anchor=north west] at (20,-42.5) {\fontsize{19}{19}\selectfont\color{midnight}\bfseries\thechapter};
+    \node[anchor=north west,inner sep=0,text width=138mm] at (46,-43.6) {\RaggedRight\fontsize{33}{38}\selectfont\bfseries\color{white}#1\par
+       \vspace{6mm}\fontsize{10.6}{17}\selectfont\mdseries\color{light}\rightskip=14mm plus 20mm #2\par};
+  \end{tikzpicture}\vspace*{74mm}}
+
+% --- callouts: a console lamp and a label
+\newcommand\callout[4]{\par\addvspace{4mm}\noindent
+  \begin{tikzpicture}\node[fill=#2,rounded corners=1.8mm,inner xsep=5mm,inner ysep=3.6mm,text width=\dimexpr\linewidth-10mm\relax]{%
+    \setlength\parskip{3pt}\fontsize{9.6}{15}\selectfont\color{elevated}%
+    \tikz[baseline=-.95mm]\fill[#1] (0,0) circle (1.15mm);\hspace{2.2mm}{\bfseries\color{midnight}#3}\par#4\par};\end{tikzpicture}\par\addvspace{4mm}}
+\NewDocumentEnvironment{note}{+b}{\callout{sage}{mist}{Note}{#1}}{}
+\NewDocumentEnvironment{warning}{+b}{\callout{brass}{brassmist}{Warning}{#1}}{}
+
+\newlist{steps}{enumerate}{1}
+\NewDocumentCommand\stepnumber{m}{\tikz[baseline=(n.base)]\node[fill=mist,draw=hair,line width=.4pt,rounded corners=.9mm,minimum width=6mm,minimum height=5.2mm,inner sep=0](n){\fontsize{8.4}{8.4}\selectfont\bfseries\color{midnight}#1};}
+\setlist[steps]{label=\stepnumber{\arabic*},
+  leftmargin=10mm,labelwidth=6mm,labelsep=4mm,align=left,beginpenalty=10000,itemsep=2.4pt,parsep=0pt,topsep=2pt}
+
+% --- tables sit in a panel with a dark header
+\DeclareCaptionFormat{console}{{\bfseries\color{midnight}#1}\enspace{\color{greyink}#3}\par}
+\DeclareCaptionFont{consolefont}{\fontsize{8.8}{13}\selectfont}
+\captionsetup{format=console,font=consolefont,justification=RaggedRight,singlelinecheck=false,labelfont=bf,labelsep=none,skip=2.4mm}
+\newsavebox\tbox
+\newcommand\rowrule{\noalign{{\color{hair}\hrule height .4pt}}}
+\newcommand\headstrut{\rule[-2.7mm]{0pt}{7.6mm}}
+\NewDocumentEnvironment{manualtable}{mmm+b}{\par\addvspace{4mm}\noindent\begin{minipage}{\linewidth}\preparehead{#3}\captionof{table}{#1}%
+  \sbox\tbox{\fontsize{9}{13.5}\selectfont\color{elevated}\setlength\tabcolsep{4mm}\renewcommand\arraystretch{1.55}%
+    \begin{tabularx}{\linewidth}{#2}\headstrut\headrow\\#4\end{tabularx}}%
+  \begin{tikzpicture}\node[inner sep=0](b){\phantom{\usebox\tbox}};
+   \begin{scope}\clip[rounded corners=1.8mm](b.north west) rectangle (b.south east);
+     \fill[midnight](b.north west) rectangle ([yshift=-7.6mm]b.north east);\end{scope}
+   \draw[hair,line width=.5pt,rounded corners=1.8mm](b.north west) rectangle (b.south east);
+   \node[inner sep=0] at (b.center){\usebox\tbox};\end{tikzpicture}\end{minipage}\par\addvspace{5mm}}{}
+\newcommand\headcell[1]{\textcolor{white}{\bfseries #1}}
+
+\newlist{legend}{enumerate}{1}
+\setlist[legend]{label=\annot{\arabic*},leftmargin=9mm,labelwidth=5mm,labelsep=4mm,align=left,beginpenalty=10000,itemsep=1.6pt,parsep=0pt,topsep=3mm}
+% \begin{manualfigure}{image}{caption}{label}{\figmark{x}{y}{n}...} \item ... \end{manualfigure}
+% x and y are fractions of the picture, from its top left corner.
+\NewDocumentCommand\figmark{mmm}{\path (img.north west) -- (img.north east) coordinate[pos=#1](mx);
+  \path (img.north west) -- (img.south west) coordinate[pos=#2](my);
+  \node[inner sep=0] at (mx |- my) {\figannot{#3}};}
+\NewDocumentEnvironment{manualfigure}{mmmm+b}{\par\addvspace{5mm}\noindent\hspace*{-\hang}\begin{minipage}{\dimexpr\linewidth+\hang\relax}%
+  \begin{tikzpicture}\node[inner sep=0](img){\includegraphics[width=\linewidth]{#1}};#4\end{tikzpicture}\end{minipage}\par
+  \vspace{2.5mm}\captionof{figure}{#2}\label{#3}\ifstrempty{#5}{}{\begin{legend}#5\end{legend}}\par}{}
+
+\newenvironment{people}{\par\addvspace{3mm}\noindent\ignorespaces}{\par}
+\newcommand\person[1]{\tikz[baseline=(n.base)]\node[fill=sage,rounded corners=1.2mm,minimum height=9mm,inner xsep=4mm](n){\fontsize{11}{11}\selectfont\bfseries\color{midnight}#1};\hspace{2mm}}
+
+% --- contents
+\newcommand\manualcontents{\gdef\chaptertitle{Contents}%
+  {\fontsize{33}{38}\selectfont\bfseries\color{midnight}Contents\par}\vspace{7mm}{\setlength\parskip{0pt}\toclines}}
+\renewcommand\tocskipchapter{\vspace{1mm}}
+\newcommand\tocchapter[3]{\makebox[0pt][r]{\makebox[\hang][l]{\tikz[baseline=(n.base)]\node[fill=mist,rounded corners=1mm,minimum width=9mm,minimum height=6mm,inner sep=0](n){\fontsize{9.4}{9}\selectfont\bfseries\color{slateink}#1};}}%
+  \makebox[\linewidth][s]{\rule[-2.2mm]{0pt}{7.4mm}{\fontsize{10.4}{13}\selectfont\bfseries\color{midnight}#2}\hfill{\bfseries\color{midnight}#3}}}
+\newcommand\tocsection[3]{\makebox[\linewidth][s]{\rule[-1.4mm]{0pt}{5.2mm}{\color{greyink}#2}\hfill{\color{greyink}#3}}}
+
+
+\graphicspath{{../images/}}
+\input{../style/logo.tex}
+\input{../style/cover.tex}

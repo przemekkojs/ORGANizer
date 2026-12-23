@@ -21,3 +21,4 @@ renders/
 
 # Voice fitter: real recordings never enter the repo
 fit_samples/
+docs/manual/en/version.tex

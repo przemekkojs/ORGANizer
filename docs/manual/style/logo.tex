@@ -1,0 +1,20 @@
+% The application logo redrawn with the manual's font. Units are the pixels of
+% the 1024 px icon; letters on the pipes are Midnight, the others the grey of
+% the bar. \organizerlogo{width}
+\definecolor{logogrey}{HTML}{AAAAAA}
+\newcommand\organizerlogo[1]{%
+  \begin{tikzpicture}[x=\dimexpr#1/810\relax,y=-\dimexpr#1/810\relax]
+    \foreach \l/\t/\b in {106/251/763,276/187/827,448/123/891,618/187/827,788/251/763}
+      {\fill[white] (\l,\t) rectangle (\l+128,\b);}
+    \fill[logogrey] (170,575) rectangle (852,591);
+    \foreach \letter/\x in {O/170,R/340,G/512,A/682,N/851}
+      {\node[anchor=base,inner sep=0] at (\x,534) {\logofont{#1}{116}\color{midnight}\letter};}
+    % these letters cross the edges of the pipes: a Midnight contour keeps them
+    % whole on white as well as between the pipes
+    \foreach \letter/\x in {I/255,Z/427,E/597,R/766}
+      {\foreach \turn in {0,15,...,345}
+         {\node[anchor=base,inner sep=0] at ({\x+9*cos(\turn)},{697+9*sin(\turn)})
+            {\logofont{#1}{84}\color{midnight}\letter};}
+       \node[anchor=base,inner sep=0] at (\x,697) {\logofont{#1}{84}\color{logogrey}\letter};}
+  \end{tikzpicture}}
+\newcommand\logofont[2]{\fontsize{\dimexpr#1*#2/810\relax}{\dimexpr#1*#2/810\relax}\selectfont\bfseries}
