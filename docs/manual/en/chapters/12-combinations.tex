@@ -13,11 +13,7 @@ $\pm$10, $\pm$100, $\pm$1000 & Select another number without recalling it.\\\row
 \ui{Trigger} & Recalls the selected number.\\\rowrule
 \ui{Reset} & Switches stops off; unison couplers return to on.\\\rowrule
 \ui{Cancel} & Resets, then recalls 0000.\\\rowrule
-\ui{Set} + digit & Saves the current registration.\\
+\ui{Set} + digit \ui{0}--\ui{9} & Saves the current registration into the number that digit would select, and selects it. With 1234 selected, 7 saves to 1237.\\
 \end{manualtable}
 
 A recall applies the stored state exactly, also over what the Crescendo currently holds. All buttons can be assigned to MIDI controls.
-
-\begin{note}
-In this version \ui{Set} followed by a digit saves to slots 0000--0009 only, whatever number is selected.
-\end{note}
