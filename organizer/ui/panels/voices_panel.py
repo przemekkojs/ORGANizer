@@ -208,6 +208,14 @@ class VoicesPanel:
                 lambda: self.organ_service.set_voice_sample(voice.voice_id, ref)):
             self._refresh(Panel.VOICES)
 
+    def _open_fit(self, voice: Voice, parent) -> None:
+        from organizer.ui.dialogs.fit_dialog import FitDialog
+        root, _limit = self._sampler_preferences()
+        FitDialog(voice, self.organ_service, self.sound_service, root, parent).exec()
+        parameters = self._synth_dialogs.get(voice.voice_id)
+        if parameters is not None:
+            parameters.reload()
+
     def _open_synth_params(self, voice: Voice) -> None:
         """One modeless dialog per voice; a second request raises the open one."""
         dialog = self._synth_dialogs.get(voice.voice_id)
@@ -419,7 +427,11 @@ class VoicesPanel:
             self._refresh(*self._register_panels())
 
     def _edit_voice(self, voice: Voice) -> None:
-        dialog = VoiceDialog(voice, self)
+        fit = {}
+        if self.sound_service.engine_mode == "synth":
+            fit = {"fit_action": lambda: self._open_fit(voice, dialog),
+                   "fit_status": lambda: f"Fitted to {voice.fit.source}" if voice.fit else ""}
+        dialog = VoiceDialog(voice, self, **fit)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         try:
