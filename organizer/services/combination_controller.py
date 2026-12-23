@@ -55,11 +55,15 @@ class CombinationController:
         self._select(number)
 
     def digit(self, d: int, allow_save: bool) -> bool:
-        """Select the last digit, or save into slot ``d``. True when saved."""
+        """Select the last digit, saving into that slot first when allowed.
+
+        True when saved; a failed save keeps the selection."""
+        number = self.number // 10 * 10 + d
         if allow_save:
-            return self._perform(lambda: self._organ.save_combination(d))
-        self._select(self.number // 10 * 10 + d)
-        return False
+            if not self._perform(lambda: self._organ.save_combination(number)):
+                return False
+        self._select(number)
+        return allow_save
 
     def trigger_digit(self, d: int) -> None:
         number = self.number // 10 * 10 + d

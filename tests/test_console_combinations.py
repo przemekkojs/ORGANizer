@@ -156,6 +156,18 @@ def test_set_then_digit_saves_combination(env, monkeypatch):
     assert saved == [7]
 
 
+def test_set_then_digit_reports_the_saved_slot(env, monkeypatch):
+    window, organ, _ = env
+    messages = []
+    monkeypatch.setattr(window, "_application_status_changed", messages.append)
+    window._combination_controller.adjust(1234, trigger=False)
+    _button(window, "console-comb-set").click()
+    _button(window, "console-comb-digit-7").click()
+    assert 1237 in organ.state.combination_presets
+    assert organ.state.selected_combination == 1237
+    assert "Combination 1237 saved" in messages
+
+
 def test_set_state_is_shared_between_tabs(env):
     window, _, _ = env
     set_button = _button(window, "console-comb-set")

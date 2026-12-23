@@ -308,7 +308,7 @@ class CombinationsPanel:
             self._clear_combination_set_mode()
             if saved:
                 self._application_status_changed(
-                    f"Combination {digit:04d} saved"
+                    f"Combination {self._combination_controller.number:04d} saved"
                 )
 
     def _select_and_trigger_combination_digit(self, digit: int) -> None:

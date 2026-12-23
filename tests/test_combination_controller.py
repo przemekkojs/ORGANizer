@@ -46,6 +46,16 @@ def test_digit_with_save_saves(setup):
     assert service.combination_states(3).voice_states[voice.voice_id] is True
 
 
+def test_digit_with_save_saves_into_selected_ten(setup):
+    service, voice, c, _ = setup
+    service.set_voice_enabled(voice.voice_id, True)
+    c.adjust(1234, trigger=False)
+    assert c.digit(7, allow_save=True) is True
+    assert c.number == 1237
+    assert service.combination_states(1237).voice_states[voice.voice_id] is True
+    assert 7 not in service.state.combination_presets
+
+
 def test_trigger_sets_active_and_applies_states(setup):
     _, _, c, calls = setup
     c.adjust(7, trigger=False)
