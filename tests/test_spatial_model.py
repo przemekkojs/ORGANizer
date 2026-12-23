@@ -94,7 +94,7 @@ def test_rename_and_new_device_keep_the_positions(tmp_path):
     assert _keyboard(organ.state, great.object_id).placement().lr == "right"
 
 
-def test_deferred_changes_reach_the_profile_with_version_7(tmp_path):
+def test_deferred_changes_reach_the_profile_with_the_current_version(tmp_path):
     organ, _pedal, great, voice = _organ(tmp_path)
     organ.set_voice_width(voice.voice_id, -40)
     organ.set_keyboard_position(great.object_id, "depth", "near")
@@ -102,7 +102,7 @@ def test_deferred_changes_reach_the_profile_with_version_7(tmp_path):
     reloaded = OrganService(tmp_path / "organizer.json")
     assert reloaded.state.voices[voice.voice_id].width == -40
     assert _keyboard(reloaded.state, great.object_id).position_depth == "near"
-    assert reloaded.profile_store.VERSION == 7
+    assert reloaded.profile_store.VERSION == 8
 
 
 def _with_profile(tmp_path):
