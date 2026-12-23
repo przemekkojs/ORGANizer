@@ -12,6 +12,7 @@ import numpy as np
 from sound.fit.spectrum import PEAK_CENTS, avg_spectrum, between_harmonics
 from sound.sample_pitch import SAMPLER_GAIN_DB
 from sound.samples import SampleSpec, plan_voice
+from sound.synth.voicing import voicing_for
 from voicelib.library import Library
 from voicelib.voicefile import KeyLayers
 from voicelib.wav import UnsupportedAudio, WavInfo, read_frames, read_wav_info
@@ -23,6 +24,7 @@ MIN_PERIODS = 8
 ATTACK_MAX_S = 3.0
 ATTACK_WINDOW_S = 0.005  # at least; one period when that is longer
 ATTACK_LEVEL = 0.9       # of the steady RMS
+NOISE_BAND = 1.5         # noise is compared within this factor of the synth's noise filter
 
 
 @dataclass(frozen=True)
@@ -30,7 +32,7 @@ class Note:
     key: int
     harmonics: np.ndarray  # 32 amplitudes as the sampler plays them; NaN = above Nyquist
     floor: np.ndarray      # 32 noise-floor amplitudes, same scale
-    noise_ratio: float     # power between the harmonics / all power
+    noise_ratio: float     # power between the harmonics, in the synth's noise band / all power
     attack_s: float | None
 
 
@@ -45,31 +47,39 @@ def attack_time(x: np.ndarray, rate: int, f0: float, steady_rms: float) -> float
     return float(reached[0] * size / rate) if len(reached) else None
 
 
-def measure(audio: np.ndarray, rate: int, f0: float) -> tuple[np.ndarray, np.ndarray, float]:
-    """``(harmonics, floor, noise_ratio)`` of a steady signal ``(frames,)`` or ``(frames, ch)``.
+def noise_band(voice_type: str, f0: float) -> tuple[float, float]:
+    """Where the synth puts its noise (`build_pipe_data`), in Hz."""
+    centre = max(200.0, f0 * voicing_for(voice_type).noise_harmonic)
+    return centre / NOISE_BAND, centre * NOISE_BAND
 
-    Channels are combined by their power.
+
+def measure(audio: np.ndarray, rate: int, f0: float,
+            voice_type: str) -> tuple[np.ndarray, np.ndarray, float, float]:
+    """``(harmonics, floor, noise_ratio, power)`` of a steady signal ``(frames,)`` or
+    ``(frames, ch)``. Channels are combined by their power, so a silent one adds nothing.
     """
     audio = np.asarray(audio, dtype=np.float64)
     if audio.ndim == 1:
         audio = audio[:, None]
     harmonics = np.zeros(HARMONICS)
     floor = np.zeros(HARMONICS)
-    ratios = []
+    noise = total = 0.0
+    band = noise_band(voice_type, f0)
     for channel in audio.T:
         harmonics += avg_spectrum(channel, rate, f0, HARMONICS) ** 2
-        low, ratio = between_harmonics(channel, rate, f0, HARMONICS)
+        low, between, power = between_harmonics(channel, rate, f0, band, HARMONICS)
         floor += low ** 2
-        ratios.append(ratio)
+        noise, total = noise + between, total + power
     harmonics = np.sqrt(harmonics / audio.shape[1])
     floor = np.sqrt(floor / audio.shape[1])
     above = np.arange(1, HARMONICS + 1) * f0 * 2.0 ** (PEAK_CENTS / 1200.0) >= rate / 2
     harmonics[above] = np.nan
-    return harmonics, floor, float(np.mean(ratios))
+    return harmonics, floor, noise / total if total > 0 else 0.0, total / audio.shape[1]
 
 
-def _layer(spec: SampleSpec, info: WavInfo, f0: float, gain: float):
-    """``(harmonics, floor, noise_ratio, attack_s)`` of one layer; ``ValueError`` if too short."""
+def _layer(spec: SampleSpec, info: WavInfo, f0: float, gain: float, voice_type: str):
+    """``(harmonics, floor, noise_ratio, attack_s, power)`` of one layer; ``ValueError`` if
+    too short."""
     rate = info.sample_rate
     if spec.loop_start is not None:
         start, end = spec.loop_start, spec.loop_end
@@ -80,12 +90,12 @@ def _layer(spec: SampleSpec, info: WavInfo, f0: float, gain: float):
         raise ValueError("steady part too short")
     path = Path(spec.attack_path)
     steady = read_frames(path, info, start, count).astype(np.float64)
-    harmonics, floor, ratio = measure(steady, rate, f0)
+    harmonics, floor, ratio, power = measure(steady, rate, f0, voice_type)
     onset = read_frames(path, info, spec.attack_start,
                         min(spec.attack_end - spec.attack_start, int(ATTACK_MAX_S * rate)))
     mono = lambda a: np.sqrt(np.mean(np.asarray(a, dtype=np.float64) ** 2, axis=1))
     attack = attack_time(mono(onset), rate, f0, float(np.sqrt(np.mean(mono(steady) ** 2))))
-    return harmonics * gain, floor * gain, ratio, attack
+    return harmonics * gain, floor * gain, ratio, attack, power * gain ** 2
 
 
 def read_notes(library: Library, rel_path: str, voice_type: str,
@@ -123,11 +133,11 @@ def read_notes(library: Library, rel_path: str, voice_type: str,
             f0 = key_hz if voice_type == "mixture" else (layer.pitch_hz or layer.nominal_hz or key_hz)
             gain = 10.0 ** ((layer.gain_db + SAMPLER_GAIN_DB) / 20.0)
             try:
-                parts.append(_layer(spec, header(Path(spec.attack_path)), f0, gain))
+                parts.append(_layer(spec, header(Path(spec.attack_path)), f0, gain, voice_type))
             except (OSError, UnsupportedAudio, ValueError) as error:
                 skipped.append(f"key {key.key}: {error}")
         if parts:
-            power = np.array([np.nansum(p[0] ** 2) for p in parts])
+            power = np.array([p[4] for p in parts])
             attacks = [p[3] for p in parts if p[3] is not None]
             notes.append(Note(
                 key.key,

@@ -24,7 +24,7 @@ def test_harmonics_are_read_at_the_sampler_level(tmp_path):
 def test_floor_lies_between_harmonics(tmp_path):
     clean = read_notes(*make_library(tmp_path / "a", {60: AMPS}), "principal")[0][0]
     noisy = read_notes(*make_library(tmp_path / "b", {60: AMPS}, noise=0.1), "principal")[0][0]
-    assert clean.noise_ratio < 0.01 < noisy.noise_ratio < 1.0
+    assert 20 * clean.noise_ratio < noisy.noise_ratio < 1.0
     assert (noisy.floor > 0).all()
     assert (noisy.floor[:32] > clean.floor[:32]).all()
     assert clean.harmonics[0] > 100 * clean.floor[0]
@@ -67,3 +67,17 @@ def test_progress_counts_the_keys(tmp_path):
     seen = []
     read_notes(library, rel, "principal", progress=lambda d, t: seen.append((d, t)))
     assert seen == [(1, 2), (2, 2)]
+
+
+def test_a_silent_channel_does_not_count_as_noise(tmp_path):
+    """Surround sets have stereo files with one side empty (dither only)."""
+    library, rel = make_library(tmp_path, {60: AMPS}, silent_right=True)
+    note = read_notes(library, rel, "principal")[0][0]
+    assert note.noise_ratio < 0.001
+
+
+def test_noise_far_from_the_synth_noise_band_is_not_counted(tmp_path):
+    """Hiss near 15 kHz is not the breath the Noise slider makes."""
+    hiss = lambda t: 0.05 * np.sin(2 * np.pi * 15000.0 * t)
+    note = read_notes(*make_library(tmp_path, {60: AMPS}, extra=hiss), "principal")[0][0]
+    assert note.noise_ratio < 0.001

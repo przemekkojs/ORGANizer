@@ -56,10 +56,10 @@ def avg_spectrum(x: np.ndarray, rate: int, f0: float, harmonics: int = 32) -> np
     return out
 
 
-def between_harmonics(x: np.ndarray, rate: int, f0: float,
-                      harmonics: int = 32) -> tuple[np.ndarray, float]:
-    """``(floor, ratio)``: per harmonic the median amplitude of the bins next to it that
-    belong to no harmonic, and the share of the whole power found in such bins."""
+def between_harmonics(x: np.ndarray, rate: int, f0: float, band: tuple[float, float],
+                      harmonics: int = 32) -> tuple[np.ndarray, float, float]:
+    """``(floor, noise, total)``: per harmonic the median amplitude of the bins next to it
+    that belong to no harmonic; the power of such bins inside ``band`` (Hz); all power."""
     x = np.asarray(x, dtype=np.float64)
     win = min(len(x), int(math.ceil(_FLOOR_PERIODS * rate / f0)))
     nfft = _nfft(win)
@@ -69,10 +69,11 @@ def between_harmonics(x: np.ndarray, rate: int, f0: float,
     between &= place >= 0.5
     power = mags ** 2
     total = float(power[place >= 0.5].sum())
-    ratio = float(power[between].sum()) / total if total > 0 else 0.0
+    inside = between & (place * f0 >= band[0]) & (place * f0 <= band[1])
+    noise = float(power[inside].sum())
     floor = np.zeros(harmonics)
     for k in range(1, harmonics + 1):
         near = between & (np.abs(place - k) < 1.0)
         if near.any():
             floor[k - 1] = float(np.median(mags[near]))
-    return floor, ratio
+    return floor, noise, total

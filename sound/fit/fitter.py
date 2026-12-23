@@ -127,7 +127,8 @@ def _noise_and_attack(request: FitRequest, choruses: int, notes: dict[int, Note]
         renders = [render_note(request.voice_type, request.footage, choruses, note.key, level,
                                SAMPLE_RATE) for level in (0.0, _NOISE_AT)]
         steady = int(_STEADY_S * SAMPLE_RATE)
-        low, high = (_noise_to_harmonics(measure(r[steady:], SAMPLE_RATE, f0)[2]) for r in renders)
+        low, high = (_noise_to_harmonics(measure(r[steady:], SAMPLE_RATE, f0, request.voice_type)[2])
+                     for r in renders)
         if high > low:
             mul = np.sqrt(max(0.0, _noise_to_harmonics(note.noise_ratio) - low) / (high - low))
             noises.append(float(np.clip(np.sqrt(mul) / 2.0, 0.0, 1.0)))
