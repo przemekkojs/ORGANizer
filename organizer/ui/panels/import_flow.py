@@ -5,6 +5,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QDialog
 
+from organizer.ui.dialogs.busy_dialog import busy
 from organizer.services.import_session import ImportSession
 from organizer.services.instrument_builder import build_instrument_plan
 from organizer.ui.dialogs.assign_devices_dialog import AssignDevicesDialog
@@ -124,21 +125,25 @@ class ImportFlow:
                 return
         old_voice_states = {voice_id: voice.is_enabled
                             for voice_id, voice in state.voices.items()}
-        if not self._perform(
-                lambda: self.organ_service.create_profile_from_plan(name.strip(), plan)):
-            # the importer put the previous profile back: bring the UI and devices along
-            self.midi_service.reload_profile_devices()
-            self._render_all()
-            self.sound_service.sync_registry()
+        with busy(self, "Creating profile..."):
+            created = self._perform(
+                lambda: self.organ_service.create_profile_from_plan(name.strip(), plan))
+            if created:
+                for voice_id, was_enabled in old_voice_states.items():
+                    if was_enabled:
+                        self.midi_service.release_voice(voice_id)
+                self._active_combination = None
+                self._combination_set_mode = False
+                self.midi_service.reload_profile_devices()
+                self._render_all()
+                self.sound_service.sync_registry()
+            else:
+                # the importer put the previous profile back: bring the UI and devices along
+                self.midi_service.reload_profile_devices()
+                self._render_all()
+                self.sound_service.sync_registry()
+        if not created:
             return
-        for voice_id, was_enabled in old_voice_states.items():
-            if was_enabled:
-                self.midi_service.release_voice(voice_id)
-        self._active_combination = None
-        self._combination_set_mode = False
-        self.midi_service.reload_profile_devices()
-        self._render_all()
-        self.sound_service.sync_registry()
         ImportReportDialog(report, self, notes=plan.notes).exec()
         AssignDevicesDialog(self.organ_service, self.midi_service, self._assign_keyboard,
                             self).exec()

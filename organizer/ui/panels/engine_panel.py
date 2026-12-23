@@ -35,6 +35,7 @@ from organizer.models.engine_options import (
     SELECTABLE_ENGINE_MODES,
     SELECTABLE_TEMPERAMENTS,
 )
+from organizer.ui.dialogs.busy_dialog import busy, paint_now
 from organizer.ui.dialogs.engine_startup_dialog import EngineStartupDialog
 from organizer.ui.render_scope import Panel
 from sound.devices import device_for_driver, filter_devices, migrate_device_name
@@ -535,11 +536,14 @@ class EnginePanel:
     # ---- widget -> profile -----------------------------------------------
     def _engine_mode_changed(self, _index: int) -> None:
         mode = self.engine_mode.currentData()
-        self._perform(lambda: self.organ_service.set_engine_mode(mode))
-        self._engine_replace_unselectable_temperament()
-        self.sound_service.sync_registry()
-        # Register availability depends on whether this app plays.
-        self._refresh(Panel.GENERALS, Panel.ENGINE, Panel.VOICES)
+        # Turning on has its own popup; turning off waits for the process to end.
+        message = "Stopping the sound engine..." if mode == "off" else "Changing mode..."
+        with busy(self, message):
+            self._perform(lambda: self.organ_service.set_engine_mode(mode))
+            self._engine_replace_unselectable_temperament()
+            self.sound_service.sync_registry()
+            # Register availability depends on whether this app plays.
+            self._refresh(Panel.GENERALS, Panel.ENGINE, Panel.VOICES)
 
     def _engine_replace_unselectable_temperament(self) -> None:
         """After a mode change only: a stored one stays shown on profile load."""
@@ -636,6 +640,7 @@ class EnginePanel:
         self._engine_dialog.reset()
         self._engine_dialog.show()
         self._engine_dialog.raise_()
+        paint_now()  # starting the process blocks the UI thread for a moment
 
     def _engine_visible_dialog(self) -> EngineStartupDialog | None:
         dialog = self._engine_dialog

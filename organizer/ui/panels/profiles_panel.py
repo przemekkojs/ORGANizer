@@ -8,6 +8,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QFileDialog,
 )
+from organizer.ui.dialogs.busy_dialog import busy
 from organizer.ui.render_scope import Panel
 from organizer.ui.dialogs.messages import ask_text, confirm, show_warning
 from organizer.ui.dialogs.midi_devices_dialog import MidiDevicesDialog
@@ -118,11 +119,16 @@ class ProfilesPanel:
         name, accepted = ask_text(
             self, "Save as new profile", "Instrument profile name:"
         )
-        if accepted and self._perform(
-            lambda: self.organ_service.create_profile(name)
-        ):
-            self.sound_service.sync_registry()
-            self._render_all()
+        if not accepted:
+            return
+        with busy(self, "Creating profile..."):
+            created = self._perform(
+                lambda: self.organ_service.create_profile(name)
+            )
+            if created:
+                self.sound_service.sync_registry()
+                self._render_all()
+        if created:
             self._application_status_changed(
                 f"Profile '{name.strip()}' created"
             )
@@ -160,23 +166,24 @@ class ProfilesPanel:
         if not accepted:
             return
 
-        old_voice_states = {
-            voice_id: voice.is_enabled
-            for voice_id, voice in self.organ_service.state.voices.items()
-        }
-        if not self._perform(
-            lambda: self.organ_service.create_empty_profile(name)
-        ):
-            self._render_instrument_profiles()
-            return
-        for voice_id, was_enabled in old_voice_states.items():
-            if was_enabled:
-                self.midi_service.release_voice(voice_id)
-        self._active_combination = None
-        self._combination_set_mode = False
-        self.midi_service.reload_profile_devices()
-        self.sound_service.sync_registry()
-        self._render_all()
+        with busy(self, "Creating profile..."):
+            old_voice_states = {
+                voice_id: voice.is_enabled
+                for voice_id, voice in self.organ_service.state.voices.items()
+            }
+            if not self._perform(
+                lambda: self.organ_service.create_empty_profile(name)
+            ):
+                self._render_instrument_profiles()
+                return
+            for voice_id, was_enabled in old_voice_states.items():
+                if was_enabled:
+                    self.midi_service.release_voice(voice_id)
+            self._active_combination = None
+            self._combination_set_mode = False
+            self.midi_service.reload_profile_devices()
+            self.sound_service.sync_registry()
+            self._render_all()
         self._application_status_changed(
             f"Empty profile '{name.strip()}' created"
         )
@@ -219,25 +226,26 @@ class ProfilesPanel:
             )
             if not confirmed:
                 return
-        previous = self._crescendo_state_snapshot()
-        old_voice_states = {
-            voice_id: voice.is_enabled
-            for voice_id, voice in self.organ_service.state.voices.items()
-        }
-        if not self._perform(
-            lambda: self.organ_service.load_profile(profile_id)
-        ):
-            self._render_instrument_profiles()
-            return
-        for voice_id, was_enabled in old_voice_states.items():
-            if was_enabled and voice_id not in self.organ_service.state.voices:
-                self.midi_service.release_voice(voice_id)
-        self._sync_crescendo_outputs(previous)
-        self._active_combination = None
-        self._combination_set_mode = False
-        self.midi_service.reload_profile_devices()
-        self.sound_service.sync_registry()
-        self._render_all()
+        with busy(self, "Loading profile..."):
+            previous = self._crescendo_state_snapshot()
+            old_voice_states = {
+                voice_id: voice.is_enabled
+                for voice_id, voice in self.organ_service.state.voices.items()
+            }
+            if not self._perform(
+                lambda: self.organ_service.load_profile(profile_id)
+            ):
+                self._render_instrument_profiles()
+                return
+            for voice_id, was_enabled in old_voice_states.items():
+                if was_enabled and voice_id not in self.organ_service.state.voices:
+                    self.midi_service.release_voice(voice_id)
+            self._sync_crescendo_outputs(previous)
+            self._active_combination = None
+            self._combination_set_mode = False
+            self.midi_service.reload_profile_devices()
+            self.sound_service.sync_registry()
+            self._render_all()
         self._application_status_changed(
             f"Loaded profile '{self.organ_service.active_profile_name}'"
         )
@@ -270,11 +278,14 @@ class ProfilesPanel:
             destructive=True,
             confirm_text="Delete",
         )
-        if confirmed and self._perform(
-            lambda: self.organ_service.delete_profile(profile_id)
-        ):
-            self.sound_service.sync_registry()
-            self._render_all()
+        if not confirmed:
+            return
+        with busy(self, "Deleting profile..."):
+            if self._perform(
+                lambda: self.organ_service.delete_profile(profile_id)
+            ):
+                self.sound_service.sync_registry()
+                self._render_all()
 
     def _export_configuration(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
@@ -297,9 +308,10 @@ class ProfilesPanel:
         )
         if not path:
             return
-        if self._perform(lambda: self.midi_service.import_configuration(path)):
-            self.sound_service.sync_registry()
-            self._render_all()
+        with busy(self, "Importing configuration..."):
+            if self._perform(lambda: self.midi_service.import_configuration(path)):
+                self.sound_service.sync_registry()
+                self._render_all()
 
     def _open_configuration_folder(self) -> None:
         path = self.organ_service.config_path

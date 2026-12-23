@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QPushButton,
 )
+from organizer.ui.dialogs.busy_dialog import busy
 from organizer.ui.render_scope import Panel
 from organizer.ui.dialogs.messages import ask_text
 from organizer.models import (
@@ -169,14 +170,15 @@ class CrescendoPanel:
     def _load_crescendo_config(self, config_id: str | None) -> None:
         if not config_id:
             return
-        before = self._crescendo_state_snapshot()
-        if self._perform(
-            lambda: self.organ_service.load_crescendo_config(config_id)
-        ):
-            self._sync_crescendo_outputs(before)
-            # Loading replaces the OrganState object: every panel's widgets
-            # hold the old keyboards/voices/controllers, so rebuild them all.
-            self._render_all()
+        with busy(self, "Loading Crescendo..."):
+            before = self._crescendo_state_snapshot()
+            if self._perform(
+                lambda: self.organ_service.load_crescendo_config(config_id)
+            ):
+                self._sync_crescendo_outputs(before)
+                # Loading replaces the OrganState object: every panel's widgets
+                # hold the old keyboards/voices/controllers, so rebuild them all.
+                self._render_all()
 
     def _rename_crescendo_config(self, config_id: str | None) -> None:
         if not config_id:
@@ -217,18 +219,19 @@ class CrescendoPanel:
             self, config["name"], "Crescendo configuration"
         ):
             return
-        before = self._crescendo_state_snapshot()
-        was_active = config_id == self.organ_service.active_crescendo_id
-        if self._perform(
-            lambda: self.organ_service.delete_crescendo_config(config_id)
-        ):
-            self._sync_crescendo_outputs(before)
-            if was_active:
-                # The next config is loaded, replacing the OrganState object
-                # every panel's widgets refer to.
-                self._render_all()
-            else:
-                self._refresh(Panel.CRESCENDO)
+        with busy(self, "Deleting Crescendo..."):
+            before = self._crescendo_state_snapshot()
+            was_active = config_id == self.organ_service.active_crescendo_id
+            if self._perform(
+                lambda: self.organ_service.delete_crescendo_config(config_id)
+            ):
+                self._sync_crescendo_outputs(before)
+                if was_active:
+                    # The next config is loaded, replacing the OrganState object
+                    # every panel's widgets refer to.
+                    self._render_all()
+                else:
+                    self._refresh(Panel.CRESCENDO)
 
     def _remove_crescendo_stage(self, stage_id: str) -> None:
         stage_index = next(
