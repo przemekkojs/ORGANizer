@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from fractions import Fraction
 
+from sound.synth.fit_data import Correction
 from sound.synth.params import BUILT_PARAMS, choruses_for, clean_params
 from sound.synth.pipe import SynthPipe
 from sound.tuning import EQUAL_440, Tuning
@@ -14,7 +15,9 @@ _UNSET = object()
 class Voice:
     def __init__(self, voice_id: int, name: str, voice_type: str,
                  footage: Fraction | None, sample_rate: int, base_note: int = 60,
-                 tuning: Tuning = EQUAL_440, synth: Mapping[str, float] | None = None):
+                 tuning: Tuning = EQUAL_440, synth: Mapping[str, float] | None = None,
+                 correction: Correction | None = None):
+        self.correction = correction
         self.voice_id = voice_id
         self.name = name
         self.voice_type = voice_type
@@ -34,7 +37,7 @@ class Voice:
         if p is None:
             p = self._cache[note] = SynthPipe(
                 self.voice_id, self.voice_type, self.footage, note, self.tuning,
-                self.sample_rate, self.choruses, self.synth)
+                self.sample_rate, self.choruses, self.synth, self.correction)
         return p
 
     def update(self, name=_UNSET, voice_type=_UNSET, footage=_UNSET) -> None:
@@ -59,6 +62,14 @@ class Voice:
             self._cache.clear()
         self.choruses = choruses
         return rebuild
+
+    def set_correction(self, correction: Correction | None) -> bool:
+        """``True`` when the harmonic correction changed: the pipes are rebuilt."""
+        if correction == self.correction:
+            return False
+        self.correction = correction
+        self._cache.clear()
+        return True
 
     def set_tuning(self, tuning: Tuning) -> None:
         self.tuning = tuning

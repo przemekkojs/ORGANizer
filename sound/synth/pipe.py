@@ -10,6 +10,7 @@ import numpy as np
 from sound.sources import Layer, SynthData
 from sound.synth import layout as L
 from sound.synth import mixture
+from sound.synth.fit_data import Correction, correction_at, key_harmonic_db, upper_db
 from sound.synth.variation import pipe_random
 from sound.synth.voicing import (HEADROOM_CENTS, TARGET_RMS, cutoff_gain, level_curve_gain, pitch_tilt,
                                  voicing_for)
@@ -42,16 +43,16 @@ NASAL_OCTAVES = 0.5   # formant width (one sigma)
 UPPER_STREAM = 1000.0  # rank offset of the random stream of harmonics above 32
 
 
-def build_pipe_data(voice_id: int, voice_type: str, note: int, frequency: float, rank: int,
-                    rank_gain: float, sample_rate: int, quint: float = 0.0,
-                    nasal: float = 0.0) -> SynthData | None:
-    f0 = frequency
-    if harmonic_weight(1, f0, sample_rate) <= 0.0:
-        return None
+def _shape(voice_id: int, voice_type: str, note: int, f0: float, rank: float, rank_gain: float,
+           sample_rate: int, quint: float, nasal: float, jitter: bool = True):
+    """Harmonic amplitudes (not yet normalised) and phases, the factor that normalises
+    them, and the pipe's random stream at the point the statics continue it."""
     v = voicing_for(voice_type)
     rank_gain *= level_curve_gain(v.params, note)
     rnd = pipe_random(voice_id, rank, note)
     jit_db = [rnd.uniform(-v.jitter_db, v.jitter_db) for _ in range(L.MAX_HARMONIC)]
+    if not jitter:
+        jit_db = [0.0] * L.MAX_HARMONIC
     phases = [rnd.uniform(0.0, 2.0 * math.pi) for _ in range(L.MAX_HARMONIC)]
     amps = [v.spectrum(n, f0) * pitch_tilt(n, f0, v.params.tilt) * cutoff_gain(v.params, note, n * f0) * 10.0 ** (jit_db[n - 1] / 20.0) * harmonic_weight(n, f0, sample_rate)
             for n in range(1, L.MAX_HARMONIC + 1)]
@@ -60,7 +61,8 @@ def build_pipe_data(voice_id: int, voice_type: str, note: int, frequency: float,
         extra = pipe_random(voice_id, rank + UPPER_STREAM, note)
         level = 10.0 ** (v.params.upper_db / 20.0)
         for n in range(L.MAX_HARMONIC + 1, L.UPPER_HARMONIC + 1):
-            gain = 10.0 ** (extra.uniform(-v.jitter_db, v.jitter_db) / 20.0)
+            drawn = extra.uniform(-v.jitter_db, v.jitter_db)
+            gain = 10.0 ** ((drawn if jitter else 0.0) / 20.0)
             phases.append(extra.uniform(0.0, 2.0 * math.pi))
             amps.append(v.spectrum(n, f0) * pitch_tilt(n, f0, v.params.tilt) * cutoff_gain(v.params, note, n * f0)
                         * level * gain * harmonic_weight(n, f0, sample_rate))
@@ -71,6 +73,41 @@ def build_pipe_data(voice_id: int, voice_type: str, note: int, frequency: float,
     power = 0.5 * sum(a * a for a in amps)
     target = TARGET_RMS * v.level * rank_gain
     scale = target / math.sqrt(power) if power > 0 else 0.0
+    return amps, phases, scale, rank_gain, rnd
+
+
+def harmonic_amplitudes(voice_id: int, voice_type: str, note: int, frequency: float, rank: float,
+                        rank_gain: float, sample_rate: int, quint: float = 0.0, nasal: float = 0.0,
+                        jitter: bool = True) -> np.ndarray:
+    """Uncorrected amplitudes of harmonics 1.. of one pipe, in table units."""
+    amps, _phases, scale, _gain, _rnd = _shape(voice_id, voice_type, note, frequency, rank,
+                                               rank_gain, sample_rate, quint, nasal, jitter)
+    return np.array(amps) * scale
+
+
+def _corrected(amps: list[float], correction: Correction, note: int, rank: float) -> list[float]:
+    """``amps`` with the fit applied: a single-rank pipe by its own harmonics, a mixture
+    rank by the harmonics of the key. Applied after normalising, so level changes stay."""
+    row = correction_at(correction, note)
+    if rank:
+        db = [key_harmonic_db(row, rank * n) for n in range(1, len(amps) + 1)]
+    else:
+        above = upper_db(row)
+        db = [row[i] if i < len(row) else above for i in range(len(amps))]
+    return [a * 10.0 ** (d / 20.0) for a, d in zip(amps, db)]
+
+
+def build_pipe_data(voice_id: int, voice_type: str, note: int, frequency: float, rank: int,
+                    rank_gain: float, sample_rate: int, quint: float = 0.0,
+                    nasal: float = 0.0, correction: Correction | None = None) -> SynthData | None:
+    f0 = frequency
+    if harmonic_weight(1, f0, sample_rate) <= 0.0:
+        return None
+    v = voicing_for(voice_type)
+    amps, phases, scale, rank_gain, rnd = _shape(voice_id, voice_type, note, f0, rank, rank_gain,
+                                                 sample_rate, quint, nasal)
+    if correction:
+        amps = _corrected(amps, correction, note, rank)
     spec = np.zeros((len(L.BANDS), L.TABLE_LEN // 2 + 1), dtype=np.complex128)
     for b, band in enumerate(L.BANDS):
         if b == len(L.BANDS) - 1:
@@ -115,7 +152,9 @@ class SynthPipe:
 
     def __init__(self, voice_id: int, voice_type: str, footage: Fraction | None, note: int,
                  tuning: Tuning, sample_rate: int, choruses: int,
-                 params: Mapping[str, float] | None = None) -> None:
+                 params: Mapping[str, float] | None = None,
+                 correction: Correction | None = None) -> None:
+        self.correction = correction
         self.voice_id = voice_id
         self.voice_type = voice_type
         self.note = note
@@ -145,7 +184,8 @@ class SynthPipe:
         for h, freq, gain in self._audible:
             def build(h=h, freq=freq, gain=gain):
                 return build_pipe_data(self.voice_id, self.voice_type, self.note, freq, h,
-                                       gain, self.sample_rate, self.quint, self.nasal)
+                                       gain, self.sample_rate, self.quint, self.nasal,
+                                       self.correction)
             out.append(Layer(("synth", self.voice_id, self.note, h), build,
                              freq / self.sample_rate, 1.0))
         return tuple(out)

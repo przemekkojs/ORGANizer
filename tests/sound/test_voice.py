@@ -50,3 +50,16 @@ def test_timbre_params_rebuild_pipes(name):
     first = v.pipe(60)
     assert v.set_synth({name: 0.5}) is True and v.pipe(60) is not first
     assert v.set_synth({}) is True
+
+
+def test_set_correction_rebuilds_the_pipes_only_when_it_changes():
+    correction = tuple((1.0,) * 32 for _ in range(6))
+    v = Voice(1, "P", "principal", Fraction(8), 48000)
+    plain = v.pipe(60)
+    assert v.set_correction(correction) is True
+    fitted = v.pipe(60)
+    assert fitted is not plain
+    assert v.set_correction(correction) is False
+    assert v.pipe(60) is fitted
+    assert v.set_correction(None) is True
+    assert v.pipe(60) is not fitted
