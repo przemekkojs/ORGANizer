@@ -835,7 +835,7 @@ class MainWindow(
         # Persist a debounced Engine edit; after shutdown it cannot spawn.
         self._engine_flush()
         self._engine_flush_tuning()
-        self._perform(self.organ_service.flush)
+        self._perform(self.organ_service.autosave)
         super().closeEvent(event)
 
     @staticmethod

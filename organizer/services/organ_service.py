@@ -660,6 +660,14 @@ class OrganService:
         if self._profile_dirty and self.active_profile_id is not None:
             self._persist_active_profile()
 
+    def autosave(self) -> None:
+        """For closing the app: ``flush`` and write the whole active profile,
+        since most changes write only ``organizer.json``, which the profile
+        replaces at the next start."""
+        self.flush()
+        if self.active_profile_id is not None:
+            self._persist_active_profile()
+
     def save(self) -> None:
         self._dirty = False
         self._prune_midi_assignments()
