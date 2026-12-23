@@ -9,15 +9,14 @@ Channels are numbered 1 to 16.
 \end{manualtable}
 
 \section{Stops and couplers}
-Note On means on, Note Off means off; velocity is ignored, and Note On with velocity 0 is not treated as Off.
+Note On means on, Note Off means off; velocity is ignored. From the host and from devices that must return messages, Note On with velocity 0 still means on. From a device without a MIDI output, and for tremolos, it is treated as Off; send Note Off to switch off.
 
-Each voice has a fixed number from 0 to 255, given when it is created and unchanged by renaming. Voices 0--127 use channel 14 and voices 128--255 channel 15; the note is the voice number modulo 128.
+Each voice has a fixed number from 0 to 255, the lowest free one when it is created, and unchanged by renaming. Voices 0--127 use channel 14 and voices 128--255 channel 15; the note is the voice number modulo 128.
 
 On channel 12 the coupler note is $21 \times d + 3 \times s + k$, where $d$ is the slot of the destination keyboard, $s$ the slot of the source keyboard (both counted from 0, kept for the life of a keyboard) and $k$ is 0 for unison, 1 for super and 2 for sub.
 
 \section{Continuous controllers}
-Swells, General Swells and the Crescendo send Control Change messages with the number set on the controller.
+Swells, General Swells and the Crescendo send Control Change messages with the number set on the controller, on the channel of the controller's device. Without a device, nothing is sent to the host.
 
 \section{Returning messages}
-A device with a configured MIDI output that is assigned to a control, on the same message the control uses, is expected to return it unchanged within one second. If the assignment uses a different channel or note, the device only receives the resulting state and is not waited for.
-
+When a device has to send a message back is described in section~\ref{sec:assign}.

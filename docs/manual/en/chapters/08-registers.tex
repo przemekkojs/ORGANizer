@@ -1,6 +1,6 @@
 \tabchapter{Registers}{Registers}{Couplers at the top, then the voices of every keyboard.}
 \section{Voices}
-\begin{manualfigure}{registers-voices.png}{The voices of a keyboard}{fig:registers}{\figmark{.165}{.17}{1}\figmark{.17}{.30}{2}\figmark{.135}{.364}{3}\figmark{.66}{.364}{4}\figmark{.80}{.256}{5}}
+\begin{manualfigure}{registers-voices.png}{The voices of a keyboard}{fig:registers}{\figmark{.16}{.171}{1}\figmark{.172}{.297}{2}\figmark{.035}{.364}{3}\figmark{.64}{.364}{4}\figmark{.747}{.255}{5}}
 \item Group switches for all keyboards.
 \item Group switches of this keyboard.
 \item The toggle of a voice. A tick means the stop is drawn.
@@ -45,10 +45,11 @@ The same dialog serves voices, couplers, Generals, tremolos, combination buttons
 \begin{steps}
 \item Right-click the control.
 \item Click \ui{Scan} and press the button or stop on your device.
+\item For lamp feedback, untick \ui{Allow all connected MIDI input devices} and tick your device under \ui{Authorized devices}.
 \item Save. \ui{Clear assignment} removes it.
 \end{steps}
-Note On switches the control on, Note Off switches it off. Devices with an output also receive the state, so lamps follow the application.
+Note On switches the control on, Note Off switches it off. A listed device with an output also receives the state, so lamps follow the application; with all devices allowed, nothing is sent back. The R, M, A and F switches can be assigned in the same way.
 
 \begin{warning}
-A device that has a MIDI output configured and is assigned on the same channel and note as the control's own message must send each message back exactly, within one second. Otherwise the change is cancelled. A device without an output is never waited for.
+A device with a configured MIDI output may have to return each message exactly, within one second, or the change is cancelled. For voices and couplers this applies when it is assigned on the channel and note the control itself uses. For Generals, \ui{Send OUT}, combination buttons and R, M, A, F it applies to every listed device with an output. The device chosen for a swell or the Crescendo must also return its values if it has an output. A device without an output is never waited for.
 \end{warning}

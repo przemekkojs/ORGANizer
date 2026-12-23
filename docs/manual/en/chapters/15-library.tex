@@ -10,8 +10,14 @@ An imported set does not stay a closed instrument. Its voices go into one librar
 \item Set \ui{Simulation} to \ui{Sampler} on the \apptab{Engine} tab.
 \item Add the voices you want on each keyboard.
 \item Right-click a voice, choose \ui{Sample voice...} and pick the library voice. Set its volume and tuning to balance it with its neighbours.
-\item Choose one temperament, one A4 and one reverb for the whole instrument.
+\item On the \apptab{Engine} tab choose one reverb, one A4 and a temperament other than \emph{Original}, which would keep the temperament of each set. A set whose own tuning is unknown is not retuned at all; correct its voices with their tuning in cents.
+\item On the \apptab{Instrument} tab click \ui{Save Profile Changes}.
 \end{steps}
+
+\begin{warning}
+Added keyboards, voices and sample voice choices are kept only after \ui{Save Profile Changes}.
+\end{warning}
+
 You can also start with \ui{Create from samples} and then replace or add single voices from other sets.
 
 \section{Importing a sample set}
@@ -29,7 +35,7 @@ Copying samples into the library is subject to the licence of the sample set. Ma
 \end{warning}
 
 \section{Extending the compass}
-Ranks that stop short of the top key can be given the missing keys (up to c4, pedal f1). They are generated from the pipe an octave lower and marked as generated; the recordings are not modified. Turn this on in the import preview, or later with \ui{Extend compass...} in the library; \ui{Remove generated pipes} undoes it.
+Ranks that stop short of the top key can be given the missing keys (up to c4, pedal f1). They are generated from the pipe an octave lower and marked as generated; the recordings are not modified. In the import preview this is on by default for complete voices; untick \ui{Extend compass} to leave them as recorded. It needs extra disk space and RAM. Later, \ui{Extend compass...} in the library changes it and \ui{Remove generated pipes} undoes it.
 
 \section{Managing the library}
 \menupath{Settings}{Sample library...} lists the imports, opens the library folder, deletes imports (naming the profiles that would become silent) and manages reverbs: WAV impulse files, mono or stereo. Hauptwerk's own reverb files cannot be read.

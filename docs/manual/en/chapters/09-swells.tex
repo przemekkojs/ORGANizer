@@ -5,9 +5,11 @@
 \ui{Add Swell} creates a swell; \ui{Add General Swell} creates a General Swell. For each you choose a \ui{MIDI device} and a controller number (\ui{CC}), or click \ui{Scan} and move the pedal.
 
 \begin{manualtable}{Options of a controller}{KY}{Option & Meaning}
-\ui{Send OUT} & Sends the value of the controller out.\\\rowrule
+\ui{Send OUT} & The on/off switch of the controller. When off, the Crescendo releases its stops and ignores the pedal, and a swell stays fully open.\\\rowrule
 \ui{Invert MIDI Value} & Reverses the direction of the pedal.\\\rowrule
 \ui{Host confirmation} & Waits for the host to send the value back.\\
 \end{manualtable}
 
-To hear a swell in the built-in engine, select it for a keyboard on the \apptab{Keyboards} tab. It stays fully open until it is active and has received a value. A swell in use by a keyboard also appears in that keyboard's header on the \apptab{Console}.
+A General Swell is one pedal for several swells: tick on its card the swells it should move. Without any ticked it moves none.
+
+To hear a swell in the built-in engine, select it for a keyboard on the \apptab{Keyboards} tab. It stays fully open until \ui{Send OUT} is on and a value has been received. A swell in use by a keyboard also appears in that keyboard's header on the \apptab{Console}.

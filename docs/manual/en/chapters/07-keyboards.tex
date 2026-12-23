@@ -1,11 +1,11 @@
 \tabchapter{Keyboards}{Keyboards}{The manuals and the pedalboard of your instrument, up to six in total.}
-\begin{manualfigure}{keyboards.png}{The Keyboards tab}{fig:keyboards}{\figmark{.83}{.156}{1}\figmark{.755}{.238}{2}\figmark{.51}{.281}{3}\figmark{.45}{.323}{4}}
+\begin{manualfigure}{keyboards.png}{The Keyboards tab}{fig:keyboards}{\figmark{.825}{.153}{1}\figmark{.794}{.207}{2}\figmark{.375}{.28}{3}\figmark{.26}{.322}{4}}
 \item \ui{Add Organ Keyboard}: name, type (Manual or Pedal) and MIDI device. \ui{Scan Automatically} takes the first device that sends a message.
 \item \ui{Scan}, \ui{Rename} and \ui{Remove} for an existing keyboard.
 \item \ui{Assigned MIDI device} and the swell that acts on this keyboard. A swell belongs to one keyboard.
 \item Position of the keyboard's pipes in the built-in engine: left--right, height and depth.
 \end{manualfigure}
 
-Each keyboard gets its own MIDI channel. A keyboard may be left without a device, shown as \emph{(no device)}, and be given one later.
+Keyboards on different devices get different MIDI channels; keyboards that share a device share its channel. Adding a keyboard by hand needs a device. Keyboards created from a sample set start as \emph{(no device)} until you choose one.
 
 A Pedal keyboard stands at the bottom by default and sounds louder, especially in the bass.

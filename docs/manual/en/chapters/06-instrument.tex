@@ -7,9 +7,15 @@
 \ui{Save as New Profile} & Saves the current instrument under a new name.\\\rowrule
 \ui{Create Empty Profile} & Starts from nothing.\\\rowrule
 \ui{Save Profile Changes} & Saves the active profile.\\\rowrule
-\ui{Rename Profile}, \ui{Delete Profile} & Renames or removes the active profile.\\\rowrule
+\ui{Rename Profile}, \ui{Delete Profile} & Renames or removes the profile selected in the list. Deleting cannot be undone.\\\rowrule
 \ui{Create from samples} & Builds a new instrument from a sample set.\\\rowrule
 \ui{Import library} & Adds a sample set to the library only.\\
 \end{manualtable}
 
-The profile used last is opened at the next start. To move a setup to another computer, use \menupath{File}{Export configuration...} and \menupath{File}{Import configuration...}; samples are not part of the exported file.
+The profile used last is opened at the next start.
+
+\begin{warning}
+Save your work with \ui{Save Profile Changes}. Some actions save the profile by themselves, but adding keyboards or voices and choosing sample voices do not; unsaved changes are lost at the next start. \menupath{File}{Save configuration} does not save the profile.
+\end{warning}
+
+\menupath{File}{Export configuration...} writes the current instrument only: other combination sets, other Crescendo configurations and samples are not included. \ui{Import configuration...} replaces the current instrument without asking; save it as a profile afterwards. To move everything, copy your data folder, chapter~\ref{ch:data}.
