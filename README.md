@@ -51,6 +51,18 @@ The exit code is 0 when both work; `report.json` has the details. The sample set
 folder contains `OrganDefinitions` and `OrganInstallationPackages`. The first
 organ in it is imported in full into the library folder, so use a small set.
 
+### Release
+
+```powershell
+.\tools\release.ps1 -Version 0.2.0
+```
+
+Run it on a clean `main`. It sets the version, builds the engine, runs all tests
+(about 30 minutes), builds and checks the package, then commits, tags and pushes
+to GitHub. It stops at the first failure. `-NoPush` rehearses everything without
+a commit, tag or push. `--no-test` skips the tests and also publishes nothing;
+add `--force-push` to publish an untested release anyway. Attaching the ZIP to a GitHub release stays manual.
+
 ## loopMIDI setup
 
 ORGANizer talks to Hauptwerk through two loopMIDI ports, which replace the old

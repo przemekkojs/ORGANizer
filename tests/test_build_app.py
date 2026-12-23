@@ -35,7 +35,7 @@ def test_stale_engine_stops_the_build(monkeypatch, tmp_path):
 def test_build_writes_a_versioned_zip_with_one_top_folder(monkeypatch, tmp_path):
     _fake_dist(monkeypatch, tmp_path, [])
     assert build_app.main([]) == 0
-    archive = tmp_path / "ORGANizer-0.1.0-win64.zip"
+    archive = tmp_path / f"ORGANizer-{build_app.__version__}-win64.zip"
     with zipfile.ZipFile(archive) as opened:
         assert opened.namelist() == ["ORGANizer/ORGANizer.exe"]
     assert list(tmp_path.glob("*.tmp")) == []
