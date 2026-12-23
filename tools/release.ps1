@@ -1,5 +1,6 @@
-# Release ORGANizer: set the version, build the engine, run the tests, build and
-# check the Windows package, then commit, tag and push to GitHub.
+# Release ORGANizer: set the version, rebuild the manual, build the engine, run
+# the tests, build and check the Windows package, then commit, tag and push to
+# GitHub. The manual needs LuaLaTeX.
 #
 #   .\tools\release.ps1 -Version 0.2.0
 #   .\tools\release.ps1 -Version 0.2.0 -NoPush    # rehearsal: no commit, tag or push
@@ -7,7 +8,7 @@
 #   .\tools\release.ps1 -Version 0.2.0 --no-test --force-push    # publish untested
 #
 # Stops at the first failure; until the release commit nothing is published and
-# the version file is restored.
+# the version file and the manual PDF are restored.
 param(
     [Parameter(Mandatory = $true)][string]$Version,
     [switch]$NoPush,
@@ -29,6 +30,7 @@ $ErrorActionPreference = "Continue"
 
 $Root = Split-Path -Parent $PSScriptRoot
 $VersionFile = Join-Path $Root "organizer\__init__.py"
+$ManualPdf = Join-Path $Root "docs\manual\ORGANizer-Manual.pdf"
 $Tag = "v$Version"
 $CheckDir = "build/release-check"
 
@@ -58,6 +60,7 @@ function Invoke-SelfTest {
 
 Push-Location $Root
 $original = $null
+$originalManual = $null
 $committed = $false
 try {
     if ($unknown) { throw "Unknown argument: $($unknown -join ' ')" }
@@ -74,8 +77,13 @@ try {
     }
 
     $original = [IO.File]::ReadAllText($VersionFile)
+    $originalManual = [IO.File]::ReadAllBytes($ManualPdf)
     Set-Version ($original -replace '__version__ = "[^"]*"', "__version__ = `"$Version`"")
 
+    # The cover carries the version, so a new version means a new PDF.
+    if (git status --porcelain -- $VersionFile) {
+        Invoke-Step "Build the manual" { py -3.13 tools/build_docs.py }
+    }
     Invoke-Step "Build the sound engine" { py -3.13 tools/build_engine.py }
     if ($NoTest) {
         Write-Host "`nTests skipped." -ForegroundColor Yellow
@@ -88,8 +96,10 @@ try {
     if (-not $publish) {
         Write-Host "`nPackage built and checked; nothing was committed, tagged or pushed." -ForegroundColor Green
     } else {
-        if (git status --porcelain -- $VersionFile) {
-            Invoke-Step "Commit the version" { git commit --quiet -m "release: $Version" -- $VersionFile }
+        if (git status --porcelain -- $VersionFile $ManualPdf) {
+            Invoke-Step "Commit the version" {
+                git commit --quiet -m "release: $Version" -- $VersionFile $ManualPdf
+            }
         }
         $committed = $true
         Invoke-Step "Tag $Tag" { git tag $Tag }
@@ -103,5 +113,8 @@ try {
     exit 1
 } finally {
     if ($original -ne $null -and -not $committed) { Set-Version $original }
+    if ($originalManual -ne $null -and -not $committed) {
+        [IO.File]::WriteAllBytes($ManualPdf, $originalManual)
+    }
     Pop-Location
 }

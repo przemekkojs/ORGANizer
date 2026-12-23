@@ -21,6 +21,8 @@ with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as log:
     log.write(call + "\n")
 if os.environ.get("FAKE_FAIL") and os.environ["FAKE_FAIL"] in call:
     sys.exit(1)
+if "build_docs" in call:
+    Path("docs/manual/ORGANizer-Manual.pdf").write_bytes(b"manual " + Path("organizer/__init__.py").read_bytes())
 if "build_app" in call:
     Path("dist/ORGANizer").mkdir(parents=True, exist_ok=True)
     shutil.copy(os.environ["FAKE_EXE"], "dist/ORGANizer/ORGANizer.exe")
@@ -57,6 +59,8 @@ class Checkout:
         (self.root / "tools").mkdir()
         shutil.copy(ROOT / "tools" / "release.ps1", self.root / "tools")
         (self.root / "organizer" / "__init__.py").write_bytes(b'__version__ = "0.1.0"\n')
+        (self.root / "docs" / "manual").mkdir(parents=True)
+        (self.root / "docs" / "manual" / "ORGANizer-Manual.pdf").write_bytes(b"old manual")
         (self.root / ".gitignore").write_text("build/\ndist/\n")
         subprocess.run(["git", "init", "-q", "--bare", str(self.origin)], check=True)
         self.git("init", "-q", "-b", "main")
@@ -84,6 +88,9 @@ class Checkout:
     def version(self) -> str:
         return (self.root / "organizer" / "__init__.py").read_text().split('"')[1]
 
+    def manual(self) -> bytes:
+        return (self.root / "docs" / "manual" / "ORGANizer-Manual.pdf").read_bytes()
+
     def origin_tags(self) -> str:
         return self.git("tag", "-l", cwd=self.origin)
 
@@ -101,15 +108,18 @@ def test_release_builds_tests_checks_and_pushes_commit_and_tag(checkout):
     assert result.returncode == 0, result.stdout + result.stderr
     calls = checkout.calls()
     assert all(call.startswith("-3.13 ") for call in calls)
-    steps = ["build_engine", "-m pytest", "build_app", "make_mini_set"]
+    steps = ["build_docs", "build_engine", "-m pytest", "build_app", "make_mini_set"]
     assert [next(s for s in steps if s in call) for call in calls] == steps
     assert checkout.version() == "0.2.0"
     assert checkout.origin_subject() == "release: 0.2.0"
     assert checkout.origin_tags() == "v0.2.0"
+    released = checkout.git("show", "--name-only", "--format=", "main", cwd=checkout.origin)
+    assert sorted(released.split()) == ["docs/manual/ORGANizer-Manual.pdf", "organizer/__init__.py"]
     assert checkout.git("status", "--porcelain") == ""
 
 
-@pytest.mark.parametrize("env", [{"FAKE_FAIL": "build_engine"},
+@pytest.mark.parametrize("env", [{"FAKE_FAIL": "build_docs"},
+                                 {"FAKE_FAIL": "build_engine"},
                                  {"FAKE_FAIL": "pytest"},
                                  {"FAKE_FAIL": "build_app"},
                                  {"FAKE_EXIT": "1"}])
@@ -118,7 +128,7 @@ def test_a_failed_step_stops_and_publishes_nothing(checkout, env):
     assert result.returncode != 0
     if "FAKE_FAIL" in env:
         assert env["FAKE_FAIL"] in checkout.calls()[-1]
-    assert checkout.version() == "0.1.0"
+    assert checkout.version() == "0.1.0" and checkout.manual() == b"old manual"
     assert checkout.git("status", "--porcelain") == ""
     assert checkout.origin_subject() == "start" and checkout.origin_tags() == ""
 
@@ -138,7 +148,7 @@ def test_an_existing_tag_is_refused_before_anything_runs(checkout):
 def test_no_push_rehearses_without_commit_or_tag(checkout):
     result = checkout.release("-Version", "0.2.0", "-NoPush")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert len(checkout.calls()) == 4
+    assert len(checkout.calls()) == 5  # manual, engine, tests, package, check
     assert checkout.version() == "0.1.0" and checkout.git("tag", "-l") == ""
     assert checkout.git("log", "-1", "--format=%s") == "start"
 
@@ -147,6 +157,7 @@ def test_releasing_the_current_version_tags_without_a_new_commit(checkout):
     result = checkout.release("-Version", "0.1.0")
     assert result.returncode == 0, result.stdout + result.stderr
     assert checkout.origin_subject() == "start" and checkout.origin_tags() == "v0.1.0"
+    assert not [c for c in checkout.calls() if "build_docs" in c]
 
 
 @pytest.mark.parametrize("flag", ["--no-test", "-NoTest"])
@@ -154,7 +165,7 @@ def test_no_test_skips_the_tests_and_publishes_nothing(checkout, flag):
     result = checkout.release("-Version", "0.2.0", flag)
     assert result.returncode == 0, result.stdout + result.stderr
     calls = checkout.calls()
-    assert len(calls) == 3 and not [c for c in calls if "pytest" in c]
+    assert len(calls) == 4 and not [c for c in calls if "pytest" in c]
     assert checkout.version() == "0.1.0" and checkout.git("tag", "-l") == ""
     assert checkout.origin_subject() == "start" and checkout.origin_tags() == ""
 
@@ -173,3 +184,10 @@ def test_force_push_publishes_an_untested_release(checkout, flags):
 def test_unknown_or_contradicting_flags_are_refused(checkout, args):
     result = checkout.release("-Version", "0.2.0", *args)
     assert result.returncode != 0 and checkout.calls() == []
+
+
+def test_a_rehearsal_leaves_the_manual_as_it_was(checkout):
+    result = checkout.release("-Version", "0.2.0", "-NoPush")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert checkout.manual() == b"old manual"
+    assert checkout.git("status", "--porcelain") == ""
