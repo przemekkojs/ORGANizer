@@ -1,0 +1,62 @@
+# Development
+
+## Run
+
+Python 3.11 or newer is required.
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python tools/build_engine.py
+python -m organizer.main
+```
+
+`tools/build_engine.py` builds the built-in sound engine (a Rust extension) into
+this checkout and needs a [Rust toolchain](https://rustup.rs) (1.80 or newer).
+Run it again after the engine sources change. Without a build the app runs, but
+the engine reports an error and makes no sound.
+
+## Build the Windows package
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python tools/build_engine.py
+python tools/build_app.py
+```
+
+The result is the folder `dist/ORGANizer/` and `dist/ORGANizer-<version>-win64.zip`
+(the version is `__version__` in `organizer/__init__.py`). The script refuses to
+package a missing or outdated sound engine, and asks you to close ORGANizer if
+the previous build is running.
+
+To use the package, unpack the ZIP anywhere and run `ORGANizer.exe`; Python and
+Rust are not needed. loopMIDI and Hauptwerk are installed separately. Settings,
+profiles and the voice library stay in `~/.organizer`, so an update is replacing
+the program folder.
+
+To check a package (sound engine and sample-set import) without the window,
+run this in PowerShell (`ORGANizer.exe` has no console, so the shell has to be
+told to wait for it):
+
+```powershell
+$check = Start-Process .\dist\ORGANizer\ORGANizer.exe -Wait -PassThru -ArgumentList '--self-test', 'report.json', '"C:\path\to\small set"', '"C:\path\to\empty library"'
+$check.ExitCode
+```
+
+The exit code is 0 when both work; `report.json` has the details. The sample set
+folder contains `OrganDefinitions` and `OrganInstallationPackages`. The first
+organ in it is imported in full into the library folder, so use a small set.
+
+### Release
+
+```powershell
+.\tools\release.ps1 -Version 0.2.0
+```
+
+Run it on a clean `main`. It sets the version, builds the engine, runs all tests
+(about 30 minutes), builds and checks the package, then commits, tags and pushes
+to GitHub. It stops at the first failure. `-NoPush` rehearses everything without
+a commit, tag or push. `--no-test` skips the tests and also publishes nothing;
+add `--force-push` to publish an untested release anyway. Attaching the ZIP to a GitHub release stays manual.
+
+LuaLaTeX is also needed for a release: the script rebuilds the
+[user manual](documentation.md) when the version changes.

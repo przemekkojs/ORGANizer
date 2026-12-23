@@ -8,6 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 python -m pip install -r requirements-dev.txt   # runtime (requirements.txt: python-rtmidi, PySide6, numpy, sounddevice, psutil) + pytest, maturin (Python 3.11+)
 python tools/build_engine.py               # build the Rust sound core into native/organ_engine/build/site (needs a Rust toolchain)
 python tools/build_engine.py --check       # is that build present and current?
+python tools/build_docs.py                 # user manual PDF (LuaLaTeX) - only when asked to update the documentation
 python tools/build_app.py                  # Windows package in dist/ (folder + ZIP; packaging/organizer.spec; `ORGANizer.exe --self-test` checks it)
 cargo test --manifest-path native/organ_engine/Cargo.toml   # crate tests (no Python needed)
 python -m organizer.main                     # run the Qt app (also: python main.py)
@@ -25,7 +26,7 @@ Tests use fakes (`tests/fakes.py`) in place of `rtmidi`, so no MIDI hardware is 
 
 ## Architecture
 
-Four top-level packages: `organizer` (Qt app) depends on `midi` (no Qt, reusable library) and `sound` (no Qt, no `organizer`/`midi` imports; its DSP core is the Rust crate `native/organ_engine`); `voicelib` (sample-set import and voice library, `voicelib/README.md`; no Qt, imports none of the other three, numpy only lazily) is for `organizer` and `sound` to use. The root `README.md` documents user-facing behaviour, `midi/README.md` the MIDI library API and `sound/README.md` (short) the sound engine's pipe/voice/protocol/process API and measurements.
+Four top-level packages: `organizer` (Qt app) depends on `midi` (no Qt, reusable library) and `sound` (no Qt, no `organizer`/`midi` imports; its DSP core is the Rust crate `native/organ_engine`); `voicelib` (sample-set import and voice library, `voicelib/README.md`; no Qt, imports none of the other three, numpy only lazily) is for `organizer` and `sound` to use. The user manual (`docs/manual/`, PDF) documents user-facing behaviour and is updated **only when the owner asks** (`docs/guides/documentation.md`); the root `README.md` is a short marketing page; `docs/guides/development.md` covers build and release; `midi/README.md` the MIDI library API and `sound/README.md` (short) the sound engine's pipe/voice/protocol/process API and measurements.
 
 ### `midi/` — MIDI layer
 - `MidiDriver` (`driver.py`) is the base: registers `MidiDevice`s to logical channels (1–16 in the API, 0–15 on the wire), and persists config via `ConfigStore` (`config.py`, JSON). Config load/save, channel mapping and coupler logic live in plain-function modules taking the driver as first arg: `driver_config.py`, `channel_mapping.py` (strategies), `couplers.py`; `MidiDriver` delegates to them. `midi/` stays Qt-free. The app uses its subclass `MidiCommunicationDriver` (`communication_driver.py`, the **engine**): two loopMIDI ports (the Output port is never read, so no self-echo), rtmidi callbacks only enqueue, one input thread, one output thread (blocking queues, counted overflow) and one timer thread. Old single-port `ORGANizer` configs migrate to the two names.

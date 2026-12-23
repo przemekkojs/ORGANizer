@@ -16,6 +16,11 @@ DESCRIPTION = (
     "synthesize pipes or play imported sample sets."
 )
 
+CREDIT = (
+    "Designed and developed by Przemysław Kojs, with the assistance of "
+    "Claude Code, ChatGPT and Google Gemini."
+)
+
 
 class AboutPage(QWidget):
     def __init__(self) -> None:
@@ -48,4 +53,9 @@ class AboutPage(QWidget):
         self.link_label.setTextFormat(Qt.TextFormat.RichText)
         self.link_label.setOpenExternalLinks(True)
         layout.addWidget(self.link_label)
+        self.credit_label = QLabel(CREDIT)
+        self.credit_label.setObjectName("about-credit")
+        self.credit_label.setWordWrap(True)
+        self.credit_label.setMaximumWidth(640)
+        layout.addWidget(self.credit_label)
         layout.addStretch(1)
