@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 
 from organizer.ui.console_sizes import ButtonSize
 from organizer.ui.dialogs.base_dialog import BaseDialog
+from organizer.ui.dialogs.busy_dialog import busy
 from organizer.ui.theming.manager import ThemeManager
 from organizer.ui.theming.settings import (
     MAX_MEMORY_LIMIT,
@@ -111,7 +112,8 @@ class PreferencesDialog(BaseDialog):
     def _preview(self, _index: int) -> None:
         name = self.theme_combo.currentData()
         if name:
-            self._manager.set_theme(name)
+            with busy(self, "Changing theme..."):
+                self._manager.set_theme(name)
 
     def _browse_library(self) -> None:
         chosen = QFileDialog.getExistingDirectory(
@@ -129,5 +131,6 @@ class PreferencesDialog(BaseDialog):
 
     def reject(self) -> None:
         if self._manager.theme_name != self._original:
-            self._manager.set_theme(self._original)
+            with busy(self, "Restoring theme..."):
+                self._manager.set_theme(self._original)
         super().reject()

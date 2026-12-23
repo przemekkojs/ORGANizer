@@ -326,6 +326,8 @@ class SoundService(QObject):
     def start(self) -> None:
         if self._shut_down or self._session is not None or self.engine_mode == "off":
             return
+        if self._status == STARTING:
+            return  # re-entered while the progress popup was being painted
         if self._spawn_blocked():
             return
         factory = self._factory or _SpawnedProcess

@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from midi.exceptions import MidiException
+from organizer.ui.dialogs.busy_dialog import busy
 from organizer.ui.dialogs.preferences_dialog import PreferencesDialog
 from organizer.ui.theming.manager import current_theme_manager
 from organizer.ui.theming.settings import UiSettings
@@ -428,7 +429,8 @@ class MainWindow(
         PreferencesDialog(current_theme_manager(), self._ui_settings, self).exec()
         self.sound_service.sync_sampler_config()  # library folder / RAM limit
         if self._ui_settings.register_button_size is not before:
-            self._apply_register_button_size()
+            with busy(self, "Changing button size..."):
+                self._apply_register_button_size()
 
     def _connect_services(self) -> None:
         self.midi_service.scan_state_changed.connect(self._scan_state_changed)
@@ -522,7 +524,8 @@ class MainWindow(
             self._console_show()
         elif self._widgets_stale:
             # A full render was deferred while the Console was shown.
-            self._render_widgets()
+            with busy(self, "Updating the window..."):
+                self._render_widgets()
         else:
             for panel in self._sorted_panels(
                 self._dirty.take_for_tab(self._current_tab_key())

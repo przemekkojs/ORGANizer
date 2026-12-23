@@ -24,6 +24,13 @@ SPLASH_MIN_SECONDS = 2.0
 # LOG:     )
 
 
+def dismiss_splash_on_engine_start(sound_service, splash) -> None:
+    """The engine's progress popup takes over from the splash."""
+    sound_service.status_changed.connect(
+        lambda status: splash.dismiss() if status == "starting" else None
+    )
+
+
 def main() -> int:
     # LOG: configure_logging()
     application = QApplication(sys.argv)
@@ -36,6 +43,7 @@ def main() -> int:
     started = time.monotonic()
     window = MainWindow(ui_settings=settings)
     window.show()
+    dismiss_splash_on_engine_start(window.sound_service, splash)
     remaining_ms = max(0, int((SPLASH_MIN_SECONDS - (time.monotonic() - started)) * 1000))
     QTimer.singleShot(remaining_ms, splash.dismiss)
     return application.exec()
