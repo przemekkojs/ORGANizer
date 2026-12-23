@@ -34,7 +34,7 @@ class Note:
     attack_s: float | None
 
 
-def _attack_s(x: np.ndarray, rate: int, f0: float, steady_rms: float) -> float | None:
+def attack_time(x: np.ndarray, rate: int, f0: float, steady_rms: float) -> float | None:
     """Seconds from the start of ``x`` to the first window at 0.9 of the steady RMS."""
     size = max(int(round(rate / f0)), int(ATTACK_WINDOW_S * rate))
     count = len(x) // size
@@ -84,7 +84,7 @@ def _layer(spec: SampleSpec, info: WavInfo, f0: float, gain: float):
     onset = read_frames(path, info, spec.attack_start,
                         min(spec.attack_end - spec.attack_start, int(ATTACK_MAX_S * rate)))
     mono = lambda a: np.sqrt(np.mean(np.asarray(a, dtype=np.float64) ** 2, axis=1))
-    attack = _attack_s(mono(onset), rate, f0, float(np.sqrt(np.mean(mono(steady) ** 2))))
+    attack = attack_time(mono(onset), rate, f0, float(np.sqrt(np.mean(mono(steady) ** 2))))
     return harmonics * gain, floor * gain, ratio, attack
 
 
