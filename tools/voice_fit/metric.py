@@ -5,45 +5,9 @@ import math
 
 import numpy as np
 
-PEAK_CENTS = 25.0
+from sound.fit.spectrum import PEAK_CENTS, avg_spectrum
+
 FLOOR_DB = -80.0
-
-
-def avg_spectrum(x: np.ndarray, rate: int, f0: float, harmonics: int = 32) -> np.ndarray:
-    """Amplitudes of harmonics 1..harmonics from a Hann-windowed, frame-averaged spectrum.
-
-    Window = 8 periods (4 when the signal is shorter than 16), hop = half a window; each
-    harmonic is the largest bin within +-25 cents of k*f0; a sine of amplitude A reads A.
-    Harmonics at or above Nyquist are 0.
-    """
-    x = np.asarray(x, dtype=np.float64)
-    period = rate / f0
-    periods = 8 if len(x) >= 16 * period else 4
-    win = int(math.ceil(periods * period))
-    if len(x) < win:
-        raise ValueError(f"signal of {len(x)} frames is shorter than the {win}-frame analysis window")
-    nfft = 1 << int(math.ceil(math.log2(win * 4)))
-    window = np.hanning(win)
-    scale = 2.0 / window.sum()
-    hop = max(1, win // 2)
-    mags = np.zeros(nfft // 2 + 1)
-    count = 0
-    for start in range(0, len(x) - win + 1, hop):
-        frame = x[start:start + win]
-        mags += np.abs(np.fft.rfft((frame - frame.mean()) * window, nfft))
-        count += 1
-    mags *= scale / count
-    bin_hz = rate / nfft
-    out = np.zeros(harmonics)
-    ratio = 2.0 ** (PEAK_CENTS / 1200.0)
-    for k in range(1, harmonics + 1):
-        f = k * f0
-        if f * ratio >= rate / 2:
-            break
-        lo = max(0, int(math.floor(f / ratio / bin_hz)))
-        hi = int(math.ceil(f * ratio / bin_hz)) + 1
-        out[k - 1] = mags[lo:hi].max()
-    return out
 
 
 def spectral_convergence(ref: np.ndarray, syn: np.ndarray) -> float:
