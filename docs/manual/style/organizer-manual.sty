@@ -46,14 +46,13 @@
 \newcommand\file[1]{{\ttfamily #1}}
 \NewDocumentCommand\annot{m}{(#1)}             % annotation number in the text
 \newcommand\figannot[1]{\annot{#1}}    % annotation number on a figure
-\newcommand\currenttab{}
 
 % --- chapters: theme defines \chapteropener{title}{intro}
 \newcommand\chaptertitle{}
 \newcommand\manualchapter[2]{%
   \clearpage\refstepcounter{chapter}%
   \addcontentsline{toc}{chapter}{\protect\numberline{\thechapter}#1}%
-  \gdef\chaptertitle{#1}\chapteropener{#1}{#2}\par\nobreak\@afterindentfalse\@afterheading}
+  \gdef\chaptertitle{#1}\xdef\openerpage{\the\value{page}}\chapteropener{#1}{#2}\par\nobreak\@afterindentfalse\@afterheading}
 
 % --- contents: theme defines \tocchapter / \tocsection {number}{title}{page}
 \newcommand\toclines{%
@@ -96,24 +95,26 @@
 \RenewDocumentCommand\annot{m}{\tikz[baseline=(n.base)]\node[circle,fill=midnight,minimum size=5mm,inner sep=0](n){\fontsize{8}{8}\selectfont\color{white}\bfseries #1};}
 \renewcommand\figannot[1]{\tikz\node[circle,fill=white,minimum size=5.4mm,inner sep=0]{\fontsize{8.6}{9}\selectfont\color{midnight}\bfseries #1};}
 
-% --- the application's tab bar as running head; the tab being described is lit
-\newcommand\tabstrip{%
+% --- running head: the chapter's number and name, so the reader sees where
+% they are. Empty on a chapter's first page, which says it in large letters.
+\newcommand\openerpage{0}
+\newcommand\chapterstrip{%
   \begin{tikzpicture}[remember picture,overlay,x=1mm,y=1mm,shift={(current page.north west)}]
   \fill[midnight] (0,0) rectangle (210,-13);
-  \foreach \n/\x/\w in {Instrument/19/19,Keyboards/38/19,Registers/57/18,Swells/73.5/14,Crescendo/90/19,Generals/108/17,Combinations/129/24,Engine/149/15,Console/165/17,About/181/14}{%
-    \edef\this{\n}\ifx\this\currenttab
-      \fill[sage,rounded corners=.9mm] ({\x+4.5-\w/2},-3.4) rectangle ({\x+4.5+\w/2},-9.6);
-      \node[inner sep=0,anchor=base] at (\x+4.5,-7.4) {\fontsize{7.2}{8}\selectfont\color{midnight}\bfseries\n};
-    \else
-      \node[inner sep=0,anchor=base] at (\x+4.5,-7.4) {\fontsize{7.2}{8}\selectfont\color{muted}\n};
-    \fi}
+  \ifnum\value{page}=\openerpage\else
+    \ifnum\value{chapter}>0
+      \node[fill=sage,rounded corners=.9mm,minimum width=9mm,minimum height=6.4mm,inner sep=0] at (24.5,-6.5)
+        {\fontsize{9.4}{9}\selectfont\color{midnight}\bfseries\thechapter};
+    \fi
+    \node[anchor=base west,inner sep=0] at (46,-7.7) {\fontsize{9.4}{10}\selectfont\color{white}\bfseries\chaptertitle};
+  \fi
   \end{tikzpicture}}
 \clearpairofpagestyles
 \pagestyle{scrheadings}
 \setkomafont{pageheadfoot}{\normalfont}
 \setkomafont{pagefoot}{\normalfont\fontsize{8}{10}\selectfont\color{greyink}}
-\ihead{\ifnum\value{page}>1 \tabstrip\fi}
-\ifoot{\chaptertitle}\ofoot{{\bfseries\color{midnight}\thepage}}
+\ihead{\ifnum\value{page}>1 \chapterstrip\fi}
+\ifoot{}\ofoot{{\bfseries\color{midnight}\thepage}}
 
 % --- headings, numbers hang in the margin
 \RedeclareSectionCommand[beforeskip=9mm,afterskip=2.2mm,font=\normalfont\fontsize{17}{21}\selectfont\bfseries\color{midnight}]{section}
@@ -186,8 +187,5 @@
 
 
 \graphicspath{{../images/}}
-% A chapter about one tab of the application: that tab is lit in the page head.
-\newcommand\tabchapter[3]{\clearpage\renewcommand\currenttab{#1}\manualchapter{#2}{#3}}
-\newcommand\plainchapter[2]{\tabchapter{}{#1}{#2}}
 \input{../style/logo.tex}
 \input{../style/cover.tex}
