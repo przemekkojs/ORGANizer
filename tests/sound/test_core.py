@@ -608,3 +608,50 @@ def test_dropping_a_detune_restarts_the_held_note_at_concert_pitch():
     on = [c for c in f.mixer.calls if c[0] == "on"]
     assert on[-1][2].frequency == pytest.approx(440.0)
     assert on[0][2].frequency == pytest.approx(440.0 * 2 ** (7 / 1200))
+
+
+FIT = tuple((3.0,) * 32 for _ in range(6))
+FITTED = VoiceAdded(1, "Principal", "principal", "8", correction=FIT)
+
+
+def test_added_voice_gets_its_correction():
+    core, f = make_core(voices=(FITTED, QUINT))
+    core.handle(NoteEvent(1, 60, True))
+    assert f.mixer.sounding[("GO", 1, 60)].correction == FIT
+    assert f.mixer.sounding[("GO", 2, 60)].correction is None
+    assert pickle.loads(pickle.dumps(FITTED)) == FITTED
+
+
+@pytest.mark.parametrize("before, after", [((), FIT), (FIT, ())])
+def test_changed_correction_rebuilds_and_restarts_held_keys(before, after):
+    core, f = make_core(voices=(VoiceAdded(1, "Principal", "principal", "8", correction=before),))
+    core.handle(NoteEvent(1, 60, True))
+    start = len(f.mixer.calls)
+    core.handle(VoiceChanged(1, "Principal", "principal", "8", correction=after))
+    names = [c[0] for c in f.mixer.calls[start:]]
+    assert names == ["off", "remove_sources", "set_param_block", "on"]
+    assert f.mixer.sounding[("GO", 1, 60)].correction == (after or None)
+
+
+def test_unchanged_correction_keeps_sources():
+    core, f = make_core(voices=(FITTED,))
+    core.handle(NoteEvent(1, 60, True))
+    start = len(f.mixer.calls)
+    core.handle(VoiceChanged(1, "Principal", "principal", "8",
+                             synth=(("brightness", 0.9),), correction=FIT))
+    assert [c[0] for c in f.mixer.calls[start:]] == ["set_param_block"]
+
+
+def test_change_of_an_unknown_voice_keeps_its_correction():
+    core, f = make_core(voices=())
+    core.handle(VoiceChanged(1, "Principal", "principal", "8", correction=FIT))
+    core.handle(NoteEvent(1, 60, True))
+    assert f.mixer.sounding[("GO", 1, 60)].correction == FIT
+
+
+def test_full_sync_carries_corrections():
+    core, f = make_core(voices=())
+    core.handle(FullSync((FITTED,), KeyboardsChanged((("GO", 1, (1,)),)),
+                         DrawnState(frozenset({1}))))
+    core.handle(NoteEvent(1, 60, True))
+    assert f.mixer.sounding[("GO", 1, 60)].correction == FIT
