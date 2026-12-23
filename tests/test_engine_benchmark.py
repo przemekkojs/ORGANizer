@@ -39,6 +39,15 @@ def pace(start, index, rate):
         time.sleep(0.0005 if remaining > 0.0005 else 0)
 
 
+def key_event(index, velocity=100):
+    """Keyboard message ``index``: each key is pressed, then released. The
+    driver counts held keys, so an unreleased key would send nothing again."""
+    note = 20 + (index // 2) % 80
+    if index % 2:
+        return [0x80, note, 0]
+    return [0x90, note, velocity]
+
+
 def test_no_loss_at_1000_msgs_per_second_mixed(tmp_path):
     couplers = {ControlKey("note", 12, n): {HOST} for n in range(100)}
     rtmidi, driver, host_out = build(tmp_path, couplers)
@@ -47,6 +56,7 @@ def test_no_loss_at_1000_msgs_per_second_mixed(tmp_path):
         expected_device = []  # keyboard notes and CCs, as they must appear
         expected_couplers = []
         coupler_count = 0
+        key_count = 0
         start = time.perf_counter()
         for i in range(total):
             pace(start, i, 1000)
@@ -60,10 +70,10 @@ def test_no_loss_at_1000_msgs_per_second_mixed(tmp_path):
                 rtmidi.fire_port("Keys", msg)
                 expected_device.append([0xB2, 1, i % 128])
             else:
-                note = 20 + i % 80
-                msg = [0x90, note, 1 + i % 127]
+                msg = key_event(key_count, 1 + i % 127)
+                key_count += 1
                 rtmidi.fire_port("Keys", msg)
-                expected_device.append([0x92, note, msg[2]])
+                expected_device.append([msg[0] | 2, msg[1], msg[2]])
         assert coupler_count == 100
 
         want = len(expected_device) + len(expected_couplers)
@@ -105,7 +115,7 @@ def test_keyboard_path_p99_under_2ms(tmp_path):
         start = time.perf_counter()
         for i in range(count):
             pace(start, i, 1000)
-            rtmidi.fire_port("Keys", [0x90, 20 + i % 80, 100])
+            rtmidi.fire_port("Keys", key_event(i))
         assert wait_for(lambda: len(sent_at) >= count, timeout=5.0)
         assert len(enqueued) == count and len(sent_at) == count  # all measured
 
