@@ -28,6 +28,27 @@ The result is the folder `dist/ORGANizer/` and `dist/ORGANizer-<version>-win64.z
 package a missing or outdated sound engine, and asks you to close ORGANizer if
 the previous build is running.
 
+### Code signing
+
+Signing is off unless a certificate is named. Install the Windows SDK (its
+"Signing Tools" provide `signtool.exe`), make the certificate available in the
+Windows certificate store (for a Certum cloud certificate: log in to SimplySign
+Desktop), and set its SHA-1 thumbprint:
+
+```powershell
+$env:ORGANIZER_SIGN_THUMBPRINT = "<thumbprint>"
+python tools/build_app.py
+```
+
+`--sign <thumbprint>` does the same for one build. `ORGANizer.exe` and the sound
+engine are signed, timestamped and verified before the ZIP is written; if that
+fails, no ZIP is written. The variable also covers `tools/release.ps1`.
+The thumbprints of installed certificates:
+
+```powershell
+Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Format-List Subject, Thumbprint, NotAfter
+```
+
 To use the package, unpack the ZIP anywhere and run `ORGANizer.exe`; Python and
 Rust are not needed. loopMIDI and Hauptwerk are installed separately. Settings,
 profiles and the voice library stay in `~/.organizer`, so an update is replacing

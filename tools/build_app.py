@@ -1,6 +1,10 @@
 """Build the Windows package: `dist/ORGANizer/` and its ZIP.
 
-    python tools/build_app.py
+    python tools/build_app.py [--sign THUMBPRINT]
+
+With a certificate thumbprint (`--sign`, or the ORGANIZER_SIGN_THUMBPRINT
+environment variable) ORGANizer's own binaries are signed before the ZIP is
+written; this needs `signtool` from the Windows SDK.
 
 Needs a current engine build (`python tools/build_engine.py`) and PyInstaller
 (`requirements-dev.txt`).
@@ -8,6 +12,7 @@ Needs a current engine build (`python tools/build_engine.py`) and PyInstaller
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -23,6 +28,9 @@ from tools import build_engine  # noqa: E402
 DIST = ROOT / "dist"
 SPEC = ROOT / "packaging" / "organizer.spec"
 NAME = "ORGANizer"
+# What this project builds itself; Python and Qt files carry their vendors' signatures.
+OWN_BINARIES = (f"{NAME}.exe", "organ_engine*.pyd")
+TIMESTAMP_URL = "http://time.certum.pl"
 
 
 def clear_app_dir(app_dir: Path) -> None:
@@ -38,6 +46,26 @@ def clear_app_dir(app_dir: Path) -> None:
         shutil.rmtree(app_dir)
 
 
+def find_signtool() -> str | None:
+    """`signtool` from PATH, else from the newest installed Windows SDK."""
+    found = shutil.which("signtool")
+    if found:
+        return found
+    kits = Path(os.environ.get("ProgramFiles(x86)", "")) / "Windows Kits" / "10" / "bin"
+    tools = sorted(kits.glob("10.*/x64/signtool.exe"),
+                   key=lambda tool: [int(part) for part in tool.parts[-3].split(".")])
+    return str(tools[-1]) if tools else None
+
+
+def sign(signtool: str, app_dir: Path, thumbprint: str) -> int:
+    """Sign and verify ORGANizer's own binaries; the failing exit code, or 0."""
+    files = [str(path) for pattern in OWN_BINARIES
+             for path in sorted(app_dir.rglob(pattern))]
+    return (subprocess.call([signtool, "sign", "/sha1", thumbprint, "/fd", "sha256",
+                             "/tr", TIMESTAMP_URL, "/td", "sha256", *files])
+            or subprocess.call([signtool, "verify", "/pa", *files]))
+
+
 def write_zip(app_dir: Path, dist: Path, version: str) -> Path:
     archive = dist / f"{NAME}-{version}-win64.zip"
     partial = archive.with_suffix(".tmp")
@@ -50,7 +78,15 @@ def write_zip(app_dir: Path, dist: Path, version: str) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    argparse.ArgumentParser(description=__doc__.splitlines()[0]).parse_args(argv)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--sign", metavar="THUMBPRINT",
+                        default=os.environ.get("ORGANIZER_SIGN_THUMBPRINT"),
+                        help="SHA-1 thumbprint of the code signing certificate")
+    thumbprint = parser.parse_args(argv).sign
+    signtool = find_signtool() if thumbprint else None
+    if thumbprint and not signtool:
+        print("signtool.exe not found; install the Windows SDK (Signing Tools).")
+        return 3
     if build_engine.check():
         return 1
     app_dir = DIST / NAME
@@ -65,6 +101,11 @@ def main(argv: list[str] | None = None) -> int:
         cwd=ROOT)
     if code:
         return code
+    if thumbprint:
+        code = sign(signtool, app_dir, thumbprint)
+        if code:
+            print("Signing failed; no ZIP was written.")
+            return code
     print(f"Package: {write_zip(app_dir, DIST, __version__)}")
     return 0
 
