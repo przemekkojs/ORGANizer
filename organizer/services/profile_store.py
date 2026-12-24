@@ -15,7 +15,7 @@ from organizer.services.profile_validation import (
 
 
 class ProfileStore:
-    VERSION = 9  # 9: tremolo depth; 8: voice fit; 7: voice width and keyboard positions; 3: engine options; 4: voice sample reference; 5: keyboards and swells may have no device; 6: reverb options
+    VERSION = 9  # 9: tremolo depth, sample release limit and key voicing; 8: voice fit; 7: voice width and keyboard positions; 3: engine options; 4: voice sample reference; 5: keyboards and swells may have no device; 6: reverb options
     SUPPORTED_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9)
     COMBINATION_COUNT = 10_000
 

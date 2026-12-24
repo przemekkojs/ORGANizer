@@ -65,6 +65,26 @@ def test_add_sample_plays_the_file_pitch(native, tmp_path):
     engine.close()
 
 
+def test_release_limit_ends_the_recorded_release(native, tmp_path):
+    path, info = _sine_wav(tmp_path)
+    spec = _spec(info, path, release_path=str(path), release_format=_fmt(info),
+                 release_end=info.frames)
+    engine = _engine(native)
+    sid, *_ = engine.add_sample(spec)
+    engine.start(1, sid, 0, 1.0, 0.5, 0.0, 100.0)
+    engine.start(2, sid, 0, 1.0, 0.5, release_limit_ms=0.0)
+    engine.start(3, sid, 0, 1.0, 0.5)
+    engine.render(np.zeros((512, 2), np.float32))
+    engine.set_release_limit(3, 200.0)
+    engine.release_all()
+    active = []
+    for _ in range(3):
+        engine.render(np.zeros((5000, 2), np.float32))
+        active.append(engine.stats().active)
+    assert active == [2, 1, 1]
+    engine.close()
+
+
 def test_bytes_match_the_layout(native, tmp_path):
     attack, ainfo = _sine_wav(tmp_path, "a.wav", frames=1000, channels=2, bits=16)
     release, rinfo = _sine_wav(tmp_path, "r.wav", frames=500, channels=2, bits=16)

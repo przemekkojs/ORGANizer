@@ -128,7 +128,7 @@ fn engine() -> Engine {
         seed: 7,
     });
     let s = e.add_source(Arc::new(ConstSource(1.0))).unwrap();
-    e.start(1, s, 0, StartParams { rate: 1.0, gain: 0.1, pan: 0.0 });
+    e.start(1, s, 0, StartParams { rate: 1.0, gain: 0.1, pan: 0.0, release_limit_ms: 0.0 });
     e
 }
 

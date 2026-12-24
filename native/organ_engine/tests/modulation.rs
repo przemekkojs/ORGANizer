@@ -27,6 +27,7 @@ fn engine(hz: f64, sr: u32) -> Engine {
         rate: hz / sr as f64,
         gain: 0.05,
         pan: 0.0,
+        release_limit_ms: 0.0,
     };
     e.start(1, s, 0, params);
     e

@@ -39,7 +39,7 @@ fn started(pan: f32) -> Engine {
         seed: 7,
     });
     let s = e.add_source(Arc::new(ConstSource)).unwrap();
-    e.start(1, s, 0, StartParams { rate: 1.0, gain: 1.0, pan });
+    e.start(1, s, 0, StartParams { rate: 1.0, gain: 1.0, pan, release_limit_ms: 0.0 });
     e
 }
 

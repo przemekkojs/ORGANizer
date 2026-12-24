@@ -29,7 +29,15 @@ use crate::table::TableSource;
 use crate::{MAX_BUSES, MAX_POLYPHONY, MAX_SOURCES, SLOT_CAPACITY};
 
 /// Bumped on every incompatible change; `sound/native.py` checks it.
-const API_VERSION: u32 = 9;
+const API_VERSION: u32 = 10;
+
+fn check_release_limit(ms: f32) -> PyResult<()> {
+    if ms.is_finite() && ms >= 0.0 {
+        Ok(())
+    } else {
+        Err(PyValueError::new_err("release_limit_ms must be finite and not negative"))
+    }
+}
 
 type Format = (u64, u16, u16, bool, u16, u64);
 
@@ -389,7 +397,9 @@ impl PyEngine {
     }
 
     /// Start an instance under `handle` (non-zero; use a fresh one per start).
-    #[pyo3(signature = (handle, source_id, bus, rate, gain, pan = 0.0))]
+    /// `release_limit_ms` ends a recorded release early (0 = full).
+    #[pyo3(signature = (handle, source_id, bus, rate, gain, pan = 0.0, release_limit_ms = 0.0))]
+    #[allow(clippy::too_many_arguments)]
     fn start(
         &self,
         handle: u64,
@@ -398,6 +408,7 @@ impl PyEngine {
         rate: f64,
         gain: f32,
         pan: f32,
+        release_limit_ms: f32,
     ) -> PyResult<()> {
         if handle == 0 {
             return Err(PyValueError::new_err("handle 0 is reserved"));
@@ -405,13 +416,14 @@ impl PyEngine {
         if !(rate.is_finite() && gain.is_finite() && pan.is_finite()) {
             return Err(PyValueError::new_err("rate, gain and pan must be finite"));
         }
+        check_release_limit(release_limit_ms)?;
         let bus = bus_index(bus)?;
         self.with(|e| {
             e.start(
                 handle,
                 SourceId(source_id),
                 bus,
-                StartParams { rate, gain, pan },
+                StartParams { rate, gain, pan, release_limit_ms },
             )
         })
     }
@@ -422,6 +434,13 @@ impl PyEngine {
             return Err(PyValueError::new_err("pan must be finite"));
         }
         self.with(|e| e.set_pan(handle, pan))
+    }
+
+    /// Change the release limit of a held instance (0 = full), heard at its
+    /// key up; an instance already releasing keeps the limit it has.
+    fn set_release_limit(&self, handle: u64, release_limit_ms: f32) -> PyResult<()> {
+        check_release_limit(release_limit_ms)?;
+        self.with(|e| e.set_release_limit(handle, release_limit_ms))
     }
 
     fn release(&self, handle: u64) -> PyResult<()> {

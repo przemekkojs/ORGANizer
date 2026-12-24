@@ -662,6 +662,20 @@ def test_set_pan_rejects_non_finite(native):
         engine.close()
 
 
+@pytest.mark.parametrize("limit", [float("nan"), float("inf"), -1.0])
+def test_release_limit_must_be_finite_and_not_negative(native, limit):
+    engine = make_engine(native)
+    try:
+        sid = sine(engine)
+        engine.set_release_limit(1, 100.0)  # an unknown handle is ignored
+        with pytest.raises(ValueError, match="release_limit_ms"):
+            engine.set_release_limit(1, limit)
+        with pytest.raises(ValueError, match="release_limit_ms"):
+            engine.start(1, sid, 0, 440 / RATE, 0.05, 0.0, limit)
+    finally:
+        engine.close()
+
+
 def test_bus_constants_match_the_build(native):
     from sound import native_mixer
 

@@ -1,7 +1,7 @@
 """Sampler-mode voices: the same surface the core uses on ``sound.voice.Voice``."""
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from sound.protocol import VoiceSample
 from sound.sample_pitch import layer_gain, playback_rate
@@ -52,6 +52,8 @@ class SamplerVoice:
     def pipe(self, note: int) -> SampledPipe:
         pipe = self._cache.get(note)
         if pipe is None:
+            volume_db, cents = next(((db, ct) for n, db, ct in self.sample.notes
+                                     if n == note), (0.0, 0.0))
             layers = []
             for layer in self.loaded.keys.get(note, ()):
                 sid = layer.source_id
@@ -59,8 +61,9 @@ class SamplerVoice:
                     ("sample", sid), lambda sid=sid: SourceRef(sid),
                     playback_rate(layer.sounding_note, layer.file_rate, self.sample_rate,
                                   self.loaded.source_tuning, self.tuning,
-                                  self.sample.cents + layer.retune_cents),
-                    layer_gain(layer.gain_db, self.sample.volume_db), 0.0))
+                                  self.sample.cents + cents + layer.retune_cents),
+                    layer_gain(layer.gain_db, self.sample.volume_db + volume_db), 0.0,
+                    float(self.sample.release_ms or 0)))
             pipe = self._cache[note] = SampledPipe(note, tuple(layers))
         return pipe
 
@@ -75,8 +78,9 @@ class SamplerVoice:
         self.tuning = tuning
         self._cache.clear()
 
-    def set_adjust(self, volume_db: float, cents: float) -> None:
-        self.sample = replace(self.sample, volume_db=volume_db, cents=cents)
+    def set_adjust(self, sample: VoiceSample) -> None:
+        """New volume, tuning, release limit or key offsets of the same library voice."""
+        self.sample = sample
         self._cache.clear()
 
     def update(self, **_ignored) -> None:
@@ -102,7 +106,7 @@ class SilentVoice:
     def set_tuning(self, tuning: Tuning) -> None:
         pass
 
-    def set_adjust(self, volume_db: float, cents: float) -> None:
+    def set_adjust(self, sample: VoiceSample) -> None:
         pass
 
     def update(self, **_ignored) -> None:

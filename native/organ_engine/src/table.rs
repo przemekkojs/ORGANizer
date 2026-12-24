@@ -109,6 +109,7 @@ mod tests {
                 rate,
                 gain: 1.0,
                 pan: 0.0,
+                release_limit_ms: 0.0,
             },
             0.0,
         );
@@ -161,6 +162,7 @@ mod tests {
                 rate: 0.01,
                 gain: 1.0,
                 pan: 0.0,
+                release_limit_ms: 0.0,
             },
             0.25,
         );

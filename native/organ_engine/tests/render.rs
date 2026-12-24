@@ -29,7 +29,7 @@ fn sine() -> Arc<dyn Source> {
 }
 
 fn params(rate: f64, gain: f32, pan: f32) -> StartParams {
-    StartParams { rate, gain, pan }
+    StartParams { rate, gain, pan, release_limit_ms: 0.0 }
 }
 
 /// Render `frames` stereo frames in buffers of 512; returns (L, R).

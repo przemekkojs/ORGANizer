@@ -13,6 +13,8 @@ class VoiceSample:
     rel_path: str
     volume_db: float = 0.0
     cents: float = 0.0
+    release_ms: int | None = None  # None: the whole recorded release
+    notes: tuple[tuple[int, float, float], ...] = ()  # (note, dB, cents) on top, sorted
 
 
 @dataclass(frozen=True)

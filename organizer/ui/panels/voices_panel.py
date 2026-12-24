@@ -254,10 +254,17 @@ class VoicesPanel:
     def _choose_sample_voice(self, voice: Voice) -> None:
         from organizer.ui.dialogs.sample_voice_dialog import SampleVoiceDialog
         root, _limit = self._sampler_preferences()
-        dialog = SampleVoiceDialog(root, voice.sample, self)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
+        dialog = SampleVoiceDialog(
+            root, voice.sample, self,
+            note_listener=self.midi_service.driver.add_virtual_note_listener)
+        try:
+            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+            ref = dialog.result_ref() if accepted else None
+        finally:
+            dialog.stop_listening()
+            dialog.deleteLater()
+        if not accepted:
             return
-        ref = dialog.result_ref()
         if self._perform(
                 lambda: self.organ_service.set_voice_sample(voice.voice_id, ref)):
             self._refresh(Panel.VOICES)

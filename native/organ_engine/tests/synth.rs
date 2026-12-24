@@ -75,6 +75,7 @@ impl Rig {
                 rate: F0 / SR as f64,
                 gain: 1.0,
                 pan: 0.0,
+                release_limit_ms: 0.0,
             },
             0.0,
         );
@@ -440,7 +441,7 @@ fn same_seed_same_output_and_random_changes_phase_only() {
     let make = |random: f64| {
         let src = SynthSource::new(sine_tables(), s, BLOCK_ID, SR).unwrap();
         let mut v = VoiceState::default();
-        src.start(&mut v, &StartParams { rate: F0 / SR as f64, gain: 1.0, pan: 0.0 }, random);
+        src.start(&mut v, &StartParams { rate: F0 / SR as f64, gain: 1.0, pan: 0.0, release_limit_ms: 0.0 }, random);
         Rig {
             src,
             v,
@@ -503,7 +504,7 @@ fn perf_1000_synth_instances_512_frames() {
             h,
             ids[h as usize % 8],
             (h % 4) as u8,
-            StartParams { rate: (55.0 + (h % 90) as f64 * 9.0) / 48000.0, gain: 0.001, pan: 0.0 },
+            StartParams { rate: (55.0 + (h % 90) as f64 * 9.0) / 48000.0, gain: 0.001, pan: 0.0, release_limit_ms: 0.0 },
         );
     }
     let mut out = vec![0.0f32; 512 * 2];

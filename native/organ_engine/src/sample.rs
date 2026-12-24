@@ -343,18 +343,27 @@ impl SampleSource {
             _ => pos,
         }
     }
-}
 
-impl Source for SampleSource {
-    fn start(&self, v: &mut VoiceState, p: &StartParams, _random: f64) {
-        v.pos = 0.0;
-        v.pos2 = 0.0;
-        v.rate = p.rate;
-        v.aux_i = [SUSTAIN, 0, 0, 0];
-        v.released = false;
+    /// Frames after which a releasing voice must be silent, or 0 when its limit
+    /// is off or the recorded release ends within it anyway (then nothing may
+    /// change). Tremolo is left out of the estimate.
+    fn limit_frames(&self, v: &VoiceState, sample_rate: f32) -> u32 {
+        let Some(rel) = self.release else { return 0 };
+        if v.release_limit_ms <= 0.0 {
+            return 0;
+        }
+        let limit = (v.release_limit_ms * sample_rate / 1000.0).round().max(1.0);
+        // At a zero or invalid rate the release never ends, so the limit holds.
+        let end = v.pos2 + limit as f64 * v.rate * self.release_rate_mul;
+        if end >= rel.len as f64 {
+            0
+        } else {
+            limit as u32
+        }
     }
 
-    fn render(&self, v: &mut VoiceState, ctx: &BlockCtx, l: &mut [f32], r: &mut [f32]) -> usize {
+    /// The dry playback, before the release limit.
+    fn play(&self, v: &mut VoiceState, ctx: &BlockCtx, l: &mut [f32], r: &mut [f32]) -> usize {
         let na = self.attack.len as f64;
         let nr = self.release.map_or(0.0, |s| s.len as f64);
         for j in 0..ctx.frames {
@@ -414,6 +423,46 @@ impl Source for SampleSource {
             }
         }
         ctx.frames
+    }
+}
+
+impl Source for SampleSource {
+    fn start(&self, v: &mut VoiceState, p: &StartParams, _random: f64) {
+        v.pos = 0.0;
+        v.pos2 = 0.0;
+        v.rate = p.rate;
+        v.release_limit_ms = p.release_limit_ms;
+        v.limit_frames = 0;
+        v.released_frames = 0;
+        v.aux_i = [SUSTAIN, 0, 0, 0];
+        v.released = false;
+    }
+
+    fn render(&self, v: &mut VoiceState, ctx: &BlockCtx, l: &mut [f32], r: &mut [f32]) -> usize {
+        if !v.released {
+            return self.play(v, ctx, l, r);
+        }
+        if v.released_frames == 0 {
+            v.limit_frames = self.limit_frames(v, ctx.sample_rate);
+        }
+        let limit = v.limit_frames;
+        if limit == 0 {
+            let n = self.play(v, ctx, l, r);
+            v.released_frames = v.released_frames.saturating_add(n as u32);
+            return n;
+        }
+        // The voice ends at the limit (a short render); its last half fades.
+        let left = limit.saturating_sub(v.released_frames);
+        let frames = ctx.frames.min(left as usize);
+        let n = self.play(v, &BlockCtx { frames, ..*ctx }, l, r);
+        let half = 0.5 * limit as f32;
+        for (j, (x, y)) in l[..n].iter_mut().zip(&mut r[..n]).enumerate() {
+            let g = ((left - j as u32) as f32 / half).min(1.0);
+            *x *= g;
+            *y *= g;
+        }
+        v.released_frames += n as u32;
+        n
     }
 
     fn release_mode(&self) -> ReleaseMode {
@@ -484,7 +533,7 @@ mod tests {
         let r = sine(4800, 440.0);
         let (src, _) = build_sample(&parts(&a, Some(&r), Storage::I16)).unwrap();
         let mut v = VoiceState::default();
-        src.start(&mut v, &StartParams { rate: 0.5, gain: 1.0, pan: 0.0 }, 0.0);
+        src.start(&mut v, &StartParams { rate: 0.5, gain: 1.0, pan: 0.0, release_limit_ms: 0.0 }, 0.0);
         let pitch = [2.0f32; 64];
         let (mut l, mut rr) = ([0.0f32; 64], [0.0f32; 64]);
         src.render(&mut v, &ctx(64, Some(&pitch)), &mut l, &mut rr);
@@ -502,10 +551,87 @@ mod tests {
         let r = sine(4800, 440.0);
         let (src, _) = build_sample(&parts(&a, Some(&r), Storage::I24)).unwrap();
         let mut v = VoiceState::default();
-        src.start(&mut v, &StartParams { rate: 1.0, gain: 1.0, pan: 0.0 }, 0.0);
+        src.start(&mut v, &StartParams { rate: 1.0, gain: 1.0, pan: 0.0, release_limit_ms: 0.0 }, 0.0);
         let (mut l, mut rr) = ([0.0f32; 100], [0.0f32; 100]);
         src.render(&mut v, &ctx(100, None), &mut l, &mut rr);
         src.release(&mut v);
         assert_eq!(v.pos2, 0.0);
+    }
+
+    /// Plays 1000 frames, releases with `limit_ms` and renders until the end.
+    fn released(src: &SampleSource, rate: f64, limit_ms: f32, block: usize) -> Vec<f32> {
+        let mut v = VoiceState::default();
+        src.start(&mut v, &StartParams { rate, gain: 1.0, pan: 0.0, release_limit_ms: limit_ms }, 0.0);
+        let (mut l, mut r) = (vec![0.0f32; 1000], vec![0.0f32; 1000]);
+        src.render(&mut v, &ctx(1000, None), &mut l, &mut r);
+        src.release(&mut v);
+        let mut out = Vec::new();
+        for _ in 0..100_000 {
+            let n = src.render(&mut v, &ctx(block, None), &mut l, &mut r);
+            assert_eq!(l[..n], r[..n]);
+            out.extend_from_slice(&l[..n]);
+            if n < block {
+                return out;
+            }
+        }
+        panic!("the voice never ended");
+    }
+
+    #[test]
+    fn limit_ends_the_voice_at_the_limit() {
+        // Constant 0.5, so the output is the fade itself; 1 s of release.
+        let a = vec![0.5f32; 4800];
+        let rel = vec![0.5f32; 48000];
+        let (src, _) = build_sample(&parts(&a, Some(&rel), Storage::I24)).unwrap();
+        // The rate does not change the time; 100 ends on a block edge, 256 inside one.
+        for rate in [1.0, 0.5, 1.7] {
+            for block in [100, 256] {
+                let out = released(&src, rate, 100.0, block);
+                assert_eq!(out.len(), 4800, "rate {rate}, block {block}");
+                for (i, &x) in out.iter().enumerate() {
+                    let want = 0.5 * ((4800 - i) as f32 / 2400.0).min(1.0);
+                    assert!((x - want).abs() < 1e-5, "rate {rate}, frame {i}: {x} vs {want}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn limit_shorter_than_the_crossfade_still_holds() {
+        let a = vec![0.5f32; 4800];
+        let rel = vec![0.5f32; 48000];
+        let mut p = parts(&a, Some(&rel), Storage::I24);
+        p.release_xfade_ms = 200.0;
+        let (src, _) = build_sample(&p).unwrap();
+        let out = released(&src, 1.0, 50.0, 256);
+        assert_eq!(out.len(), 2400);
+        assert!(out[2399].abs() < 1e-3);
+    }
+
+    #[test]
+    fn limit_longer_than_release_is_identical() {
+        let a = sine(4800, 440.0);
+        let rel = sine(4800, 440.0); // 100 ms at rate 1, 200 ms at rate 0.5
+        let (src, _) = build_sample(&parts(&a, Some(&rel), Storage::I24)).unwrap();
+        for (rate, limit) in [(1.0, 100.0), (1.0, 110.0), (1.0, 3000.0), (0.5, 210.0)] {
+            let full = released(&src, rate, 0.0, 256);
+            assert_eq!(released(&src, rate, limit, 256), full, "rate {rate}, limit {limit}");
+        }
+        // The same limit does cut the slower (longer) release.
+        assert_eq!(released(&src, 0.5, 110.0, 256).len(), 5280);
+    }
+
+    #[test]
+    fn zero_is_identical() {
+        // 0 is the release itself: once the crossfade is over, the recorded frames.
+        let a = sine(4800, 440.0);
+        let rel = sine(9600, 440.0);
+        let (src, _) = build_sample(&parts(&a, Some(&rel), Storage::I24)).unwrap();
+        let out = released(&src, 1.0, 0.0, 256);
+        assert_eq!(out.len(), rel.len());
+        for i in 480..rel.len() {
+            assert!((out[i] - rel[i]).abs() < 1e-6, "{i}");
+        }
+        assert_eq!(released(&src, 1.0, -5.0, 256), out);
     }
 }

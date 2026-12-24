@@ -42,6 +42,7 @@ fn params(hz: f64, gain: f32, pan: f32) -> StartParams {
         rate: hz / SR as f64,
         gain,
         pan,
+        release_limit_ms: 0.0,
     }
 }
 

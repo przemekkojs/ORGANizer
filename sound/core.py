@@ -48,7 +48,7 @@ def parse_footage(text: str | None) -> Fraction | None:
 
 
 def _ref(sample: VoiceSample | None) -> tuple[str, str] | None:
-    """What identifies the library voice (volume and cents do not)."""
+    """What identifies the library voice (the voicing does not)."""
     return None if sample is None else (sample.library_voice_id, sample.rel_path)
 
 
@@ -202,11 +202,18 @@ class SoundEngineCore:
             self._voices[msg.voice_id] = SilentVoice(msg.voice_id, msg.name)
             self._pending_job = True  # also when cleared: the bank frees its samples
             self._sync()
-        elif (new is not None and isinstance(voice, SamplerVoice)
-              and (new.volume_db, new.cents) != (voice.sample.volume_db, voice.sample.cents)):
-            self._drop_voice_sound(msg.voice_id)
-            voice.set_adjust(new.volume_db, new.cents)
-            self._sync()
+        elif new is not None and isinstance(voice, SamplerVoice) and new != voice.sample:
+            old = voice.sample
+            if (new.volume_db, new.cents, new.notes) != (old.volume_db, old.cents, old.notes):
+                self._drop_voice_sound(msg.voice_id)
+                voice.set_adjust(new)
+                self._sync()
+            else:  # release limit only: nothing restarts
+                voice.set_adjust(new)
+                for key in self._sounding:
+                    if key[1] == msg.voice_id:
+                        self._sounding[key] = voice.pipe(key[2])
+                        self._mixer.set_release_limit(key, float(new.release_ms or 0))
 
     def _voice_removed(self, msg: VoiceRemoved) -> None:
         self._width.pop(msg.voice_id, None)

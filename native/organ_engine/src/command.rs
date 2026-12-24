@@ -45,6 +45,11 @@ pub enum Command {
         handle: u64,
         pan: f32,
     },
+    /// New release limit of a held instance (0 = full).
+    SetReleaseLimit {
+        handle: u64,
+        ms: f32,
+    },
     ReleaseAll,
     SetMaster(f32),
     /// Install a convolver (`None` = reverb off); the old one goes back
