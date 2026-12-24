@@ -1,5 +1,7 @@
 """Message types of MIDI assignments: model, storage and validation."""
 import json
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -443,3 +445,60 @@ def test_typed_assignment_without_host_note_survives_state_feedback(rig):
     rig.send([0xB0, 20, 127])
     rig.midi.panic_registers()
     assert not rig.voice.enabled
+
+
+def test_poll_does_not_wait_for_the_lock_a_rescan_holds(rig):
+    rig.assign(rig.voice_control, _switch("cc"))
+    held, release = threading.Event(), threading.Event()
+
+    def hold():
+        with rig.midi._lock:
+            held.set()
+            release.wait(2)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    try:
+        assert held.wait(1)
+        started = time.monotonic()
+        rig.midi.poll_messages()
+        rig.midi.refresh_engine_routes()
+        assert time.monotonic() - started < 0.5
+        assert rig.midi._feedback.consumes("controller-a", [0xB0, 20, 127])
+    finally:
+        release.set()
+        holder.join()
+
+
+def test_note_input_with_output_override_keeps_the_pass_through(rig):
+    consumes = rig.midi._feedback.consumes
+    rig.assign(rig.general_control, MidiControlAssignment(
+        1, 40, ["controller-a"], output=SwitchOutput("note", 3, 70)))
+    assert not consumes("controller-a", [0x90, 40, 100])
+    assert not consumes("controller-a", [0x80, 40, 0])
+    assert consumes("controller-a", [0x92, 70, 127])  # the override's echo
+
+    rig.assign(rig.general_control, MidiControlAssignment(
+        1, 40, ["controller-a"], output=SwitchOutput("note", 1, 40)))
+    assert not consumes("controller-a", [0x90, 40, 100])
+
+
+def test_output_override_does_not_take_another_assignments_note(rig):
+    rig.assign(rig.voice_control, MidiControlAssignment(1, 60, ["controller-a"]))
+    rig.assign(rig.general_control, _switch(
+        "momentary-program", number=5, output=SwitchOutput("note", 1, 60)))
+    consumes = rig.midi._feedback.consumes
+    assert not consumes("controller-a", [0x90, 60, 100])
+    assert consumes("controller-a", [0xC0, 5])
+
+
+def test_note_with_output_override_reaches_the_virtual_output(rig):
+    rig.organ.assign_keyboard(
+        rig.organ.state.keyboards[0].object_id, "controller-a", 1)
+    rig.assign(rig.general_control, MidiControlAssignment(
+        1, 40, ["controller-a"], output=SwitchOutput("note", 1, 40)))
+    rig.connect()
+    notes = []
+    rig.midi.driver.add_virtual_note_listener(lambda *event: notes.append(event))
+    rig.fire([0x90, 40, 100])
+    assert [event[1] for event in notes] == [40]

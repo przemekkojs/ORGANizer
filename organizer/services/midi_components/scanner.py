@@ -25,6 +25,32 @@ from organizer.services.midi_components.helpers import (
 logger = logging.getLogger("organizer.services.midi_service")
 
 
+def owning_profile_id(
+    infos: dict[str, MidiDeviceInfo], device_id: str
+) -> str:
+    """The profile that pairs ``device_id``'s input with an output, else itself."""
+    info = infos.get(device_id)
+    if info is None or info.output_name is not None:
+        return device_id
+    owners = sorted(
+        candidate.device_id
+        for candidate in infos.values()
+        if candidate.device_id != device_id
+        and candidate.output_name is not None
+        and (
+            (
+                candidate.input_id is not None
+                and candidate.input_id == info.input_id
+            )
+            or (
+                candidate.input_name is not None
+                and candidate.input_name == info.input_name
+            )
+        )
+    )
+    return owners[0] if owners else device_id
+
+
 class DeviceScanner:
     def __init__(
         self,
@@ -251,26 +277,8 @@ class DeviceScanner:
     def _owning_profile_id(self, device_id: str) -> str:
         """Map an input-only device to the profile that pairs its input with an output."""
         with self._lock:
-            info = self._infos.get(device_id)
-            if info is None or info.output_name is not None:
-                return device_id
-            owners = sorted(
-                candidate.device_id
-                for candidate in self._infos.values()
-                if candidate.device_id != device_id
-                and candidate.output_name is not None
-                and (
-                    (
-                        candidate.input_id is not None
-                        and candidate.input_id == info.input_id
-                    )
-                    or (
-                        candidate.input_name is not None
-                        and candidate.input_name == info.input_name
-                    )
-                )
-            )
-        return owners[0] if owners else device_id
+            return owning_profile_id(self._infos, device_id)
+
     def _wait_for_message(
         self, cancel_event: threading.Event, *, message_kind: str
     ) -> tuple[MidiDeviceInfo, list[int]] | None:

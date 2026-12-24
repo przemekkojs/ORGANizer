@@ -40,6 +40,7 @@ from organizer.models import (
     midi_control_id,
 )
 from organizer.services.midi_components.context import MidiContext
+from organizer.services.midi_components.scanner import owning_profile_id
 
 # Keep the original logger name so log output and caplog filters are unchanged.
 logger = logging.getLogger("organizer.services.midi_service")
@@ -71,11 +72,12 @@ _NRPN_CCS = (NRPN_MSB_CC, NRPN_LSB_CC, DATA_MSB_CC, DATA_LSB_CC)
 
 
 def _listened(assignment: MidiControlAssignment) -> list[tuple]:
-    """Signatures of the device messages a non-plain assignment takes: its
-    input, and what an output override sends (the device may send it back)."""
+    """Signatures of the device messages a non-plain assignment takes: the
+    input of the other types (a note input keeps its pass-through), and what
+    an output override sends (the device may send it back)."""
     kind = assignment.type
     if kind == DEFAULT_TYPE:
-        signatures = [("note", assignment.channel, assignment.note)]
+        signatures = []
     elif kind == "momentary-sysex":
         signatures = [("sysex", assignment.sysex)]
     else:
@@ -90,6 +92,21 @@ def _listened(assignment: MidiControlAssignment) -> list[tuple]:
     elif output is not None and output.kind == "nrpn":
         signatures.append(("nrpn", output.channel))
     return signatures
+
+
+def _add_devices(
+    snapshot: dict, signature: tuple, devices: frozenset[str] | None
+) -> None:
+    """Widen ``signature`` to ``devices``; ``None`` (any device) wins."""
+    known = snapshot.get(signature, frozenset())
+    snapshot[signature] = (
+        None if devices is None or known is None else known | devices
+    )
+
+
+def _takes(snapshot: dict, signature: tuple, device_id: str) -> bool:
+    devices = snapshot.get(signature, frozenset())
+    return devices is None or device_id in devices
 
 
 def _signatures(message: list[int]) -> list[tuple]:
@@ -146,9 +163,10 @@ class AssignmentFeedback:
         # NRPN assembly per device, and contact bounce of momentary switches.
         self._decoders: dict[str, SwitchDecoder] = {}
         self._debouncer = Debouncer(clock=lambda: self._clock())
-        # Signature -> devices it is taken from (None: any). Replaced as a
-        # whole on the UI thread, only read by the input thread.
-        self._filter: dict[tuple, frozenset[str] | None] = {}
+        # Signature -> devices (None: any): what is taken, and the note
+        # inputs that pass through anyway. Replaced as a whole on the UI
+        # thread, only read by the input thread.
+        self._filter: tuple[dict, dict] = ({}, {})
         # Whether the Combinations Set mode is on (for switches that toggle it).
         self.combination_set_state: Callable[[], bool] = lambda: False
 
@@ -180,47 +198,49 @@ class AssignmentFeedback:
     # -- what the driver must not forward ------------------------------------
 
     def refresh_filter(self) -> None:
-        """Rebuild the snapshot ``consumes`` reads (UI thread)."""
-        typed = [
-            (control_id, assignment)
-            for control_id, assignment in tuple(
-                self.organ_service.state.midi_assignments.items()
-            )
-            if not assignment.is_plain
-        ]
+        """Rebuild the snapshot ``consumes`` reads (UI thread).
+
+        Never takes the context lock: the rescan job holds it for its whole
+        run, and this is called from the UI poll. Owners come from a copy of
+        the device infos; the job's completion rebuilds again."""
+        assignments = tuple(self.organ_service.state.midi_assignments.items())
+        taken: dict[tuple, frozenset[str] | None] = {}
+        passed: dict[tuple, frozenset[str] | None] = {}
         # Called on every poll: do nothing costly for an all-note console.
-        valid_control_ids = (
-            self.organ_service.midi_control_ids() if typed else set()
-        )
-        snapshot: dict[tuple, frozenset[str] | None] = {}
-        for control_id, assignment in typed:
-            if control_id not in valid_control_ids:
-                continue
-            devices = None
-            if assignment.device_ids is not None:
-                devices = frozenset(assignment.device_ids) | {
-                    self._owning_profile_id(item)
-                    for item in assignment.device_ids
-                }
-            for signature in _listened(assignment):
-                known = snapshot.get(signature, frozenset())
-                snapshot[signature] = (
-                    None if devices is None or known is None else known | devices
-                )
-        self._filter = snapshot
+        if any(not assignment.is_plain for _, assignment in assignments):
+            infos = self._ctx.infos.copy()
+            valid_control_ids = self.organ_service.midi_control_ids()
+            for control_id, assignment in assignments:
+                if control_id not in valid_control_ids:
+                    continue
+                devices = None
+                if assignment.device_ids is not None:
+                    devices = frozenset(assignment.device_ids) | {
+                        owning_profile_id(infos, item)
+                        for item in assignment.device_ids
+                    }
+                if assignment.type == DEFAULT_TYPE:
+                    _add_devices(
+                        passed,
+                        ("note", assignment.channel, assignment.note),
+                        devices,
+                    )
+                if not assignment.is_plain:
+                    for signature in _listened(assignment):
+                        _add_devices(taken, signature, devices)
+        self._filter = (taken, passed)
 
     def consumes(self, device_id: str, message: list[int]) -> bool:
-        """Driver filter (input thread): the message belongs to a switch of a
-        non-plain assignment, so it is not a keyboard note."""
-        snapshot = self._filter
-        if not snapshot:
+        """Driver filter (input thread): the message belongs to a switch of
+        another type, so it is not a keyboard note."""
+        taken, passed = self._filter
+        if not taken:
             return False
-        for signature in _signatures(message):
-            if signature in snapshot:
-                devices = snapshot[signature]
-                if devices is None or device_id in devices:
-                    return True
-        return False
+        return any(
+            _takes(taken, signature, device_id)
+            and not _takes(passed, signature, device_id)
+            for signature in _signatures(message)
+        )
 
     def reset_decoders(self) -> None:
         """Forget half-received NRPNs and bounce memory (inputs reopen)."""
