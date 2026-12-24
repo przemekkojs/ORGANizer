@@ -332,6 +332,25 @@ def test_host_note_still_sets_a_typed_general_on_and_off(rig):
     assert rig.organ.active_general_id is None
 
 
+@pytest.mark.parametrize("typed", [False, True])
+def test_host_note_on_a_custom_note_operates_a_voice(rig, typed):
+    # The voice's route is its protocol key, so the engine never sees this.
+    if typed:
+        rig.assign(rig.voice_control,
+                   _switch("momentary-program", 9, 40, number=5))
+    else:
+        rig.assign(rig.voice_control,
+                   MidiControlAssignment(9, 40, ["controller-a"]))
+        # A plain host note is heard only through a device on its channel.
+        rig.midi.driver._channels["controller-a"] = 9
+    rig.midi._host_message_received([0x98, 40, 100])
+    _settle(rig.app)
+    assert rig.voice.enabled
+    rig.midi._host_message_received([0x88, 40, 0])
+    _settle(rig.app)
+    assert not rig.voice.enabled
+
+
 def test_combination_button_treats_each_alternating_message_as_a_press(rig):
     control_id = midi_control_id("combination", "next")
     presses = []

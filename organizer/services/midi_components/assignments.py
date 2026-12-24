@@ -45,6 +45,8 @@ from organizer.services.midi_components.scanner import owning_profile_id
 # Keep the original logger name so log output and caplog filters are unchanged.
 logger = logging.getLogger("organizer.services.midi_service")
 
+# Routed by their protocol key, never by the assignment note.
+PROTOCOL_ROUTED_KINDS = frozenset({"voice", "coupler"})
 # Controls whose state the engine applies itself when a device confirmer
 # sends them (External/Apply). Combination buttons are actions, so they still
 # go through the UI dispatch.
@@ -332,7 +334,8 @@ class AssignmentFeedback:
         channel (``HOST`` when no device is on it). Only notes count, read as
         on/off; non-plain assignments match their host note whatever their
         devices; tremolos are skipped (``host_message`` handles them), and so
-        are controls the engine routes to the host."""
+        are controls the engine applies from that very note (not voices or
+        couplers: their host route is the protocol key)."""
         if not from_host and self._take_echo(_DISPATCH, device_id, message):
             return
         if self._assignment_scan_control_id is not None:
@@ -390,13 +393,20 @@ class AssignmentFeedback:
                 matching.append((control_id, assignment, action))
         # The engine already applied (External/Apply) controls it routes with
         # this device as a confirmer; dispatching them again would re-request.
-        # A host message is also the engine's whenever it routes the control
-        # to the host: a late mirror of our own message would otherwise count
-        # as a new "on" (two exclusive Generals then switch for ever).
+        # A host message is also the engine's when it routes the control to the
+        # host by this note: a late mirror of our own message would otherwise
+        # count as a new "on" (two exclusive Generals then switch for ever).
+        # Voices and couplers are routed by their protocol key, and host
+        # messages on those channels never get here.
         matching = [
             item for item in matching
-            if not self._engine_owns(item[0], device_id)
-            and not (from_host and self._engine_owns(item[0], HOST))
+            if (
+                from_host
+                and item[0].partition(":")[0] in PROTOCOL_ROUTED_KINDS
+            ) or not (
+                self._engine_owns(item[0], device_id)
+                or (from_host and self._engine_owns(item[0], HOST))
+            )
         ]
         if not from_host and any(
             assignment.type.startswith("momentary-")
