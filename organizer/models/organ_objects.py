@@ -4,6 +4,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from midi.switches import (DEFAULT_TYPE, NRPN_LSB_CC, NRPN_MSB_CC, SWITCH_TYPES,
+                           SYSEX_END, SYSEX_START)
 from organizer.models.engine_options import (
     DEFAULT_ENGINE_MODE,
     DEFAULT_REVERB_DRY,
@@ -92,20 +94,120 @@ class ControllerObject:
     value_received: bool = field(default=False, repr=False, compare=False)
 
 
+SWITCH_OUTPUT_KINDS = ("note", "nrpn", "none")
+_CC_SWITCH_TYPES = ("cc", "momentary-cc", "alternating-cc")
+_NRPN_SWITCH_TYPES = ("nrpn", "momentary-nrpn")
+
+
+def _in_range(value: Any, low: int, high: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+
+
+def _is_sysex(value: Any) -> bool:
+    """One constant SysEx message as ``SwitchEvent.sysex`` spells it."""
+    if not isinstance(value, str):
+        return False
+    try:
+        data = bytes.fromhex(value)
+    except ValueError:
+        return False
+    return (
+        len(data) >= 2
+        and data.hex(" ") == value
+        and data[0] == SYSEX_START
+        and data[-1] == SYSEX_END
+        and all(byte < 0x80 for byte in data[1:-1])
+    )
+
+
 @dataclass
-class MidiControlAssignment:
-    channel: int
-    note: int
-    device_ids: list[str] | None = None
-    host_confirms: bool = False
+class SwitchOutput:
+    """What is sent to MIDI OUT instead of "same as input"."""
+
+    kind: str  # "note" | "nrpn" | "none"
+    channel: int = 1
+    number: int = 0
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        return {"kind": self.kind, "channel": self.channel, "number": self.number}
+
+    def validate(self) -> None:
+        if (
+            self.kind not in SWITCH_OUTPUT_KINDS
+            or not _in_range(self.channel, 1, 16)
+            or not _in_range(self.number, 0, 16383 if self.kind == "nrpn" else 127)
+        ):
+            raise ValueError("Invalid MIDI output")
+
+
+@dataclass
+class MidiControlAssignment:
+    # "note" type: the input. Other types: the optional host note.
+    channel: int | None
+    note: int | None
+    device_ids: list[str] | None = None
+    host_confirms: bool = False
+    type: str = DEFAULT_TYPE
+    # The input of the other types: channel and number, or the SysEx bytes.
+    input_channel: int | None = None
+    number: int | None = None
+    sysex: str | None = None
+    output: SwitchOutput | None = None  # None = same as input
+
+    @property
+    def is_plain(self) -> bool:
+        return self.type == DEFAULT_TYPE and self.output is None
+
+    @property
+    def has_host_note(self) -> bool:
+        return self.channel is not None and self.note is not None
+
+    def validate(self) -> None:
+        """Field rules of one assignment; collisions are the service's job."""
+        if self.type not in SWITCH_TYPES:
+            raise ValueError("Unknown MIDI message type")
+        no_note = self.channel is None and self.note is None
+        note_ok = _in_range(self.channel, 1, 16) and _in_range(self.note, 0, 127)
+        if not note_ok and (self.type == DEFAULT_TYPE or not no_note):
+            raise ValueError("Invalid MIDI control assignment")
+
+        if self.type == DEFAULT_TYPE:
+            valid = (self.input_channel, self.number, self.sysex) == (None,) * 3
+        elif self.type == "momentary-sysex":
+            valid = (
+                self.input_channel is None
+                and self.number is None
+                and _is_sysex(self.sysex)
+            )
+        else:
+            highest = 16383 if self.type in _NRPN_SWITCH_TYPES else 127
+            valid = (
+                self.sysex is None
+                and _in_range(self.input_channel, 1, 16)
+                and _in_range(self.number, 0, highest)
+            )
+        if not valid:
+            raise ValueError("Invalid MIDI control assignment")
+        if self.type in _CC_SWITCH_TYPES and self.number in (NRPN_MSB_CC, NRPN_LSB_CC):
+            raise ValueError(f"MIDI CC {self.number} is reserved for NRPN")
+        if self.output is not None:
+            self.output.validate()
+
+    def to_dict(self) -> dict[str, Any]:
+        result = {
             "channel": self.channel,
             "note": self.note,
             "device_ids": self.device_ids,
             "host_confirms": self.host_confirms,
         }
+        if self.type != DEFAULT_TYPE:
+            result["type"] = self.type
+        for key in ("input_channel", "number", "sysex"):
+            if getattr(self, key) is not None:
+                result[key] = getattr(self, key)
+        if self.output is not None:
+            result["output"] = self.output.to_dict()
+        return result
 
 
 @dataclass

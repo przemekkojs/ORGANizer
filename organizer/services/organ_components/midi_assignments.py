@@ -2,12 +2,40 @@
 import copy
 import json
 
-from organizer.models import MidiControlAssignment, combination_controls, midi_control_id
+from midi.switches import (
+    DATA_LSB_CC,
+    DATA_MSB_CC,
+    DEFAULT_TYPE,
+    NRPN_LSB_CC,
+    NRPN_MSB_CC,
+)
+from organizer.models import (
+    MidiControlAssignment,
+    combination_controls,
+    is_assigned,
+    midi_control_id,
+)
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import (
     device_scopes_overlap,
     protocol_key_owner,
 )
+
+
+_NOTE_INPUT_TYPES = ("momentary-note", "alternating-note")
+# The CCs that make up an NRPN message.
+_NRPN_CCS = (NRPN_MSB_CC, NRPN_LSB_CC, DATA_MSB_CC, DATA_LSB_CC)
+
+
+def _input_key(assignment: MidiControlAssignment) -> tuple:
+    """(message family, ...) of the device message an assignment listens to."""
+    kind = assignment.type
+    if kind == DEFAULT_TYPE:
+        return ("note", assignment.channel, assignment.note)
+    if kind == "momentary-sysex":
+        return ("sysex", assignment.sysex)
+    family = "program" if kind.endswith("program") else kind.rpartition("-")[2]
+    return (family, assignment.input_channel, assignment.number)
 
 
 class MidiAssignmentManager:
@@ -22,15 +50,7 @@ class MidiAssignmentManager:
         if control_id not in self.midi_control_ids():
             raise ValueError("Instrument control was not found")
         if assignment is not None:
-            if (
-                not isinstance(assignment.channel, int)
-                or isinstance(assignment.channel, bool)
-                or not 1 <= assignment.channel <= 16
-                or not isinstance(assignment.note, int)
-                or isinstance(assignment.note, bool)
-                or not 0 <= assignment.note <= 127
-            ):
-                raise ValueError("Invalid MIDI control assignment")
+            assignment.validate()
             if assignment.device_ids is not None and (
                 not assignment.device_ids
                 or any(not isinstance(item, str) or not item for item in assignment.device_ids)
@@ -38,29 +58,9 @@ class MidiAssignmentManager:
             ):
                 raise ValueError("Invalid MIDI assignment device identifiers")
 
-            if control_id.partition(":")[0] not in ("voice", "coupler"):
-                owner = protocol_key_owner(
-                    self._ctx.state, assignment.channel, assignment.note
-                )
-                if owner is not None:
-                    raise ValueError(
-                        f"MIDI note is reserved for {owner} on channel "
-                        f"{assignment.channel}"
-                    )
-            valid_control_ids = self.midi_control_ids()
-            for other_id, other in self._ctx.state.midi_assignments.items():
-                if (
-                    other_id != control_id
-                    and other_id in valid_control_ids
-                    and other.channel == assignment.channel
-                    and other.note == assignment.note
-                    and device_scopes_overlap(
-                        other.device_ids, assignment.device_ids
-                    )
-                ):
-                    raise ValueError(
-                        "MIDI note is already assigned to another control"
-                    )
+            self._check_protocol_keys(control_id, assignment)
+            self._check_pedal_ccs(assignment)
+            self._check_collisions(control_id, assignment)
 
         previous = self._ctx.state.midi_assignments.get(control_id)
         if assignment is None:
@@ -77,6 +77,67 @@ class MidiAssignmentManager:
             else:
                 self._ctx.state.midi_assignments[control_id] = previous
             raise
+
+    def _check_protocol_keys(
+        self, control_id: str, assignment: MidiControlAssignment
+    ) -> None:
+        if control_id.partition(":")[0] in ("voice", "coupler"):
+            return
+        keys = []
+        if assignment.has_host_note:
+            keys.append((assignment.channel, assignment.note))
+        if assignment.type in _NOTE_INPUT_TYPES:
+            keys.append((assignment.input_channel, assignment.number))
+        for channel, note in keys:
+            owner = protocol_key_owner(self._ctx.state, channel, note)
+            if owner is not None:
+                raise ValueError(
+                    f"MIDI note is reserved for {owner} on channel {channel}"
+                )
+
+    def _check_pedal_ccs(self, assignment: MidiControlAssignment) -> None:
+        """A switch may not read the CCs a pedal of the same device sends."""
+        family = _input_key(assignment)[0]
+        if family not in ("cc", "nrpn"):
+            return
+        state = self._ctx.state
+        for pedal in (state.crescendo, *state.swells, *state.general_swells):
+            if pedal is None or not is_assigned(pedal.device_id):
+                continue
+            taken = (
+                pedal.cc == assignment.number
+                if family == "cc"
+                else pedal.cc in _NRPN_CCS
+            )
+            if taken and device_scopes_overlap(
+                [pedal.device_id], assignment.device_ids
+            ):
+                raise ValueError(f"MIDI CC {pedal.cc} is used by {pedal.name}")
+
+    def _check_collisions(
+        self, control_id: str, assignment: MidiControlAssignment
+    ) -> None:
+        valid_control_ids = self.midi_control_ids()
+        for other_id, other in self._ctx.state.midi_assignments.items():
+            if (
+                other_id == control_id
+                or other_id not in valid_control_ids
+                or not device_scopes_overlap(other.device_ids, assignment.device_ids)
+            ):
+                continue
+            same_input = _input_key(other) == _input_key(assignment)
+            same_host_note = (
+                assignment.has_host_note
+                and (other.channel, other.note)
+                == (assignment.channel, assignment.note)
+            )
+            if same_input or same_host_note:
+                what = (
+                    "note"
+                    if same_host_note or _input_key(assignment)[0] == "note"
+                    else "message"
+                )
+                raise ValueError(f"MIDI {what} is already assigned to another control")
 
     def has_midi_control(self, control_id: str) -> bool:
         return control_id in self.midi_control_ids()

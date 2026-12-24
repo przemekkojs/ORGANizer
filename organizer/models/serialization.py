@@ -12,6 +12,7 @@ import logging
 import math
 from typing import Any
 
+from midi.switches import DEFAULT_TYPE
 from organizer.models.voice_types import VoiceType, normalize_footage
 from organizer.models.organ_objects import (
     CombinationPreset,
@@ -22,6 +23,7 @@ from organizer.models.organ_objects import (
     MidiControlAssignment,
     default_host_confirms,
     RegisterGeneral,
+    SwitchOutput,
     TREMOLO_RATE_RANGE,
     Tremolo,
     Voice,
@@ -278,6 +280,16 @@ def _action_state(value: Any) -> bool:
         raise ValueError("Invalid Crescendo routing state")
     return value is True
 
+def _read_switch_output(value: Any) -> SwitchOutput | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ValueError("Invalid MIDI output")
+    return SwitchOutput(
+        value.get("kind"), value.get("channel", 1), value.get("number", 0)
+    )
+
+
 def _read_midi_assignments(
     value: Any,
 ) -> dict[str, MidiControlAssignment]:
@@ -289,8 +301,6 @@ def _read_midi_assignments(
             item, dict
         ):
             raise ValueError("Invalid MIDI control assignment")
-        channel = _integer(item, "channel", minimum=1, maximum=16)
-        note = _integer(item, "note", minimum=0, maximum=127)
         device_ids_value = item.get("device_ids")
         if device_ids_value is None:
             device_ids = None
@@ -303,9 +313,19 @@ def _read_midi_assignments(
         host_confirms = _boolean(
             item, "host_confirms", default_host_confirms(control_id)
         )
-        assignments[control_id] = MidiControlAssignment(
-            channel, note, device_ids, host_confirms
+        assignment = MidiControlAssignment(
+            item.get("channel"),
+            item.get("note"),
+            device_ids,
+            host_confirms,
+            type=item.get("type", DEFAULT_TYPE),
+            input_channel=item.get("input_channel"),
+            number=item.get("number"),
+            sysex=item.get("sysex"),
+            output=_read_switch_output(item.get("output")),
         )
+        assignment.validate()
+        assignments[control_id] = assignment
     return assignments
 
 
