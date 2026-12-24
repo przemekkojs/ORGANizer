@@ -28,14 +28,19 @@ def _preview(name):
 
 
 # RAM: attacks trimmed at the loop end (measured), not whole attack files.
-@pytest.mark.parametrize("name,stops,ram16_gib", [
-    ("Caen", 55, 7.49), ("Erfurt", 57, 5.03), ("St. Maximin, Surround Extended", 51, 4.11),
-    ("St. Maximin, Surround Original", 43, 3.83), ("Cracov", 40, 5.20), ("Lipiny", 25, 2.57),
-    ("Szczecinek", 35, 2.79)])
-def test_real_set_preview(name, stops, ram16_gib):
+# (all releases, only the release of the longest hold)
+@pytest.mark.parametrize("name,stops,ram16_gib,single_gib", [
+    ("Caen", 55, 13.23, 7.49), ("Erfurt", 57, 10.62, 5.03),
+    ("St. Maximin, Surround Extended", 51, 6.94, 4.11),
+    ("St. Maximin, Surround Original", 43, 6.49, 3.83), ("Cracov", 40, 8.92, 5.20),
+    ("Lipiny", 25, 4.71, 2.57), ("Szczecinek", 35, 4.45, 2.79)])
+def test_real_set_preview(name, stops, ram16_gib, single_gib):
     preview = _preview(name)
     assert sum(not v.noise for v in preview.voices) == stops
     assert preview.ram_16_selected / 1024 ** 3 == pytest.approx(ram16_gib, rel=0.07)
+    preview.recompute_totals(multiple_releases=False)
+    assert preview.ram_16_selected / 1024 ** 3 == pytest.approx(single_gib, rel=0.07)
+    preview.recompute_totals()  # the preview is cached for other tests
 
 
 def test_st_maximin_uses_its_temperament_file():
