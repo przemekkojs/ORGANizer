@@ -502,6 +502,9 @@ class OrganService:
     def set_tremolo_rate(self, keyboard_id: str, rate_hz: float | None) -> None:
         self._tremolos.set_tremolo_rate(keyboard_id, rate_hz)
 
+    def set_tremolo_depth(self, keyboard_id: str, depth_cents: float | None) -> None:
+        self._tremolos.set_tremolo_depth(keyboard_id, depth_cents)
+
     def add_tremolo_listener(self, listener) -> Any:
         """``listener(control_id)`` after a tremolo change; returns a remover."""
         return self._tremolos.add_listener(listener)

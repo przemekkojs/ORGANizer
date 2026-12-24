@@ -22,6 +22,7 @@ from organizer.models.organ_objects import (
     MidiControlAssignment,
     default_host_confirms,
     RegisterGeneral,
+    TREMOLO_DEPTH_RANGE,
     TREMOLO_RATE_RANGE,
     Tremolo,
     Voice,
@@ -309,12 +310,13 @@ def _read_midi_assignments(
     return assignments
 
 
-def _tremolo_rate(value: Any) -> float | None:
+def _tremolo_value(value: Any, bounds: tuple[float, float]) -> float | None:
+    """A stored tremolo number: unusable = unset, out of range = clamped."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     if not math.isfinite(value):
         return None
-    low, high = TREMOLO_RATE_RANGE
+    low, high = bounds
     return float(min(high, max(low, value)))
 
 
@@ -331,7 +333,8 @@ def _read_tremolos(value: Any, keyboard_ids: set[str]) -> dict[str, Tremolo]:
             keyboard_id=keyboard_id,
             enabled=_boolean(item, "enabled", False),
             crescendo_enabled=_boolean(item, "crescendo_enabled", False),
-            rate_hz=_tremolo_rate(item.get("rate_hz")),
+            rate_hz=_tremolo_value(item.get("rate_hz"), TREMOLO_RATE_RANGE),
+            depth_cents=_tremolo_value(item.get("depth_cents"), TREMOLO_DEPTH_RANGE),
         )
     return tremolos
 

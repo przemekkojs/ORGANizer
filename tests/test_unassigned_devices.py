@@ -116,8 +116,8 @@ def test_midi_service_ignores_unassigned_devices(tmp_path):
 
 
 def test_profile_version_is_5_and_older_versions_load(tmp_path):
-    assert ProfileStore.VERSION == 8
-    assert ProfileStore.SUPPORTED_VERSIONS == (1, 2, 3, 4, 5, 6, 7, 8)
+    assert ProfileStore.VERSION == 9
+    assert ProfileStore.SUPPORTED_VERSIONS == (1, 2, 3, 4, 5, 6, 7, 8, 9)
 
 
 def test_migration_accepts_v5_and_never_downgrades(tmp_path):
@@ -160,3 +160,35 @@ def test_general_swell_and_crescendo_need_a_device_in_the_service(tmp_path):
         organ.update_controller("General Swell", swell.object_id, device_id="")
     plain = organ.add_controller("Swell", "S", "Keys", 11)
     organ.update_controller("Swell", plain.object_id, device_id="")  # allowed
+
+
+def test_tremolo_depth_round_trip_and_clamp(tmp_path):
+    organ = _service(tmp_path)
+    organ.create_empty_profile("P")
+    kb = organ.add_keyboard("K", "Manual", UNASSIGNED_DEVICE)
+    organ.set_tremolo_depth(kb.object_id, 25)
+    data = organ.state.to_dict()
+    assert data["tremolos"][0]["depth_cents"] == 25.0
+    for bad in (0, 101, True, math.nan):
+        with pytest.raises(ValueError):
+            organ.set_tremolo_depth(kb.object_id, bad)
+
+    def load(depth):
+        data["tremolos"][0]["depth_cents"] = depth
+        return type(organ.state).from_dict(json.loads(json.dumps(data, allow_nan=True)))
+
+    assert load(500).tremolos[kb.object_id].depth_cents == 100.0
+    assert load(0).tremolos[kb.object_id].depth_cents == 1.0
+    assert load("x").tremolos[kb.object_id].depth_cents is None
+    assert load(math.nan).tremolos[kb.object_id].depth_cents is None
+    organ.set_tremolo_depth(kb.object_id, None)
+    assert "depth_cents" not in organ.state.to_dict()["tremolos"][0]
+
+
+def test_tremolo_depth_survives_closing(tmp_path):
+    organ = _service(tmp_path)
+    organ.create_empty_profile("P")
+    kb = organ.add_keyboard("K", "Manual", UNASSIGNED_DEVICE)
+    organ.set_tremolo_depth(kb.object_id, 25)
+    organ.flush()
+    assert _service(tmp_path).state.tremolos[kb.object_id].depth_cents == 25.0
