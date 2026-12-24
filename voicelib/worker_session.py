@@ -161,9 +161,10 @@ class WorkerSession:
                 self.progress_hook(progress)
             phase, last = self._last_progress
             now = time.monotonic()
-            if progress.phase == phase and now - last < _PROGRESS_INTERVAL_S:
+            step = (progress.phase, progress.item)
+            if step == phase and now - last < _PROGRESS_INTERVAL_S:
                 return
-            self._last_progress = (progress.phase, now)
+            self._last_progress = (step, now)
             self._send(ProgressReport(rid, progress))
         return report
 
@@ -205,18 +206,22 @@ class WorkerSession:
         return Failed(rid, "error", f"Unknown request: {type(request).__name__}")
 
     def _compass_job(self, request: CompassJob, token: CancelToken):
-        from voicelib.compass.extend import extend_voice, remove_extension
+        from voicelib.compass.extend import extend_voice, numbered, remove_extension
 
         rid = request.request_id
         library = Library(Path(request.library_root))
         self._last_progress = (None, 0.0)
         progress = self._progress_fn(rid)
         notes, changed = [], []
+        extensions = sum(extend for _rel_path, extend in request.items)
+        index = 0
         for rel_path, extend in request.items:
             token.check()
             try:
                 if extend:
-                    result = extend_voice(library, rel_path, progress=progress, cancel=token)
+                    index += 1
+                    result = extend_voice(library, rel_path, cancel=token,
+                                          progress=numbered(progress, index, extensions))
                     done = True
                     if result.notes:
                         notes.append(f"{rel_path}: " + "; ".join(result.notes))

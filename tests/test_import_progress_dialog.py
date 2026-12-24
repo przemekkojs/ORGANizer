@@ -95,3 +95,13 @@ def test_report_lists_skipped_files_and_notes():
         "Compass extended.", "2 voices are in the library only."]
     assert "A = 440.00 Hz" in dialog.tuning_label.text()
     dialog.deleteLater()
+
+
+def test_extend_phase_names_the_voice_and_counts_them():
+    session = FakeSession()
+    dialog = ImportProgressDialog(session)
+    session.progress.emit(ProgressReport(
+        1, Progress("extend", 3, 12, item=2, items=10, name="Montre 8")))
+    assert dialog.phase_label.text() == "Extending Compass (2/10) [Montre 8]"
+    assert dialog.detail_label.text() == "3 / 12 pipes"
+    dialog.deleteLater()

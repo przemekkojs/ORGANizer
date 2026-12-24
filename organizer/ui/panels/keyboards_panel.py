@@ -18,7 +18,7 @@ from midi.device import MidiDeviceInfo
 from organizer.ui.render_scope import Panel
 from sound.spatial import DEPTHS, HEIGHTS, LEFT_RIGHT
 from organizer.models import is_assigned
-from organizer.ui.dialogs.messages import ask_text
+from organizer.ui.dialogs.messages import ask_text, confirm
 from organizer.models import (
     Coupler,
     OrganKeyboard,
@@ -183,12 +183,21 @@ class KeyboardsPanel:
         if not dialog.device_id:
             self._show_error("Select a MIDI device before adding a keyboard.")
             return
+        try:
+            channel = self.midi_service.suggested_channel(dialog.device_id)
+        except ValueError as exc:
+            self._show_error(str(exc))
+            return
+        if not self._free_channel(
+            dialog.device_id, channel, dialog.keyboard_name
+        ):
+            return
         if not self._perform(
             lambda: self.organ_service.add_keyboard(
                 dialog.keyboard_name,
                 dialog.keyboard_type,
                 dialog.device_id,
-                self.midi_service.suggested_channel(dialog.device_id),
+                channel,
             )
         ):
             return
@@ -253,6 +262,14 @@ class KeyboardsPanel:
             return
         old_device = keyboard.device_id
         old_channel = keyboard.channel
+        if not self._free_channel(
+            device_id, channel, keyboard.name, keyboard.object_id
+        ):
+            self._refresh(Panel.KEYBOARDS)
+            return
+        abandoned = self.midi_service.abandoned_device(keyboard.object_id, device_id)
+        if abandoned is not None:
+            self.midi_service.release_channel(abandoned)
         try:
             self.midi_service.validate_channel_assignment(device_id, channel)
         except ValueError as exc:
@@ -265,6 +282,8 @@ class KeyboardsPanel:
                 keyboard.object_id, device_id, channel
             )
         ):
+            if abandoned is not None:
+                self.midi_service.ensure_assigned_devices()  # register it again
             self._refresh(Panel.KEYBOARDS)
             return
         if old_device == device_id and channel != old_channel:
@@ -274,6 +293,53 @@ class KeyboardsPanel:
         # Only the card's device/channel: Generals availability depends on
         # keyboards and the host port, not on a keyboard's device.
         self._refresh(Panel.KEYBOARDS)
+
+    def _free_channel(
+        self,
+        device_id: str,
+        channel: int,
+        keyboard_name: str,
+        keyboard_id: str | None = None,
+    ) -> bool:
+        """True when ``channel`` can be given to the device: nobody else has
+        it, or the user chose Force and the holders lost it."""
+        holders = self.midi_service.channel_holders(device_id, channel, keyboard_id)
+        combinations = self.organ_service.state.combinations
+        if not holders or (
+            combinations is not None and combinations.device_id == device_id
+        ):
+            return True  # a Combinations endpoint is refused by the assignment
+        keyboards = {k.object_id: k for k in self.organ_service.state.keyboards}
+        names = {i.device_id: i.name for i in self.midi_service.device_infos}
+        used_by, losers = [], []
+        for holder, keyboard_ids in holders:
+            owned = [f"'{keyboards[i].name}'" for i in keyboard_ids]
+            losers += owned
+            device = names.get(holder, holder) if holder else "no device"
+            used_by.append(
+                f"{device} (keyboard {', '.join(owned)})" if owned else device
+            )
+        text = (f"Logical channel {channel} is already used by "
+                f"{'; '.join(used_by)}.\n\n"
+                f"Force gives the channel to '{keyboard_name}'.")
+        if losers:
+            text += f" {', '.join(losers)} will be left without a MIDI device."
+        if not confirm(
+            self, "Logical channel busy", text,
+            confirm_text="Force", destructive=True,
+        ):
+            return False
+        for holder, keyboard_ids in holders:
+            for object_id in keyboard_ids:
+                if not self._perform(
+                    lambda item=object_id:
+                        self.organ_service.clear_keyboard_channel(item, channel)
+                ):
+                    return False
+            if holder:
+                self.midi_service.release_channel(holder)
+        self._refresh(*self._keyboard_structure_panels())
+        return True
 
     @staticmethod
     def _keyboard_structure_panels() -> tuple[Panel, ...]:
@@ -300,9 +366,17 @@ class KeyboardsPanel:
         self, keyboard: OrganKeyboard, device_id: str
     ) -> None:
         channel = keyboard.channel
-        if device_id and not is_assigned(keyboard.device_id):
-            # From "no device": take the device's channel when it plays another
-            # keyboard already, else the first free channel.
+        others = [
+            item for item in self.organ_service.state.keyboards
+            if item.object_id != keyboard.object_id
+        ]
+        if device_id and (
+            not is_assigned(keyboard.device_id)
+            or any(item.device_id == device_id for item in others)
+            or any(item.channel == channel for item in others)
+        ):
+            # From "no device", onto a device that already plays another
+            # keyboard, or leaving a shared one: the old channel cannot be kept.
             try:
                 channel = self.midi_service.suggested_channel(
                     device_id, keyboard.object_id

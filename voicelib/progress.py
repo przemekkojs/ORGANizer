@@ -12,6 +12,9 @@ class Progress:
     bytes_done: int = 0
     bytes_total: int = 0
     current: str = ""
+    item: int = 0  # "extend": which voice (1-based) of ``items``
+    items: int = 0
+    name: str = ""  # "extend": the voice being worked on
 
 
 ProgressFn = Callable[[Progress], None]

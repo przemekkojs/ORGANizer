@@ -88,9 +88,10 @@ def test_dialog_lists_definitions_and_disables_broken_ones(tmp_path):
 def test_dialog_ignores_a_stale_reply_and_shows_source_errors(tmp_path):
     dialog, session, _, _ = dialog_for(tmp_path)
     session.source_opened.emit(SourceOpened(99, (entry("Old"),)))
-    assert dialog.definitions.count() == 0
+    assert _definition_texts(dialog) == [LOADING]
     session.failed.emit("source", "Folder not found")
     assert dialog.error_label.text() == "Folder not found"
+    assert dialog.definitions.count() == 0
     dialog.deleteLater()
 
 
@@ -163,4 +164,35 @@ def test_archive_dir_is_remembered(tmp_path, monkeypatch):
     monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *a: ([str(archive)], ""))
     dialog._browse_archives()
     assert UiSettings(tmp_path / "ui.json").import_archive_dir == str(archive.parent)
+    dialog.deleteLater()
+
+
+LOADING = "Loading sample sets..."
+
+
+def _definition_texts(dialog):
+    return [dialog.definitions.item(i).text() for i in range(dialog.definitions.count())]
+
+
+def test_definitions_show_loading_until_the_folder_is_read(tmp_path):
+    dialog, session, *_ = dialog_for(tmp_path)
+    assert _definition_texts(dialog) == [LOADING]
+    assert not dialog.definitions.item(0).flags() & Qt.ItemFlag.ItemIsSelectable
+    dialog.definitions.setCurrentRow(0)
+    assert not dialog.next_button.isEnabled()
+    session.source_opened.emit(SourceOpened(1, (entry("Good"),)))
+    assert len(_definition_texts(dialog)) == 1
+    assert LOADING not in _definition_texts(dialog)
+    dialog.deleteLater()
+
+
+def test_reading_archives_shows_loading(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+    dialog, session, *_ = dialog_for(tmp_path)
+    session.source_opened.emit(SourceOpened(1, (entry("Good"),)))
+    archive = tmp_path / "a.zip"
+    archive.write_bytes(b"x")
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *a: ([str(archive)], ""))
+    dialog._browse_archives()
+    assert _definition_texts(dialog) == [LOADING]
     dialog.deleteLater()

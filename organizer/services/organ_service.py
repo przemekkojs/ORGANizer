@@ -223,6 +223,9 @@ class OrganService:
     ) -> None:
         return self._keyboards.assign_keyboard(object_id, device_id, channel)
 
+    def clear_keyboard_channel(self, object_id: str, taken: int) -> None:
+        self._keyboards.clear_keyboard_channel(object_id, taken)
+
     def suggested_channel(
         self, device_id: str, excluding_keyboard_id: str | None = None
     ) -> int:

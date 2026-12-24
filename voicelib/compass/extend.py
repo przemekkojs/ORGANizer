@@ -99,7 +99,7 @@ def extend_voice(library: Library, rel_path: str, *, params: ShiftParams = Shift
     try:
         for index, key_plan in enumerate(plan.keys):
             if progress:
-                progress(Progress("extend", index, len(plan.keys),
+                progress(Progress("extend", index, len(plan.keys), name=base.name,
                                   current=f"{base.name}: {_note_name(key_plan.target)}"))
             if cancel:
                 cancel.check()
@@ -123,7 +123,7 @@ def extend_voice(library: Library, rel_path: str, *, params: ShiftParams = Shift
                     layers.append(replace(layer, generated=True))
             new_keys.append(KeyLayers(key_plan.target, tuple(layers)))
         if progress:
-            progress(Progress("extend", len(plan.keys), len(plan.keys),
+            progress(Progress("extend", len(plan.keys), len(plan.keys), name=base.name,
                               current=f"{base.name}: done"))
         if cancel:
             cancel.check()
@@ -164,14 +164,20 @@ def regenerate(library: Library, rel_path: str, **kw) -> ExtensionResult:
     return extend_voice(library, rel_path, **kw)  # extend_voice replaces what exists
 
 
+def numbered(progress: ProgressFn, item: int, items: int) -> ProgressFn:
+    """``progress`` that says which voice of how many is being extended."""
+    return lambda report: progress(replace(report, item=item, items=items))
+
+
 def worker_hook(library: Library, report: ReportSummary, extend_stop_ids: frozenset,
                 progress: ProgressFn, cancel: CancelToken) -> ReportSummary:
     notes = []
-    for voice in report.voices:
-        if voice.stop_id not in extend_stop_ids:
-            continue
+    chosen = [v for v in report.voices if v.stop_id in extend_stop_ids]
+    for index, voice in enumerate(chosen, 1):
         try:
-            result = extend_voice(library, voice.rel_path, progress=progress, cancel=cancel)
+            result = extend_voice(library, voice.rel_path,
+                                  progress=numbered(progress, index, len(chosen)),
+                                  cancel=cancel)
         except ImportCancelled:
             raise
         except Exception as error:  # the import itself stays done

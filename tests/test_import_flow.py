@@ -2,6 +2,7 @@
 import pytest
 from PySide6.QtWidgets import QApplication, QDialog, QLabel
 
+from midi.device import MidiDeviceInfo
 from organizer.models import UNASSIGNED_DEVICE
 from organizer.services.midi_service import MidiService
 from organizer.services.organ_service import OrganService
@@ -214,6 +215,65 @@ def test_assign_devices_dialog_assigns_with_the_device_channel(main_window):
     dialog.assign_button.click()
     assert calls == [("B", "Keys", first.channel)]
     assert second.channel == first.channel
+    dialog.deleteLater()
+
+
+def _detected(device_id):
+    return MidiDeviceInfo(device_id=device_id, name=device_id, input_name=device_id,
+                          output_name=None, input_port=0, output_port=None)
+
+
+def _scan_dialog(window, monkeypatch):
+    from organizer.ui.dialogs.assign_devices_dialog import AssignDevicesDialog
+
+    organ, midi = window.organ_service, window.midi_service
+    great = organ.add_keyboard("Great", "Manual", UNASSIGNED_DEVICE)
+    pedal = organ.add_keyboard("Pedal", "Pedal", UNASSIGNED_DEVICE)
+    calls = []
+
+    def scan():
+        calls.append("scan")
+        midi.scan_state_changed.emit(True, "automatic scan")
+        return True
+
+    monkeypatch.setattr(midi, "scan_automatically", scan)
+    monkeypatch.setattr(midi, "cancel_automatic_scan", lambda: calls.append("cancel"))
+    dialog = AssignDevicesDialog(organ, midi, lambda *a: None, window)
+    return dialog, midi, great.object_id, pedal.object_id, calls
+
+
+def test_assign_devices_scan_fills_only_the_scanned_keyboard(main_window, monkeypatch):
+    dialog, midi, great, pedal, calls = _scan_dialog(main_window, monkeypatch)
+    dialog.scan_buttons[pedal].click()
+    assert calls == ["scan"]
+    assert dialog.scan_buttons[pedal].text() == "Cancel scan"
+    assert not dialog.scan_buttons[great].isEnabled()
+    assert "Pedal" in dialog.scan_status.text()
+
+    info = _detected("Pads")
+    midi._infos[info.device_id] = info
+    midi.device_detected.emit(info)
+    midi.scan_state_changed.emit(False, "automatic scan")
+    assert dialog.combos[pedal].selected_device_id == "Pads"
+    assert dialog.combos[great].selected_device_id == ""
+    assert dialog.combos[great].findData("Pads") > 0
+    assert dialog.scan_buttons[pedal].text() == "Scan"
+    assert dialog.scan_buttons[great].isEnabled()
+    dialog.deleteLater()
+
+
+def test_assign_devices_scan_can_be_cancelled_and_closing_cancels(main_window, monkeypatch):
+    dialog, midi, great, _pedal, calls = _scan_dialog(main_window, monkeypatch)
+    dialog.scan_buttons[great].click()
+    dialog.scan_buttons[great].click()
+    assert calls == ["scan", "cancel"]
+    midi.scan_state_changed.emit(False, "automatic scan")
+    dialog.scan_buttons[great].click()
+    dialog.reject()
+    assert calls[-1] == "cancel"
+    # a late detection does not touch the closed dialog
+    midi.device_detected.emit(_detected("Late"))
+    assert dialog.combos[great].selected_device_id == ""
     dialog.deleteLater()
 
 

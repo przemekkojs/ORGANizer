@@ -458,6 +458,22 @@ class MidiService(QObject):
     ) -> int:
         return self._channels.suggested_channel(device_id, excluding_keyboard_id)
 
+    def channel_holders(
+        self, device_id: str, channel: int, keyboard_id: str | None = None
+    ) -> list[tuple[str, tuple[str, ...]]]:
+        return self._channels.channel_holders(device_id, channel, keyboard_id)
+
+    def abandoned_device(self, keyboard_id: str, device_id: str) -> str | None:
+        return self._channels.abandoned_device(keyboard_id, device_id)
+
+    def release_channel(self, device_id: str) -> None:
+        """Forget the device's logical channel; a later registration picks anew."""
+        with self._lock:
+            if any(item.device_id == device_id for item in self.driver.devices):
+                self.driver.unregister_device(device_id)
+                self._devices.pop(device_id, None)
+            self.driver.clear_channel_reservation(device_id)
+
     def validate_channel_assignment(self, device_id: str, channel: int) -> None:
         self._channels.validate_channel_assignment(device_id, channel)
 

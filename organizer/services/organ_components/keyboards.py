@@ -4,6 +4,7 @@ from organizer.models import (
     Coupler,
     MAX_ORGAN_KEYBOARDS,
     OrganKeyboard,
+    UNASSIGNED_DEVICE,
     is_assigned,
     is_default_on_coupler,
     midi_control_id,
@@ -171,6 +172,16 @@ class KeyboardManager:
         keyboard = self._keyboard(object_id)
         keyboard.device_id = device_id
         keyboard.channel = channel
+        self._ctx.host.save()
+
+    def clear_keyboard_channel(self, object_id: str, taken: int) -> None:
+        """Give up channel ``taken``: the keyboard loses its device and waits,
+        unassigned, on a free channel."""
+        keyboard = self._keyboard(object_id)
+        occupied = {item.channel for item in self._ctx.state.keyboards} | {taken}
+        keyboard.channel = next(
+            c for c in DEVICE_LOGICAL_CHANNELS if c not in occupied)
+        keyboard.device_id = UNASSIGNED_DEVICE
         self._ctx.host.save()
 
     def suggested_channel(

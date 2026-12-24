@@ -284,6 +284,25 @@ def test_recompute_reports_extension_ram(harness, mini_set_short, tmp_library):
     assert totals.extension_ram_16 > 0 and totals.extension_ram_24 > totals.extension_ram_16
 
 
+def test_extension_progress_names_the_voice_and_its_place(
+        harness, mini_set_short, tmp_library):
+    from voicelib.compass.extend import worker_hook
+
+    h = harness(compass_hook=worker_hook)
+    _, got = open_and_preview(h, mini_set_short, tmp_library)
+    principal = _principal(got[-1].summary)
+    stops = frozenset({principal.stop_id})
+    h.send(RunImport(3, ImportChoices(stops), str(tmp_library.root), stops))
+    messages = h.until_final(3)
+    rel_path = messages[-1].report.voices[0].rel_path
+    name = tmp_library.load_voice(rel_path).name
+    h.send(CompassJob(4, str(tmp_library.root), ((rel_path, True),)))
+    for run in (messages, h.until_final(4)):
+        steps = [m.progress for m in run
+                 if isinstance(m, ProgressReport) and m.progress.phase == "extend"]
+        assert steps and {(p.item, p.items, p.name) for p in steps} == {(1, 1, name)}
+
+
 # -- zip archives (plan 9) ---------------------------------------------------
 
 def _zips(mini, tmp_path, split=False):

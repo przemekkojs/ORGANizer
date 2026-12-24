@@ -17,8 +17,16 @@ PHASE_TEXTS = {
 }
 
 
+def phase_text(progress) -> str:
+    if progress.phase == "extend" and progress.name:
+        place = f" ({progress.item}/{progress.items})" if progress.items else ""
+        return f"Extending Compass{place} [{progress.name}]"
+    return PHASE_TEXTS.get(progress.phase, progress.phase)
+
+
 def detail_text(progress) -> str:
-    text = f"{progress.done} / {progress.total} files"
+    unit = "pipes" if progress.phase == "extend" else "files"
+    text = f"{progress.done} / {progress.total} {unit}"
     if progress.bytes_total:
         text += f", {progress.bytes_done / _GIB:.1f} / {progress.bytes_total / _GIB:.1f} GB"
     return text
@@ -56,7 +64,7 @@ class ImportProgressDialog(BaseDialog):
         progress = getattr(message, "progress", message)
         if self._stopping:
             return
-        self.phase_label.setText(PHASE_TEXTS.get(progress.phase, progress.phase))
+        self.phase_label.setText(phase_text(progress))
         self.detail_label.setText(detail_text(progress))
         if progress.bytes_total:
             # QProgressBar is 32-bit: sample sets are bigger than 2 GiB

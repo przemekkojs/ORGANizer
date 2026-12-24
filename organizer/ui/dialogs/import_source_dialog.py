@@ -14,6 +14,7 @@ from voicelib.worker_protocol import ImportSourceSpec
 
 _BROWSE = "Browse for a folder..."
 _ARCHIVES = "ZIP archives..."
+_LOADING = "Loading sample sets..."
 _PATH_ROLE = Qt.ItemDataRole.UserRole
 
 
@@ -126,9 +127,7 @@ class ImportSourceDialog(BaseDialog):
                 size = "?"
             self.archive_list.addItem(f"{Path(name).name}  ({size})")
         self.archive_list.show()
-        self.definitions.clear()
-        self.next_button.setEnabled(False)
-        self.error_label.hide()
+        self._show_loading()
         remembered = self._settings.import_source_root
         root = remembered if remembered and Path(remembered).is_dir() else None
         self._request = self._session.open_source(
@@ -159,11 +158,18 @@ class ImportSourceDialog(BaseDialog):
         self._root = root
         self._archives = ()
         self.archive_list.hide()
-        self.definitions.clear()
-        self.next_button.setEnabled(False)
-        self.error_label.hide()
+        self._show_loading()
         self._request = self._session.open_source(ImportSourceSpec("installed", str(root)))
         self._settings.save_import_source_root(str(root))
+
+    def _show_loading(self) -> None:
+        """A placeholder where the organs appear: reading them takes a while."""
+        self.definitions.clear()
+        item = QListWidgetItem(_LOADING)
+        item.setFlags(Qt.ItemFlag.NoItemFlags)
+        self.definitions.addItem(item)
+        self.next_button.setEnabled(False)
+        self.error_label.hide()
 
     # -- replies -------------------------------------------------------
 
@@ -191,6 +197,7 @@ class ImportSourceDialog(BaseDialog):
             self._show_error("No organ definitions were found in this folder.")
 
     def _failed(self, kind: str, message: str) -> None:
+        self.definitions.clear()
         self._show_error(message)
 
     def _show_error(self, text: str) -> None:

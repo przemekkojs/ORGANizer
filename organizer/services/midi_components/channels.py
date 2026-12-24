@@ -70,6 +70,46 @@ class ChannelPlanner:
             raise ValueError("All non-reserved logical MIDI channels are assigned")
         return available
 
+    def channel_holders(
+        self, device_id: str, channel: int, keyboard_id: str | None = None
+    ) -> list[tuple[str, tuple[str, ...]]]:
+        """Who keeps ``device_id`` off ``channel``: ``(device id, keyboard ids)``.
+
+        ``keyboard_id`` is the keyboard being assigned. A device id of ``""``
+        is a keyboard without a device; no keyboard ids is a device that only
+        has the channel reserved.
+        """
+        holders: dict[str, list[str]] = {}
+        for keyboard in self.organ_service.state.keyboards:
+            if keyboard.object_id == keyboard_id or keyboard.channel != channel:
+                continue
+            if is_assigned(device_id) and keyboard.device_id == device_id:
+                continue
+            holders.setdefault(keyboard.device_id, []).append(keyboard.object_id)
+        for other, reserved in self.driver.reserved_channels.items():
+            if (other != device_id and reserved == channel
+                    and other != self.abandoned_device(keyboard_id, device_id)):
+                holders.setdefault(other, [])
+        return [(other, tuple(ids)) for other, ids in holders.items()]
+
+    def abandoned_device(
+        self, keyboard_id: str | None, device_id: str
+    ) -> str | None:
+        """The device nothing uses any more once the keyboard moves to ``device_id``."""
+        state = self.organ_service.state
+        keyboard = next(
+            (k for k in state.keyboards if k.object_id == keyboard_id), None)
+        if keyboard is None:
+            return None
+        old = keyboard.device_id
+        if not is_assigned(old) or old == device_id:
+            return None
+        used = {k.device_id for k in state.keyboards if k is not keyboard}
+        used |= self._cc_controller_device_ids()
+        if state.combinations is not None:
+            used.add(state.combinations.device_id)
+        return None if old in used else old
+
     def validate_channel_assignment(self, device_id: str, channel: int) -> None:
         if (
             not isinstance(channel, int)
@@ -145,6 +185,7 @@ class ChannelPlanner:
             for other_id, channel in self.driver.assignments.items()
             if other_id != device_id and channel in DEVICE_LOGICAL_CHANNELS
         )
+        occupied.update(item.channel for item in self.organ_service.state.keyboards)
         available = next(
             (
                 channel
