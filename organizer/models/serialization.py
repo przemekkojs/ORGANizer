@@ -314,6 +314,10 @@ def _tremolo_value(value: Any, bounds: tuple[float, float]) -> float | None:
     """A stored tremolo number: unusable = unset, out of range = clamped."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
+    try:
+        value = float(value)
+    except OverflowError:  # an integer too large for a float
+        return None
     if not math.isfinite(value):
         return None
     low, high = bounds

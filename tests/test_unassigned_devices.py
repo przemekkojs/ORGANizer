@@ -181,6 +181,7 @@ def test_tremolo_depth_round_trip_and_clamp(tmp_path):
     assert load(0).tremolos[kb.object_id].depth_cents == 1.0
     assert load("x").tremolos[kb.object_id].depth_cents is None
     assert load(math.nan).tremolos[kb.object_id].depth_cents is None
+    assert load(10**400).tremolos[kb.object_id].depth_cents is None
     organ.set_tremolo_depth(kb.object_id, None)
     assert "depth_cents" not in organ.state.to_dict()["tremolos"][0]
 
