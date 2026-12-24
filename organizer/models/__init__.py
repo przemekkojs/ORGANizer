@@ -25,6 +25,14 @@ from organizer.models.organ_objects import (
     is_default_on_coupler,
     midi_control_id,
 )
+from organizer.models.keyboard_inputs import (
+    KeyboardInput,
+    effective_inputs,
+    input_device_ids,
+    input_zones,
+    validate_input,
+    zoned_devices,
+)
 from organizer.models.sample_ref import SampleVoiceRef, read_sample_ref
 from organizer.models.voice_types import (
     VOICE_TYPE_LABELS,
@@ -55,6 +63,12 @@ __all__ = [
     "UNASSIGNED_DEVICE",
     "is_assigned",
     "OrganKeyboard",
+    "KeyboardInput",
+    "effective_inputs",
+    "input_device_ids",
+    "input_zones",
+    "validate_input",
+    "zoned_devices",
     "OrganState",
     "RegisterGeneral",
     "SampleVoiceRef",

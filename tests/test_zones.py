@@ -169,3 +169,14 @@ def test_keyboard_without_a_unison_route_is_silent(tmp_path):
         assert sent == []
     finally:
         driver.stop()
+
+
+def test_removing_a_device_releases_its_held_notes(tmp_path):
+    sent, driver, _, b = make(tmp_path)
+    driver.set_input_zones([zone(1, device="b")])
+    try:
+        driver.process_device_message(b, [0x90, 60, 90])
+        driver.unregister_device(b)
+        assert sent == [[0x90, 60, 90], [0x80, 60, 0]]
+    finally:
+        driver.stop()

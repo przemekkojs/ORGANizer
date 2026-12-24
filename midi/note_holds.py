@@ -66,19 +66,23 @@ class NoteHoldTracker:
                 started.append((key, press, self._acquire(added)))
         return stopped, started
 
-    def drop_device(self, device_id: str, channels: Iterable[int] = ()) -> None:
+    def drop_device(
+        self, device_id: str, channels: Iterable[int] = ()
+    ) -> list[Output]:
         """Forget every press of ``device_id``, and the outputs of other presses
-        on ``channels``, without messages."""
+        on ``channels``; return the outputs that stopped."""
+        stopped: list[Output] = []
         for key in [key for key in self._presses if key[0] == device_id]:
             for press in self._presses.pop(key):
-                self._drop(press.outputs)
+                stopped.extend(self._drop(press.outputs))
         channels = set(channels)
         for presses in self._presses.values():
             for press in presses:
                 gone = [out for out in press.outputs if out[0] in channels]
                 if gone:
-                    self._drop(gone)
+                    stopped.extend(self._drop(gone))
                     press.outputs = [o for o in press.outputs if o not in gone]
+        return stopped
 
     def clear(self) -> None:
         self._presses.clear()

@@ -366,11 +366,15 @@ class MidiDriver:
                 if other != device_id
                 for zone in zones
             }
-            self._note_holds.drop_device(
+            stopped = self._note_holds.drop_device(
                 device_id, () if channel in targeted else (channel,)
             )
             self.connection_errors.pop(device_id, None)
             self._save_configuration()
+        # Keys held on the device would otherwise sound for ever.
+        for output_channel, note in stopped:
+            self._send_keyboard_message(
+                [NOTE_OFF | (output_channel - 1), note, 0])
         if disconnect:
             registered.disconnect()
 

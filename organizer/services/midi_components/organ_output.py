@@ -5,7 +5,12 @@ import threading
 from collections.abc import Callable
 
 from midi import DeviceConnectionError
-from organizer.models import OrganState, is_assigned
+from organizer.models import (
+    OrganState,
+    effective_inputs,
+    input_zones,
+    is_assigned,
+)
 from organizer.services.midi_components.context import MidiContext
 
 logger = logging.getLogger("organizer.services.midi_service")
@@ -59,29 +64,32 @@ class OrganOutput:
     def _apply_couplers(self, state: OrganState) -> None:
         keyboards = {item.object_id: item for item in state.keyboards}
         registered_ids = {item.device_id for item in self.driver.devices}
-        channel_couplers: list[tuple[str, str, int]] = []
+        playable = {
+            item.object_id
+            for item in state.keyboards
+            if any(i.device_id in registered_ids for i in effective_inputs(item))
+        }
+        # (output channel, input channel, semitones)
+        keyboard_couplers: list[tuple[int, int, int]] = []
         legacy_routes: set[tuple[str, str, int]] = set()
         for coupler in state.couplers:
             source = keyboards.get(coupler.source_id)
             destination = keyboards.get(coupler.destination_id)
             if source is None or destination is None:
                 continue
-            if not (
-                is_assigned(source.device_id) and is_assigned(destination.device_id)
-            ):
+            if not {source.object_id, destination.object_id} <= playable:
                 continue
             if (
-                source.device_id not in registered_ids
-                or destination.device_id not in registered_ids
+                is_assigned(source.device_id)
+                and is_assigned(destination.device_id)
+                and source.device_id != destination.device_id
             ):
-                continue
-            if source.device_id != destination.device_id:
                 legacy_routes.add(
                     (source.device_id, destination.device_id, coupler.octave_shift)
                 )
             if coupler.is_enabled:
-                channel_couplers.append(
-                    (source.device_id, destination.device_id, coupler.octave_shift)
+                keyboard_couplers.append(
+                    (source.channel, destination.channel, coupler.octave_shift)
                 )
 
         for route in list(self.driver.router.routes):
@@ -89,7 +97,8 @@ class OrganOutput:
             if identity in self._managed_routes or identity in legacy_routes:
                 self.driver.router.remove_route(route)
         self._managed_routes.clear()
-        self.driver.set_channel_couplers(channel_couplers)
+        self.driver.set_input_zones(input_zones(state.keyboards))
+        self.driver.set_keyboard_couplers(keyboard_couplers)
         self.driver.set_midi_through(self._manual_midi_through)
 
     def _send_messages(self) -> None:

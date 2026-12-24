@@ -1,13 +1,18 @@
 """Keyboards and couplers."""
+from dataclasses import replace
+
 from midi.constants import DEVICE_LOGICAL_CHANNELS, RESERVED_LOGICAL_CHANNELS
 from organizer.models import (
     Coupler,
+    KeyboardInput,
     MAX_ORGAN_KEYBOARDS,
     OrganKeyboard,
     UNASSIGNED_DEVICE,
     is_assigned,
     is_default_on_coupler,
     midi_control_id,
+    validate_input,
+    zoned_devices,
 )
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import new_id, required_name
@@ -101,6 +106,7 @@ class KeyboardManager:
             self._ctx.host._remove_unreferenced_voices(keyboard.voice_ids or [])
 
         self._ctx.host._cancelers.transition(detach)
+        self._normalize_channels()
         self._ctx.state.couplers = [
             item
             for item in self._ctx.state.couplers
@@ -172,7 +178,49 @@ class KeyboardManager:
         keyboard = self._keyboard(object_id)
         keyboard.device_id = device_id
         keyboard.channel = channel
+        if keyboard.inputs:
+            keyboard.inputs[0] = replace(keyboard.inputs[0], device_id=device_id)
+        self._normalize_channels(keep=keyboard)
         self._ctx.host.save()
+
+    def set_keyboard_inputs(
+        self, object_id: str, inputs: list[KeyboardInput]
+    ) -> None:
+        keyboard = self._keyboard(object_id)
+        inputs = list(inputs)
+        if not inputs:
+            raise ValueError("A keyboard needs at least one input")
+        for item in inputs:
+            validate_input(item)
+            self._validate_keyboard_device(item.device_id)
+        keyboard.device_id = inputs[0].device_id
+        keyboard.inputs = (
+            [] if len(inputs) == 1 and inputs[0].is_plain else inputs
+        )
+        self._normalize_channels()
+        self._ctx.host.save()
+
+    def _normalize_channels(self, keep: OrganKeyboard | None = None) -> None:
+        """Keyboards of a plain device share one channel; all others have
+        their own. ``keep`` chose its channel and goes first."""
+        keyboards = self._ctx.state.keyboards
+        zoned = zoned_devices(keyboards)
+        ordered = sorted(keyboards, key=lambda item: item is not keep)
+        shared: dict[str, int] = {}
+        taken: set[int] = set()
+        for keyboard in ordered:
+            device = keyboard.device_id
+            plain = is_assigned(device) and device not in zoned
+            if plain and device in shared:
+                keyboard.channel = shared[device]
+                continue
+            if keyboard.channel in taken:
+                in_use = taken | {item.channel for item in keyboards}
+                keyboard.channel = next(
+                    c for c in DEVICE_LOGICAL_CHANNELS if c not in in_use)
+            taken.add(keyboard.channel)
+            if plain:
+                shared[device] = keyboard.channel
 
     def clear_keyboard_channel(self, object_id: str, taken: int) -> None:
         """Give up channel ``taken``: the keyboard loses its device and waits,
@@ -182,16 +230,20 @@ class KeyboardManager:
         keyboard.channel = next(
             c for c in DEVICE_LOGICAL_CHANNELS if c not in occupied)
         keyboard.device_id = UNASSIGNED_DEVICE
+        keyboard.inputs = []
+        self._normalize_channels(keep=keyboard)
         self._ctx.host.save()
 
     def suggested_channel(
         self, device_id: str, excluding_keyboard_id: str | None = None
     ) -> int:
+        zoned = self._zoned(excluding_keyboard_id)
         same_device = next(
             (
                 item.channel
                 for item in self._ctx.state.keyboards
                 if is_assigned(device_id)
+                and device_id not in zoned
                 and item.device_id == device_id
                 and item.object_id != excluding_keyboard_id
             ),
@@ -274,6 +326,15 @@ class KeyboardManager:
         )
         return coupler
 
+    def _zoned(self, moving_keyboard_id: str | None) -> set[str]:
+        """Zoned devices, not counting the first input of a keyboard that is
+        being moved to another device."""
+        return zoned_devices(
+            replace(item, inputs=item.inputs[1:])
+            if item.object_id == moving_keyboard_id else item
+            for item in self._ctx.state.keyboards
+        )
+
     def _keyboard(self, object_id: str) -> OrganKeyboard:
         return next(
             item for item in self._ctx.state.keyboards if item.object_id == object_id
@@ -296,11 +357,14 @@ class KeyboardManager:
         channel: int,
         excluding_keyboard_id: str | None = None,
     ) -> None:
+        zoned = self._zoned(excluding_keyboard_id)
         for keyboard in self._ctx.state.keyboards:
             if keyboard.object_id == excluding_keyboard_id:
                 continue
             same_device = (
-                is_assigned(device_id) and keyboard.device_id == device_id
+                is_assigned(device_id)
+                and device_id not in zoned
+                and keyboard.device_id == device_id
             )
             if same_device and keyboard.channel != channel:
                 raise ValueError(

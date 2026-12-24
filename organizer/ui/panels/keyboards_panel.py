@@ -26,6 +26,7 @@ from organizer.models import (
 )
 from organizer.ui.dialogs.add_keyboard_dialog import AddKeyboardDialog
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
+from organizer.ui.dialogs.keyboard_inputs_dialog import KeyboardInputsDialog
 from organizer.ui.coupler_order import ordered_coupler_groups
 from organizer.ui.labels import coupler_label as _coupler_label
 from organizer.ui.widgets.device_combo import DeviceComboBox
@@ -46,6 +47,11 @@ class KeyboardsPanel:
                     f"{keyboard.keyboard_type}  |  Logical channel {keyboard.channel}"
                 )
             )
+            if keyboard.inputs:
+                count = len(keyboard.inputs)
+                label = QLabel(f"{count} input{'s' if count > 1 else ''}")
+                label.setObjectName("keyboard-inputs-count")
+                top.addWidget(label)
             top.addStretch(1)
             status = QLabel(self._endpoint_status_text(keyboard.device_id))
             top.addWidget(status)
@@ -61,7 +67,13 @@ class KeyboardsPanel:
             remove.clicked.connect(
                 lambda checked=False, item=keyboard: self._remove_keyboard(item)
             )
+            inputs = QPushButton("Inputs...")
+            inputs.setObjectName("keyboard-inputs")
+            inputs.clicked.connect(
+                lambda checked=False, item=keyboard: self._edit_keyboard_inputs(item)
+            )
             top.addWidget(scan)
+            top.addWidget(inputs)
             top.addWidget(rename)
             top.addWidget(remove)
             layout.addLayout(top)
@@ -229,6 +241,23 @@ class KeyboardsPanel:
             return
         self._assign_keyboard(keyboard, info.device_id, channel)
 
+    def _edit_keyboard_inputs(self, keyboard: OrganKeyboard) -> None:
+        if self.midi_service.scanning:
+            return
+        dialog = KeyboardInputsDialog(
+            keyboard, self.organ_service, self.midi_service, self)
+        if not dialog.exec():
+            return
+        if self._perform(
+            lambda: self.organ_service.set_keyboard_inputs(
+                keyboard.object_id, dialog.result_inputs()
+            )
+        ):
+            # Channels may have changed: register, then route.
+            self.midi_service.ensure_assigned_devices()
+            self.midi_service.sync_couplers()
+        self._refresh(*self._keyboard_structure_panels())
+
     def _rename_keyboard(self, keyboard: OrganKeyboard) -> None:
         name, accepted = ask_text(
             self, "Rename Keyboard", "Keyboard name:", text=keyboard.name
@@ -251,6 +280,8 @@ class KeyboardsPanel:
             if voice.is_enabled and not references:
                 self.midi_service.release_voice(voice.voice_id)
         if self._perform(lambda: self.organ_service.remove_keyboard(keyboard.object_id)):
+            self.midi_service.ensure_assigned_devices()
+            self.midi_service.sync_couplers()
             self._refresh(*self._keyboard_structure_panels())
             self.midi_service.ensure_assigned_devices()
             self.midi_service.sync_couplers()
