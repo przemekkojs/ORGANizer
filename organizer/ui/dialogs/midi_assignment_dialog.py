@@ -353,12 +353,6 @@ class MidiAssignmentDialog(QDialog):
             self.type_combo.setCurrentIndex(
                 SWITCH_TYPES.index(_DEFAULT_TYPES[kind])
             )
-        if (
-            self.type_combo.currentData() == DEFAULT_TYPE
-            and self._host_note is not None
-        ):
-            # A note assignment got a new note: that is its host note now.
-            self._host_note = (event.channel, event.number)
         self._update_type_widgets()
         self.detected_label.setText(
             f"Detected {_describe(*self._input)} "

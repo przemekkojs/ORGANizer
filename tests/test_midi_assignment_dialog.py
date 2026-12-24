@@ -154,6 +154,38 @@ def test_going_back_to_note_restores_the_host_note(make):
     assert dialog.assignment() == MidiControlAssignment(4, 30)
 
 
+@pytest.mark.parametrize("stored", [
+    MidiControlAssignment(4, 30),
+    MidiControlAssignment(
+        4, 30, type="momentary-cc", input_channel=1, number=20),
+])
+@pytest.mark.parametrize("detect_first", [False, True])
+def test_a_detected_note_never_replaces_the_host_note(
+    make, stored, detect_first
+):
+    dialog = make(stored)
+    if not detect_first:
+        _choose(dialog, "momentary-note")
+    _detect(dialog, NOTE)
+    _choose(dialog, "momentary-note")
+    saved = dialog.assignment()
+    assert (saved.channel, saved.note) == (4, 30)
+    assert (saved.input_channel, saved.number) == (3, 61)
+    assert "note 30" in dialog.findChild(QLabel, "midi-host-note").text()
+
+
+@pytest.mark.parametrize("stored", [
+    MidiControlAssignment(4, 30),
+    MidiControlAssignment(
+        4, 30, type="momentary-cc", input_channel=1, number=20),
+])
+def test_a_note_assignment_saves_the_newly_detected_note(make, stored):
+    dialog = make(stored)
+    _detect(dialog, NOTE)
+    _choose(dialog, "note")
+    assert dialog.assignment() == MidiControlAssignment(3, 61)
+
+
 def test_a_new_assignment_has_no_host_note(dialog):
     _detect(dialog, NOTE)
     _choose(dialog, "momentary-note")
