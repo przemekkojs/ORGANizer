@@ -25,7 +25,10 @@ from organizer.models import (
     is_assigned,
     midi_control_id,
 )
-from organizer.services.midi_components.assignments import AssignmentFeedback
+from organizer.services.midi_components.assignments import (
+    HOST,
+    AssignmentFeedback,
+)
 from organizer.services.midi_components.channels import ChannelPlanner
 from organizer.services.midi_components.context import MidiContext
 from organizer.services.midi_components.endpoints import EndpointManager
@@ -33,9 +36,14 @@ from organizer.services.midi_components.engine_adapter import (
     EngineAdapter,
     voice_key,
 )
-from organizer.services.midi_components.scanner import DeviceScanner
+from organizer.services.midi_components.scanner import (
+    DeviceScanner,
+    owning_profile_id,
+)
+from organizer.services.midi_components.switch_output import SwitchOutputSync
 from organizer.services.midi_components.organ_output import OrganOutput
 from organizer.services.midi_components.helpers import (
+    detected_name,
     make_device as _make_device,
 )
 from organizer.services.midi_components.jobs import (
@@ -98,6 +106,8 @@ class MidiService(QObject):
         self._auto_scan_cancel: threading.Event | None = None
         self._infos = organ_service.device_infos.copy()
         self._assignment_scan_control_id: str | None = None
+        # Program changes heard by the running assignment scan.
+        self._scan_programs: list[tuple[MidiDeviceInfo, int, int]] = []
         self._feedback = AssignmentFeedback(
             self._ctx,
             assignment_scan_control_id=lambda: self._assignment_scan_control_id,
@@ -114,6 +124,18 @@ class MidiService(QObject):
                 else None
             ),
         )
+        # Lamps and tabs of the other message types.
+        self._switch_output = SwitchOutputSync(
+            organ_service,
+            self._send_switch,
+            self._feedback.expect_echo,
+            forget_echo=self._feedback.forget_echo,
+            # Lock-free, unlike ``_owning_profile_id``: used on every poll.
+            owner=lambda device_id: owning_profile_id(
+                self._infos.copy(), device_id),
+            clock=lambda: self._feedback._clock(),
+        )
+        self._feedback.switch_pressed = self._switch_output.pressed
         self._output = OrganOutput(
             self._ctx,
             send_cc=lambda device_id, cc, value: self._send_cc(
@@ -176,6 +198,9 @@ class MidiService(QObject):
                 pass  # LOG: placeholder
         # The app's own engine confirms every organ change (request/apply).
         self.attach_engine(self.driver)
+        # Messages of the other switch types are not keyboard notes.
+        self._feedback.refresh_filter()
+        self.driver.set_message_filter(self._feedback.consumes)
         # Tremolos are model-only: after a change, feed their assignment back.
         self._remove_tremolo_listener = organ_service.add_tremolo_listener(
             self._feedback.send_state_feedback
@@ -375,6 +400,7 @@ class MidiService(QObject):
         if not self._begin_job("rescan"):
             return
         self.note_inputs_reset.emit()  # devices are disconnected and reopened
+        self._feedback.reset_decoders()
         self._run_job("rescan", self._rescan)
 
     def scan_automatically(self) -> bool:
@@ -407,24 +433,41 @@ class MidiService(QObject):
         cancel_event = threading.Event()
         self._auto_scan_cancel = cancel_event
         self._assignment_scan_control_id = control_id
+        programs: list[tuple[MidiDeviceInfo, int, int]] = []
+        self._scan_programs = programs
         self._run_job(
             kind,
-            lambda: self._wait_for_message(cancel_event, message_kind="note"),
+            lambda: self._wait_for_message(
+                cancel_event, message_kind="switch", programs=programs
+            ),
         )
         return True
 
     def cancel_automatic_scan(self) -> None:
         if self._auto_scan_cancel is not None:
             self._auto_scan_cancel.set()
+            self._drop_scanned_messages()
             self._assignment_scan_control_id = None
             self.status_changed.emit("Cancelling automatic MIDI scan...")
 
+    def _drop_scanned_messages(self) -> None:
+        """Read what devices sent while scanning before dispatch resumes, so a
+        scanned press does not also operate its current control."""
+        if self._assignment_scan_control_id is not None and not self._shut_down:
+            self.poll_messages()
+
+    def set_combination_set_state(self, predicate: Callable[[], bool]) -> None:
+        """Tell whether the Combinations Set mode is on (UI thread)."""
+        self._feedback.combination_set_state = predicate
+
     def ensure_assigned_devices(self) -> None:
+        self._feedback.refresh_filter()
         self._run_auxiliary("register devices", self._register_assigned_devices)
 
     def reload_profile_devices(self) -> None:
         with self._lock:
             self._infos = self.organ_service.device_infos.copy()
+        self._switch_output.reset_positions()
         self.rescan()
 
     def sync_couplers(self, state: OrganState | None = None) -> None:
@@ -483,6 +526,7 @@ class MidiService(QObject):
         self.cancel_automatic_scan()
         self._remove_external_listener()
         self._remove_tremolo_listener()
+        self.driver.set_message_filter(None)
         if self._engine_adapter is not None:
             self.organ_service.set_change_requester(None)
         self._send_queue.put(None)
@@ -572,6 +616,7 @@ class MidiService(QObject):
         for control_id in tuple(state.midi_assignments):
             if control_id.partition(":")[0] in {"voice", "coupler", "tremolo"}:
                 self._feedback.send_state_feedback(control_id)
+        self._switch_output.sync()
 
     def panic_keyboards(self) -> None:
         """Panic: Note Off on every keyboard channel and note, immediately;
@@ -597,6 +642,7 @@ class MidiService(QObject):
     def request_control_state(self, control_id: str, enabled: bool) -> bool:
         """Request an assigned control's on/off state through the engine
         (feedback for UI-only controls such as the Combinations Set mode)."""
+        self._switch_output.set_state(control_id, enabled)
         if self._engine_adapter is None:
             return False
         return self._engine_adapter.request(
@@ -609,6 +655,7 @@ class MidiService(QObject):
 
     def refresh_engine_routes(self) -> None:
         """Rebuild the engine's control routes after structural changes."""
+        self._feedback.refresh_filter()
         if self._engine_adapter is not None:
             self._engine_adapter.invalidate()
 
@@ -629,14 +676,28 @@ class MidiService(QObject):
         engine.send_unconfirmed(voice_key(voice_id), 0, {"host"})
 
     def poll_messages(self) -> None:
+        self._feedback.refresh_filter()  # catches pruned or replaced assignments
         for device in tuple(self._devices.values()):
             for message in device.get_messages():
                 self._emit_assignment_message(device.device_id, message)
                 self.message_received.emit(device.device_id, message)
+        self._switch_output.sync()
+
+    def _send_switch(self, device_id: str, message: list[int]) -> bool:
+        # Without the context lock: a rescan holds it for its whole run.
+        device = self._devices.get(device_id)
+        if device is None or not device.output_connected:
+            return False
+        try:
+            device.send_message(message)
+        except Exception:
+            return False
+        return True
 
     def import_configuration(self, path: str) -> None:
         self.organ_service.import_configuration(path)
         self._infos.update(self.organ_service.device_infos)
+        self._switch_output.reset_positions()
         self.rescan()
 
     def _begin_job(self, kind: str) -> bool:
@@ -676,9 +737,19 @@ class MidiService(QObject):
     def _job_completed(self, kind: str, result: Any, error: Any) -> None:
         self._busy_kind = None
         self._auto_scan_cancel = None
+        self._feedback.refresh_filter()  # device owners may have changed
         if kind == "rescan":
             # Notes pressed while the rescan reopened the inputs.
             self.note_inputs_reset.emit()
+        if kind == "control assignment scan":
+            self._drop_scanned_messages()
+            for info, channel, program in self._scan_programs:
+                # A cancelled scan has not recorded the endpoint.
+                infos = self._infos.copy()
+                infos.setdefault(info.device_id, info)
+                self._switch_output.detected(
+                    owning_profile_id(infos, info.device_id), channel, program)
+            self._scan_programs = []
         if error is not None:
             if kind == "control assignment scan":
                 self._assignment_scan_control_id = None
@@ -724,12 +795,15 @@ class MidiService(QObject):
                 with self._lock:
                     owner = self._infos.get(owner_id, info)
                 self.assignment_scan_result.emit(control_id, owner, message)
-                self._set_status(f"Detected MIDI note from {info.name}")
+                self._set_status(
+                    f"Detected MIDI {detected_name(message)} from {info.name}"
+                )
         self.scan_state_changed.emit(False, kind)
 
     @Slot(str, object, object)
     def _auxiliary_completed(self, kind: str, result: Any, error: Any) -> None:
         del result
+        self._feedback.refresh_filter()
         if kind.startswith(_ENDPOINT_JOBS):
             self.note_inputs_reset.emit()
         if error is not None:
@@ -784,8 +858,12 @@ class MidiService(QObject):
             ),
             None,
         )
+        # With no device on the channel, non-plain assignments still hear
+        # their host note.
+        self._emit_assignment_message(
+            device_id if device_id is not None else HOST, message, from_host=True
+        )
         if device_id is not None:
-            self._emit_assignment_message(device_id, message, from_host=True)
             self.message_received.emit(device_id, message.copy())
 
     def _with_lock(self, operation: Callable[[], Any]) -> Any:
@@ -835,10 +913,14 @@ class MidiService(QObject):
         self._output._apply_couplers(state)
 
     def _wait_for_message(
-        self, cancel_event: threading.Event, *, message_kind: str
+        self,
+        cancel_event: threading.Event,
+        *,
+        message_kind: str,
+        programs: list[tuple[MidiDeviceInfo, int, int]] | None = None,
     ) -> tuple[MidiDeviceInfo, list[int]] | None:
         return self._scanner._wait_for_message(
-            cancel_event, message_kind=message_kind
+            cancel_event, message_kind=message_kind, programs=programs
         )
 
     def pulse_control_output(self, control_id: str) -> bool:
@@ -847,10 +929,10 @@ class MidiService(QObject):
         Every confirmer of the control receives it (the engine has no
         per-device exclusion); returns False when the control is not routed.
         """
-        if (
-            self._engine_adapter is None
-            or control_id not in combination_controls()
-        ):
+        if control_id not in combination_controls():
+            return False
+        self._switch_output.pulse(control_id)
+        if self._engine_adapter is None:
             return False
         self._feedback.expect_pulse_echoes(control_id)
         return self._engine_adapter.pulse(control_id)

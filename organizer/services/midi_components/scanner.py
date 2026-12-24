@@ -13,8 +13,10 @@ from midi import (
     MidiEndpointDirection,
     MidiEndpointInfo,
 )
+from midi.constants import PROGRAM_CHANGE, STATUS_CHANNEL_MASK, STATUS_COMMAND_MASK
+from midi.switches import SwitchDecoder
 from midi.traffic import describe_endpoint, log_rx
-from organizer.models import OrganState
+from organizer.models import OrganState, is_assigned
 from organizer.services.midi_components.context import MidiContext
 from organizer.services.midi_components.endpoints import EndpointManager
 from organizer.services.midi_components.helpers import (
@@ -23,6 +25,32 @@ from organizer.services.midi_components.helpers import (
 
 # Keep the original logger name so log output and caplog filters are unchanged.
 logger = logging.getLogger("organizer.services.midi_service")
+
+
+def owning_profile_id(
+    infos: dict[str, MidiDeviceInfo], device_id: str
+) -> str:
+    """The profile that pairs ``device_id``'s input with an output, else itself."""
+    info = infos.get(device_id)
+    if info is None or info.output_name is not None:
+        return device_id
+    owners = sorted(
+        candidate.device_id
+        for candidate in infos.values()
+        if candidate.device_id != device_id
+        and candidate.output_name is not None
+        and (
+            (
+                candidate.input_id is not None
+                and candidate.input_id == info.input_id
+            )
+            or (
+                candidate.input_name is not None
+                and candidate.input_name == info.input_name
+            )
+        )
+    )
+    return owners[0] if owners else device_id
 
 
 class DeviceScanner:
@@ -251,29 +279,42 @@ class DeviceScanner:
     def _owning_profile_id(self, device_id: str) -> str:
         """Map an input-only device to the profile that pairs its input with an output."""
         with self._lock:
-            info = self._infos.get(device_id)
-            if info is None or info.output_name is not None:
-                return device_id
-            owners = sorted(
-                candidate.device_id
-                for candidate in self._infos.values()
-                if candidate.device_id != device_id
-                and candidate.output_name is not None
-                and (
-                    (
-                        candidate.input_id is not None
-                        and candidate.input_id == info.input_id
-                    )
-                    or (
-                        candidate.input_name is not None
-                        and candidate.input_name == info.input_name
-                    )
-                )
-            )
-        return owners[0] if owners else device_id
+            return owning_profile_id(self._infos, device_id)
+
+    def _pedal_ccs(
+        self, endpoints: list[MidiDeviceInfo]
+    ) -> dict[str, set[int]]:
+        """Per endpoint, the CCs of the swells and the Crescendo on it."""
+        state = self.organ_service.state
+        pedals = [
+            pedal
+            for pedal in (state.crescendo, *state.swells, *state.general_swells)
+            if pedal is not None and is_assigned(pedal.device_id)
+        ]
+        with self._lock:
+            infos = self._infos.copy()
+        for info in endpoints:
+            infos.setdefault(info.device_id, info)
+        return {
+            info.device_id: {
+                pedal.cc
+                for pedal in pedals
+                if owning_profile_id(infos, pedal.device_id)
+                == owning_profile_id(infos, info.device_id)
+            }
+            for info in endpoints
+        }
+
     def _wait_for_message(
-        self, cancel_event: threading.Event, *, message_kind: str
+        self,
+        cancel_event: threading.Event,
+        *,
+        message_kind: str,
+        programs: list[tuple[MidiDeviceInfo, int, int]] | None = None,
     ) -> tuple[MidiDeviceInfo, list[int]] | None:
+        """The first message of ``message_kind``. A switch scan also lists in
+        ``programs`` every program change heard as (endpoint, channel, program):
+        those presses happened even if the scan is then cancelled."""
         infos = self.driver.available_devices()
         detected: queue.Queue[tuple[MidiDeviceInfo, list[int]]] = queue.Queue(
             maxsize=1
@@ -283,13 +324,33 @@ class DeviceScanner:
 
         with self._lock:
             registered_devices = self._devices.copy()
+        # NRPNs arrive in parts, assembled per endpoint.
+        decoders: dict[str, SwitchDecoder] = {}
+        ignored_ccs = (
+            self._pedal_ccs(infos) if message_kind == "switch" else {}
+        )
 
         def record_message(endpoint: MidiDeviceInfo, message: list[int]) -> None:
-            if cancel_event.is_set() or not _matches_scan(message, message_kind):
+            if cancel_event.is_set():
                 return
+            decoder = decoders.setdefault(endpoint.device_id, SwitchDecoder())
+            match = _matches_scan(
+                message, message_kind, decoder,
+                ignored_ccs.get(endpoint.device_id))
+            if match is None:
+                return
+            if (
+                programs is not None
+                and match[0] & STATUS_COMMAND_MASK == PROGRAM_CHANGE
+            ):
+                programs.append((
+                    endpoint,
+                    (match[0] & STATUS_CHANNEL_MASK) + 1,
+                    match[1],
+                ))
 
             try:
-                detected.put_nowait((endpoint, message.copy()))
+                detected.put_nowait((endpoint, list(match)))
             except queue.Full:
                 pass
 
@@ -359,6 +420,12 @@ class DeviceScanner:
 
                     if cancel_event.is_set():
                         return None
+
+                    if message_kind == "switch":
+                        # rtmidi drops SysEx unless told otherwise.
+                        ignore_types = getattr(midi_in, "ignore_types", None)
+                        if ignore_types is not None:
+                            ignore_types(sysex=False, timing=True)
 
                     midi_in.open_port(info.input_port)
                     ports.append(midi_in)

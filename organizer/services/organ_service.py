@@ -584,6 +584,10 @@ class OrganService:
     def midi_change_timed_out(self, control_id: str, value: int) -> None:
         self._requests.timed_out(control_id, value)
 
+    def change_pending(self, control_id: str) -> bool:
+        """A requested change of the control is not applied or timed out yet."""
+        return self._requests.is_pending(control_id)
+
     def set_voice_enabled_silently(self, voice_id: int, enabled: bool) -> bool:
         return self._voices.set_voice_enabled_silently(voice_id, enabled)
 

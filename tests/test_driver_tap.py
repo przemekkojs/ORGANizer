@@ -246,3 +246,21 @@ def test_raising_listener_does_not_raise_from_base_driver(tmp_path):
 
     driver.add_virtual_note_listener(boom)
     driver.process_device_message(device_a, [0x90, 60, 100])  # must not raise
+
+
+def test_communication_driver_filter_consumes_port_messages(tmp_path):
+    rtmidi, driver, _, _ = make_comm(tmp_path)
+    calls = []
+    driver.add_virtual_note_listener(lambda *args: calls.append(args))
+    driver.set_message_filter(lambda device_id, m: m[1] == 60)
+    driver.start()
+    try:
+        rtmidi.fire_port("A", [0x90, 60, 100])
+        rtmidi.fire_port("A", [0x90, 61, 100])
+        (out,) = rtmidi.outputs_opened_on(OUTPUT)
+        assert wait_for(lambda: out.sent == [[0x92, 61, 100]])
+        time.sleep(0.05)
+        assert out.sent == [[0x92, 61, 100]]
+        assert calls == [(3, 61, True)]
+    finally:
+        driver.stop()

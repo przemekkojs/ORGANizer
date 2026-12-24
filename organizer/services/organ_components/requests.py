@@ -102,6 +102,10 @@ class ChangeRequestManager:
 
     # -- requests ----------------------------------------------------------
 
+    def is_pending(self, control_id: str) -> bool:
+        """Whether a request for the control still awaits its outcome."""
+        return bool(self._pending.get(control_id))
+
     def request(
         self, control_id: str, value: int, previous: int | None, origin: str = "user"
     ) -> bool:

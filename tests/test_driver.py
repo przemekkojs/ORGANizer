@@ -515,3 +515,89 @@ def test_octave_coupler_toggle_applies_to_held_notes_immediately(tmp_path):
         assert rtmidi.outputs[0].sent[2:] == [[0x80, 76, 0]]
     finally:
         driver.stop()
+
+
+def _virtual_out(rtmidi):
+    (out,) = rtmidi.outputs_opened_on("ORGANizer")
+    return out
+
+
+def test_filtered_messages_do_not_reach_the_host_or_the_note_tap(tmp_path):
+    rtmidi = make_loopmidi_rtmidi(["A"])
+    driver = MidiDriver(config_path=tmp_path / "midi.json", rtmidi_module=rtmidi)
+    device = MidiDevice("A", "a", rtmidi_module=rtmidi)
+    driver.register_device(device, channel=1)
+    driver.start()
+    try:
+        heard = []
+        driver.add_virtual_note_listener(lambda *a: heard.append(a))
+        driver.set_message_filter(lambda device_id, m: m[1] == 60)
+        driver.process_device_message(device, [0x90, 60, 100])
+        driver.process_device_message(device, [0x90, 61, 100])
+        assert [m[1] for m in _virtual_out(rtmidi).sent] == [61]
+        assert [a[1] for a in heard] == [61]
+    finally:
+        driver.stop()
+
+
+def test_filter_receives_device_id_and_physical_message(tmp_path):
+    rtmidi = make_loopmidi_rtmidi(["A"])
+    driver = MidiDriver(config_path=tmp_path / "midi.json", rtmidi_module=rtmidi)
+    device = MidiDevice("A", "a", rtmidi_module=rtmidi)
+    driver.register_device(device, channel=3)
+    seen = []
+    driver.set_message_filter(lambda device_id, m: seen.append((device_id, m)) or False)
+    driver.process_device_message(device, [0x90, 60, 100])
+    assert seen == [("a", [0x90, 60, 100])]
+
+
+def test_filter_exception_counts_as_not_consumed(tmp_path):
+    rtmidi = make_loopmidi_rtmidi(["A"])
+    driver = MidiDriver(config_path=tmp_path / "midi.json", rtmidi_module=rtmidi)
+    device = MidiDevice("A", "a", rtmidi_module=rtmidi)
+    driver.register_device(device, channel=1)
+    driver.start()
+    try:
+        def boom(device_id, message):
+            raise RuntimeError("filter failed")
+
+        driver.set_message_filter(boom)
+        driver.process_device_message(device, [0x90, 60, 100])
+        assert [m[1] for m in _virtual_out(rtmidi).sent] == [60]
+    finally:
+        driver.stop()
+
+
+def test_clearing_the_filter_restores_normal_behaviour(tmp_path):
+    rtmidi = make_loopmidi_rtmidi(["A"])
+    driver = MidiDriver(config_path=tmp_path / "midi.json", rtmidi_module=rtmidi)
+    device = MidiDevice("A", "a", rtmidi_module=rtmidi)
+    driver.register_device(device, channel=1)
+    driver.start()
+    try:
+        driver.set_message_filter(lambda device_id, m: True)
+        driver.process_device_message(device, [0x90, 60, 100])
+        assert _virtual_out(rtmidi).sent == []
+        driver.set_message_filter(None)
+        driver.process_device_message(device, [0x90, 60, 100])
+        assert [m[1] for m in _virtual_out(rtmidi).sent] == [60]
+    finally:
+        driver.stop()
+
+
+def test_consumed_message_is_not_coupled_and_router_mirror_still_runs(tmp_path):
+    rtmidi = make_loopmidi_rtmidi(["A", "B"])
+    driver, device_a, device_b = make_devices(rtmidi, tmp_path / "midi.json")
+    driver.router.add_route(device_a, device_b)
+    driver.set_midi_through(True)
+    driver.set_couple_up(device_a, True)
+    driver.start()
+    try:
+        driver.set_message_filter(lambda device_id, m: True)
+        driver.process_device_message(device_a, [0x90, 60, 100])
+        # Not coupled (no 72 on the host), but the route still delivers it.
+        assert _virtual_out(rtmidi).sent == []
+        (out_b,) = rtmidi.outputs_opened_on("B")
+        assert out_b.sent == [[0x91, 60, 100]]
+    finally:
+        driver.stop()

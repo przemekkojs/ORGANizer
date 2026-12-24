@@ -444,6 +444,9 @@ class MainWindow(
         )
         self.midi_service.message_received.connect(self._midi_message_received)
         self.midi_service.message_received.connect(self._console_refresh)
+        self.midi_service.set_combination_set_state(
+            lambda: self._combination_set_mode
+        )
         self.midi_service.assignment_message_received.connect(
             self._assignment_message_received
         )
