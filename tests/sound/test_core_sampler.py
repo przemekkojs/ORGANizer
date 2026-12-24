@@ -203,3 +203,88 @@ def test_sampled_notes_are_panned_by_note_and_width(rig):
     rig.handle(rig.result(voices={1: loaded_voice()}), NoteEvent(1, 60, True))
     (key, pan), = rig.mixer.pans.items()
     assert pan == pytest.approx(pipe_pan(key[2], 40, 0.0))
+
+
+def sample(**kwargs):
+    return VoiceSample("lib-a", "imp/a.voice", **kwargs)
+
+
+def change(new):
+    return VoiceChanged(1, "V1", "principal", "8", new)
+
+
+def keys_loaded():
+    return LoadedVoice({n: (LoadedLayer(n, 48000, n, 0.0),) for n in (48, 49)}, SRC)
+
+
+def ons(rig):
+    return [c for c in rig.mixer.calls if c[0] == "on" and c[2].audible]
+
+
+def layer_of(call):
+    return call[2].layers()[0]
+
+
+def limits(rig):
+    return [c[1:] for c in rig.mixer.calls if c[0] == "set_release_limit"]
+
+
+def playing(rig, *notes, voices=None):
+    rig.handle(full_sync(), *(NoteEvent(1, n, True) for n in notes))
+    rig.core.flush_pending()
+    rig.result(voices=voices)
+
+
+def test_key_offsets_change_only_that_key(rig):
+    playing(rig, 48, 49, voices={1: keys_loaded()})
+    base = {c[1][2]: layer_of(c) for c in ons(rig)}
+    jobs = len(rig.loader.jobs)
+    rig.handle(change(sample(notes=((48, 3.0, 10.0),))))
+    rig.core.flush_pending()
+    now = {c[1][2]: layer_of(c) for c in ons(rig)[2:]}  # held notes restart
+    assert now[48].gain == pytest.approx(base[48].gain * 10 ** (3 / 20))
+    assert now[48].rate == pytest.approx(base[48].rate * 2 ** (10 / 1200))
+    assert (now[49].gain, now[49].rate) == (base[49].gain, base[49].rate)
+    assert len(rig.loader.jobs) == jobs
+
+
+def test_release_limit_alone_restarts_and_reloads_nothing(rig):
+    playing(rig, 48, voices={1: keys_loaded()})
+    jobs, calls = len(rig.loader.jobs), len(rig.mixer.calls)
+    rig.handle(change(sample(release_ms=200)))
+    rig.core.flush_pending()
+    assert rig.mixer.calls[calls:] == [("set_release_limit", ("GO", 1, 48), 200.0)]
+    assert len(rig.loader.jobs) == jobs
+    rig.handle(NoteEvent(1, 48, False), NoteEvent(1, 48, True), NoteEvent(1, 49, True))
+    assert [layer_of(c).release_limit_ms for c in ons(rig)[1:]] == [200.0, 200.0]
+    rig.handle(change(sample()))
+    assert limits(rig)[1:] == [(("GO", 1, 48), 0.0), (("GO", 1, 49), 0.0)]
+
+
+def test_release_limit_survives_a_tuning_and_rate_rebuild(rig):
+    playing(rig, 60)
+    rig.handle(change(sample(release_ms=200)), TuningChanged(415.0, "equal"))
+    assert layer_of(ons(rig)[-1]).release_limit_ms == 200.0
+    rig.handle(SettingsChanged(96000, 256, 1.0))
+    assert layer_of(ons(rig)[-1]).release_limit_ms == 200.0
+
+
+def test_settings_changed_while_loading_apply_to_the_loaded_voice(rig):
+    rig.handle(full_sync(), NoteEvent(1, 60, True))
+    rig.core.flush_pending()
+    rig.handle(change(sample(release_ms=300, notes=((60, -6.0, 0.0),))))
+    rig.core.flush_pending()
+    assert len(rig.loader.jobs) == 1
+    rig.result()
+    layer = layer_of(ons(rig)[-1])
+    assert layer.release_limit_ms == 300.0
+    assert layer.gain == pytest.approx(10 ** ((-5 - 6 - 12) / 20))
+
+
+def test_offsets_outside_the_compass_are_ignored(rig):
+    playing(rig, 60)
+    before = layer_of(ons(rig)[-1])
+    rig.handle(change(sample(notes=((100, 10.0, 50.0),))), NoteEvent(1, 100, True))
+    after = layer_of(ons(rig)[-1])
+    assert (after.gain, after.rate) == (before.gain, before.rate)
+    assert {c[1][2] for c in ons(rig)} == {60}
