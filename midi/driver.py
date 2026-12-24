@@ -84,6 +84,9 @@ class MidiDriver:
         self._last_physical_channel: dict[str, int] = {}
         self._note_holds = NoteHoldTracker()
         self._channel_couplers: list[tuple[str, str, int]] | None = None
+        # App hook: True consumes a device message (no host, no coupling, no
+        # note tap). Read without a lock; called on the input thread.
+        self._message_filter: Callable[[str, list[int]], bool] | None = None
         self._virtual_input: Any = None
         self._virtual_output: Any = None
         self._virtual_midi_error: str | None = None
@@ -490,16 +493,40 @@ class MidiDriver:
         for device in devices:
             device.disconnect()
 
+    def set_message_filter(
+        self, consumes: Callable[[str, list[int]], bool] | None
+    ) -> None:
+        """Install ``consumes(device_id, physical_message) -> bool``, or
+        ``None`` to remove it. ``True`` means the device message is not sent
+        to the virtual output, not coupled and not reported to the note tap;
+        the router mirror still runs. The filter runs on the input thread
+        without the driver lock held; an exception counts as ``False``."""
+        self._message_filter = consumes
+
+    def _filter_consumes(self, device_id: str, packet: list[int]) -> bool:
+        consumes = self._message_filter
+        if consumes is None:
+            return False
+        try:
+            return bool(consumes(device_id, list(packet)))
+        except Exception:
+            # LOG: logger.exception("MIDI message filter failed")
+            return False
+
     def process_device_message(
         self, device: MidiDevice | str, message: Iterable[int]
     ) -> None:
         with self._lock:
             device_id = self._require_device(device)
             packet = self._normalize_message(message)
-            if not packet:
-                return
+        if not packet:
+            return
+        consumed = self._filter_consumes(device_id, packet)
+        with self._lock:
             logical_message = self._map_to_logical(device_id, packet)
-            virtual_messages = self._couple_message(device_id, packet)
+            virtual_messages = (
+                [] if consumed else self._couple_message(device_id, packet)
+            )
         for virtual_message in virtual_messages:
             self._send_keyboard_message(virtual_message)
         self.router.process_message(device_id, logical_message)
