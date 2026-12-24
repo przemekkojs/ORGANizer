@@ -5,6 +5,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from PySide6.QtCore import QObject, Slot
 
 from organizer.models import (
     MidiControlAssignment,
@@ -13,7 +14,11 @@ from organizer.models import (
 )
 from organizer.services.organ_service import OrganService
 from organizer.ui.main_window import MainWindow
-from tests.test_midi_assignments import _controller_setup, _settle
+from tests.test_midi_assignments import (
+    _controller_setup,
+    _dispatch_assignment,
+    _settle,
+)
 
 
 @pytest.fixture
@@ -629,8 +634,8 @@ def test_loading_a_profile_assumes_the_tabs_off(rig, tmp_path, load):
     rig.midi.poll_messages()
     voice = rig.organ.state.voices[rig.voice.voice_id]
     assert sent == ([[0xC0, 5]] if voice.is_enabled else [])
-    assert rig.midi._switch_output._tabs[
-        ("controller-a", rig.voice_control)][-1] is voice.is_enabled
+    assert rig.midi._switch_output._tabs.get(
+        ("controller-a", 1, 5), False) is voice.is_enabled
     if load == "reload":
         assert voice.is_enabled
 
@@ -643,3 +648,134 @@ def test_panic_turns_a_typed_lamp_off(rig):
     rig.midi.poll_messages()
     rig.midi.panic_registers()
     assert _port(rig).sent[-1] == [0xB0, 20, 0]
+
+
+# -- a late host mirror -------------------------------------------------------
+
+
+def test_late_host_mirror_does_not_make_two_typed_generals_oscillate(tmp_path):
+    setup = _controller_setup(tmp_path, harness=False)
+    window = setup.window
+    window._control_panels = MainWindow._control_panels
+    window._refresh = lambda *panels: None
+    window._sync_cancelers = lambda: None
+
+    class Receiver(QObject):
+        @Slot(str, object, bool, object)
+        def receive(self, *args):
+            _dispatch_assignment(window, *args)
+
+    receiver = Receiver()  # queued to the UI thread, as in the app
+    setup.midi.assignment_message_received.connect(receiver.receive)
+    second = setup.organ.create_general("Two")
+    for note, general in ((5, setup.general), (6, second)):
+        setup.organ.set_midi_assignment(
+            midi_control_id("general", general.general_id),
+            _switch("momentary-note", 2, 56 + note, input_channel=1,
+                    number=note, host_confirms=True))
+    setup.midi.refresh_engine_routes()
+    setup.connect()
+    driver = setup.midi.driver
+    enqueue = driver._enqueue_input
+    timers = []
+
+    def delayed(item):
+        if item[0] != "input_port":  # only the host's mirror is late
+            return enqueue(item)
+        timer = threading.Timer(0.06, enqueue, (item,))
+        timers.append(timer)
+        timer.start()
+
+    driver._enqueue_input = delayed
+    host = setup.rtmidi.outputs_opened_on(HOST_OUT)[0].sent
+    port = setup.devices["a"].input_endpoint._port
+
+    def run(seconds):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            setup.midi.poll_messages()
+            setup.app.processEvents()
+            time.sleep(0.002)
+
+    try:
+        before = len(host)
+        port.fire([0x90, 5, 100])
+        run(0.03)
+        port.fire([0x90, 6, 100])
+        run(0.5)
+        settled = len(host)
+        run(0.3)
+        assert len(host) == settled, "the generals keep switching each other"
+        assert settled - before <= 4
+        assert setup.organ.active_general_id == second.general_id
+    finally:
+        driver._enqueue_input = enqueue
+        for timer in timers:
+            timer.cancel()
+        setup.midi.shutdown()
+
+
+# -- a tab pressed during Detect ----------------------------------------------
+
+
+def _scan_press(rig, message, cancel=False):
+    """Detect on controller a, whose tab the user presses."""
+    def ports():
+        return rig.rtmidi.inputs_opened_on("Controller A")
+
+    opened = len(ports())
+    assert rig.midi.scan_for_control_assignment(rig.voice_control)
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline and (
+        len(ports()) == opened or ports()[-1].callback is None
+    ):
+        time.sleep(0.002)
+    ports()[-1].fire(list(message))  # the scan hears it ...
+    rig.devices["a"].input_endpoint._port.fire(list(message))  # ... and so
+    # does the registered device, whose queue the next poll reads
+    time.sleep(0.1)  # the scanner hears it; the UI has not run yet
+    if cancel:
+        rig.midi.cancel_automatic_scan()
+    rig.midi._pool.waitForDone(2000)
+    _settle(rig.app)
+    rig.midi.poll_messages()
+    _settle(rig.app)
+
+
+def _programs(rig):
+    return [message for message in _port(rig).sent if message[0] == 0xC0]
+
+
+def _poll(rig):
+    rig.midi.poll_messages()
+    _settle(rig.app)
+
+
+def test_tab_pressed_while_detecting_a_new_assignment_is_turned_back(rig):
+    rig.assign(rig.general_control, _switch("cc"))  # keeps a connected
+    rig.connect()
+    _scan_press(rig, [0xC0, 5])
+    rig.assign(rig.voice_control, _switch("toggle-program", number=5))
+    _poll(rig)
+    _poll(rig)
+    assert _programs(rig) == [[0xC0, 5]]
+    assert not rig.voice.enabled
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_detect_press_on_an_existing_toggling_tab_counts_once(rig, cancel):
+    rig.assign(rig.voice_control, _switch("toggle-program", number=5))
+    rig.connect()
+    _scan_press(rig, [0xC0, 5], cancel=cancel)
+    _poll(rig)
+    assert rig.emitted == [] and not rig.voice.enabled
+    assert _programs(rig) == [[0xC0, 5]]
+
+
+def test_detected_press_is_ignored_by_a_momentary_assignment(rig):
+    rig.assign(rig.general_control, _switch("cc"))
+    rig.connect()
+    _scan_press(rig, [0xC0, 5])
+    rig.assign(rig.voice_control, _switch("momentary-program", number=5))
+    _poll(rig)
+    assert _programs(rig) == []

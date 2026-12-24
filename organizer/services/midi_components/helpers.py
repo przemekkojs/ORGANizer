@@ -8,6 +8,9 @@ from midi.switches import (
     encode,
 )
 
+# Sent before a program change; the program change is the switch.
+_BANK_SELECT_CCS = (0, 32)
+
 _DETECTED_NAMES = {
     "note_on": "note",
     "note_off": "note",
@@ -37,13 +40,20 @@ def matches_scan(
     message: list[int],
     message_kind: str,
     decoder: SwitchDecoder | None = None,
+    ignored_ccs: set[int] | None = None,
 ) -> list[int] | None:
     """What a scan of ``message_kind`` reports for ``message``, else None.
 
-    ``"switch"`` needs the ``decoder`` of the endpoint the message came from;
-    a completed NRPN is reported as its three CC messages."""
+    ``"switch"`` needs the ``decoder`` and ``ignored_ccs`` of the endpoint the
+    message came from (the set starts with the CCs of its pedals and gains
+    every CC seen to send a value in between); a completed NRPN is reported as
+    its three CC messages."""
     if message_kind == "switch":
-        return _switch_match(message, decoder or SwitchDecoder())
+        return _switch_match(
+            message,
+            decoder or SwitchDecoder(),
+            set() if ignored_ccs is None else ignored_ccs,
+        )
     if message_kind == "any":
         return message if message else None
     if len(message) < 3:
@@ -63,7 +73,7 @@ def matches_scan(
 
 
 def _switch_match(
-    message: list[int], decoder: SwitchDecoder
+    message: list[int], decoder: SwitchDecoder, ignored_ccs: set[int]
 ) -> list[int] | None:
     """A press or a value a switch type reads: note on, CC 127 or 0, NRPN,
     program change or SysEx."""
@@ -72,9 +82,15 @@ def _switch_match(
         return None
     if event.kind == "note_on" and event.value == 0:
         return None
-    if event.kind == "cc" and event.value not in (ON_VALUE, OFF_VALUE):
-        return None
+    if event.kind == "cc":
+        if event.value not in (ON_VALUE, OFF_VALUE):
+            ignored_ccs.add(event.number)  # a pedal or knob, not a switch
+            return None
+        if event.number in ignored_ccs or event.number in _BANK_SELECT_CCS:
+            return None
     if event.kind == "nrpn":
+        if event.value not in (ON_VALUE, OFF_VALUE):
+            return None
         parts = encode("nrpn", event.channel, event.number, True)
         parts[-1][2] = event.value
         return [byte for part in parts for byte in part]

@@ -377,3 +377,37 @@ def test_service_refusals_reach_the_caller(setup, dialog):
     _detect(dialog, [0xB0, 11, 127])
     with pytest.raises(ValueError, match="CC 11 is used by Box"):
         setup.organ.set_midi_assignment(setup.control_id, dialog.assignment())
+
+
+@pytest.mark.parametrize("messages, expected", [
+    # a pedal: its end values follow a value in between
+    ([[0xB0, 11, 64], [0xB0, 11, 127], CC], CC),
+    ([[0xB0, 11, 3], [0xB1, 11, 0], CC], CC),
+    # bank select before a program change
+    ([[0xB0, 0, 0], [0xB0, 32, 0], PROGRAM], PROGRAM),
+    ([[0xB0, 0, 127], [0xB0, 32, 127], PROGRAM], PROGRAM),
+    # an NRPN value in between
+    ([[0xB2, 99, 70], [0xB2, 98, 40], [0xB2, 6, 64], [0xB2, 6, 127]], NRPN),
+])
+def test_scan_skips_pedals_and_bank_select(messages, expected):
+    decoder, ignored = SwitchDecoder(), set()
+    reported = [
+        matches_scan(message, "switch", decoder, ignored)
+        for message in messages
+    ]
+    assert [item for item in reported if item] == [expected]
+
+
+@pytest.mark.parametrize("kind", ["Swell", "Crescendo", "General Swell"])
+def test_scan_skips_the_pedals_of_the_device(setup, kind):
+    if kind == "General Swell":
+        setup.organ.add_general_swell("All", "controller-a", 11)
+    else:
+        setup.organ.add_controller(kind, "Box", "controller-a", 11)
+    a, b = "Controller A", "Controller B"
+    results = _scan(setup, [(a, [0xB0, 11, 127]), (a, [0xB0, 11, 0]),
+                            (a, PROGRAM)])
+    assert [(r[1].name, r[2]) for r in results] == [(a, PROGRAM)]
+    # the same CC of another device is not that pedal
+    results = _scan(setup, [(b, [0xB0, 11, 127])])
+    assert [r[2] for r in results] == [[0xB0, 11, 127]]

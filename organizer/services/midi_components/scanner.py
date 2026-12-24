@@ -13,9 +13,10 @@ from midi import (
     MidiEndpointDirection,
     MidiEndpointInfo,
 )
+from midi.constants import PROGRAM_CHANGE, STATUS_CHANNEL_MASK, STATUS_COMMAND_MASK
 from midi.switches import SwitchDecoder
 from midi.traffic import describe_endpoint, log_rx
-from organizer.models import OrganState
+from organizer.models import OrganState, is_assigned
 from organizer.services.midi_components.context import MidiContext
 from organizer.services.midi_components.endpoints import EndpointManager
 from organizer.services.midi_components.helpers import (
@@ -280,9 +281,40 @@ class DeviceScanner:
         with self._lock:
             return owning_profile_id(self._infos, device_id)
 
+    def _pedal_ccs(
+        self, endpoints: list[MidiDeviceInfo]
+    ) -> dict[str, set[int]]:
+        """Per endpoint, the CCs of the swells and the Crescendo on it."""
+        state = self.organ_service.state
+        pedals = [
+            pedal
+            for pedal in (state.crescendo, *state.swells, *state.general_swells)
+            if pedal is not None and is_assigned(pedal.device_id)
+        ]
+        with self._lock:
+            infos = self._infos.copy()
+        for info in endpoints:
+            infos.setdefault(info.device_id, info)
+        return {
+            info.device_id: {
+                pedal.cc
+                for pedal in pedals
+                if owning_profile_id(infos, pedal.device_id)
+                == owning_profile_id(infos, info.device_id)
+            }
+            for info in endpoints
+        }
+
     def _wait_for_message(
-        self, cancel_event: threading.Event, *, message_kind: str
+        self,
+        cancel_event: threading.Event,
+        *,
+        message_kind: str,
+        programs: list[tuple[MidiDeviceInfo, int, int]] | None = None,
     ) -> tuple[MidiDeviceInfo, list[int]] | None:
+        """The first message of ``message_kind``. A switch scan also lists in
+        ``programs`` every program change heard as (endpoint, channel, program):
+        those presses happened even if the scan is then cancelled."""
         infos = self.driver.available_devices()
         detected: queue.Queue[tuple[MidiDeviceInfo, list[int]]] = queue.Queue(
             maxsize=1
@@ -294,14 +326,28 @@ class DeviceScanner:
             registered_devices = self._devices.copy()
         # NRPNs arrive in parts, assembled per endpoint.
         decoders: dict[str, SwitchDecoder] = {}
+        ignored_ccs = (
+            self._pedal_ccs(infos) if message_kind == "switch" else {}
+        )
 
         def record_message(endpoint: MidiDeviceInfo, message: list[int]) -> None:
             if cancel_event.is_set():
                 return
             decoder = decoders.setdefault(endpoint.device_id, SwitchDecoder())
-            match = _matches_scan(message, message_kind, decoder)
+            match = _matches_scan(
+                message, message_kind, decoder,
+                ignored_ccs.get(endpoint.device_id))
             if match is None:
                 return
+            if (
+                programs is not None
+                and match[0] & STATUS_COMMAND_MASK == PROGRAM_CHANGE
+            ):
+                programs.append((
+                    endpoint,
+                    (match[0] & STATUS_CHANNEL_MASK) + 1,
+                    match[1],
+                ))
 
             try:
                 detected.put_nowait((endpoint, list(match)))

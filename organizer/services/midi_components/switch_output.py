@@ -69,8 +69,8 @@ class SwitchOutputSync:
         self._clock = clock
         # (device, control) -> the lamp message last sent and its state.
         self._lamps: dict[tuple[str, str], tuple] = {}
-        # (device, control) -> (channel, program, assumed tab position).
-        self._tabs: dict[tuple[str, str], tuple[int, int, bool]] = {}
+        # (device, channel, program) -> the assumed position of that tab.
+        self._tabs: dict[tuple[str, int, int], bool] = {}
         # control -> deadline of the wait for its pressed change.
         self._held: dict[str, float] = {}
 
@@ -99,13 +99,19 @@ class SwitchOutputSync:
         assignment = self._organ.state.midi_assignments.get(control_id)
         if assignment is None or assignment.is_plain:
             return
-        key = (self._owner(device_id), control_id)
-        self._lamps.pop(key, None)  # the press may change nothing: show again
+        device_id = self._owner(device_id)
+        # The press may change nothing: show the lamp again.
+        self._lamps.pop((device_id, control_id), None)
         tab = _tab(assignment)
         if tab is not None:
-            self._tabs[key] = (*tab, not self._position(key, tab))
+            self._flip((device_id, *tab))
         if control_id not in _BUTTONS:
             self._held[control_id] = self._clock() + HOLD_TIMEOUT
+
+    def detected(self, device_id: str, channel: int, program: int) -> None:
+        """A program change heard by Detect: if it is a toggling tab (now, or
+        once the assignment is saved) the press has moved it."""
+        self._flip((self._owner(device_id), channel, program))
 
     def pulse(self, control_id: str) -> None:
         """Action buttons: the lamp goes on, then off."""
@@ -145,9 +151,8 @@ class SwitchOutputSync:
         return list(dict.fromkeys(
             owners[item] for item in assignment.device_ids or ()))
 
-    def _position(self, key: tuple[str, str], tab: tuple[int, int]) -> bool:
-        known = self._tabs.get(key)
-        return known is not None and known[:2] == tab and known[2]
+    def _flip(self, position: tuple[str, int, int]) -> None:
+        self._tabs[position] = not self._tabs.get(position, False)
 
     def _waiting(self, control_id: str) -> bool:
         deadline = self._held.get(control_id)
@@ -167,10 +172,11 @@ class SwitchOutputSync:
         for device_id in self._devices(assignment, owners):
             key = (device_id, control_id)
             if tab is not None:
-                if self._position(key, tab) != on and self._emit(
+                position = (device_id, *tab)
+                if self._tabs.get(position, False) != on and self._emit(
                     device_id, [program_change(*tab)]
                 ):
-                    self._tabs[key] = (*tab, on)
+                    self._tabs[position] = on
             elif lamp is not None and self._lamps.get(key) != (lamp, on):
                 if self._emit(device_id, encode(*lamp, on)):
                     self._lamps[key] = (lamp, on)

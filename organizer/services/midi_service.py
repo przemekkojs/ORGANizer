@@ -106,6 +106,8 @@ class MidiService(QObject):
         self._auto_scan_cancel: threading.Event | None = None
         self._infos = organ_service.device_infos.copy()
         self._assignment_scan_control_id: str | None = None
+        # Program changes heard by the running assignment scan.
+        self._scan_programs: list[tuple[MidiDeviceInfo, int, int]] = []
         self._feedback = AssignmentFeedback(
             self._ctx,
             assignment_scan_control_id=lambda: self._assignment_scan_control_id,
@@ -431,17 +433,28 @@ class MidiService(QObject):
         cancel_event = threading.Event()
         self._auto_scan_cancel = cancel_event
         self._assignment_scan_control_id = control_id
+        programs: list[tuple[MidiDeviceInfo, int, int]] = []
+        self._scan_programs = programs
         self._run_job(
             kind,
-            lambda: self._wait_for_message(cancel_event, message_kind="switch"),
+            lambda: self._wait_for_message(
+                cancel_event, message_kind="switch", programs=programs
+            ),
         )
         return True
 
     def cancel_automatic_scan(self) -> None:
         if self._auto_scan_cancel is not None:
             self._auto_scan_cancel.set()
+            self._drop_scanned_messages()
             self._assignment_scan_control_id = None
             self.status_changed.emit("Cancelling automatic MIDI scan...")
+
+    def _drop_scanned_messages(self) -> None:
+        """Read what devices sent while scanning before dispatch resumes, so a
+        scanned press does not also operate its current control."""
+        if self._assignment_scan_control_id is not None and not self._shut_down:
+            self.poll_messages()
 
     def set_combination_set_state(self, predicate: Callable[[], bool]) -> None:
         """Tell whether the Combinations Set mode is on (UI thread)."""
@@ -728,6 +741,15 @@ class MidiService(QObject):
         if kind == "rescan":
             # Notes pressed while the rescan reopened the inputs.
             self.note_inputs_reset.emit()
+        if kind == "control assignment scan":
+            self._drop_scanned_messages()
+            for info, channel, program in self._scan_programs:
+                # A cancelled scan has not recorded the endpoint.
+                infos = self._infos.copy()
+                infos.setdefault(info.device_id, info)
+                self._switch_output.detected(
+                    owning_profile_id(infos, info.device_id), channel, program)
+            self._scan_programs = []
         if error is not None:
             if kind == "control assignment scan":
                 self._assignment_scan_control_id = None
@@ -891,10 +913,14 @@ class MidiService(QObject):
         self._output._apply_couplers(state)
 
     def _wait_for_message(
-        self, cancel_event: threading.Event, *, message_kind: str
+        self,
+        cancel_event: threading.Event,
+        *,
+        message_kind: str,
+        programs: list[tuple[MidiDeviceInfo, int, int]] | None = None,
     ) -> tuple[MidiDeviceInfo, list[int]] | None:
         return self._scanner._wait_for_message(
-            cancel_event, message_kind=message_kind
+            cancel_event, message_kind=message_kind, programs=programs
         )
 
     def pulse_control_output(self, control_id: str) -> bool:

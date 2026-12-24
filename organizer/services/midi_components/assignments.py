@@ -331,7 +331,8 @@ class AssignmentFeedback:
         ``from_host``: a host message attributed to the device on its logical
         channel (``HOST`` when no device is on it). Only notes count, read as
         on/off; non-plain assignments match their host note whatever their
-        devices; tremolos are skipped (``host_message`` handles them)."""
+        devices; tremolos are skipped (``host_message`` handles them), and so
+        are controls the engine routes to the host."""
         if not from_host and self._take_echo(_DISPATCH, device_id, message):
             return
         if self._assignment_scan_control_id is not None:
@@ -389,9 +390,13 @@ class AssignmentFeedback:
                 matching.append((control_id, assignment, action))
         # The engine already applied (External/Apply) controls it routes with
         # this device as a confirmer; dispatching them again would re-request.
+        # A host message is also the engine's whenever it routes the control
+        # to the host: a late mirror of our own message would otherwise count
+        # as a new "on" (two exclusive Generals then switch for ever).
         matching = [
             item for item in matching
             if not self._engine_owns(item[0], device_id)
+            and not (from_host and self._engine_owns(item[0], HOST))
         ]
         if not from_host and any(
             assignment.type.startswith("momentary-")
