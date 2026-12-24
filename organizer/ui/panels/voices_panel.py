@@ -27,6 +27,7 @@ from organizer.models import (
 )
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
 from organizer.ui.dialogs.synth_params_dialog import SynthParamsDialog
+from organizer.ui.dialogs.tremolo_params_dialog import TremoloParamsDialog
 from organizer.ui.dialogs.voice_dialog import VoiceDialog
 from organizer.ui.widgets.console_toggle import SWITCHES, GroupSwitchTile
 from organizer.ui.widgets.safe_inputs import SafeSlider
@@ -120,10 +121,10 @@ class VoicesPanel:
         toggle = QCheckBox("Tremolo")
         toggle.setObjectName(f"tremolo-{keyboard.object_id}")
         toggle.setChecked(self.organ_service.tremolo_enabled(keyboard.object_id))
-        self._make_midi_assignable(
-            toggle,
-            midi_control_id("tremolo", keyboard.object_id),
-            f"{keyboard.name}: Tremolo",
+        toggle.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        toggle.customContextMenuRequested.connect(
+            lambda position, keyboard_id=keyboard.object_id, source=toggle:
+                self._tremolo_menu(keyboard_id, source.mapToGlobal(position))
         )
         toggle.toggled.connect(
             lambda enabled, keyboard_id=keyboard.object_id:
@@ -132,6 +133,59 @@ class VoicesPanel:
         self._tremolo_toggles.setdefault(keyboard.object_id, []).append(toggle)
         layout.addWidget(toggle)
         return section
+
+    def _tremolo_menu_actions(self, keyboard_id: str) -> list[str]:
+        actions = ["Assign MIDI..."]
+        # The parameters belong to the built-in engine only.
+        if self.sound_service.engine_mode in ("synth", "sampler"):
+            actions.append("Parameters...")
+        return actions
+
+    def _tremolo_menu(self, keyboard_id: str, position) -> None:
+        menu = QMenu(self)
+        menu.setObjectName("tremolo-menu")
+        for text in self._tremolo_menu_actions(keyboard_id):
+            menu.addAction(text)
+        chosen = menu.exec(position)
+        if chosen is not None:
+            self._run_tremolo_menu_action(keyboard_id, chosen.text())
+
+    def _run_tremolo_menu_action(self, keyboard_id: str, action: str) -> None:
+        if action == "Parameters...":
+            self._open_tremolo_params(keyboard_id)
+            return
+        keyboard = self._keyboard(keyboard_id)
+        if keyboard is not None:
+            self._open_midi_assignment(
+                midi_control_id("tremolo", keyboard_id), f"{keyboard.name}: Tremolo")
+
+    def _keyboard(self, keyboard_id: str) -> OrganKeyboard | None:
+        return next((item for item in self.organ_service.state.keyboards
+                     if item.object_id == keyboard_id), None)
+
+    def _open_tremolo_params(self, keyboard_id: str) -> None:
+        """One modeless dialog per keyboard; a second request raises the open one."""
+        dialog = self._tremolo_dialogs.get(keyboard_id)
+        if dialog is None:
+            keyboard = self._keyboard(keyboard_id)
+            if keyboard is None:
+                return
+            dialog = TremoloParamsDialog(
+                keyboard, self.organ_service, self.sound_service, self)
+            self._tremolo_dialogs[keyboard_id] = dialog
+            dialog.finished.connect(
+                lambda _result, identifier=keyboard_id:
+                    self._tremolo_dialogs.pop(identifier, None)
+            )
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def _close_stale_tremolo_dialogs(self) -> None:
+        """Close dialogs whose keyboard is gone or whose state was replaced."""
+        for keyboard_id in list(self._tremolo_dialogs):
+            if self._tremolo_dialogs[keyboard_id].stale:
+                self._tremolo_dialogs.pop(keyboard_id).close()
 
     def _tremolo_toggled(self, keyboard_id: str, enabled: bool) -> None:
         """Model-only: applies at once (assignment feedback is the service's)."""
