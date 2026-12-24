@@ -268,6 +268,7 @@ class EndpointManager:
             self.driver.unregister_device(device_id)
             self._devices.pop(device_id, None)
         self._clear_reserved_channel_reservations()
+        self._clear_reservations_of_keyboard_channels()
         registered_ids = {item.device_id for item in self.driver.devices}
         # Devices without a keyboard move out of the keyboards' way first.
         primary = {item.device_id for item in self.organ_service.state.keyboards}
@@ -351,6 +352,20 @@ class EndpointManager:
                     else self._owning_profile_id(device_id)
                 )
         return {item for item in assigned if is_assigned(item)}
+
+    def _clear_reservations_of_keyboard_channels(self) -> None:
+        """A channel written down for a device that is not registered must not
+        block the keyboard that has that channel now."""
+        keyboards = self.organ_service.state.keyboards
+        own: dict[str, int] = {}
+        for keyboard in keyboards:
+            own.setdefault(keyboard.device_id, keyboard.channel)
+        taken = {keyboard.channel for keyboard in keyboards}
+        registered = {item.device_id for item in self.driver.devices}
+        for device_id, channel in self.driver.reserved_channels.items():
+            if (device_id not in registered and channel in taken
+                    and own.get(device_id) != channel):
+                self.driver.clear_channel_reservation(device_id)
 
     def _clear_reserved_channel_reservations(self) -> None:
         combination = self.organ_service.state.combinations

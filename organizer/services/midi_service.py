@@ -435,7 +435,7 @@ class MidiService(QObject):
         self._auto_scan_cancel = cancel_event
         self._run_job(
             kind,
-            lambda: self._wait_for_message(cancel_event, message_kind="note"),
+            lambda: self._wait_for_message(cancel_event, message_kind="note on"),
         )
         return True
 

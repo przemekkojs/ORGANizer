@@ -216,3 +216,18 @@ def test_a_keyboard_channel_taken_from_a_controller_moves_the_controller(rig):
     assert b.channel == 2 and errors == []
     assert midi.driver.assignments["Pads"] == 2
     assert midi.driver.assignments["Box"] != 2
+
+
+def test_a_stale_reservation_does_not_block_a_moved_keyboard(rig):
+    organ, midi = rig
+    errors = []
+    midi.error_occurred.connect(errors.append)
+    organ.add_keyboard("A", "Manual", "Keys")
+    b = organ.add_keyboard("B", "Manual", "Keys")
+    # A device used earlier still has channel 2 written down.
+    midi.driver._preferences["Old"] = {"channel": 2}
+    organ.set_keyboard_inputs(b.object_id, [KeyboardInput("Pads")])
+    sync(midi)
+    assert errors == []
+    assert midi.driver.assignments["Pads"] == b.channel == 2
+    assert midi.driver.reserved_channels.get("Old") != 2

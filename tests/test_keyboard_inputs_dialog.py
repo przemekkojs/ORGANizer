@@ -114,9 +114,9 @@ def test_a_removed_device_stays_in_its_row(window):
 def test_note_scan_reports_a_key_press_only(window):
     from organizer.services.midi_components.helpers import matches_scan
 
-    assert matches_scan([0x90, 60, 1], "note") == [0x90, 60, 1]
-    assert matches_scan([0x80, 60, 0], "note") is None
-    assert matches_scan([0x90, 60, 0], "note") is None
+    assert matches_scan([0x90, 60, 1], "note on") == [0x90, 60, 1]
+    assert matches_scan([0x80, 60, 0], "note on") is None
+    assert matches_scan([0x90, 60, 0], "note on") is None
 
 
 def test_card_shows_the_inputs_and_applies_the_dialog(window, monkeypatch):
