@@ -502,3 +502,144 @@ def test_note_with_output_override_reaches_the_virtual_output(rig):
     rig.midi.driver.add_virtual_note_listener(lambda *event: notes.append(event))
     rig.fire([0x90, 40, 100])
     assert [event[1] for event in notes] == [40]
+
+
+# -- MIDI OUT of the new types -------------------------------------------------
+
+
+def _port(rig, name="a"):
+    return rig.devices[name].output_endpoint._port
+
+
+def test_echo_of_typed_feedback_is_absorbed_and_not_forwarded(rig):
+    rig.assign(rig.voice_control, _switch("momentary-cc"))
+    rig.connect()
+    rig.fire([0xB0, 20, 127])
+    rig.fire([0x90, 1, 0])  # any later poll: the apply has arrived
+    assert rig.voice.enabled
+    assert _port(rig).sent[-1] == [0xB0, 20, 127]
+    emitted = len(rig.emitted)
+    rig.clock.now += 0.1
+    rig.fire([0xB0, 20, 127])  # the echo
+    assert len(rig.emitted) == emitted and rig.voice.enabled
+    assert not any(m[1] == 20 and m[0] & 0xF0 == 0xB0 for m in rig.host_sent())
+    rig.clock.now += 0.3
+    rig.fire([0xB0, 20, 127])  # a real press
+    assert len(rig.emitted) == emitted + 1 and not rig.voice.enabled
+
+
+def test_tab_press_is_not_answered_and_its_echo_does_not_loop(rig):
+    rig.assign(rig.voice_control, _switch("toggle-program", number=5))
+    rig.connect()
+    rig.send([0xC0, 5])
+    for _ in range(3):
+        rig.midi.poll_messages()
+        _settle(rig.app)
+    assert rig.voice.enabled
+    assert _port(rig).sent == []
+    rig.organ.set_voice_enabled(rig.voice.voice_id, False)
+    _settle(rig.app)
+    rig.midi.poll_messages()
+    assert _port(rig).sent == [[0xC0, 5]]
+    rig.clock.now += 0.1
+    rig.fire([0xC0, 5])  # the console echoes its tab
+    assert not rig.voice.enabled
+    assert _port(rig).sent == [[0xC0, 5]]
+
+
+def test_tab_is_not_flipped_back_between_press_and_apply(rig):
+    rig.assign(rig.voice_control, _switch("toggle-program", number=5))
+    rig.connect()
+    rig.devices["a"].input_endpoint._port.fire([0xC0, 5])
+    deadline = time.monotonic() + 1
+    while rig.devices["a"]._messages.empty() and time.monotonic() < deadline:
+        time.sleep(0.005)
+    rig.midi.poll_messages()  # dispatches and syncs before any queued apply
+    assert not rig.voice.enabled
+    assert _port(rig).sent == []
+    _settle(rig.app)
+    rig.midi.poll_messages()
+    assert rig.voice.enabled
+    assert _port(rig).sent == []
+
+
+def test_echo_read_late_by_the_ui_is_still_absorbed(rig):
+    rig.assign(rig.voice_control, _switch("toggle-program", number=5))
+    rig.connect()
+    rig.organ.set_voice_enabled(rig.voice.voice_id, True)
+    _settle(rig.app)
+    rig.midi.poll_messages()
+    assert _port(rig).sent == [[0xC0, 5]]
+    rig.devices["a"].input_endpoint._port.fire([0xC0, 5])
+    _settle(rig.app)  # the input thread saw it in time ...
+    rig.clock.now += 0.6  # ... but the UI was busy
+    rig.midi.poll_messages()
+    _settle(rig.app)
+    assert rig.emitted == [] and rig.voice.enabled
+
+
+def test_echo_equal_to_a_passing_note_input_does_not_reach_the_host(rig):
+    rig.organ.assign_keyboard(
+        rig.organ.state.keyboards[0].object_id, "controller-a", 1)
+    rig.assign(rig.voice_control, MidiControlAssignment(
+        1, 40, ["controller-a"], output=SwitchOutput("note", 1, 40)))
+    rig.connect()
+    notes = []
+    rig.midi.driver.add_virtual_note_listener(lambda *event: notes.append(event))
+    rig.organ.set_voice_enabled(rig.voice.voice_id, True)
+    _settle(rig.app)
+    rig.midi.poll_messages()
+    assert _port(rig).sent[-1] == [0x90, 40, 127]
+    rig.clock.now += 0.1
+    rig.fire([0x90, 40, 127])
+    assert notes == [] and rig.voice.enabled
+
+
+def test_combination_pulse_and_set_mode_reach_the_device(rig):
+    button = midi_control_id("combination", "next")
+    mode = midi_control_id("combination", "set")
+    rig.assign(button, _switch("cc"))
+    rig.assign(mode, _switch("cc", number=21))
+    rig.connect()
+    rig.midi.pulse_control_output(button)
+    rig.midi.request_control_state(mode, True)
+    assert _port(rig).sent == [
+        [0xB0, 20, 127], [0xB0, 20, 0], [0xB0, 21, 127]]
+
+
+@pytest.mark.parametrize("load", ["reload", "import"])
+def test_loading_a_profile_assumes_the_tabs_off(rig, tmp_path, load):
+    rig.assign(rig.voice_control, _switch("toggle-program", number=5))
+    rig.connect()
+    rig.organ.set_voice_enabled(rig.voice.voice_id, True)
+    _settle(rig.app)
+    rig.midi.poll_messages()
+    assert _port(rig).sent == [[0xC0, 5]]
+    if load == "reload":
+        rig.midi.reload_profile_devices()
+    else:
+        path = tmp_path / "exported.json"
+        rig.organ.export_configuration(path)
+        rig.midi.import_configuration(str(path))
+    rig.midi._pool.waitForDone(2000)
+    _settle(rig.app)
+    sent = []
+    rig.midi._switch_output._send = (
+        lambda device, message: sent.append(message) or True)
+    rig.midi.poll_messages()
+    voice = rig.organ.state.voices[rig.voice.voice_id]
+    assert sent == ([[0xC0, 5]] if voice.is_enabled else [])
+    assert rig.midi._switch_output._tabs[
+        ("controller-a", rig.voice_control)][-1] is voice.is_enabled
+    if load == "reload":
+        assert voice.is_enabled
+
+
+def test_panic_turns_a_typed_lamp_off(rig):
+    rig.assign(rig.voice_control, _switch("cc"))
+    rig.connect()
+    rig.organ.set_voice_enabled(rig.voice.voice_id, True)
+    _settle(rig.app)
+    rig.midi.poll_messages()
+    rig.midi.panic_registers()
+    assert _port(rig).sent[-1] == [0xB0, 20, 0]

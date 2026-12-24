@@ -67,6 +67,12 @@ HOST = "host"
 # A pulse's mirror comes back within milliseconds; keep the window short so a
 # device that does not mirror cannot swallow a real press right after.
 PULSE_ECHO_TIMEOUT = 0.25
+# How long the second reader of a recognised typed echo may take to see it
+# (the UI thread can stall well beyond the echo window itself).
+_ECHO_PICKUP_TIMEOUT = 5.0
+# The two readers of every device message.
+_FILTER = "filter"  # input thread: keep it away from the host
+_DISPATCH = "dispatch"  # UI thread: do not operate the control
 
 _NRPN_CCS = (NRPN_MSB_CC, NRPN_LSB_CC, DATA_MSB_CC, DATA_LSB_CC)
 
@@ -167,6 +173,13 @@ class AssignmentFeedback:
         # inputs that pass through anyway. Replaced as a whole on the UI
         # thread, only read by the input thread.
         self._filter: tuple[dict, dict] = ({}, {})
+        # Echoes expected of typed feedback, exact messages:
+        # [deadline, device IDs, message, readers still to see it].
+        # Its own lock: the input thread and every poll use it.
+        self._echoes: list[list] = []
+        self._echo_lock = threading.Lock()
+        # A device operated a switch of another type (before it is applied).
+        self.switch_pressed: Callable[[str, str], None] = lambda *_: None
         # Whether the Combinations Set mode is on (for switches that toggle it).
         self.combination_set_state: Callable[[], bool] = lambda: False
 
@@ -232,7 +245,10 @@ class AssignmentFeedback:
 
     def consumes(self, device_id: str, message: list[int]) -> bool:
         """Driver filter (input thread): the message belongs to a switch of
-        another type, so it is not a keyboard note."""
+        another type, so it is not a keyboard note; or it is the echo of
+        feedback sent to one."""
+        if self._take_echo(_FILTER, device_id, message):
+            return True
         taken, passed = self._filter
         if not taken:
             return False
@@ -241,6 +257,52 @@ class AssignmentFeedback:
             and not _takes(passed, signature, device_id)
             for signature in _signatures(message)
         )
+
+    # -- echoes of typed feedback ---------------------------------------------
+
+    def expect_echo(self, device_id: str, message: list[int]) -> None:
+        """``message`` is about to be sent to ``device_id``; absorb it if it
+        comes back within ``PULSE_ECHO_TIMEOUT``, on that device or on an
+        input-only device paired with it."""
+        infos = self._ctx.infos.copy()  # no context lock: called on polls
+        devices = {device_id} | {
+            item for item in infos
+            if owning_profile_id(infos, item) == device_id
+        }
+        with self._echo_lock:
+            self._echoes.append([
+                self._clock() + PULSE_ECHO_TIMEOUT, devices, list(message),
+                {_FILTER, _DISPATCH},
+            ])
+
+    def forget_echo(self, device_id: str, message: list[int]) -> None:
+        """The message expected last was not sent after all."""
+        with self._echo_lock:
+            for index in range(len(self._echoes) - 1, -1, -1):
+                _, devices, expected, _ = self._echoes[index]
+                if device_id in devices and expected == message:
+                    del self._echoes[index]
+                    return
+
+    def _take_echo(
+        self, reader: str, device_id: str, message: list[int]
+    ) -> bool:
+        if not self._echoes:
+            return False
+        with self._echo_lock:
+            now = self._clock()
+            self._echoes = [item for item in self._echoes if item[0] > now]
+            for item in self._echoes:
+                _, devices, expected, readers = item
+                if (reader in readers and device_id in devices
+                        and expected == message):
+                    readers.discard(reader)
+                    if readers:
+                        item[0] = now + _ECHO_PICKUP_TIMEOUT
+                    else:
+                        self._echoes.remove(item)
+                    return True
+        return False
 
     def reset_decoders(self) -> None:
         """Forget half-received NRPNs and bounce memory (inputs reopen)."""
@@ -270,6 +332,8 @@ class AssignmentFeedback:
         channel (``HOST`` when no device is on it). Only notes count, read as
         on/off; non-plain assignments match their host note whatever their
         devices; tremolos are skipped (``host_message`` handles them)."""
+        if not from_host and self._take_echo(_DISPATCH, device_id, message):
+            return
         if self._assignment_scan_control_id is not None:
             return
         # Decoded before any length check: a program change is two bytes.
@@ -366,6 +430,8 @@ class AssignmentFeedback:
             else:
                 enabled = action == "on"
             groups.setdefault(enabled, []).append(control_id)
+            if not from_host and not assignment.is_plain:
+                self.switch_pressed(device_id, control_id)
         for enabled, control_ids in groups.items():
             self._assignment_message_received(
                 device_id, message.copy(), enabled, control_ids

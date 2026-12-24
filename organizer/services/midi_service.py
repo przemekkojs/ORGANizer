@@ -36,7 +36,11 @@ from organizer.services.midi_components.engine_adapter import (
     EngineAdapter,
     voice_key,
 )
-from organizer.services.midi_components.scanner import DeviceScanner
+from organizer.services.midi_components.scanner import (
+    DeviceScanner,
+    owning_profile_id,
+)
+from organizer.services.midi_components.switch_output import SwitchOutputSync
 from organizer.services.midi_components.organ_output import OrganOutput
 from organizer.services.midi_components.helpers import (
     make_device as _make_device,
@@ -117,6 +121,18 @@ class MidiService(QObject):
                 else None
             ),
         )
+        # Lamps and tabs of the other message types.
+        self._switch_output = SwitchOutputSync(
+            organ_service,
+            self._send_switch,
+            self._feedback.expect_echo,
+            forget_echo=self._feedback.forget_echo,
+            # Lock-free, unlike ``_owning_profile_id``: used on every poll.
+            owner=lambda device_id: owning_profile_id(
+                self._infos.copy(), device_id),
+            clock=lambda: self._feedback._clock(),
+        )
+        self._feedback.switch_pressed = self._switch_output.pressed
         self._output = OrganOutput(
             self._ctx,
             send_cc=lambda device_id, cc, value: self._send_cc(
@@ -437,6 +453,7 @@ class MidiService(QObject):
     def reload_profile_devices(self) -> None:
         with self._lock:
             self._infos = self.organ_service.device_infos.copy()
+        self._switch_output.reset_positions()
         self.rescan()
 
     def sync_couplers(self, state: OrganState | None = None) -> None:
@@ -585,6 +602,7 @@ class MidiService(QObject):
         for control_id in tuple(state.midi_assignments):
             if control_id.partition(":")[0] in {"voice", "coupler", "tremolo"}:
                 self._feedback.send_state_feedback(control_id)
+        self._switch_output.sync()
 
     def panic_keyboards(self) -> None:
         """Panic: Note Off on every keyboard channel and note, immediately;
@@ -610,6 +628,7 @@ class MidiService(QObject):
     def request_control_state(self, control_id: str, enabled: bool) -> bool:
         """Request an assigned control's on/off state through the engine
         (feedback for UI-only controls such as the Combinations Set mode)."""
+        self._switch_output.set_state(control_id, enabled)
         if self._engine_adapter is None:
             return False
         return self._engine_adapter.request(
@@ -648,10 +667,23 @@ class MidiService(QObject):
             for message in device.get_messages():
                 self._emit_assignment_message(device.device_id, message)
                 self.message_received.emit(device.device_id, message)
+        self._switch_output.sync()
+
+    def _send_switch(self, device_id: str, message: list[int]) -> bool:
+        # Without the context lock: a rescan holds it for its whole run.
+        device = self._devices.get(device_id)
+        if device is None or not device.output_connected:
+            return False
+        try:
+            device.send_message(message)
+        except Exception:
+            return False
+        return True
 
     def import_configuration(self, path: str) -> None:
         self.organ_service.import_configuration(path)
         self._infos.update(self.organ_service.device_infos)
+        self._switch_output.reset_positions()
         self.rescan()
 
     def _begin_job(self, kind: str) -> bool:
@@ -868,10 +900,10 @@ class MidiService(QObject):
         Every confirmer of the control receives it (the engine has no
         per-device exclusion); returns False when the control is not routed.
         """
-        if (
-            self._engine_adapter is None
-            or control_id not in combination_controls()
-        ):
+        if control_id not in combination_controls():
+            return False
+        self._switch_output.pulse(control_id)
+        if self._engine_adapter is None:
             return False
         self._feedback.expect_pulse_echoes(control_id)
         return self._engine_adapter.pulse(control_id)

@@ -181,7 +181,10 @@ def encode(kind: str, channel: int, number: int, on: bool) -> list[list[int]]:
     """Messages that show a switch state; ``kind`` is "note", "cc" or "nrpn"."""
     value = ON_VALUE if on else OFF_VALUE
     if kind == "note":
-        return [encode_note(channel, number, on)]
+        message = encode_note(channel, number, on)
+        if on:
+            message[2] = ON_VALUE  # lamps: full velocity, unlike a key
+        return [message]
     if kind == "cc":
         return [encode_cc(channel, number, value)]
     if kind == "nrpn":
