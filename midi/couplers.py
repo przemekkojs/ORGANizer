@@ -10,6 +10,7 @@ from midi.constants import (
     STATUS_COMMAND_MASK,
 )
 from midi.device import MidiDevice
+from midi.zones import InputZone, targets as zone_targets
 
 
 def set_couple_up(driver: Any, device: MidiDevice | str, enabled: bool) -> None:
@@ -20,64 +21,124 @@ def set_couple_down(driver: Any, device: MidiDevice | str, enabled: bool) -> Non
     driver._set_coupling(device, "down", enabled)
 
 
+def _valid_shift(octave_shift: Any) -> None:
+    if (
+        not isinstance(octave_shift, int)
+        or isinstance(octave_shift, bool)
+        or not -MAX_MIDI_NOTE <= octave_shift <= MAX_MIDI_NOTE
+    ):
+        raise ValueError("Coupler octave shift must be between -127 and 127")
+
+
 def set_channel_couplers(
     driver: Any, couplers: Iterable[tuple[str, str, int]]
 ) -> None:
     """Set virtual routes as (output device, input device, semitone shift)."""
     normalized: list[tuple[str, str, int]] = []
-    seen: set[tuple[str, str, int]] = set()
     with driver._lock:
         for output_id, input_id, octave_shift in couplers:
             driver._require_device(output_id)
             driver._require_device(input_id)
-            if (
-                not isinstance(octave_shift, int)
-                or isinstance(octave_shift, bool)
-                or not -MAX_MIDI_NOTE <= octave_shift <= MAX_MIDI_NOTE
-            ):
-                raise ValueError("Coupler octave shift must be between -127 and 127")
-            route = (output_id, input_id, octave_shift)
-            if route not in seen:
-                normalized.append(route)
-                seen.add(route)
-        driver._channel_couplers = normalized
+            _valid_shift(octave_shift)
+            normalized.append((output_id, input_id, octave_shift))
+        driver._channel_couplers = list(dict.fromkeys(normalized))
+        driver._keyboard_couplers = None
         pending = retarget_held_notes(driver)
     for message in pending:
         driver._send_keyboard_message(message)
 
 
-def _held_outputs(driver: Any, key: tuple[str, int, int]) -> list[tuple[str, int]]:
-    """Output notes a held key should currently sound, own note included."""
-    device_id, _, note = key
-    if driver._channel_couplers is None:
-        notes = sorted({note, *driver._coupled_notes(device_id, note)})
-        return [(device_id, value) for value in notes]
-    routes = _routes_for(driver, device_id)
-    if not routes:
-        return []
-    return driver._channel_coupler_outputs(device_id, note, routes)
+def set_keyboard_couplers(
+    driver: Any, routes: Iterable[tuple[int, int, int]]
+) -> None:
+    """Set virtual routes as (output channel, input channel, semitone shift)."""
+    normalized: list[tuple[int, int, int]] = []
+    with driver._lock:
+        for output_channel, input_channel, octave_shift in routes:
+            driver._validate_channel(output_channel)
+            driver._validate_channel(input_channel)
+            _valid_shift(octave_shift)
+            normalized.append((output_channel, input_channel, octave_shift))
+        driver._keyboard_couplers = list(dict.fromkeys(normalized))
+        driver._channel_couplers = None
+        pending = retarget_held_notes(driver)
+    for message in pending:
+        driver._send_keyboard_message(message)
 
 
-def _routes_for(driver: Any, device_id: str) -> list[tuple[str, int]]:
+def set_input_zones(driver: Any, zones: Iterable[InputZone]) -> None:
+    """Replace the input zones; held keys move to their new targets."""
+    grouped: dict[str, list[InputZone]] = {}
+    for zone in zones:
+        grouped.setdefault(zone.device_id, []).append(zone)
+    with driver._lock:
+        if grouped == driver._input_zones:
+            return
+        driver._input_zones = grouped
+        pending = retarget_held_notes(driver)
+    for message in pending:
+        driver._send_keyboard_message(message)
+
+
+def _coupling(driver: Any) -> bool:
+    return (
+        driver._channel_couplers is not None
+        or driver._keyboard_couplers is not None
+    )
+
+
+def _channel_routes(driver: Any) -> list[tuple[int, int, int]]:
+    """Coupler routes as (output channel, input channel, semitones)."""
+    if driver._keyboard_couplers is not None:
+        return driver._keyboard_couplers
+    channels = driver._channels
     return [
-        (output_id, octave_shift)
+        (channels[output_id], channels[input_id], octave_shift)
         for output_id, input_id, octave_shift in driver._channel_couplers or ()
-        if input_id == device_id
+        if output_id in channels and input_id in channels
     ]
 
 
+def _source_notes(
+    driver: Any, key: tuple[str, int, int]
+) -> list[tuple[int, int]]:
+    """The (keyboard channel, note) pairs a physical key plays by itself."""
+    device_id, physical_channel, note = key
+    zones = driver._input_zones.get(device_id)
+    if zones is not None:
+        return zone_targets(zones, device_id, [NOTE_ON | physical_channel, note, 0])
+    channel = driver._channels[device_id]
+    if not _coupling(driver):
+        channel = driver.channel_mapping_strategy.to_logical_channel(
+            device_id, physical_channel, channel
+        ) + 1
+    return [(channel, note)]
+
+
+def _held_outputs(driver: Any, key: tuple[str, int, int]) -> list[tuple[int, int]]:
+    """Output (channel, note) pairs a held key should currently sound."""
+    device_id = key[0]
+    outputs: list[tuple[int, int]] = []
+    for channel, note in _source_notes(driver, key):
+        if not _coupling(driver):
+            notes = sorted({note, *driver._coupled_notes(device_id, note)})
+            outputs.extend((channel, value) for value in notes)
+            continue
+        routes = [
+            (output, shift)
+            for output, source, shift in _channel_routes(driver)
+            if source == channel
+        ]
+        if routes:
+            outputs.extend(driver._channel_coupler_outputs(channel, note, routes))
+    return list(dict.fromkeys(outputs))
+
+
 def _note_message(
-    driver: Any,
-    key: tuple[str, int, int],
-    output: tuple[str, int],
-    command: int,
-    velocity: int,
+    output: tuple[int, int], command: int, velocity: int
 ) -> list[int]:
-    device_id, channel, _ = key
-    output_id, note = output
-    if driver._channel_couplers is None:
-        return driver._map_to_logical(device_id, [command | channel, note, velocity])
-    return [command | (driver._channels[output_id] - 1), note, velocity]
+    channel, note = output
+    return [command | (channel - 1), note, velocity]
 
 
 def couple_message(driver: Any, device_id: str, message: list[int]) -> list[list[int]]:
@@ -98,57 +159,46 @@ def couple_message(driver: Any, device_id: str, message: list[int]) -> list[list
         started = driver._note_holds.press(
             key, velocity, _held_outputs(driver, key)
         )
-        return [
-            _note_message(driver, key, output, NOTE_ON, velocity)
-            for output in started
-        ]
+        return [_note_message(output, NOTE_ON, velocity) for output in started]
 
     released = driver._note_holds.release(key)
     if released is not None:
         _, stopped = released
     else:  # Note Off for a key we never saw pressed
         stopped = _held_outputs(driver, key)
-    return [
-        _note_message(driver, key, output, command, velocity) for output in stopped
-    ]
+    return [_note_message(output, command, velocity) for output in stopped]
 
 
 def _plain_messages(
     driver: Any, device_id: str, message: list[int]
 ) -> list[list[int]]:
     status = message[0]
-    if driver._channel_couplers is None:
+    if not _coupling(driver):
         return [driver._map_to_logical(device_id, message.copy())]
-    routes = _routes_for(driver, device_id)
+    own = driver._channels[device_id]
+    routes = [o for o, source, _ in _channel_routes(driver) if source == own]
     if not routes:
         return []
-    outputs = [device_id]
-    for output_id, _ in routes:
-        if output_id not in outputs:
-            outputs.append(output_id)
     result = []
-    for output_id in outputs:
+    for channel in dict.fromkeys([own, *routes]):
         routed = message.copy()
         if 0x80 <= status < 0xF0:
-            routed[0] = (status & STATUS_COMMAND_MASK) | (
-                driver._channels[output_id] - 1
-            )
+            routed[0] = (status & STATUS_COMMAND_MASK) | (channel - 1)
         result.append(routed)
     return result
 
 
 def retarget_held_notes(driver: Any) -> list[list[int]]:
-    """Messages for held keys after couplers changed; caller holds the lock."""
+    """Messages for held keys after couplers or zones changed; caller holds
+    the lock."""
     stopped, started = driver._note_holds.retarget(
         lambda key: _held_outputs(driver, key)
     )
     messages = []
-    for key, _, outputs in stopped:
-        messages.extend(_note_message(driver, key, o, NOTE_OFF, 0) for o in outputs)
-    for key, press, outputs in started:
-        messages.extend(
-            _note_message(driver, key, o, NOTE_ON, press.velocity) for o in outputs
-        )
+    for _, _, outputs in stopped:
+        messages.extend(_note_message(o, NOTE_OFF, 0) for o in outputs)
+    for _, press, outputs in started:
+        messages.extend(_note_message(o, NOTE_ON, press.velocity) for o in outputs)
     return messages
 
 
@@ -173,17 +223,17 @@ def channel_couple_messages(
 
 def channel_coupler_outputs(
     driver: Any,
-    input_id: str,
+    input_channel: int,
     note: int,
-    routes: list[tuple[str, int]],
-) -> list[tuple[str, int]]:
-    outputs = [(input_id, note)]
+    routes: list[tuple[int, int]],
+) -> list[tuple[int, int]]:
+    outputs = [(input_channel, note)]
     seen = set(outputs)
-    for output_id, octave_shift in routes:
+    for output_channel, octave_shift in routes:
         shifted_note = note + octave_shift
         if not MIN_MIDI_NOTE <= shifted_note <= MAX_MIDI_NOTE:
             continue
-        output = (output_id, shifted_note)
+        output = (output_channel, shifted_note)
         if output not in seen:
             outputs.append(output)
             seen.add(output)
@@ -202,6 +252,6 @@ def set_coupling(
         target[device_id] = enabled
         driver._preferences[device_id][f"couple_{direction}"] = enabled
         driver._save_configuration()
-        pending = retarget_held_notes(driver) if driver._channel_couplers is None else []
+        pending = [] if _coupling(driver) else retarget_held_notes(driver)
     for message in pending:
         driver._send_keyboard_message(message)

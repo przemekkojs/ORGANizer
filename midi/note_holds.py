@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 PressKey = tuple[str, int, int]  # (device id, physical channel, note)
-Output = tuple[str, int]  # (output device id, note)
+Output = tuple[int, int]  # (output logical channel, note)
 
 
 @dataclass
@@ -66,17 +66,19 @@ class NoteHoldTracker:
                 started.append((key, press, self._acquire(added)))
         return stopped, started
 
-    def drop_device(self, device_id: str) -> None:
-        """Forget every press of ``device_id`` and its outputs without messages."""
+    def drop_device(self, device_id: str, channels: Iterable[int] = ()) -> None:
+        """Forget every press of ``device_id``, and the outputs of other presses
+        on ``channels``, without messages."""
         for key in [key for key in self._presses if key[0] == device_id]:
             for press in self._presses.pop(key):
                 self._drop(press.outputs)
+        channels = set(channels)
         for presses in self._presses.values():
             for press in presses:
-                gone = [out for out in press.outputs if out[0] == device_id]
+                gone = [out for out in press.outputs if out[0] in channels]
                 if gone:
                     self._drop(gone)
-                    press.outputs = [o for o in press.outputs if o[0] != device_id]
+                    press.outputs = [o for o in press.outputs if o not in gone]
 
     def clear(self) -> None:
         self._presses.clear()
