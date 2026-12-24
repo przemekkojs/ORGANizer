@@ -9,6 +9,7 @@ from organizer.models import (
     SwitchOutput,
     midi_control_id,
 )
+from organizer.services.midi_components import switch_output
 from organizer.services.midi_components.switch_output import (
     HOLD_TIMEOUT,
     SwitchOutputSync,
@@ -269,3 +270,29 @@ def test_general_state_is_followed(rig):
     assert rig.tick() == [[0xB0, 20, 0]]
     rig.organ.set_general_active(rig.general.general_id, True)
     assert rig.tick() == [[0xB0, 20, 127]]
+
+
+def test_sync_does_not_rebuild_lookups_per_assignment(rig, monkeypatch):
+    """Run on every UI poll: the cost must not grow with the lookups."""
+    calls = {"combination_controls": 0, "owner": 0}
+    original = switch_output.combination_controls
+
+    def counted():
+        calls["combination_controls"] += 1
+        return original()
+
+    def owner(device_id):
+        calls["owner"] += 1
+        return device_id
+
+    monkeypatch.setattr(switch_output, "combination_controls", counted)
+    rig.sync._owner = owner
+    for number, control_id in enumerate(
+        (rig.voice_control,
+         midi_control_id("general", rig.general.general_id),
+         midi_control_id("tremolo", rig.keyboard.object_id))
+    ):
+        rig.assign("cc", control_id, number=20 + number)
+    assert len(rig.tick()) == 3
+    assert calls["combination_controls"] <= 1
+    assert calls["owner"] == 1  # one assigned device, looked up once

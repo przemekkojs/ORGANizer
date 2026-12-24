@@ -25,6 +25,8 @@ from organizer.models import (
 # Longer than the engine's 1 s confirmation timeout, which normally ends a
 # hold; a request that gets no callback at all must not hold a tab for ever.
 HOLD_TIMEOUT = 2.0
+# Fixed set, and costly to build: not rebuilt on the poll path.
+_BUTTONS = frozenset(combination_controls())
 
 
 def _lamp(assignment: MidiControlAssignment) -> tuple[str, int, int] | None:
@@ -80,16 +82,17 @@ class SwitchOutputSync:
             in self._organ.state.midi_assignments.items()
             if not assignment.is_plain
             and assignment.device_ids
-            and control_id not in combination_controls()
+            and control_id not in _BUTTONS
         ]
         if not assignments:
             return
         states = self._states()
+        owners: dict[str, str] = {}  # a lookup copies the device profiles
         for control_id, assignment in assignments:
             state = states.get(control_id)
             if state is None or self._waiting(control_id):
                 continue
-            self._show(control_id, assignment, state)
+            self._show(control_id, assignment, state, owners)
 
     def pressed(self, device_id: str, control_id: str) -> None:
         """A device operated the control; call before the change is applied."""
@@ -101,7 +104,7 @@ class SwitchOutputSync:
         tab = _tab(assignment)
         if tab is not None:
             self._tabs[key] = (*tab, not self._position(key, tab))
-        if control_id not in combination_controls():
+        if control_id not in _BUTTONS:
             self._held[control_id] = self._clock() + HOLD_TIMEOUT
 
     def pulse(self, control_id: str) -> None:
@@ -112,7 +115,7 @@ class SwitchOutputSync:
         lamp = _lamp(assignment)
         if lamp is None:
             return
-        for device_id in self._devices(assignment):
+        for device_id in self._devices(assignment, {}):
             if self._emit(device_id, encode(*lamp, True) + encode(*lamp, False)):
                 self._lamps[(device_id, control_id)] = (lamp, False)
 
@@ -121,7 +124,7 @@ class SwitchOutputSync:
         assignment = self._organ.state.midi_assignments.get(control_id)
         if assignment is None or assignment.is_plain:
             return
-        self._show(control_id, assignment, bool(on))
+        self._show(control_id, assignment, bool(on), {})
 
     def reset_positions(self) -> None:
         """A profile was loaded: tabs are assumed off, lamps unknown."""
@@ -131,10 +134,16 @@ class SwitchOutputSync:
 
     # -- internals ------------------------------------------------------------
 
-    def _devices(self, assignment: MidiControlAssignment) -> list[str]:
-        """Profiles that own the outputs of the assigned devices."""
+    def _devices(
+        self, assignment: MidiControlAssignment, owners: dict[str, str]
+    ) -> list[str]:
+        """Profiles that own the outputs of the assigned devices; ``owners``
+        remembers the lookups of one pass."""
+        for item in assignment.device_ids or ():
+            if item not in owners:
+                owners[item] = self._owner(item)
         return list(dict.fromkeys(
-            self._owner(item) for item in assignment.device_ids or ()))
+            owners[item] for item in assignment.device_ids or ()))
 
     def _position(self, key: tuple[str, str], tab: tuple[int, int]) -> bool:
         known = self._tabs.get(key)
@@ -150,11 +159,12 @@ class SwitchOutputSync:
         return False
 
     def _show(
-        self, control_id: str, assignment: MidiControlAssignment, on: bool
+        self, control_id: str, assignment: MidiControlAssignment, on: bool,
+        owners: dict[str, str],
     ) -> None:
         tab = _tab(assignment)
         lamp = _lamp(assignment)
-        for device_id in self._devices(assignment):
+        for device_id in self._devices(assignment, owners):
             key = (device_id, control_id)
             if tab is not None:
                 if self._position(key, tab) != on and self._emit(
