@@ -213,3 +213,42 @@ def test_footage_falls_back_to_rank_harmonic():
     assert stop_footage(stop_named("Nasard 2 2/3", harmonics=[16])) == Fraction(8, 3)  # name wins
     assert stop_footage(stop_named("Doublette", harmonics=[None, 0, float("inf")])) is None
     assert stop_footage(stop_named("Doublette", harmonics=[32]), keys={}) is None
+
+
+def releases_of(tmp_path, limits):
+    """The layer of a one-pipe set whose releases have these limits (None = none)."""
+    odf = OdfBuilder()
+    odf.general()
+    odf.add("Division", division_id=1, name="D")
+    odf.add("Stop", stop_id=1, division_id=1, name="Flute 8")
+    odf.add("StopRank", stop_id=1, rank_id=1)
+    odf.add("Rank", rank_id=1, name="Flute")
+    odf.add("Pipe_SoundEngine01", pipe_id=1, rank_id=1, note=36)
+    odf.add("Pipe_SoundEngine01_Layer", layer_id=1, pipe_id=1)
+    for uid, limit in enumerate(limits, 1):
+        attrs = {} if limit is None else {"max_key_release_ms": limit}
+        odf.add("Pipe_SoundEngine01_ReleaseSample", uid=uid, layer_id=1, sample_id=uid, **attrs)
+        odf.add("Sample", sample_id=uid, package_id=1, path=f"{uid}.wav")
+    s = build_structure(read_definition(odf.write(tmp_path / "rel.xml")))
+    return stop(s, "Flute 8").keys[36][0].layers[0]
+
+
+def holds(layer):
+    return [r.max_hold_ms for r in layer.short_releases]
+
+
+def test_short_releases_are_kept_ascending(tmp_path):
+    layer = releases_of(tmp_path, [500, None, 150])
+    assert layer.release.max_hold_ms is None and layer.release.uid == 2
+    assert holds(layer) == [150, 500]
+
+
+def test_at_most_three_short_releases_spread_over_the_range(tmp_path):
+    layer = releases_of(tmp_path, [100, 200, 300, 400, 500, None])
+    assert holds(layer) == [100, 300, 500]
+
+
+def test_without_an_unlimited_release_the_longest_limit_is_the_release(tmp_path):
+    layer = releases_of(tmp_path, [800, 150, 150, 0])
+    assert layer.release.max_hold_ms == 800
+    assert [(r.max_hold_ms, r.uid) for r in layer.short_releases] == [(150, 2)]

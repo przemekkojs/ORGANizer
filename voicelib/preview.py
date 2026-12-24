@@ -218,13 +218,13 @@ def _voice(structure: OrganStructure, stop: StopInfo, keys, headers: _Headers,
         # noise is recorded without loops and releases
         if not stop.noise and not headers.info[attack.package_id, attack.path].loops:
             issues.add("no-loop", "the attack has no loop", attack.path)
-        if layer.release is None:
-            if not stop.noise:
-                issues.add("no-release", "a pipe layer has no release sample")
-        elif usable(layer.release.sample):
-            release = layer.release.sample
-            files.add((release.package_id, release.path))
-            ranges.add(_sample_range(headers, layer.release, frames, looped=False))
+        if layer.release is None and not stop.noise:
+            issues.add("no-release", "a pipe layer has no release sample")
+        for choice in (layer.release, *layer.short_releases):
+            if choice is not None and usable(choice.sample):
+                release = choice.sample
+                files.add((release.package_id, release.path))
+                ranges.add(_sample_range(headers, choice, frames, looped=False))
 
     if not layer_count:
         issues.add("no-attack", "no pipe of this stop can be played")
@@ -354,7 +354,8 @@ def build_preview(source: SampleSetSource, definition: Path, *,
     needed = dict.fromkeys(
         (choice.sample.package_id, choice.sample.path)
         for _, keys in candidates for _, layer in _layers(keys)
-        for choice in (layer.attack, layer.release) if choice is not None)
+        for choice in (layer.attack, layer.release, *layer.short_releases)
+        if choice is not None)
     headers = _Headers(source)
     for done, key in enumerate(needed, 1):
         cancel.check()

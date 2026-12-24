@@ -115,6 +115,13 @@ class ReleaseData(_Record):
 
 
 @dataclass(frozen=True)
+class HoldRelease(_Record):
+    max_hold_ms: int  # used when the key was held at most this long
+    release: ReleaseData
+    extra: dict = _extra()
+
+
+@dataclass(frozen=True)
 class LayerData(_Record):
     rank: str
     pipe_id: int
@@ -132,6 +139,7 @@ class LayerData(_Record):
     bits: int
     float_samples: bool
     generated: bool = False
+    releases_by_hold: tuple[HoldRelease, ...] = ()  # ascending; else `release`
     extra: dict = _extra()
 
 

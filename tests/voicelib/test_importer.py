@@ -488,3 +488,34 @@ def test_loop_lies_inside_the_attack(tmp_path, end_type, end, expected):
                               info={(901, "a.wav"): info})
     data = importer._attack(SimpleNamespace(attack=choice), copies)
     assert data.loop == expected and data.start == 500
+
+
+def test_short_releases_are_imported(mini_set, tmp_library):
+    rep = run(mini_set, tmp_library)
+    voice = voice_named(tmp_library, rep, "Principal 8")
+    layer = voice.keys[0].layers[0]
+    (short,) = layer.releases_by_hold
+    assert short.max_hold_ms == 300 and "/rel00300/" in short.release.file
+    assert "/rel00300/" not in layer.release.file
+    path = rep.voices[[v.name for v in rep.voices].index("Principal 8")].rel_path
+    tmp_library.audio_path(path, short.release.file).unlink()
+    assert tmp_library.missing_audio(path) == [short.release.file]
+
+
+def test_a_lost_short_release_leaves_the_long_one(mini_set, tmp_library):
+    pv = preview(mini_set)
+    source_file(mini_set, 901, "pipe/r1/rel00300/040.wav").write_bytes(b"broken")
+    rep = run_import(pv, choices(pv), tmp_library)
+    assert "unsupported-audio" in {p.code for p in rep.skipped}
+    voice = voice_named(tmp_library, rep, "Principal 8")
+    layer = next(k for k in voice.keys if k.key == 40).layers[0]
+    assert layer.releases_by_hold == () and "/rel/" in layer.release.file
+
+
+def test_a_lost_long_release_is_replaced_by_the_short_one(mini_set, tmp_library):
+    pv = preview(mini_set)
+    source_file(mini_set, 901, "pipe/r1/rel/040.wav").write_bytes(b"broken")
+    rep = run_import(pv, choices(pv), tmp_library)
+    voice = voice_named(tmp_library, rep, "Principal 8")
+    layer = next(k for k in voice.keys if k.key == 40).layers[0]
+    assert "/rel00300/" in layer.release.file and layer.releases_by_hold == ()

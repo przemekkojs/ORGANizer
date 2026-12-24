@@ -56,6 +56,7 @@ class ReleaseChoice:
     crossfade_ms: float | None
     auto_scale: bool
     phase_align: bool
+    max_hold_ms: float | None = None  # longest hold it is meant for
 
 
 @dataclass(frozen=True)
@@ -64,6 +65,7 @@ class LayerChoice:
     gain_db: float
     attack: AttackChoice | None
     release: ReleaseChoice | None
+    short_releases: tuple[ReleaseChoice, ...] = ()  # ascending max_hold_ms
 
 
 @dataclass(frozen=True)

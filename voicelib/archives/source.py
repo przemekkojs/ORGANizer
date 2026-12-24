@@ -30,7 +30,7 @@ def needed_files(structure: OrganStructure, perspective: str | None) -> set[tupl
         for pipes in keys.values():
             for pipe in pipes:
                 for layer in pipe.layers:
-                    for choice in (layer.attack, layer.release):
+                    for choice in (layer.attack, layer.release, *layer.short_releases):
                         if choice is not None:
                             found.add((choice.sample.package_id, choice.sample.path))
     return found

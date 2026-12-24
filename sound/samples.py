@@ -7,19 +7,31 @@ the file's own rate; ``loop = (start, end_exclusive)``.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from sound.sample_pitch import retune_cents
 from voicelib.library import Library
 from voicelib.pitch import SourceTuning
-from voicelib.voicefile import VoiceFile
+from voicelib.voicefile import ReleaseData, VoiceFile
 from voicelib.wav import UnsupportedAudio, WavInfo, read_wav_info
 
 LOOP_XFADE_MAX_MS = 100.0
 _PAGE = 4096
 
 Format = tuple[int, int, int, bool, int, int]  # data_offset, channels, bits, float, block_align, frames
+
+
+@dataclass(frozen=True)
+class ShortRelease:
+    """The release of a key held at most ``max_hold_ms``."""
+    max_hold_ms: int
+    path: str
+    format: Format
+    start: int
+    end: int
+    rate_mul: float
+    xfade_ms: float  # 0.0 = the engine's default
 
 
 @dataclass(frozen=True)
@@ -39,15 +51,18 @@ class SampleSpec:
     release_xfade_ms: float  # 0.0 = the engine's default; it clamps
     period: float | None
     storage_bits: int
+    short_releases: tuple[ShortRelease, ...] = ()  # ascending max_hold_ms
 
     def channels(self) -> int:
-        release = min(self.release_format[1], 2) if self.release_format else 0
-        return max(min(self.attack_format[1], 2), release)
+        formats = [self.attack_format, self.release_format,
+                   *(s.format for s in self.short_releases)]
+        return max(min(f[1], 2) for f in formats if f)
 
     def estimated_bytes(self) -> int:
         attack = max(0, self.attack_end - self.attack_start)
         release = max(0, self.release_end - self.release_start) if self.release_path else 0
         frames = 1 + attack + 3 + 1 + release + 3
+        frames += sum(1 + max(0, s.end - s.start) + 3 for s in self.short_releases)
         raw = frames * self.channels() * (self.storage_bits // 8) + 8
         return -(-raw // _PAGE) * _PAGE
 
@@ -62,6 +77,7 @@ class SampleSpec:
             "release_rate_mul": self.release_rate_mul,
             "release_xfade_ms": self.release_xfade_ms,
             "period": self.period, "storage_bits": self.storage_bits, "lock": lock,
+            "short_releases": [asdict(s) for s in self.short_releases],
         }
 
 
@@ -93,7 +109,8 @@ def _format(info: WavInfo) -> Format:
 
 
 def plan_voice(voice: VoiceFile, rel_path: str, library: Library, storage_bits: int,
-               header: Callable[[Path], WavInfo] = read_wav_info) -> VoicePlan:
+               header: Callable[[Path], WavInfo] = read_wav_info,
+               short_releases: bool = True) -> VoicePlan:
     cache: dict[Path, WavInfo | None] = {}
 
     def info_of(path: Path) -> WavInfo | None:
@@ -103,6 +120,18 @@ def plan_voice(voice: VoiceFile, rel_path: str, library: Library, storage_bits: 
             except (OSError, UnsupportedAudio, ValueError):
                 cache[path] = None
         return cache[path]
+
+    def release_of(release: ReleaseData, rate: int) -> ShortRelease | None:
+        """A recorded release as the engine takes it; None when unreadable."""
+        try:
+            path = library.audio_path(rel_path, release.file)
+        except ValueError:
+            return None
+        info = info_of(path)
+        if info is None:
+            return None
+        return ShortRelease(0, str(path), _format(info), release.start, release.end,
+                            info.sample_rate / rate, release.crossfade_ms or 0.0)
 
     keys: dict[int, tuple[LayerPlan, ...]] = {}
     dropped = False
@@ -131,30 +160,25 @@ def plan_voice(voice: VoiceFile, rel_path: str, library: Library, storage_bits: 
                 loop_start = loop_end = None
                 attack_end = attack.end
                 xfade = 0
-            release = layer.release
-            release_path = release_format = None
-            release_start = release_end = 0
-            rate_mul = 1.0
-            release_ms = 0.0
-            if release is not None:
-                try:
-                    rpath = library.audio_path(rel_path, release.file)
-                except ValueError:
-                    rpath = None
-                rinfo = info_of(rpath) if rpath is not None else None
-                if rinfo is not None:
-                    release_path = str(rpath)
-                    release_format = _format(rinfo)
-                    release_start, release_end = release.start, release.end
-                    rate_mul = rinfo.sample_rate / rate
-                    release_ms = release.crossfade_ms or 0.0
+            release = release_of(layer.release, rate) if layer.release is not None else None
+            short = []
+            for entry in layer.releases_by_hold if short_releases else ():
+                found = release_of(entry.release, rate)
+                if found is not None:
+                    short.append(replace(found, max_hold_ms=entry.max_hold_ms))
+            short.sort(key=lambda s: s.max_hold_ms)
+            if release is None and short:  # the longest one left takes its place
+                release = short.pop()
             period = None
             if layer.sounding_note is not None and layer.pitch_hz and layer.pitch_hz > 0:
                 period = rate / layer.pitch_hz
             spec = SampleSpec(
                 str(attack_path), _format(ainfo), attack.start, attack_end,
-                loop_start, loop_end, xfade, release_path, release_format,
-                release_start, release_end, rate_mul, release_ms, period, storage_bits)
+                loop_start, loop_end, xfade,
+                release.path if release else None, release.format if release else None,
+                release.start if release else 0, release.end if release else 0,
+                release.rate_mul if release else 1.0, release.xfade_ms if release else 0.0,
+                period, storage_bits, tuple(short))
             plans.append(LayerPlan(
                 spec, rate, layer.sounding_note, layer.gain_db,
                 retune_cents(layer.sounding_note, layer.nominal_hz, layer.pitch_hz,

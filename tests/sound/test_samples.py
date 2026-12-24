@@ -2,7 +2,7 @@ import dataclasses
 
 import pytest
 
-from sound.samples import SampleSpec, plan_voice
+from sound.samples import SampleSpec, ShortRelease, plan_voice
 
 
 def _plan(mini, name="Principal 8", bits=16, **kwargs):
@@ -74,6 +74,9 @@ def test_estimated_bytes_layout():
                       "r", (44, 2, 16, False, 4, 500), 0, 500, 1.0, 0.0, None, 16)
     assert spec.estimated_bytes() == 8192  # 4096-rounded (1508 * 4 + 8)
     assert spec.estimated_bytes() == -(-((1 + 1000 + 3 + 1 + 500 + 3) * 4 + 8) // 4096) * 4096
+    short = ShortRelease(150, "s", (44, 2, 16, False, 4, 2000), 0, 2000, 1.0, 0.0)
+    longer = dataclasses.replace(spec, short_releases=(short, short))
+    assert longer.estimated_bytes() == -(-((1508 + 2 * 2004) * 4 + 8) // 4096) * 4096
 
 
 def test_to_native_has_every_key_the_engine_reads(mini_library):
@@ -82,7 +85,8 @@ def test_to_native_has_every_key_the_engine_reads(mini_library):
     assert set(spec.to_native(True)) == {
         "attack_path", "attack_format", "attack_start", "attack_end", "loop_start", "loop_end",
         "loop_xfade", "release_path", "release_format", "release_start", "release_end",
-        "release_rate_mul", "release_xfade_ms", "period", "storage_bits", "lock"}
+        "release_rate_mul", "release_xfade_ms", "period", "storage_bits", "lock",
+        "short_releases"}
     assert spec.to_native(True)["lock"] is True
 
 
@@ -108,3 +112,37 @@ def test_plan_voice_sets_retune_for_a_mismatched_layer(mini_library):
     assert plan.keys[37][0].retune_cents == pytest.approx(180.0, abs=1e-6)
     assert plan.keys[38][0].retune_cents == 0.0
     assert plan.keys[36][0].retune_cents == 0.0
+
+
+def test_plan_carries_the_short_releases(mini_library):
+    voice, ref, plan = _plan(mini_library)
+    layer = next(k for k in voice.keys if k.key == 36).layers[0]
+    spec = plan.keys[36][0].spec
+    (short,) = spec.short_releases
+    assert short.max_hold_ms == 300 and "rel00300" in short.path
+    assert (short.start, short.end) == (layer.releases_by_hold[0].release.start,
+                                        layer.releases_by_hold[0].release.end)
+    assert short.rate_mul == 1.0 and short.format[5] > 0
+    (native,) = spec.to_native(True)["short_releases"]
+    assert native == {"max_hold_ms": 300, "path": short.path, "format": short.format,
+                      "start": short.start, "end": short.end, "rate_mul": 1.0,
+                      "xfade_ms": short.xfade_ms}
+
+
+def test_without_short_releases_the_spec_is_the_old_one(mini_library):
+    voice, ref, plan = _plan(mini_library)
+    _, _, off = _plan(mini_library, short_releases=False)
+    keys = tuple(dataclasses.replace(k, layers=tuple(
+        dataclasses.replace(l, releases_by_hold=()) for l in k.layers)) for k in voice.keys)
+    old = plan_voice(dataclasses.replace(voice, keys=keys), ref.rel_path, mini_library.library, 16)
+    assert off == old and off != plan
+    assert old.keys[36][0].spec.short_releases == ()
+
+
+def test_an_unreadable_short_release_is_left_out(mini_library):
+    from pathlib import Path
+    _, _, plan = _plan(mini_library)
+    Path(plan.keys[36][0].spec.short_releases[0].path).unlink()
+    _, _, again = _plan(mini_library)
+    assert again.keys[36][0].spec.short_releases == ()
+    assert again.keys[36][0].spec.release_path == plan.keys[36][0].spec.release_path

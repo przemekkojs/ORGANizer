@@ -21,6 +21,8 @@ PalletWalker = Callable[[OdfDocument], dict[int, dict[int, list[int]]]]
 _MIDI_NOTES = range(128)
 _DEFAULT_INPUT_NOTES = range(36, 97)
 
+_MAX_SHORT_RELEASES = 3  # besides the longest one
+
 
 def _finite(record: Record, attr: str, default: float | None = None) -> float | None:
     value = record.float(attr)
@@ -93,7 +95,7 @@ class _Pipes:
         layer_id = record.int("layer_id")
         return LayerChoice(layer_id, self._gain_db + _finite(record, "gain_db", 0.0),
                            self._attack(layer_id, record.int("attack_control_id")),
-                           self._release(layer_id))
+                           *self._release(layer_id))
 
     def _usable(self, records: list[Record]) -> list[tuple[int, Record, SampleRef]]:
         """(uid, record, sample) of the records that have both."""
@@ -133,19 +135,36 @@ class _Pipes:
         return AttackChoice(uid, sample, _position(record, "start", 1),
                             _position(record, "end", 6), _finite(record, "loop_crossfade_ms"))
 
-    def _release(self, layer_id: int) -> ReleaseChoice | None:
+    def _release(self, layer_id: int) -> tuple[ReleaseChoice | None,
+                                              tuple[ReleaseChoice, ...]]:
+        """(the release of the longest hold, those of shorter holds ascending)."""
         releases = self._usable(self._releases.get(layer_id, []))
         if not releases:
-            return None
+            return None, ()
 
-        def longest_hold_first(item):  # no limit beats any limit
-            return -_finite(item[1], "max_key_release_ms", math.inf), item[0]
+        def hold(item):  # no limit beats any limit
+            return _finite(item[1], "max_key_release_ms", math.inf)
 
-        uid, record, sample = min(releases, key=longest_hold_first)
-        return ReleaseChoice(uid, sample, _position(record, "start", 1),
-                             _position(record, "end", 6),
-                             _finite(record, "release_crossfade_ms"),
-                             record.flag("auto_scale", True), record.flag("phase_align"))
+        longest = min(releases, key=lambda item: (-hold(item), item[0]))
+        by_hold = {}
+        for item in sorted(releases, key=lambda item: item[0]):
+            if 0 < hold(item) < hold(longest):
+                by_hold.setdefault(hold(item), item)
+        short = [by_hold[limit] for limit in sorted(by_hold)]
+        if len(short) > _MAX_SHORT_RELEASES:  # keep both ends and spread the rest
+            step = (len(short) - 1) / (_MAX_SHORT_RELEASES - 1)
+            short = [short[round(i * step)] for i in range(_MAX_SHORT_RELEASES)]
+        return (_release_choice(longest, hold(longest)),
+                tuple(_release_choice(item, hold(item)) for item in short))
+
+
+def _release_choice(item: tuple[int, Record, SampleRef], hold: float) -> ReleaseChoice:
+    uid, record, sample = item
+    return ReleaseChoice(uid, sample, _position(record, "start", 1),
+                         _position(record, "end", 6),
+                         _finite(record, "release_crossfade_ms"),
+                         record.flag("auto_scale", True), record.flag("phase_align"),
+                         hold if math.isfinite(hold) else None)
 
 
 def _keyboards(doc: OdfDocument, divisions: set[int]) -> tuple[KeyboardInfo, ...]:
