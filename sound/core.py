@@ -143,7 +143,8 @@ class SoundEngineCore:
         else:
             voice = self._voices[msg.voice_id] = self._voice_factory(
                 msg.voice_id, msg.name, msg.voice_type, parse_footage(msg.footage),
-                self._sample_rate, tuning=self.tuning, synth=dict(msg.synth))
+                self._sample_rate, tuning=self.tuning, synth=dict(msg.synth),
+                **({"correction": msg.correction} if msg.correction else {}))
             self._send_block(voice, glide=False)
         self._sync()
         self._requeue_prewarm()
@@ -152,7 +153,8 @@ class SoundEngineCore:
         voice = self._voices.get(msg.voice_id)
         if voice is None:
             self._voice_added(VoiceAdded(msg.voice_id, msg.name, msg.voice_type,
-                                         msg.footage, msg.sample, msg.synth, msg.width))
+                                         msg.footage, msg.sample, msg.synth, msg.width,
+                                         msg.correction))
             return
         if msg.width != self._width.get(msg.voice_id, 0):
             self._width[msg.voice_id] = msg.width
@@ -164,18 +166,21 @@ class SoundEngineCore:
             return
         footage = parse_footage(msg.footage)
         synth = dict(msg.synth)
+        correction = msg.correction or None
         if voice.voice_type != msg.voice_type or voice.footage != footage:
             self._drop_voice_sound(msg.voice_id)  # its pipes are rebuilt
             voice.set_synth(synth)
+            voice.set_correction(correction)
             voice.update(name=msg.name, voice_type=msg.voice_type, footage=footage)
             self._send_block(voice, glide=False)
             self._sync()  # restarts held keys on the new pipes
             self._requeue_prewarm()
             return
         voice.name = msg.name
-        if synth == voice.synth:
+        refitted = voice.set_correction(correction)
+        if synth == voice.synth and not refitted:
             return
-        if voice.set_synth(synth):  # the chorus count changed: new pipes
+        if voice.set_synth(synth) or refitted:  # new pipes: chorus count or fit
             self._drop_voice_sound(msg.voice_id)
             self._send_block(voice, glide=False)
             self._sync()

@@ -4,6 +4,8 @@ from organizer.models.voice_types import UNSET, normalize_footage
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import required_name
 from sound.spatial import MAX_WIDTH
+from organizer.models.synth_fit import NEUTRAL_PARAMS, VoiceFit
+from sound.synth.fit_data import clean_correction
 from sound.synth.params import clean_overrides
 
 
@@ -112,6 +114,10 @@ class VoiceManager:
         def apply() -> None:
             if new_name is not None:
                 voice.name = new_name
+            if new_type is not None and new_type != voice.voice_type and voice.fit is not None:
+                # The correction is relative to the old type's model.
+                voice.synth, voice.fit = dict(voice.fit.previous), None
+                self._ctx.host.save_profile_deferred()
             if new_type is not None:
                 voice.voice_type = new_type
             if new_footage is not UNSET:
@@ -129,6 +135,23 @@ class VoiceManager:
             return
         voice.synth = cleaned
         self._ctx.host.save_deferred()
+
+    def apply_voice_fit(self, voice_id: int, correction, measured, source: str) -> None:
+        voice = self._voice(voice_id)
+        cleaned = clean_correction(correction)
+        if cleaned is None:
+            raise ValueError("The correction is not valid.")
+        previous = dict(voice.fit.previous if voice.fit else voice.synth)
+        voice.synth = clean_overrides({**voice.synth, **NEUTRAL_PARAMS, **measured})
+        voice.fit = VoiceFit(cleaned, previous, source)
+        self._ctx.host.save_profile_deferred()
+
+    def remove_voice_fit(self, voice_id: int) -> None:
+        voice = self._voice(voice_id)
+        if voice.fit is None:
+            return
+        voice.synth, voice.fit = dict(voice.fit.previous), None
+        self._ctx.host.save_profile_deferred()
 
     def set_voice_width(self, voice_id: int, width: int) -> None:
         """Clamped to -100..100; the write is deferred (slider edits)."""

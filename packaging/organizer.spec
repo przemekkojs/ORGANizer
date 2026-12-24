@@ -17,7 +17,7 @@ analysis = Analysis(
     datas=datas,
     # Imported by name or only inside a child process.
     hiddenimports=["organ_engine", "sound.process", "voicelib.worker_session",
-                   "voicelib.compass.extend"],
+                   "voicelib.compass.extend", "sound.fit.fitter"],
     excludes=["pytest", "optuna", "matplotlib", "librosa", "scipy", "tkinter"],
 )
 exe = EXE(PYZ(analysis.pure), analysis.scripts, [], exclude_binaries=True,

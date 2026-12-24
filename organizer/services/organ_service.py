@@ -538,6 +538,12 @@ class OrganService:
     def set_voice_synth(self, voice_id: int, params) -> None:
         return self._voices.set_voice_synth(voice_id, params)
 
+    def apply_voice_fit(self, voice_id: int, correction, measured, source: str) -> None:
+        return self._voices.apply_voice_fit(voice_id, correction, measured, source)
+
+    def remove_voice_fit(self, voice_id: int) -> None:
+        return self._voices.remove_voice_fit(voice_id)
+
     def set_voice_width(self, voice_id: int, width: int) -> None:
         return self._voices.set_voice_width(voice_id, width)
 

@@ -939,3 +939,13 @@ def test_a_restart_sends_the_current_width_and_placement(setup):
     sync = setup.process.messages(FullSync)[0]
     assert sync.voices[0].width == 70
     assert sync.placement.keyboards[0].lr == "left"
+
+
+def test_a_fit_reaches_the_engine_as_a_voice_change(setup):
+    setup.run()
+    correction = tuple((1.0,) * 32 for _ in range(6))
+    setup.organ.apply_voice_fit(setup.v1.voice_id, correction,
+                                {"volume_db": 0.0, "noise": 0.5, "attack": 1.0}, "A")
+    setup.service.sync()
+    assert wait_for(lambda: setup.process.messages(VoiceChanged))
+    assert setup.process.messages(VoiceChanged)[0].correction == correction

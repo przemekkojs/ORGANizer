@@ -268,3 +268,13 @@ noise. Mixture ranks must be on the engine ladder (`mixture.LADDER`, no 5th harm
 Mixture breaks: `python -m tools.voice_fit mixture-breaks` reads the notes x harmonics map of `fit_samples/mixture`, finds the notes where the rank set shifts (change-point detection, penalty from adjacent-note noise) and the ranks of each segment (NNLS over rank combs, as many ranks as `ladder.txt` lists), writes `renders/fit/mixture-breaks.json` and a patch for the `BREAKS` table in `sound/synth/mixture.py`. `BREAKS` is keyed by the stop's layout, `(index into LADDER of the lowest rank's footage, rank count)` (the command reads both from `ladder.txt`; `(3, 4)` = 2', 4 ranks), and the patch adds or replaces only that entry, so several recorded mixtures can coexist. `composition()` uses the entry of the stop's layout and the `MIX_TOP_HZ` formula for every other layout.
 
 Irregularity listening test: `python -m tools.voice_fit irregularity --type string` writes `renders/fit/irregularity/<type>/` with `A-smooth` (shipped voicing), `B-oracle` (+ the measured per-note per-harmonic gaps) and `C-random` (same gaps shuffled between notes), plus `blind/` (files `NNN-x|y|z.wav`) and `blind-key.json` to check guesses afterwards.
+
+## Fit
+
+In synth mode a voice can be fitted to one library voice (`sound/fit/`). The fit is a dB value
+per harmonic 1..32 at MIDI 36, 48, 60, 72, 84, 96 (limited to +-24), plus the Volume, Noise and
+Attack sliders. It runs in its own process and reads the steady part of the recordings; the
+reverb of a recording becomes part of the timbre, and release, chiff and the irregularity from
+pipe to pipe are not fitted. A mixture keeps its Noise, because its ranks fall between the
+key's harmonics. Noise and Attack often end at a slider limit: recordings carry more wind and
+room than the synth's noise gives, and speak more slowly.

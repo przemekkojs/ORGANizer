@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from sound.synth import layout as L
-from sound.synth.pipe import SynthPipe, build_pipe_data, harmonic_weight
+from sound.synth.pipe import SynthPipe, build_pipe_data, harmonic_amplitudes, harmonic_weight
 from sound.synth.voicing import level_curve_gain, HEADROOM_CENTS, TARGET_RMS, VOICINGS, voicing_for
 from sound.tuning import EQUAL_440, Tuning
 
@@ -187,3 +187,70 @@ def test_upper_harmonics_stop_below_nyquist(monkeypatch):
 
 def test_only_reeds_have_harmonics_above_32():
     assert {t for t, v in VOICINGS.items() if v.params.upper_db is not None} == {"reed"}
+
+
+def _amplitudes(data):
+    """Harmonic amplitudes of a built pipe (the bands do not overlap)."""
+    spectrum = np.abs(np.fft.rfft(data.tables.astype(np.float64), axis=1)).sum(axis=0)
+    return spectrum[1:] * 2.0 / L.TABLE_LEN
+
+
+def _correction(harmonic=None, db=0.0):
+    row = [0.0] * 32
+    if harmonic is None:
+        row = [db] * 32
+    else:
+        row[harmonic - 1] = db
+    return tuple(tuple(row) for _ in range(6))
+
+
+def _corrected(correction, **kwargs):
+    args = {"voice": 7, "voice_type": "principal", "note": 60, "freq": 261.63,
+            "rank": 0, "gain": 1.0, "sr": 48000, **kwargs}
+    return build_pipe_data(args["voice"], args["voice_type"], args["note"], args["freq"],
+                           args["rank"], args["gain"], args["sr"], correction=correction)
+
+
+def test_zero_correction_leaves_tables_bit_identical():
+    for voice_type in TYPES:
+        plain = build(voice_type=voice_type)
+        flat = _corrected(_correction(db=0.0), voice_type=voice_type)
+        assert np.array_equal(plain.tables, flat.tables)
+        assert np.array_equal(plain.statics, flat.statics)
+
+
+def test_correction_changes_one_harmonic_by_its_db():
+    plain = _amplitudes(build())
+    fitted = _amplitudes(_corrected(_correction(3, 6.0)))
+    assert fitted[2] / plain[2] == pytest.approx(10 ** (6 / 20), rel=1e-4)
+    assert fitted[0] == pytest.approx(plain[0], rel=1e-4)
+    assert fitted[1] == pytest.approx(plain[1], rel=1e-4)
+
+
+def test_level_correction_survives_normalisation():
+    plain, quiet = build(), _corrected(_correction(db=-12.0))
+    ratio = np.sqrt(np.mean(quiet.tables ** 2) / np.mean(plain.tables ** 2))
+    assert ratio == pytest.approx(10 ** (-12 / 20), rel=1e-4)
+
+
+def test_mixture_rank_uses_the_key_harmonic():
+    kwargs = {"voice_type": "mixture", "rank": 4, "freq": 1046.5}
+    plain = _amplitudes(_corrected(None, **kwargs))
+    fitted = _amplitudes(_corrected(_correction(8, 6.0), **kwargs))
+    assert fitted[1] / plain[1] == pytest.approx(10 ** (6 / 20), rel=1e-4)
+    assert fitted[0] == pytest.approx(plain[0], rel=1e-4)
+
+
+def test_harmonics_above_32_take_the_mean_of_the_top_eight():
+    row = [0.0] * 24 + [-12.0] * 8
+    correction = tuple(tuple(row) for _ in range(6))
+    plain = _amplitudes(build(voice_type="reed", freq=65.4, note=36))
+    fitted = _amplitudes(_corrected(correction, voice_type="reed", freq=65.4, note=36))
+    assert fitted[39] / plain[39] == pytest.approx(10 ** (-12 / 20), rel=1e-4)
+
+
+@pytest.mark.parametrize("voice_type", TYPES)
+def test_harmonic_amplitudes_matches_the_tables(voice_type):
+    amps = harmonic_amplitudes(7, voice_type, 60, 261.63, 0, 1.0, 48000)
+    np.testing.assert_allclose(_amplitudes(build(voice_type=voice_type))[:len(amps)], amps,
+                               rtol=1e-4, atol=1e-7)

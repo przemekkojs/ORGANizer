@@ -60,6 +60,9 @@ class SynthParamsDialog(BaseDialog):
             self.from_name.setText("From name: " + ", ".join(filter(None, (found.family, found.suffix))))
         self.content_layout.addWidget(self.from_name)
         self.from_name.setVisible(found is not None)
+        self.fitted = QLabel()
+        self.fitted.setObjectName("synth-fitted")
+        self.content_layout.addWidget(self.fitted)
 
         grid = QGridLayout()
         grid.setColumnStretch(1, 1)
@@ -102,6 +105,16 @@ class SynthParamsDialog(BaseDialog):
         self.revert_button.setObjectName("synth-revert")
         self.revert_button.clicked.connect(lambda: self._apply(self._opening))
         self.add_button("Close", result=BaseDialog.DialogCode.Rejected, default=True)
+        self.reload()
+
+    def reload(self) -> None:
+        """Show the voice as it is now; Revert returns to this (after a fit too)."""
+        voice = self._current()
+        self._opening = dict(voice.synth)
+        self.fitted.setText(f"Fitted to {voice.fit.source}" if voice.fit else "")
+        self.fitted.setVisible(voice.fit is not None)
+        # Reset would drop the measured values and keep the correction; "Remove fit" undoes both.
+        self.reset_button.setEnabled(voice.fit is None)
         self._load(self._opening)
 
     # -- building --------------------------------------------------------

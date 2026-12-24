@@ -18,6 +18,7 @@ from organizer.models.engine_options import (
     read_tuning_a4,
 )
 from organizer.models.sample_ref import SampleVoiceRef, read_sample_ref
+from organizer.models.synth_fit import VoiceFit, read_voice_fit
 from organizer.models.voice_types import VoiceType
 from sound.spatial import (DEPTHS, HEIGHTS, LEFT_RIGHT, MAX_WIDTH, Placement,
                            default_height)
@@ -131,6 +132,8 @@ class Voice:
     sample: SampleVoiceRef | None = None
     # -100..100: how far the pipes stand apart (sound.spatial).
     width: int = 0
+    # Synth mode: the voice fitted to a recording (optional, additive).
+    fit: VoiceFit | None = None
 
     @property
     def drawn(self) -> bool:
@@ -355,6 +358,7 @@ class OrganState:
                     "crescendo_enabled": voice.crescendo_enabled,
                     "legacy_midi_message": voice.legacy_midi_message,
                     **({"sample": voice.sample.to_dict()} if voice.sample else {}),
+                    **({"fit": voice.fit.to_dict()} if voice.fit else {}),
                 }
                 for voice in self.voices.values()
             ],
@@ -511,6 +515,7 @@ class OrganState:
                         item.get("legacy_midi_message")
                     ),
                     sample=read_sample_ref(item.get("sample")),
+                    fit=read_voice_fit(item.get("fit")),
                 )
 
         used_legacy_ids: set[str] = set()

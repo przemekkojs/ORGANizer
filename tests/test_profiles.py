@@ -283,7 +283,7 @@ def test_legacy_combination_slots_migrate_to_a_named_set(tmp_path):
 def test_profile_version_is_bumped_and_version_1_profiles_still_load(tmp_path):
     from organizer.models.organ_objects import MidiControlAssignment, midi_control_id
 
-    assert OrganService(tmp_path / "x.json").profile_store.VERSION == 7
+    assert OrganService(tmp_path / "x.json").profile_store.VERSION == 8
     service = OrganService(tmp_path / "organizer.json")
     keyboard = service.add_keyboard("Great", "Manual", "great")
     voice = service.add_voice(keyboard.object_id, "Principal")
@@ -304,7 +304,7 @@ def test_profile_version_is_bumped_and_version_1_profiles_still_load(tmp_path):
     assert service.state.midi_assignments[control_id].host_confirms is False
     service.save_profile()
     saved = json.loads((directory / "Old.json").read_text(encoding="utf-8"))
-    assert saved["version"] == 7
+    assert saved["version"] == 8
 
 
 def test_tremolo_state_persists_in_profile_and_old_profiles_load(tmp_path):
