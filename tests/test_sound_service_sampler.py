@@ -51,6 +51,17 @@ def test_ref_change_is_a_voice_changed(setup):
     assert changed[-1].sample == VoiceSample("lib-b", "imp/b.voice", 0.0, 0.0)
 
 
+def test_voice_messages_carry_the_voicing(setup):
+    notes = ((48, -3.0, 12.0),)
+    setup.organ.set_voice_sample(setup.v1.voice_id, SampleVoiceRef(
+        "lib-a", "imp/a.voice", release_ms=200, notes=notes))
+    setup.run()
+    assert wait_for(lambda: setup.process.messages(FullSync))
+    by_id = {v.voice_id: v for v in setup.process.messages(FullSync)[0].voices}
+    assert by_id[setup.v1.voice_id].sample == VoiceSample(
+        "lib-a", "imp/a.voice", release_ms=200, notes=notes)
+
+
 def test_sample_bits_change_sends_a_new_config(setup):
     setup.run()
     setup.service.apply_settings(replace(setup.service.settings, sample_bits=24))

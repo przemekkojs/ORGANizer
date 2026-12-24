@@ -197,7 +197,8 @@ class _Session:
 def _voice_message(cls, voice):
     ref = voice.sample
     sample = (VoiceSample(ref.library_voice_id, ref.rel_path, float(ref.volume_db),
-                          float(ref.cents)) if ref is not None else None)
+                          float(ref.cents), ref.release_ms, ref.notes)
+              if ref is not None else None)
     synth = effective_params(voice.name, voice.voice_type.value, None, voice.synth)
     return cls(voice.voice_id, voice.name, voice.voice_type.value, voice.footage,
                synth=tuple(sorted(synth.items())), sample=sample,
