@@ -63,6 +63,9 @@ class RecordingMixer:
         self.calls.append(("set_pan", key, pan))
         self.pans[key] = pan
 
+    def set_release_limit(self, key, release_limit_ms: float) -> None:
+        self.calls.append(("set_release_limit", key, release_limit_ms))
+
     def set_placement(self, keyboard_id, cues) -> None:
         self.calls.append(("set_placement", keyboard_id, cues))
         self.placements[keyboard_id] = cues
@@ -189,12 +192,15 @@ class FakeNativeEngine:
         self._pending_free.append(source_id)
 
     def start(self, handle: int, source_id: int, bus: int, rate: float,
-              gain: float, pan: float = 0.0) -> None:
-        self._record("start", handle, source_id, bus, rate, gain, pan)
+              gain: float, pan: float = 0.0, release_limit_ms: float = 0.0) -> None:
+        self._record("start", handle, source_id, bus, rate, gain, pan, release_limit_ms)
         self._held.add(handle)
 
     def set_pan(self, handle: int, pan: float) -> None:
         self._record("set_pan", handle, pan)
+
+    def set_release_limit(self, handle: int, release_limit_ms: float) -> None:
+        self._record("set_release_limit", handle, release_limit_ms)
 
     def release(self, handle: int) -> None:
         self._record("release", handle)

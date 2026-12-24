@@ -92,6 +92,7 @@ fn check_render_does_not_allocate(
             rate: 440.0 / 48000.0,
             gain: 0.01,
             pan: 0.0,
+            release_limit_ms: 0.0,
         };
         engine.start(h, ids[h as usize % 4], (h % 8) as u8, params);
     }
@@ -151,7 +152,7 @@ fn render_does_not_allocate_with_param_changes() {
     });
     let id = engine.add_source(sine(1)).unwrap();
     for h in 0..32u64 {
-        engine.start(h, id, 0, StartParams { rate: 0.01, gain: 0.1, pan: 0.0 });
+        engine.start(h, id, 0, StartParams { rate: 0.01, gain: 0.1, pan: 0.0, release_limit_ms: 0.0 });
     }
     let mut out = vec![0.0f32; 1024];
     engine.render(&mut out, 2);
@@ -212,7 +213,7 @@ fn render_does_not_allocate_with_synth_sources() {
         .unwrap();
     engine.set_param_block(1, &[1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], false);
     for h in 1..=300u64 {
-        engine.start(h, id, (h % 4) as u8, StartParams { rate: 0.01, gain: 0.002, pan: 0.0 });
+        engine.start(h, id, (h % 4) as u8, StartParams { rate: 0.01, gain: 0.002, pan: 0.0, release_limit_ms: 0.0 });
     }
     let mut out = vec![0.0f32; 512 * 2];
     engine.render(&mut out, 2);
@@ -272,7 +273,7 @@ fn render_sample_sources_does_not_allocate_or_free() {
     }
     for h in 1..=300u64 {
         let rate = 0.9 + (h % 21) as f64 * 0.01;
-        engine.start(h, ids[h as usize % 4], (h % 8) as u8, StartParams { rate, gain: 0.01, pan: 0.0 });
+        engine.start(h, ids[h as usize % 4], (h % 8) as u8, StartParams { rate, gain: 0.01, pan: 0.0, release_limit_ms: (h % 2) as f32 * 50.0 });
     }
     let mut out = vec![0.0f32; 512 * 2];
     for _ in 0..4 {
@@ -284,6 +285,7 @@ fn render_sample_sources_does_not_allocate_or_free() {
     for block in 0..80 {
         if block == 10 {
             for h in (1..=300u64).step_by(2) {
+                engine.set_release_limit(h, 30.0);
                 engine.release(h); // 150 key ups inside the counted window
             }
         }
@@ -310,7 +312,7 @@ fn render_does_not_allocate_with_reverb() {
     });
     let id = engine.add_source(sine(1)).unwrap();
     for h in 1..=16u64 {
-        engine.start(h, id, 0, StartParams { rate: 0.01, gain: 0.05, pan: 0.0 });
+        engine.start(h, id, 0, StartParams { rate: 0.01, gain: 0.05, pan: 0.0, release_limit_ms: 0.0 });
     }
     let imp = |seed: u32| -> Vec<f32> {
         (0..30000)

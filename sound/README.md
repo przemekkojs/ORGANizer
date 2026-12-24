@@ -54,12 +54,13 @@ audio thread, so changes are heard on held notes without a rebuild.
 ## Mixing
 
 - `sources.py`: `TableData` (table, attack, release), `SynthData` (tables, statics, block, sample rate) and `Layer` (source key,
-  builder, rate, gain, pan); a pipe's `layers()` returns what it plays.
+  builder, rate, gain, pan, release limit); a pipe's `layers()` returns what it plays.
 - `native.py`: `load_native()` / `create_engine()` import the build from
-  `native/organ_engine/build/site` and check `API_VERSION` (9)
+  `native/organ_engine/build/site` and check `API_VERSION` (10)
   (`NativeEngineUnavailable` otherwise); `source_hash()` detects stale builds.
 - `native_mixer.py`: `NativeMixer(engine, sample_rate, max_polyphony)` with
-  `note_on(key, pipe, gain=DEFAULT_GAIN, pan=0.0)`, `set_pan(key, pan)` (held keys),
+  `note_on(key, pipe, gain=DEFAULT_GAIN, pan=0.0)`, `set_pan(key, pan)` and
+  `set_release_limit(key, release_limit_ms)` (held keys),
   `set_placement(keyboard_id, cues)`, `note_off`, `release_all`,
   `set_master`, `set_max_polyphony`, `prepare(pipe)` (upload without starting),
   `set_param_block(block, values, glide=True)`, `set_modulation(keyboard_id, swell,
@@ -165,6 +166,12 @@ cross-fades (50 ms plus one partition).
   interpolation, loop crossfade baked at load, phase-aligned release),
   `sample_load.rs` (WAV range reader), `sample_mem.rs` (`VirtualAlloc`,
   `VirtualLock` with working-set growth); `Engine.add_sample`, `API_VERSION` 3.
+- Release limit: `Engine.start(..., pan, release_limit_ms=0.0)` and
+  `Engine.set_release_limit(handle, release_limit_ms)` (held instances only)
+  end a recorded release at the limit, in milliseconds at the output whatever
+  the playback rate: a linear fade over its last half. 0 is the full release,
+  and a limit the recorded release fits in changes nothing. Tables, synth pipes
+  and samples without a recorded release ignore it.
 - The idle pump in `process.py` keeps commands (and source frees) draining
   while no stream is open.
 

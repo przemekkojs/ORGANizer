@@ -95,7 +95,8 @@ class NativeMixer:
         for layer, source_id in layers:
             handle = next(self._handles)
             self._engine.start(handle, source_id, bus, layer.rate,
-                               gain * layer.gain, _clamp_pan(layer.pan + pan))
+                               gain * layer.gain, _clamp_pan(layer.pan + pan),
+                               layer.release_limit_ms)
             handles.append(handle)
         self._held[key] = tuple(handles)
         self._layer_pans[key] = tuple(layer.pan for layer, _source_id in layers)
@@ -104,6 +105,11 @@ class NativeMixer:
         """Move a held key's pipe; released instances keep their place."""
         for handle, layer_pan in zip(self._held.get(key, ()), self._layer_pans.get(key, ())):
             self._engine.set_pan(handle, _clamp_pan(layer_pan + pan))
+
+    def set_release_limit(self, key: Key, release_limit_ms: float) -> None:
+        """New release limit (0 = full) of a held key, heard when it is released."""
+        for handle in self._held.get(key, ()):
+            self._engine.set_release_limit(handle, release_limit_ms)
 
     def set_placement(self, keyboard_id: str, cues: BusCues) -> None:
         self._set_cues(self.bus_for(keyboard_id), cues)

@@ -214,8 +214,8 @@ impl Engine {
     }
 
     /// Start an instance. Handle 0, a bus out of range, a non-finite rate,
-    /// gain or pan (one NaN would silence the whole master output) and (on the
-    /// audio side) an empty or removed source are counted as rejected.
+    /// gain, pan or release limit (one NaN would silence the whole master
+    /// output) and (on the audio side) an empty or removed source are counted as rejected.
     /// Restarting a live handle steal-fades its old instance.
     pub fn start(&self, handle: u64, source: SourceId, bus: u8, params: StartParams) {
         if handle == 0
@@ -223,6 +223,7 @@ impl Engine {
             || !params.rate.is_finite()
             || !params.gain.is_finite()
             || !params.pan.is_finite()
+            || !params.release_limit_ms.is_finite()
         {
             self.reject();
             return;
@@ -240,6 +241,15 @@ impl Engine {
     pub fn set_pan(&self, handle: u64, pan: f32) {
         if handle != 0 && pan.is_finite() {
             self.send(Command::SetPan { handle, pan });
+        }
+    }
+
+    /// Change the release limit of a held instance (0 or less = the full
+    /// release), heard at its key up. An instance already releasing, an
+    /// unknown handle and a non-finite limit are ignored.
+    pub fn set_release_limit(&self, handle: u64, ms: f32) {
+        if handle != 0 && ms.is_finite() {
+            self.send(Command::SetReleaseLimit { handle, ms });
         }
     }
 
@@ -891,6 +901,14 @@ impl Renderer {
                     params,
                 } => self.start(handle, source, bus, &params),
                 Command::SetPan { handle, pan } => self.set_slot_pan(handle, pan),
+                Command::SetReleaseLimit { handle, ms } => {
+                    if let Some(s) = self.handles.get(handle) {
+                        let slot = self.pool.slot_mut(s as usize);
+                        if slot.state == SlotState::Sounding {
+                            slot.voice.release_limit_ms = ms;
+                        }
+                    }
+                }
                 Command::Release(handle) => {
                     if let Some(s) = self.handles.get(handle) {
                         self.release_slot(s as usize);
@@ -1193,6 +1211,7 @@ mod tests {
                 rate: (55.0 + (h % 97) as f64 * 7.0) / 48000.0,
                 gain: 0.002,
                 pan: 0.0,
+                release_limit_ms: 0.0,
             };
             e.start(h, s, (h % 6) as u8, params);
         }

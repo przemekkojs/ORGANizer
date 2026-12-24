@@ -43,7 +43,7 @@ fn parts<'a>(attack: &'a [f32], loop_range: Option<(usize, usize)>, release: Opt
 
 fn started(src: &SampleSource, rate: f64) -> VoiceState {
     let mut v = VoiceState::default();
-    src.start(&mut v, &StartParams { rate, gain: 1.0, pan: 0.0 }, 0.0);
+    src.start(&mut v, &StartParams { rate, gain: 1.0, pan: 0.0, release_limit_ms: 0.0 }, 0.0);
     v
 }
 
@@ -263,7 +263,7 @@ fn render_frames(e: &Engine, frames: usize) {
 
 fn play(e: &Engine, src: SampleSource) -> u64 {
     let id = e.add_source(Arc::new(src)).unwrap();
-    e.start(1, id, 0, StartParams { rate: 1.0, gain: 1.0, pan: 0.0 });
+    e.start(1, id, 0, StartParams { rate: 1.0, gain: 1.0, pan: 0.0, release_limit_ms: 0.0 });
     1
 }
 
@@ -313,4 +313,81 @@ fn unpitched_layer_release_head_starts_at_zero_through_the_trait() {
     run(&src, &mut v, 777);
     src.release(&mut v);
     assert_eq!(v.pos2, 0.0);
+}
+
+/// A constant loop and 1 s of constant release, so the output is the envelope.
+fn long_release() -> SampleSource {
+    let a = vec![0.25f32; 12000];
+    let r = vec![0.25f32; 48000];
+    build_sample(&parts(&a, Some((0, 12000)), Some(&r))).unwrap().0
+}
+
+fn limited(ms: f32) -> StartParams {
+    StartParams { rate: 1.0, gain: 1.0, pan: 0.0, release_limit_ms: ms }
+}
+
+#[test]
+fn set_release_limit_applies_to_a_held_voice_only() {
+    let e = engine();
+    let id = e.add_source(Arc::new(long_release())).unwrap();
+    for h in 1..=3 {
+        e.start(h, id, 0, limited(0.0));
+    }
+    render_frames(&e, 2048);
+    e.set_release_limit(99, 50.0); // unknown: ignored
+    e.set_release_limit(1, 100.0);
+    e.set_release_limit(2, f32::NAN); // ignored
+    e.release(1);
+    e.release(2);
+    e.release(3);
+    e.set_release_limit(3, 100.0); // too late: 3 is releasing
+    render_frames(&e, 4608);
+    assert_eq!(e.stats().active, 3, "before the limit");
+    render_frames(&e, 512);
+    assert_eq!(e.stats().active, 2, "handle 1 ended and freed its slot");
+    render_frames(&e, 24000);
+    assert_eq!(e.stats().active, 2, "the others keep the full release");
+    render_frames(&e, 24000);
+    assert_eq!(e.stats().active, 0);
+    assert_eq!(e.stats().rejected, 0);
+}
+
+#[test]
+fn set_release_limit_zero_restores_the_full_release() {
+    let e = engine();
+    let id = e.add_source(Arc::new(long_release())).unwrap();
+    e.start(1, id, 0, limited(50.0));
+    render_frames(&e, 512);
+    e.set_release_limit(1, 0.0);
+    e.release(1);
+    render_frames(&e, 24000);
+    assert_eq!(e.stats().active, 1);
+}
+
+#[test]
+fn a_key_released_again_during_the_fade_ends_both_cleanly() {
+    let e = engine();
+    let id = e.add_source(Arc::new(long_release())).unwrap();
+    let mut left = Vec::new();
+    let mut render = |frames: usize| {
+        let mut out = vec![0.0f32; frames * 2];
+        e.render(&mut out, 2);
+        left.extend(out.chunks_exact(2).map(|f| f[0]));
+        e.stats().active
+    };
+    e.start(1, id, 0, limited(100.0));
+    render(960);
+    e.release(1);
+    render(3000); // 600 frames into the fade
+    e.start(2, id, 0, limited(100.0));
+    render(480);
+    e.release(2);
+    assert_eq!(render(1319), 2);
+    assert_eq!(render(2), 1, "the first ends at its own limit");
+    assert_eq!(render(3478), 1);
+    assert_eq!(render(2), 0, "so does the second");
+    render(1000);
+    // No click: the steepest slope is the 1 ms attack.
+    assert!(max_step(&left[96..]) <= 1.1 * 0.25 / 48.0, "{}", max_step(&left[96..]));
+    assert!(left[left.len() - 500..].iter().all(|&x| x == 0.0));
 }

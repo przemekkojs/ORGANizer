@@ -55,7 +55,7 @@ def test_note_on_starts_one_handle_per_layer_with_bus_rate_gain():
     engine, mixer = make()
     p = pipe()
     mixer.note_on(KEY, p)
-    assert engine.named("start") == [(1, 0, 0, p.frequency / 48000, 0.05, 0.0)]
+    assert engine.named("start") == [(1, 0, 0, p.frequency / 48000, 0.05, 0.0, 0.0)]
     assert mixer.is_sounding(KEY)
 
 
@@ -71,7 +71,8 @@ class _TwoLayers:
 def test_every_layer_gets_its_own_handle_and_is_released():
     engine, mixer = make()
     mixer.note_on(KEY, _TwoLayers(), gain=0.1)
-    assert engine.named("start") == [(1, 0, 0, 0.5, 0.05, -1.0), (2, 1, 0, 0.25, 0.1, 1.0)]
+    assert engine.named("start") == [(1, 0, 0, 0.5, 0.05, -1.0, 0.0),
+                                     (2, 1, 0, 0.25, 0.1, 1.0, 0.0)]
     mixer.note_off(KEY)
     assert engine.named("release") == [(1,), (2,)]
 
@@ -333,6 +334,27 @@ def test_set_pan_moves_every_layer_of_a_held_key_only():
     mixer.note_off(KEY)
     mixer.set_pan(KEY, 0.5)
     assert len(engine.named("set_pan")) == 2
+
+
+def test_note_on_passes_the_release_limit_of_each_layer():
+    from sound.samples import SourceRef
+    from sound.sampler_voice import SampledPipe
+    engine, mixer = make()
+    layers = (Layer(("sample", 41), lambda: SourceRef(41), 1.0, release_limit_ms=250.0),
+              Layer(("sample", 42), lambda: SourceRef(42), 1.0))
+    mixer.note_on(KEY, SampledPipe(60, layers))
+    assert [args[6] for args in engine.named("start")] == [250.0, 0.0]
+
+
+def test_set_release_limit_reaches_every_layer_of_a_held_key_only():
+    engine, mixer = make()
+    mixer.note_on(KEY, _TwoLayers())
+    mixer.set_release_limit(KEY, 300.0)
+    assert engine.named("set_release_limit") == [(1, 300.0), (2, 300.0)]
+    mixer.note_off(KEY)
+    mixer.set_release_limit(KEY, 500.0)
+    mixer.set_release_limit(("SW", 9, 60), 500.0)
+    assert len(engine.named("set_release_limit")) == 2
 
 
 def test_set_placement_drives_the_bus_and_release_bus_resets_it():

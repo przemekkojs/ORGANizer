@@ -107,7 +107,7 @@ fn glided_block_changes_have_no_steps() {
     let e = engine();
     let id = e.add_source(Arc::new(Probe)).unwrap();
     e.set_param_block(0, &[1.0], false);
-    e.start(1, id, 0, StartParams { rate: 0.01, gain: 1.0, pan: 0.0 });
+    e.start(1, id, 0, StartParams { rate: 0.01, gain: 1.0, pan: 0.0, release_limit_ms: 0.0 });
     render_mono(&e, 512);
     e.set_param_block(0, &[0.0], true);
     let mut all = Vec::new();
@@ -128,7 +128,7 @@ fn table_source_ignores_params() {
         .map(|i| (std::f64::consts::TAU * i as f64 / 2048.0).sin() as f32)
         .collect();
     let id = e.add_source(Arc::new(TableSource::new(data, 8.0, 60.0).unwrap())).unwrap();
-    e.start(1, id, 0, StartParams { rate: 0.01, gain: 1.0, pan: 0.0 });
+    e.start(1, id, 0, StartParams { rate: 0.01, gain: 1.0, pan: 0.0, release_limit_ms: 0.0 });
     let a = render_mono(&e, 256);
     e.set_param_block(0, &[5.0; 16], false);
     let b = render_mono(&e, 256);

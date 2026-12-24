@@ -29,3 +29,4 @@ class Layer:
     rate: float                   # source-defined advance per output frame
     gain: float = 1.0
     pan: float = 0.0
+    release_limit_ms: float = 0.0  # ends a recorded release early; 0 = full

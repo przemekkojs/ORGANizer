@@ -15,6 +15,9 @@ pub struct StartParams {
     pub gain: f32,
     /// -1 (left) .. 1 (right).
     pub pan: f32,
+    /// Longest release in milliseconds at the output (0 = the full recorded
+    /// release). Only sample sources honour it.
+    pub release_limit_ms: f32,
 }
 
 /// Per-instance state owned by the slot; plain data, no heap.
@@ -27,6 +30,12 @@ pub struct VoiceState {
     pub aux: [f32; 16],
     pub aux_i: [u32; 4],
     pub released: bool,
+    /// Release limit read at key up (see `StartParams`).
+    pub release_limit_ms: f32,
+    /// The limit in frames once the release renders (0 = not limited).
+    pub limit_frames: u32,
+    /// Frames rendered since key up.
+    pub released_frames: u32,
 }
 
 /// What a render call sees of the current block.
@@ -76,5 +85,7 @@ mod tests {
         assert_eq!(v.aux, [0.0; 16]);
         assert_eq!(v.aux_i, [0; 4]);
         assert!(!v.released);
+        assert_eq!(v.release_limit_ms, 0.0);
+        assert_eq!((v.limit_frames, v.released_frames), (0, 0));
     }
 }
