@@ -5,10 +5,10 @@ import pytest
 from sound.samples import SampleSpec, ShortRelease, plan_voice
 
 
-def _plan(mini, name="Principal 8", bits=16, **kwargs):
+def _plan(mini, name="Principal 8", bits=16):
     ref = mini.refs[name]
     voice = mini.library.load_voice(ref.rel_path)
-    return voice, ref, plan_voice(voice, ref.rel_path, mini.library, bits, **kwargs)
+    return voice, ref, plan_voice(voice, ref.rel_path, mini.library, bits)
 
 
 def test_principal_layer_spec_matches_the_voice_file(mini_library):
@@ -129,14 +129,12 @@ def test_plan_carries_the_short_releases(mini_library):
                       "xfade_ms": short.xfade_ms}
 
 
-def test_without_short_releases_the_spec_is_the_old_one(mini_library):
+def test_a_voice_without_short_releases_plays_as_before(mini_library):
     voice, ref, plan = _plan(mini_library)
-    _, _, off = _plan(mini_library, short_releases=False)
     keys = tuple(dataclasses.replace(k, layers=tuple(
         dataclasses.replace(l, releases_by_hold=()) for l in k.layers)) for k in voice.keys)
     old = plan_voice(dataclasses.replace(voice, keys=keys), ref.rel_path, mini_library.library, 16)
-    assert off == old and off != plan
-    assert old.keys[36][0].spec.short_releases == ()
+    assert old.keys[36][0].spec == dataclasses.replace(plan.keys[36][0].spec, short_releases=())
 
 
 def test_an_unreadable_short_release_is_left_out(mini_library):
@@ -146,3 +144,13 @@ def test_an_unreadable_short_release_is_left_out(mini_library):
     _, _, again = _plan(mini_library)
     assert again.keys[36][0].spec.short_releases == ()
     assert again.keys[36][0].spec.release_path == plan.keys[36][0].spec.release_path
+
+
+def test_without_the_long_release_the_short_one_takes_its_place(mini_library):
+    from pathlib import Path
+    _, _, plan = _plan(mini_library)
+    spec = plan.keys[36][0].spec
+    Path(spec.release_path).unlink()
+    _, _, again = _plan(mini_library)
+    assert again.keys[36][0].spec.release_path == spec.short_releases[0].path
+    assert again.keys[36][0].spec.short_releases == ()

@@ -519,3 +519,12 @@ def test_a_lost_long_release_is_replaced_by_the_short_one(mini_set, tmp_library)
     voice = voice_named(tmp_library, rep, "Principal 8")
     layer = next(k for k in voice.keys if k.key == 40).layers[0]
     assert "/rel00300/" in layer.release.file and layer.releases_by_hold == ()
+
+
+def test_without_multiple_releases_only_the_long_one_is_imported(mini_set, tmp_library):
+    pv = preview(mini_set)
+    rep = run_import(pv, choices(pv, multiple_releases=False), tmp_library)
+    voice = voice_named(tmp_library, rep, "Principal 8")
+    assert all(l.releases_by_hold == () for k in voice.keys for l in k.layers)
+    assert "/rel/" in voice.keys[0].layers[0].release.file
+    assert not list((tmp_library.root / rep.folder).rglob("rel00300"))

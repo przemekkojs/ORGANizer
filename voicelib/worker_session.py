@@ -194,7 +194,7 @@ class WorkerSession:
                 return Failed(rid, "error", "No preview")
             for voice in self._preview.voices:
                 voice.selected = voice.stop_id in request.selected
-            self._preview.recompute_totals()
+            self._preview.recompute_totals(request.multiple_releases)
             p = self._preview
             ext16, ext24 = _extension_ram(p, request.extend)
             return TotalsReady(rid, p.disk_bytes_selected, p.ram_16_selected,

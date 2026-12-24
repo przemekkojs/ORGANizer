@@ -56,6 +56,11 @@ class VoicePreview:
     bytes_24: int
     problems: list[Problem]
     ranges: frozenset[RangeKey] = field(default=frozenset(), repr=False)
+    # the same without the releases of short holds ("Import multiple releases" off)
+    single_files: frozenset[FileKey] = frozenset()
+    single_ranges: frozenset[RangeKey] = field(default=frozenset(), repr=False)
+    single_bytes_16: int = 0
+    single_bytes_24: int = 0
 
 
 @dataclass
@@ -83,11 +88,13 @@ class ImportPreview:
     wav_info: dict[FileKey, WavInfo | None] = field(default_factory=dict, repr=False)
     range_frames: dict[RangeKey, int] = field(default_factory=dict, repr=False)
 
-    def recompute_totals(self) -> None:
+    def recompute_totals(self, multiple_releases: bool = True) -> None:
         """RAM and disk of the selected voices; shared ranges and files count once."""
         chosen = [v for v in self.voices if v.selected]
-        ranges = frozenset().union(*(v.ranges for v in chosen))
-        files = frozenset().union(*(v.files for v in chosen))
+        ranges = frozenset().union(*(
+            v.ranges if multiple_releases else v.single_ranges for v in chosen))
+        files = frozenset().union(*(
+            v.files if multiple_releases else v.single_files for v in chosen))
         self.ram_16_selected, self.ram_24_selected = _ram(ranges, self.range_frames,
                                                           self.wav_info)
         self.disk_bytes_selected = sum(self.wav_info[f].file_size for f in files)
@@ -197,6 +204,7 @@ def _voice(structure: OrganStructure, stop: StopInfo, keys, headers: _Headers,
            frames: dict[RangeKey, int]) -> VoicePreview:
     issues = _Issues()
     files, ranges = set(), set()
+    short_files, short_ranges = set(), set()
     layer_count = 0
 
     def usable(sample) -> bool:
@@ -223,8 +231,10 @@ def _voice(structure: OrganStructure, stop: StopInfo, keys, headers: _Headers,
         for choice in (layer.release, *layer.short_releases):
             if choice is not None and usable(choice.sample):
                 release = choice.sample
-                files.add((release.package_id, release.path))
-                ranges.add(_sample_range(headers, choice, frames, looped=False))
+                into = ((files, ranges) if choice is layer.release
+                        else (short_files, short_ranges))
+                into[0].add((release.package_id, release.path))
+                into[1].add(_sample_range(headers, choice, frames, looped=False))
 
     if not layer_count:
         issues.add("no-attack", "no pipe of this stop can be played")
@@ -242,7 +252,10 @@ def _voice(structure: OrganStructure, stop: StopInfo, keys, headers: _Headers,
     else:
         anches = voice_type == "reed"
     footage = stop_footage(stop, keys)
+    single_files, single_ranges = frozenset(files), frozenset(ranges)
+    files, ranges = single_files | short_files, single_ranges | short_ranges
     bytes_16, bytes_24 = _ram(ranges, frames, headers.info)
+    single_16, single_24 = _ram(single_ranges, frames, headers.info)
     return VoicePreview(
         stop.stop_id, stop.name, stop.raw_name, voice_type,
         None if footage is None else format_footage(footage), anches,
@@ -251,7 +264,8 @@ def _voice(structure: OrganStructure, stop: StopInfo, keys, headers: _Headers,
         enclosure_id=structure.stop_enclosure.get(stop.stop_id), keys=tuple(sorted(keys)),
         partial_compass=_partial(keys, keyboard), layer_count=layer_count,
         files=frozenset(files), bytes_16=bytes_16, bytes_24=bytes_24, problems=problems,
-        ranges=frozenset(ranges))
+        ranges=ranges, single_files=single_files, single_ranges=single_ranges,
+        single_bytes_16=single_16, single_bytes_24=single_24)
 
 
 def _pitch_estimate(structure: OrganStructure, pipes_keys, headers: _Headers) -> SourceTuning:

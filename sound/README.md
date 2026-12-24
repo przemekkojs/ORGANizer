@@ -56,7 +56,7 @@ audio thread, so changes are heard on held notes without a rebuild.
 - `sources.py`: `TableData` (table, attack, release), `SynthData` (tables, statics, block, sample rate) and `Layer` (source key,
   builder, rate, gain, pan, release limit); a pipe's `layers()` returns what it plays.
 - `native.py`: `load_native()` / `create_engine()` import the build from
-  `native/organ_engine/build/site` and check `API_VERSION` (10)
+  `native/organ_engine/build/site` and check `API_VERSION` (11)
   (`NativeEngineUnavailable` otherwise); `source_hash()` detects stale builds.
 - `native_mixer.py`: `NativeMixer(engine, sample_rate, max_polyphony)` with
   `note_on(key, pipe, gain=DEFAULT_GAIN, pan=0.0)`, `set_pan(key, pan)` and
@@ -172,6 +172,12 @@ cross-fades (50 ms plus one partition).
   the playback rate: a linear fade over its last half. 0 is the full release,
   and a limit the recorded release fits in changes nothing. Tables, synth pipes
   and samples without a recorded release ignore it.
+- Releases by key duration (`API_VERSION` 11): the `add_sample` dict has
+  `short_releases` (`max_hold_ms`, file range, rate and crossfade), each with its
+  own phase alignment. The source counts how long it was held and at key up takes
+  the first short release with `max_hold_ms >= held`, else the long one; the
+  release limit applies to the one chosen. A short release that cannot be read is
+  left out.
 - The idle pump in `process.py` keeps commands (and source frees) draining
   while no stream is open.
 

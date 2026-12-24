@@ -126,10 +126,10 @@ class ImportSession(QObject):
         return self._request("preview", lambda rid: BuildPreview(
             rid, definition, perspective, str(library_root)))
 
-    def recompute(self, selected: frozenset[int],
-                  extend: frozenset[int] = frozenset()) -> int:
+    def recompute(self, selected: frozenset[int], extend: frozenset[int] = frozenset(),
+                  multiple_releases: bool = True) -> int:
         return self._request("totals", lambda rid: Recompute(
-            rid, frozenset(selected), frozenset(extend)))
+            rid, frozenset(selected), frozenset(extend), multiple_releases))
 
     def compass_job(self, library_root: Path, items: tuple[tuple[str, bool], ...]) -> int:
         """Extend/regenerate (True) or remove (False) the generated pipes of voices."""

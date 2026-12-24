@@ -266,3 +266,16 @@ def test_scan_installation_reports_broken_definition(tmp_path):
 
 def test_scan_without_folders_is_empty(tmp_path):
     assert scan_installation(SampleSetSource.installed(tmp_path)) == []
+
+
+def test_totals_without_multiple_releases_leave_out_the_short_ones(mini_set):
+    pv = _preview(mini_set)
+    with_all = (pv.ram_16_selected, pv.disk_bytes_selected)
+    principal = _voices(pv)["Principal 8"]
+    assert principal.single_bytes_16 < principal.bytes_16
+    assert principal.single_bytes_24 * 2 == principal.single_bytes_16 * 3
+    assert not [f for f in principal.single_files if "rel00300" in f[1]]
+    pv.recompute_totals(multiple_releases=False)
+    assert pv.ram_16_selected < with_all[0] and pv.disk_bytes_selected < with_all[1]
+    pv.recompute_totals()
+    assert (pv.ram_16_selected, pv.disk_bytes_selected) == with_all

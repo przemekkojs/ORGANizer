@@ -56,6 +56,9 @@
 
 ### Task 4: Setting
 
+Replaced on 2026-12-24 by the owner's decision: no Engine tab switch, but the import option
+"Import multiple releases" (`ImportChoices.multiple_releases`). The steps below were not done.
+
 **Files:** Modify `organizer/ui/theming/settings.py` (`UiSettings`), `sound/protocol.py` (`SamplerConfig.short_releases: bool = True`), `sound/core.py`, `ui/panels/engine_panel.py`; test `tests/test_sound_service.py`, `tests/sound/test_sample_loader.py`.
 
 - [ ] **Step 1:** Failing tests: unchecked → specs built without short releases and a reload job; setting persisted.

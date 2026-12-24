@@ -109,8 +109,7 @@ def _format(info: WavInfo) -> Format:
 
 
 def plan_voice(voice: VoiceFile, rel_path: str, library: Library, storage_bits: int,
-               header: Callable[[Path], WavInfo] = read_wav_info,
-               short_releases: bool = True) -> VoicePlan:
+               header: Callable[[Path], WavInfo] = read_wav_info) -> VoicePlan:
     cache: dict[Path, WavInfo | None] = {}
 
     def info_of(path: Path) -> WavInfo | None:
@@ -162,7 +161,7 @@ def plan_voice(voice: VoiceFile, rel_path: str, library: Library, storage_bits: 
                 xfade = 0
             release = release_of(layer.release, rate) if layer.release is not None else None
             short = []
-            for entry in layer.releases_by_hold if short_releases else ():
+            for entry in layer.releases_by_hold:
                 found = release_of(entry.release, rate)
                 if found is not None:
                     short.append(replace(found, max_hold_ms=entry.max_hold_ms))

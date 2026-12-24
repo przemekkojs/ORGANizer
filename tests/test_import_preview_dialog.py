@@ -22,7 +22,8 @@ class FakeSession(QObject):
         self.recomputed = []
         self.previews = []
 
-    def recompute(self, selected, extend=frozenset()):
+    def recompute(self, selected, extend=frozenset(), multiple_releases=True):
+        self.multiple = multiple_releases
         self.recomputed.append(selected)
         self.extended = extend
         return len(self.recomputed)
@@ -77,6 +78,21 @@ def test_unchecking_recomputes_totals(tmp_path):
     session.totals_ready.emit(TotalsReady(1, 2 * GIB, 3 * GIB, 4 * GIB))
     assert "Disk: 2.0 GB" in dialog.totals_label.text()
     assert "RAM at 16 bit: 3.0 GB" in dialog.totals_label.text()
+    dialog.deleteLater()
+
+
+def test_multiple_releases_is_on_and_can_be_turned_off(tmp_path):
+    voices = [row(1, "Principal", bytes_16=300 * 2 ** 20, single_bytes_16=100 * 2 ** 20)]
+    dialog, session = make(tmp_path, summ=summary(voices))
+    box = dialog.releases_check
+    assert box.objectName() == "import-multiple-releases" and box.isChecked()
+    assert box.text() == "Import multiple releases"
+    assert dialog.table.item(0, 8).text() == "300 MB"
+    assert dialog.result_choices()[0].multiple_releases
+    box.setChecked(False)
+    assert session.multiple is False and session.recomputed
+    assert dialog.table.item(0, 8).text() == "100 MB"
+    assert not dialog.result_choices()[0].multiple_releases
     dialog.deleteLater()
 
 

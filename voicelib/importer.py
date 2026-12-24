@@ -6,7 +6,7 @@ import re
 import shutil
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from fractions import Fraction
 from pathlib import Path
@@ -54,6 +54,15 @@ class ImportChoices:
     mode: str = "new"  # "new" | "replace"
     replace_folder: str | None = None
     folder_name: str | None = None  # default "<organ>-<perspective>"; unused on replace
+    multiple_releases: bool = True  # False: only the release of the longest hold
+
+
+def _single_release(keys):
+    """The same keys with the short releases of their pipes left out."""
+    return {key: tuple(replace(pipe, layers=tuple(replace(layer, short_releases=())
+                                                  for layer in pipe.layers))
+                       for pipe in pipes)
+            for key, pipes in keys.items()}
 
 
 @dataclass
@@ -473,12 +482,15 @@ def run_import(preview: ImportPreview, choices: ImportChoices, library: Library,
               if v.stop_id in choices.selected_stop_ids and v.layer_count]
     if not chosen:
         raise ValueError("no voice to import")
-    files = sorted(frozenset().union(*(v.files for v in chosen)))
+    files = sorted(frozenset().union(*(
+        v.files if choices.multiple_releases else v.single_files for v in chosen)))
     _check_space(library, sum(preview.wav_info[f].file_size for f in files))
 
     stops = {s.stop_id: s for s in preview.structure.stops}
     keys = {v.stop_id: preview.structure.filtered_keys(
         stops[v.stop_id], preview.perspective, keep_noise=v.noise) for v in chosen}
+    if not choices.multiple_releases:
+        keys = {stop: _single_release(found) for stop, found in keys.items()}
     library.root.mkdir(parents=True, exist_ok=True)
     tmp = library.root / f".tmp-{uuid.uuid4().hex}"
     tmp.mkdir()
