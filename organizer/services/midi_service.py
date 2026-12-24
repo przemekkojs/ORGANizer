@@ -43,6 +43,7 @@ from organizer.services.midi_components.scanner import (
 from organizer.services.midi_components.switch_output import SwitchOutputSync
 from organizer.services.midi_components.organ_output import OrganOutput
 from organizer.services.midi_components.helpers import (
+    detected_name,
     make_device as _make_device,
 )
 from organizer.services.midi_components.jobs import (
@@ -432,7 +433,7 @@ class MidiService(QObject):
         self._assignment_scan_control_id = control_id
         self._run_job(
             kind,
-            lambda: self._wait_for_message(cancel_event, message_kind="note"),
+            lambda: self._wait_for_message(cancel_event, message_kind="switch"),
         )
         return True
 
@@ -772,7 +773,9 @@ class MidiService(QObject):
                 with self._lock:
                     owner = self._infos.get(owner_id, info)
                 self.assignment_scan_result.emit(control_id, owner, message)
-                self._set_status(f"Detected MIDI note from {info.name}")
+                self._set_status(
+                    f"Detected MIDI {detected_name(message)} from {info.name}"
+                )
         self.scan_state_changed.emit(False, kind)
 
     @Slot(str, object, object)

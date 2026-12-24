@@ -3,6 +3,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
     QDialogButtonBox,
+    QFormLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
@@ -11,10 +12,69 @@ from PySide6.QtWidgets import (
 )
 
 from midi.device import MidiDeviceInfo
+from midi.switches import DEFAULT_TYPE, SWITCH_TYPES, decode_bytes
 from organizer.ui.dialogs.messages import show_warning
-from organizer.models import MidiControlAssignment
+from organizer.ui.widgets.safe_inputs import SafeComboBox, SafeSpinBox
+from organizer.models import MidiControlAssignment, SwitchOutput
 from organizer.models.organ_objects import default_host_confirms
 from organizer.services.midi_service import MidiService
+
+_TYPE_LABELS = {
+    "note": "Note on/off",
+    "cc": "CC on/off",
+    "nrpn": "NRPN on/off",
+    "momentary-note": "Momentary: note",
+    "momentary-cc": "Momentary: CC",
+    "momentary-nrpn": "Momentary: NRPN",
+    "momentary-program": "Momentary: program change",
+    "momentary-sysex": "Momentary: constant SysEx",
+    "alternating-note": "Alternating note on/off",
+    "alternating-cc": "Alternating CC 127/0",
+    "toggle-program": "Toggling program change (Johannus, Makin, Wyvern)",
+}
+# The kind of message each type listens to.
+_TYPE_KINDS = {
+    "note": "note",
+    "cc": "cc",
+    "nrpn": "nrpn",
+    "momentary-note": "note",
+    "momentary-cc": "cc",
+    "momentary-nrpn": "nrpn",
+    "momentary-program": "program",
+    "momentary-sysex": "sysex",
+    "alternating-note": "note",
+    "alternating-cc": "cc",
+    "toggle-program": "program",
+}
+# The type a detected message of each kind picks.
+_DEFAULT_TYPES = {
+    "note": "note",
+    "cc": "cc",
+    "nrpn": "nrpn",
+    "program": "momentary-program",
+    "sysex": "momentary-sysex",
+}
+_KIND_NAMES = {
+    "note": "note",
+    "cc": "CC",
+    "nrpn": "NRPN",
+    "program": "program change",
+    "sysex": "SysEx",
+}
+_OUTPUTS = (
+    ("Same as input", None),
+    ("Note on/off", "note"),
+    ("NRPN on/off", "nrpn"),
+    ("None", "none"),
+)
+_OUTPUT_HIGHEST = {"note": 127, "nrpn": 16383}
+
+
+def _describe(kind: str, channel: int | None, number: int | None, sysex: str | None) -> str:
+    if kind == "sysex":
+        return f"SysEx {sysex}"
+    name = "program" if kind == "program" else _KIND_NAMES[kind]
+    return f"channel {channel}, {name} {number}"
 
 
 class MidiAssignmentDialog(QDialog):
@@ -35,8 +95,30 @@ class MidiAssignmentDialog(QDialog):
         )
         self.control_name = control_name
         self.midi_service = midi_service
-        self._channel = assignment.channel if assignment is not None else None
-        self._note = assignment.note if assignment is not None else None
+        # The detected or stored input as (kind, channel, number, sysex), and
+        # the note a non-default type sends to the host as (channel, note).
+        self._input: tuple | None = None
+        self._host_note: tuple[int, int] | None = None
+        switch_type, output = DEFAULT_TYPE, None
+        if assignment is not None:
+            switch_type, output = assignment.type, assignment.output
+            if assignment.has_host_note:
+                self._host_note = (assignment.channel, assignment.note)
+            if switch_type != DEFAULT_TYPE:
+                self._input = (
+                    _TYPE_KINDS[switch_type],
+                    assignment.input_channel,
+                    assignment.number,
+                    assignment.sysex,
+                )
+            elif self._host_note is not None:
+                self._input = ("note", *self._host_note, None)
+        # The "None" output as stored, so saving does not rewrite it.
+        self._silent_output = (
+            output
+            if output is not None and output.kind == "none"
+            else SwitchOutput("none")
+        )
         self._clear_requested = False
         self._scanning = False
         self.setWindowTitle("MIDI Control Assignment")
@@ -44,7 +126,32 @@ class MidiAssignmentDialog(QDialog):
 
         self.control_label = QLabel(f"Control: {control_name}")
         self.assignment_label = QLabel()
-        self.detected_label = QLabel("No MIDI note detected.")
+        self.assignment_label.setWordWrap(True)
+        self.detected_label = QLabel("No MIDI message detected.")
+        self.detected_label.setWordWrap(True)
+        self.type_combo = SafeComboBox()
+        self.type_combo.setObjectName("midi-assignment-type")
+        for type_id in SWITCH_TYPES:
+            self.type_combo.addItem(_TYPE_LABELS[type_id], type_id)
+        self.type_combo.setCurrentIndex(SWITCH_TYPES.index(switch_type))
+        self.host_note_label = QLabel()
+        self.host_note_label.setObjectName("midi-host-note")
+        self.output_combo = SafeComboBox()
+        self.output_combo.setObjectName("midi-assignment-output")
+        for label, kind in _OUTPUTS:
+            self.output_combo.addItem(label, kind)
+        self.output_channel = SafeSpinBox()
+        self.output_channel.setObjectName("midi-output-channel")
+        self.output_channel.setRange(1, 16)
+        self.output_number = SafeSpinBox()
+        self.output_number.setObjectName("midi-output-number")
+        self.output_number.setRange(0, _OUTPUT_HIGHEST["nrpn"])
+        if output is not None:
+            self.output_combo.setCurrentIndex(
+                self.output_combo.findData(output.kind)
+            )
+            self.output_channel.setValue(output.channel)
+            self.output_number.setValue(output.number)
         self.allow_all_devices = QCheckBox(
             "Allow all connected MIDI input devices"
         )
@@ -69,11 +176,21 @@ class MidiAssignmentDialog(QDialog):
         buttons.accepted.connect(self._save_assignment)
         buttons.rejected.connect(self.reject)
 
+        self.output_channel_label = QLabel("Output channel:")
+        self.output_number_label = QLabel("Output number:")
+        form = QFormLayout()
+        form.addRow("Message type:", self.type_combo)
+        form.addRow("Output:", self.output_combo)
+        form.addRow(self.output_channel_label, self.output_channel)
+        form.addRow(self.output_number_label, self.output_number)
+
         layout = QVBoxLayout(self)
         layout.addWidget(self.control_label)
         layout.addWidget(self.assignment_label)
         layout.addWidget(self.detected_label)
         layout.addWidget(self.scan_button)
+        layout.addLayout(form)
+        layout.addWidget(self.host_note_label)
         layout.addWidget(QLabel("Authorized devices:"))
         layout.addWidget(self.allow_all_devices)
         layout.addWidget(self.device_list, 1)
@@ -81,7 +198,13 @@ class MidiAssignmentDialog(QDialog):
         layout.addWidget(self.clear_button)
         layout.addWidget(buttons)
         self.device_list.setDisabled(self.allow_all_devices.isChecked())
-        self._update_assignment_label()
+        self.type_combo.currentIndexChanged.connect(self._update_type_widgets)
+        self.output_combo.currentIndexChanged.connect(
+            self._update_output_widgets
+        )
+        self._update_type_widgets()
+        self._update_output_widgets()
+        self._update_assignment_label(assignment)
 
         self.midi_service.assignment_scan_result.connect(
             self._assignment_scan_result
@@ -91,8 +214,34 @@ class MidiAssignmentDialog(QDialog):
     def assignment(self) -> MidiControlAssignment | None:
         if self._clear_requested:
             return None
-        if self._channel is None or self._note is None:
-            return None
+        switch_type = self.type_combo.currentData()
+        kind = _TYPE_KINDS[switch_type]
+        detected = self._input
+        if detected is not None and detected[0] != kind:
+            detected = None
+        fields: dict = {"type": switch_type}
+        if switch_type == DEFAULT_TYPE:
+            # The note is the input; without one, the host note becomes it.
+            note = detected[1:3] if detected else self._host_note
+            if note is None:
+                return None
+        else:
+            if detected is None:
+                return None
+            note = self._host_note or (None, None)
+            _, channel, number, sysex = detected
+            fields.update(input_channel=channel, number=number, sysex=sysex)
+        output = self.output_combo.currentData()
+        if output is not None:
+            fields["output"] = (
+                SwitchOutput(
+                    output,
+                    self.output_channel.value(),
+                    self.output_number.value(),
+                )
+                if output in _OUTPUT_HIGHEST
+                else self._silent_output
+            )
         device_ids = None
         if not self.allow_all_devices.isChecked():
             device_ids = [
@@ -102,10 +251,10 @@ class MidiAssignmentDialog(QDialog):
                 == Qt.CheckState.Checked
             ]
         return MidiControlAssignment(
-            self._channel,
-            self._note,
+            *note,
             device_ids,
             host_confirms=self.host_confirms_checkbox.isChecked(),
+            **fields,
         )
 
     def _populate_devices(self, authorized_ids: list[str] | None) -> None:
@@ -136,14 +285,42 @@ class MidiAssignmentDialog(QDialog):
             else Qt.CheckState.Unchecked
         )
 
-    def _update_assignment_label(self) -> None:
-        if self._channel is None or self._note is None:
-            self.assignment_label.setText("Current assignment: Unassigned")
+    def _update_assignment_label(
+        self, assignment: MidiControlAssignment | None
+    ) -> None:
+        """What is stored now; detection and edits do not change it."""
+        if assignment is None or self._input is None:
+            text = "Unassigned"
+        elif assignment.type == DEFAULT_TYPE:
+            text = f"MIDI channel {assignment.channel}, note {assignment.note}"
         else:
-            self.assignment_label.setText(
-                f"Current assignment: MIDI channel {self._channel}, "
-                f"note {self._note}"
+            text = f"MIDI {_describe(*self._input)}"
+        self.assignment_label.setText(f"Current assignment: {text}")
+
+    @Slot()
+    def _update_type_widgets(self) -> None:
+        typed = self.type_combo.currentData() != DEFAULT_TYPE
+        self.host_confirms_checkbox.setEnabled(not typed)
+        self.host_note_label.setVisible(typed and self._host_note is not None)
+        if self._host_note is not None:
+            channel, note = self._host_note
+            self.host_note_label.setText(
+                f"Host note: channel {channel}, note {note}"
             )
+
+    @Slot()
+    def _update_output_widgets(self) -> None:
+        kind = self.output_combo.currentData()
+        shown = kind in _OUTPUT_HIGHEST
+        if shown:
+            self.output_number.setMaximum(_OUTPUT_HIGHEST[kind])
+        for widget in (
+            self.output_channel_label,
+            self.output_channel,
+            self.output_number_label,
+            self.output_number,
+        ):
+            widget.setVisible(shown)
 
     @Slot()
     def _start_scan(self) -> None:
@@ -155,18 +332,36 @@ class MidiAssignmentDialog(QDialog):
             )
             return
         self._scanning = True
-        self.detected_label.setText("Listening for a MIDI note...")
+        self.detected_label.setText("Listening for a MIDI message...")
 
     @Slot(str, object, object)
     def _assignment_scan_result(
         self, control_id: str, info: MidiDeviceInfo, message: list[int]
     ) -> None:
-        if control_id != self.control_id or len(message) < 3:
+        if control_id != self.control_id:
             return
-        self._channel = (message[0] & 0x0F) + 1
-        self._note = message[1]
+        event = decode_bytes(message)
+        if event is None:
+            return
+        kind = "note" if event.kind.startswith("note_") else event.kind
+        if kind == "sysex":
+            self._input = (kind, None, None, event.sysex)
+        else:
+            self._input = (kind, event.channel, event.number, None)
+        # The behaviour is kept when it listens to the same kind of message.
+        if _TYPE_KINDS[self.type_combo.currentData()] != kind:
+            self.type_combo.setCurrentIndex(
+                SWITCH_TYPES.index(_DEFAULT_TYPES[kind])
+            )
+        if (
+            self.type_combo.currentData() == DEFAULT_TYPE
+            and self._host_note is not None
+        ):
+            # A note assignment got a new note: that is its host note now.
+            self._host_note = (event.channel, event.number)
+        self._update_type_widgets()
         self.detected_label.setText(
-            f"Detected channel {self._channel}, note {self._note} "
+            f"Detected {_describe(*self._input)} "
             f"from {info.name}. Save to confirm."
         )
         if not any(
@@ -198,10 +393,11 @@ class MidiAssignmentDialog(QDialog):
     def _save_assignment(self) -> None:
         assignment = self.assignment()
         if assignment is None:
+            name = _KIND_NAMES[_TYPE_KINDS[self.type_combo.currentData()]]
             show_warning(
                 self,
                 "MIDI Control Assignment",
-                "Scan for a MIDI note before saving an assignment.",
+                f"Scan for a MIDI {name} message before saving an assignment.",
             )
             return
         if assignment.device_ids == []:

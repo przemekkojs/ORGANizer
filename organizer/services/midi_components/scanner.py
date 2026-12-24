@@ -13,6 +13,7 @@ from midi import (
     MidiEndpointDirection,
     MidiEndpointInfo,
 )
+from midi.switches import SwitchDecoder
 from midi.traffic import describe_endpoint, log_rx
 from organizer.models import OrganState
 from organizer.services.midi_components.context import MidiContext
@@ -291,13 +292,19 @@ class DeviceScanner:
 
         with self._lock:
             registered_devices = self._devices.copy()
+        # NRPNs arrive in parts, assembled per endpoint.
+        decoders: dict[str, SwitchDecoder] = {}
 
         def record_message(endpoint: MidiDeviceInfo, message: list[int]) -> None:
-            if cancel_event.is_set() or not _matches_scan(message, message_kind):
+            if cancel_event.is_set():
+                return
+            decoder = decoders.setdefault(endpoint.device_id, SwitchDecoder())
+            match = _matches_scan(message, message_kind, decoder)
+            if match is None:
                 return
 
             try:
-                detected.put_nowait((endpoint, message.copy()))
+                detected.put_nowait((endpoint, list(match)))
             except queue.Full:
                 pass
 
@@ -367,6 +374,12 @@ class DeviceScanner:
 
                     if cancel_event.is_set():
                         return None
+
+                    if message_kind == "switch":
+                        # rtmidi drops SysEx unless told otherwise.
+                        ignore_types = getattr(midi_in, "ignore_types", None)
+                        if ignore_types is not None:
+                            ignore_types(sysex=False, timing=True)
 
                     midi_in.open_port(info.input_port)
                     ports.append(midi_in)
