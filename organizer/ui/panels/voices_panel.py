@@ -205,11 +205,12 @@ class VoicesPanel:
             note_listener=self.midi_service.driver.add_virtual_note_listener)
         try:
             accepted = dialog.exec() == QDialog.DialogCode.Accepted
+            ref = dialog.result_ref() if accepted else None
         finally:
             dialog.stop_listening()
+            dialog.deleteLater()
         if not accepted:
             return
-        ref = dialog.result_ref()
         if self._perform(
                 lambda: self.organ_service.set_voice_sample(voice.voice_id, ref)):
             self._refresh(Panel.VOICES)

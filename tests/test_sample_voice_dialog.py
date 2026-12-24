@@ -276,3 +276,104 @@ def test_voices_panel_listens_only_while_open(tmp_path, monkeypatch):
         assert len(driver._virtual_note_listeners) == before
     finally:
         dispose_window(window, midi)
+
+
+@pytest.mark.parametrize("key", ["Key_Return", "Key_Enter"])
+@pytest.mark.parametrize("which", ["key-volume", "key-cents", "volume", "cents"])
+def test_enter_in_a_spin_box_commits_and_keeps_the_dialog_open(
+        mini_library, app, which, key):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    dialog = _dialog(mini_library, _current(_refs(mini_library)[0]))
+    dialog.show()
+    dialog.activateWindow()
+    note = dialog.key_notes()[1]
+    if which.startswith("key-"):
+        dialog.tabs.setCurrentIndex(1)
+        spin = _spins(dialog, note)[0 if which == "key-volume" else 1]
+    else:
+        spin = getattr(dialog, which)
+    app.processEvents()
+    spin.setKeyboardTracking(False)  # only a commit sets the value
+    spin.setFocus()
+    spin.selectAll()
+    QTest.keyClicks(spin, "3")
+    QTest.keyClick(spin, getattr(Qt.Key, key))
+    assert dialog.isVisible() and dialog.result() != QDialog.DialogCode.Accepted
+    assert spin.value() == 3.0
+    assert spin.lineEdit().selectedText() == spin.cleanText()
+    dialog.close()
+
+
+@pytest.mark.parametrize("target", ["ok", "list"])
+def test_enter_elsewhere_still_accepts(mini_library, app, target):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QPushButton
+
+    dialog = _dialog(mini_library, _current(_refs(mini_library)[0]))
+    dialog.show()
+    dialog.activateWindow()
+    app.processEvents()
+    ok = next(b for b in dialog.findChildren(QPushButton) if b.text() == "OK")
+    widget = ok if target == "ok" else dialog.voice_list
+    widget.setFocus()
+    QTest.keyClick(widget, Qt.Key.Key_Return)
+    assert dialog.result() == QDialog.DialogCode.Accepted
+
+
+def test_only_the_first_note_of_a_burst_selects(mini_library, app):
+    """A super coupler reports the played key first, then the shifted copy."""
+    notes, now = Notes(), [100.0]
+    dialog = SampleVoiceDialog(
+        mini_library.library.root, _current(_refs(mini_library)[0], notes=((48, 1.0, 0.0),
+                                                                          (60, 1.0, 0.0))),
+        note_listener=notes.add, clock=lambda: now[0])
+    notes.play(48)
+    now[0] += 0.001
+    notes.play(60)
+    app.processEvents()
+    assert _selected(dialog) == [48]
+    now[0] += 0.3
+    notes.play(60)
+    app.processEvents()
+    assert _selected(dialog) == [60]
+
+
+def test_double_click_returns_the_release_to_the_default(mini_library, app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    dialog = _dialog(mini_library, _current(_refs(mini_library)[0], release_ms=2000))
+    dialog.show()
+    app.processEvents()
+    QTest.mouseDClick(_slider(dialog), Qt.MouseButton.LeftButton)
+    assert _slider(dialog).value() == 500
+    assert dialog.result_ref().release_ms == 500
+    dialog.close()
+
+
+@pytest.mark.parametrize("code", ["Accepted", "Rejected"])
+def test_voices_panel_deletes_the_dialog(tmp_path, monkeypatch, app, code):
+    import shiboken6
+    from PySide6.QtCore import QEvent
+
+    window, midi, _ = _make(tmp_path)
+    try:
+        window.organ_service.set_engine_mode("sampler")
+        window.organ_service.add_keyboard("Great", "Manual", "great")
+        keyboard = window.organ_service.state.keyboards[0]
+        voice = window.organ_service.add_voice(keyboard.object_id, "Principal 8")
+        dialogs = []
+
+        def run(dialog):
+            dialogs.append(dialog)
+            return getattr(QDialog.DialogCode, code)
+
+        monkeypatch.setattr(SampleVoiceDialog, "exec", run)
+        window._choose_sample_voice(voice)
+        app.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+        assert not shiboken6.isValid(dialogs[0])
+    finally:
+        dispose_window(window, midi)

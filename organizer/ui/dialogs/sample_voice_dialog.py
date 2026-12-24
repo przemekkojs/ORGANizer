@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtGui import QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QDialog, QFormLayout, QHBoxLayout,
     QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QTableWidget,
@@ -26,6 +28,8 @@ NoteListenerHook = Callable[[Callable[[int, int, bool], None]], Callable[[], Non
 
 _DEFAULT_COMPASS = (36, 96)
 _DEFAULT_RELEASE_MS = 500
+# A super/sub coupler reports the played key and then its shifted copies at once.
+_BURST_S = 0.02
 _NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 _VOLUME_COLUMN, _CENTS_COLUMN = 1, 2
 
@@ -50,18 +54,42 @@ class _NoteRelay(QObject):
     played = Signal(int)
 
 
-def _listen(add_listener: NoteListenerHook, relay: _NoteRelay) -> Callable[[], None]:
+def _listen(add_listener: NoteListenerHook, relay: _NoteRelay,
+            clock: Callable[[], float]) -> Callable[[], None]:
+    accepted = float("-inf")
+
     def on_note(_channel: int, note: int, on: bool) -> None:
-        if on:
+        # Timed here, on the MIDI thread: a busy UI must not merge two presses.
+        nonlocal accepted
+        if on and (now := clock()) - accepted >= _BURST_S:
+            accepted = now
             relay.played.emit(note)
 
     return add_listener(on_note)
 
 
+class _EnterSpinBox(SafeDoubleSpinBox):
+    """Enter commits and selects the value; it does not press the dialog's OK."""
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
+        super().keyPressEvent(event)  # commits and selects, then ignores Enter
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            event.accept()
+
+
+class _ReleaseSlider(SafeSlider):
+    """A double click returns to the default: 0 would clamp to the driest."""
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        self.setValue(_DEFAULT_RELEASE_MS)
+        event.accept()
+
+
 class SampleVoiceDialog(BaseDialog):
     def __init__(self, library_root: Path, current: SampleVoiceRef | None,
                  parent: QWidget | None = None,
-                 note_listener: NoteListenerHook | None = None) -> None:
+                 note_listener: NoteListenerHook | None = None,
+                 clock: Callable[[], float] = time.perf_counter) -> None:
         super().__init__("Sample voice", parent)
         self.setMinimumWidth(460)
         self._root = Path(library_root)
@@ -123,7 +151,7 @@ class SampleVoiceDialog(BaseDialog):
         if note_listener is not None:
             self._relay = _NoteRelay()
             self._relay.played.connect(self._note_played, Qt.ConnectionType.QueuedConnection)
-            self._remove_listener = _listen(note_listener, self._relay)
+            self._remove_listener = _listen(note_listener, self._relay, clock)
 
     # ---- pages ------------------------------------------------------------
     def _voice_page(self) -> QWidget:
@@ -138,12 +166,12 @@ class SampleVoiceDialog(BaseDialog):
         self.voice_list = QListWidget(page)
         self.voice_list.setObjectName("sample-voice-list")
         self.voice_list.setMinimumHeight(120)
-        self.volume = SafeDoubleSpinBox(page)
+        self.volume = _EnterSpinBox(page)
         self.volume.setObjectName("sample-voice-volume")
         self.volume.setRange(MIN_SAMPLE_VOLUME_DB, MAX_SAMPLE_VOLUME_DB)
         self.volume.setSingleStep(0.5)
         self.volume.setSuffix(" dB")
-        self.cents = SafeDoubleSpinBox(page)
+        self.cents = _EnterSpinBox(page)
         self.cents.setObjectName("sample-voice-cents")
         self.cents.setRange(-MAX_SAMPLE_CENTS, MAX_SAMPLE_CENTS)
         self.cents.setSingleStep(1.0)
@@ -151,7 +179,7 @@ class SampleVoiceDialog(BaseDialog):
 
         self.release_limited = QCheckBox("Limit release", page)
         self.release_limited.setObjectName("sample-release-limited")
-        self.release_slider = SafeSlider(Qt.Orientation.Horizontal, page)
+        self.release_slider = _ReleaseSlider(Qt.Orientation.Horizontal, page)
         self.release_slider.setObjectName("sample-release-ms")
         self.release_slider.setRange(MIN_RELEASE_MS, MAX_RELEASE_MS)
         self.release_slider.setSingleStep(10)
@@ -266,7 +294,7 @@ class SampleVoiceDialog(BaseDialog):
 
     def _key_spin(self, name: str, low: float, high: float, step: float,
                   suffix: str, value: float) -> SafeDoubleSpinBox:
-        spin = SafeDoubleSpinBox()
+        spin = _EnterSpinBox()
         spin.setObjectName(name)
         spin.setRange(low, high)
         spin.setSingleStep(step)
