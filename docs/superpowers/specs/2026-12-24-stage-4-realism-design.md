@@ -18,6 +18,9 @@ voices that have recordings. The rate and depth sliders do not affect recordings
 `attacks: [{attack, max_ms_since_release}]` for repeated notes. The engine picks the next loop at
 random at each loop end. Velocity-dependent attacks are not imported.
 
+**Import option.** The import preview gets "Import multiple attacks" beside stage 3's
+"Import multiple releases" (owner, 2026-12-24). Off imports one attack per layer, as today.
+
 **Noises.** A voice gets an optional **noise role**, set by the user in the Registers menu:
 `blower` (loops while the engine plays and the voice is drawn), `stop` (one shot when any register
 changes), `key` (one shot with each key press and release on its keyboard). Noise stops are already

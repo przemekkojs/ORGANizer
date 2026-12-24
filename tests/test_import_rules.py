@@ -9,9 +9,11 @@ TUNING = SourceTuning(440.0, (0.0,) * 12, "measured", None, 1)
 
 
 def row(stop_id, name, *, keyboard_id=1, selected=True, noise=False, partial=False,
-        voice_type="principal", footage="8", anches=False, compass=(36, 96), keys=(36, 60)):
+        voice_type="principal", footage="8", anches=False, compass=(36, 96), keys=(36, 60),
+        bytes_16=10, single_bytes_16=0):
     return VoiceRow(stop_id, name, name, voice_type, footage, anches, selected, noise,
-                    keyboard_id, "Div", keys, partial, 1, 10, 15, (), compass)
+                    keyboard_id, "Div", keys, partial, 1, bytes_16, 15, (), compass,
+                    single_bytes_16)
 
 
 def summary(rows, **kwargs):

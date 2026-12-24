@@ -28,7 +28,7 @@ def _spec(info, path, **over):
         "release_path": None, "release_format": None,
         "release_start": 0, "release_end": 0,
         "release_rate_mul": 1.0, "release_xfade_ms": 0.0,
-        "period": None, "storage_bits": 16, "lock": False,
+        "period": None, "storage_bits": 16, "lock": False, "short_releases": [],
     }
     spec.update(over)
     return spec
@@ -82,6 +82,29 @@ def test_release_limit_ends_the_recorded_release(native, tmp_path):
         engine.render(np.zeros((5000, 2), np.float32))
         active.append(engine.stats().active)
     assert active == [2, 1, 1]
+    engine.close()
+
+
+def test_a_short_key_takes_the_short_release(native, tmp_path):
+    path, info = _sine_wav(tmp_path)
+    brief, binfo = _sine_wav(tmp_path, "short.wav", frames=2400)
+    short = {"max_hold_ms": 150, "path": str(brief), "format": _fmt(binfo),
+             "start": 0, "end": 2400, "rate_mul": 1.0, "xfade_ms": 0.0}
+    spec = _spec(info, path, release_path=str(path), release_format=_fmt(info),
+                 release_end=info.frames, short_releases=[short])
+    engine = _engine(native)
+    sid, size, *_ = engine.add_sample(spec)
+    assert size == _round_up_4k((1 + SR + 3 + 1 + SR + 3 + 1 + 2400 + 3) * 2 + 8)
+    active = []
+    for held in (4800, SR // 2):
+        engine.start(held, sid, 0, 1.0, 0.5)
+        engine.render(np.zeros((held, 2), np.float32))
+        engine.release(held)
+        engine.render(np.zeros((5000, 2), np.float32))
+        active.append(engine.stats().active)
+        engine.release_all()
+        engine.render(np.zeros((2 * SR, 2), np.float32))
+    assert active == [0, 1]
     engine.close()
 
 

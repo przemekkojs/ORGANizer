@@ -32,12 +32,24 @@ const SUSTAIN: u32 = 0;
 const XFADE: u32 = 1;
 const RELEASE: u32 = 2;
 
+/// The release of a key held at most `max_hold_ms`.
+#[derive(Clone, Copy)]
+pub struct ShortPart<'a> {
+    pub max_hold_ms: f32,
+    pub data: &'a [f32],
+    pub rate_mul: f32,
+    pub xfade_ms: f32,
+}
+
 pub struct SampleParts<'a> {
     pub channels: usize,
     pub attack: &'a [f32],
     pub loop_range: Option<(usize, usize)>,
     pub loop_xfade: usize,
+    /// The release of the longest hold.
     pub release: Option<&'a [f32]>,
+    /// Releases of shorter holds, ascending; used only beside `release`.
+    pub short: &'a [ShortPart<'a>],
     pub release_rate_mul: f32,
     pub release_xfade_ms: f32,
     pub period: Option<f32>,
@@ -51,16 +63,23 @@ struct Segment {
     len: u32,
 }
 
+/// One recorded release and how it is entered.
+struct Release {
+    seg: Segment,
+    rate_mul: f64,
+    xfade_ms: f32,
+    align: Option<[u32; 2 * ALIGN_BUCKETS]>,
+}
+
 pub struct SampleSource {
     mem: SampleMemory,
     channels: usize,
     storage: Storage,
     attack: Segment,
     loop_range: Option<(f64, f64)>,
-    release: Option<Segment>,
-    release_rate_mul: f64,
-    release_xfade_ms: f32,
-    align: Option<[u32; 2 * ALIGN_BUCKETS]>,
+    release: Option<Release>,
+    /// (longest hold in ms, release), ascending.
+    short: Vec<(f32, Release)>,
     attack_peak: f32,
 }
 
@@ -121,6 +140,64 @@ impl Writer<'_> {
     }
 }
 
+fn mono(data: &[f32], ch: usize, i: usize) -> f32 {
+    if ch == 1 {
+        data[i]
+    } else {
+        0.5 * (data[2 * i] + data[2 * i + 1])
+    }
+}
+
+/// Where in a release to enter it, by the slope and level at key up.
+fn align_table(r: &[f32], ch: usize, p: f32) -> Option<[u32; 2 * ALIGN_BUCKETS]> {
+    let nr = r.len() / ch;
+    if !p.is_finite() || p <= 0.0 || (nr as f32) < 2.0 * p {
+        return None;
+    }
+    let region = ((2.0 * p).ceil() as usize).min(nr / 2).min(ALIGN_MAX_FRAMES);
+    let peak_r = (0..region).fold(0.0f32, |m, i| m.max(mono(r, ch, i).abs()));
+    if peak_r <= 0.0 || region < 2 {
+        return None;
+    }
+    const EMPTY: u32 = u32::MAX;
+    let mut t = [EMPTY; 2 * ALIGN_BUCKETS];
+    for i in 0..region - 1 {
+        let y0 = mono(r, ch, i);
+        let y1 = mono(r, ch, i + 1);
+        let slope = (y1 >= y0) as usize;
+        let slot = slope * ALIGN_BUCKETS + bucket(y0, peak_r);
+        if t[slot] == EMPTY {
+            t[slot] = i as u32;
+        }
+    }
+    for slope in 0..2 {
+        let row = slope * ALIGN_BUCKETS;
+        let filled: Vec<usize> = (0..ALIGN_BUCKETS).filter(|&b| t[row + b] != EMPTY).collect();
+        if filled.is_empty() {
+            continue;
+        }
+        for b in 0..ALIGN_BUCKETS {
+            if t[row + b] == EMPTY {
+                let near = *filled
+                    .iter()
+                    .min_by_key(|&&f| (f as isize - b as isize).abs())
+                    .unwrap();
+                t[row + b] = t[row + near];
+            }
+        }
+    }
+    for slope in 0..2 {
+        let row = slope * ALIGN_BUCKETS;
+        let other = (1 - slope) * ALIGN_BUCKETS;
+        if t[row] == EMPTY {
+            for b in 0..ALIGN_BUCKETS {
+                t[row + b] = t[other + b];
+            }
+        }
+    }
+    t.iter().all(|&v| v != EMPTY).then_some(t)
+}
+
 pub fn build_sample(parts: &SampleParts) -> Result<(SampleSource, LockOutcome), SampleError> {
     let ch = parts.channels;
     if ch != 1 && ch != 2 {
@@ -150,18 +227,23 @@ pub fn build_sample(parts: &SampleParts) -> Result<(SampleSource, LockOutcome), 
         }
     }
     let release_data: Option<&[f32]> = parts.release.filter(|r| !r.is_empty());
-    if let Some(r) = release_data {
-        if r.len() % ch != 0 {
-            return Err(SampleError::Format("ragged release".into()));
-        }
+    // Without a long release there is nothing for a long hold to fall back to.
+    let short: Vec<&ShortPart> = match release_data {
+        Some(_) => parts.short.iter().filter(|s| !s.data.is_empty()).collect(),
+        None => Vec::new(),
+    };
+    // The long release first, then the short ones.
+    let releases: Vec<&[f32]> = release_data.into_iter().chain(short.iter().map(|s| s.data)).collect();
+    if releases.iter().any(|r| r.len() % ch != 0) {
+        return Err(SampleError::Format("ragged release".into()));
     }
-    let nr = release_data.map_or(0, |r| r.len() / ch);
 
     let frame_bytes = ch * match parts.storage {
         Storage::I16 => 2,
         Storage::I24 => 3,
     };
-    let total_frames = 1 + na + 3 + 1 + nr + 3;
+    let release_frames: usize = releases.iter().map(|r| 1 + r.len() / ch + 3).sum();
+    let total_frames = 1 + na + 3 + release_frames.max(4);
     let bytes = round_up_4k(total_frames * frame_bytes + 8);
     let mut mem = SampleMemory::alloc(bytes)?;
     {
@@ -181,80 +263,46 @@ pub fn build_sample(parts: &SampleParts) -> Result<(SampleSource, LockOutcome), 
                 w.put_frame(1 + na + k, &frame(&attack, src));
             }
         }
-        if let Some(r) = release_data {
-            let rbase = 1 + na + 3 + 1;
+        let mut rbase = 1 + na + 3 + 1;
+        for r in &releases {
+            let nr = r.len() / ch;
             w.put_frame(rbase - 1, &frame(r, 0));
             for i in 0..nr {
                 w.put_frame(rbase + i, &frame(r, i));
             }
+            rbase += nr + 3 + 1;
         }
     }
     let attack_seg = Segment { base: 1, len: na as u32 };
-    let release_seg = release_data.map(|_| Segment { base: (1 + na + 3 + 1) as u32, len: nr as u32 });
-
-    let mono = |data: &[f32], i: usize| -> f32 {
-        if ch == 1 {
-            data[i]
-        } else {
-            0.5 * (data[2 * i] + data[2 * i + 1])
-        }
-    };
     // Peak of the loop region (else the whole attack).
     let (p0, p1) = loop_range.unwrap_or((0, na));
-    let mut attack_peak = (p0..p1).fold(0.0f32, |m, i| m.max(mono(&attack, i).abs()));
+    let mut attack_peak = (p0..p1).fold(0.0f32, |m, i| m.max(mono(&attack, ch, i).abs()));
     if attack_peak <= 0.0 {
         attack_peak = 1.0;
     }
 
-    // Alignment table.
-    let mut align = None;
-    if let (Some(p), Some(r)) = (parts.period, release_data) {
-        if p.is_finite() && p > 0.0 && nr as f32 >= 2.0 * p {
-            let region = ((2.0 * p).ceil() as usize).min(nr / 2).min(ALIGN_MAX_FRAMES);
-            let peak_r = (0..region).fold(0.0f32, |m, i| m.max(mono(r, i).abs()));
-            if peak_r > 0.0 && region >= 2 {
-                const EMPTY: u32 = u32::MAX;
-                let mut t = [EMPTY; 2 * ALIGN_BUCKETS];
-                for i in 0..region - 1 {
-                    let y0 = mono(r, i);
-                    let y1 = mono(r, i + 1);
-                    let slope = (y1 >= y0) as usize;
-                    let slot = slope * ALIGN_BUCKETS + bucket(y0, peak_r);
-                    if t[slot] == EMPTY {
-                        t[slot] = i as u32;
-                    }
-                }
-                for slope in 0..2 {
-                    let row = slope * ALIGN_BUCKETS;
-                    let filled: Vec<usize> = (0..ALIGN_BUCKETS).filter(|&b| t[row + b] != EMPTY).collect();
-                    if filled.is_empty() {
-                        continue;
-                    }
-                    for b in 0..ALIGN_BUCKETS {
-                        if t[row + b] == EMPTY {
-                            let near = *filled
-                                .iter()
-                                .min_by_key(|&&f| (f as isize - b as isize).abs())
-                                .unwrap();
-                            t[row + b] = t[row + near];
-                        }
-                    }
-                }
-                for slope in 0..2 {
-                    let row = slope * ALIGN_BUCKETS;
-                    let other = (1 - slope) * ALIGN_BUCKETS;
-                    if t[row] == EMPTY {
-                        for b in 0..ALIGN_BUCKETS {
-                            t[row + b] = t[other + b];
-                        }
-                    }
-                }
-                if t.iter().all(|&v| v != EMPTY) {
-                    align = Some(t);
-                }
-            }
+    let mut base = 1 + na + 3 + 1;
+    let mut built = releases.iter().enumerate().map(|(k, data)| {
+        let (rate_mul, xfade_ms) = match k {
+            0 => (parts.release_rate_mul, parts.release_xfade_ms),
+            _ => (short[k - 1].rate_mul, short[k - 1].xfade_ms),
+        };
+        let nr = data.len() / ch;
+        let seg = Segment { base: base as u32, len: nr as u32 };
+        base += nr + 3 + 1;
+        Release {
+            seg,
+            rate_mul: rate_mul as f64,
+            xfade_ms: if xfade_ms <= 0.0 {
+                RELEASE_XFADE_DEFAULT_MS
+            } else {
+                xfade_ms.clamp(RELEASE_XFADE_MIN_MS, RELEASE_XFADE_MAX_MS)
+            },
+            align: parts.period.and_then(|p| align_table(data, ch, p)),
         }
-    }
+    });
+    let release = built.next();
+    let short: Vec<(f32, Release)> = short.iter().map(|s| s.max_hold_ms).zip(built).collect();
 
     let outcome = if parts.lock { mem.lock() } else { LockOutcome::NotRequested };
     loop_range = loop_range.filter(|_| true);
@@ -264,14 +312,8 @@ pub fn build_sample(parts: &SampleParts) -> Result<(SampleSource, LockOutcome), 
         storage: parts.storage,
         attack: attack_seg,
         loop_range: loop_range.map(|(a, b)| (a as f64, b as f64)),
-        release: release_seg,
-        release_rate_mul: parts.release_rate_mul as f64,
-        release_xfade_ms: if parts.release_xfade_ms <= 0.0 {
-            RELEASE_XFADE_DEFAULT_MS
-        } else {
-            parts.release_xfade_ms.clamp(RELEASE_XFADE_MIN_MS, RELEASE_XFADE_MAX_MS)
-        },
-        align,
+        release,
+        short,
         attack_peak,
     };
     Ok((src, outcome))
@@ -281,7 +323,9 @@ impl SampleSource {
     /// Plays the release from frame 0 (the alignment table is not used).
     #[doc(hidden)]
     pub fn with_alignment_disabled(mut self) -> SampleSource {
-        self.align = None;
+        for r in self.release.iter_mut().chain(self.short.iter_mut().map(|(_, r)| r)) {
+            r.align = None;
+        }
         self
     }
 
@@ -344,18 +388,27 @@ impl SampleSource {
         }
     }
 
+    /// The release picked at key up (`aux_i[3]`: 0 = the long one).
+    #[inline(always)]
+    fn chosen(&self, v: &VoiceState) -> Option<&Release> {
+        match v.aux_i[3] as usize {
+            0 => self.release.as_ref(),
+            k => self.short.get(k - 1).map(|(_, r)| r),
+        }
+    }
+
     /// Frames after which a releasing voice must be silent, or 0 when its limit
     /// is off or the recorded release ends within it anyway (then nothing may
     /// change). Tremolo is left out of the estimate.
     fn limit_frames(&self, v: &VoiceState, sample_rate: f32) -> u32 {
-        let Some(rel) = self.release else { return 0 };
+        let Some(rel) = self.chosen(v) else { return 0 };
         if v.release_limit_ms <= 0.0 {
             return 0;
         }
         let limit = (v.release_limit_ms * sample_rate / 1000.0).round().max(1.0);
         // At a zero or invalid rate the release never ends, so the limit holds.
-        let end = v.pos2 + limit as f64 * v.rate * self.release_rate_mul;
-        if end >= rel.len as f64 {
+        let end = v.pos2 + limit as f64 * v.rate * rel.rate_mul;
+        if end >= rel.seg.len as f64 {
             0
         } else {
             limit as u32
@@ -365,7 +418,8 @@ impl SampleSource {
     /// The dry playback, before the release limit.
     fn play(&self, v: &mut VoiceState, ctx: &BlockCtx, l: &mut [f32], r: &mut [f32]) -> usize {
         let na = self.attack.len as f64;
-        let nr = self.release.map_or(0.0, |s| s.len as f64);
+        let rel = self.chosen(v);
+        let nr = rel.map_or(0.0, |r| r.seg.len as f64);
         for j in 0..ctx.frames {
             let mut step = v.rate * ctx.pitch.map_or(1.0, |p| p[j] as f64);
             if !step.is_finite() || step < 0.0 {
@@ -385,20 +439,20 @@ impl SampleSource {
                     }
                 }
                 XFADE => {
-                    let Some(rel) = self.release else { return j };
+                    let Some(rel) = rel else { return j };
                     if v.aux_i[2] == 0 {
-                        v.aux_i[2] = ((self.release_xfade_ms * ctx.sample_rate / 1000.0).round() as u32).max(1);
+                        v.aux_i[2] = ((rel.xfade_ms * ctx.sample_rate / 1000.0).round() as u32).max(1);
                     }
                     if v.pos2 >= nr {
                         return j;
                     }
                     let g = (v.aux_i[1] + 1) as f32 / v.aux_i[2] as f32;
                     let (al, ar) = if v.pos < na { self.at(self.attack, v.pos) } else { (0.0, 0.0) };
-                    let (rl, rr) = self.at(rel, v.pos2);
+                    let (rl, rr) = self.at(rel.seg, v.pos2);
                     l[j] = (1.0 - g) * al + g * rl;
                     r[j] = (1.0 - g) * ar + g * rr;
                     v.pos = self.wrap(v.pos + step);
-                    v.pos2 += step * self.release_rate_mul;
+                    v.pos2 += step * rel.rate_mul;
                     v.aux_i[1] += 1;
                     if v.aux_i[1] >= v.aux_i[2] {
                         v.aux_i[0] = RELEASE;
@@ -408,14 +462,14 @@ impl SampleSource {
                     }
                 }
                 _ => {
-                    let Some(rel) = self.release else { return j };
+                    let Some(rel) = rel else { return j };
                     if v.pos2 >= nr {
                         return j;
                     }
-                    let (a, b) = self.at(rel, v.pos2);
+                    let (a, b) = self.at(rel.seg, v.pos2);
                     l[j] = a;
                     r[j] = b;
-                    v.pos2 += step * self.release_rate_mul;
+                    v.pos2 += step * rel.rate_mul;
                     if v.pos2 >= nr {
                         return j + 1;
                     }
@@ -434,13 +488,16 @@ impl Source for SampleSource {
         v.release_limit_ms = p.release_limit_ms;
         v.limit_frames = 0;
         v.released_frames = 0;
+        v.aux[0] = 0.0; // milliseconds held
         v.aux_i = [SUSTAIN, 0, 0, 0];
         v.released = false;
     }
 
     fn render(&self, v: &mut VoiceState, ctx: &BlockCtx, l: &mut [f32], r: &mut [f32]) -> usize {
         if !v.released {
-            return self.play(v, ctx, l, r);
+            let n = self.play(v, ctx, l, r);
+            v.aux[0] += n as f32 * 1000.0 / ctx.sample_rate;
+            return n;
         }
         if v.released_frames == 0 {
             v.limit_frames = self.limit_frames(v, ctx.sample_rate);
@@ -483,11 +540,16 @@ impl Source for SampleSource {
         let (l1, r1) = self.at(self.attack, self.wrap(pos + 1.0).min(self.attack.len as f64 - 1.0));
         let y1 = 0.5 * (l1 + r1);
         let slope = (y1 >= y0) as usize;
-        v.pos2 = match &self.align {
+        // The first short release that covers the hold, else the long one.
+        let held = v.aux[0];
+        let index = self.short.iter().position(|&(max, _)| held <= max).map_or(0, |i| i + 1);
+        v.aux_i[3] = index as u32;
+        let align = self.chosen(v).and_then(|r| r.align);
+        v.pos2 = match &align {
             Some(t) => t[slope * ALIGN_BUCKETS + bucket(y0, self.attack_peak)] as f64,
             None => 0.0,
         };
-        v.aux_i = [XFADE, 0, 0, 0];
+        v.aux_i = [XFADE, 0, 0, index as u32];
         v.released = true;
     }
 
@@ -515,6 +577,7 @@ mod tests {
             loop_range: Some((0, attack.len())),
             loop_xfade: 0,
             release,
+            short: &[],
             release_rate_mul: 1.0,
             release_xfade_ms: 10.0,
             period: None,

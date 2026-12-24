@@ -437,6 +437,7 @@ fn perf_2000_sample_instances_with_mass_release() {
             loop_range: Some((24000, 96000)),
             loop_xfade: 0,
             release: Some(&r),
+            short: &[],
             release_rate_mul: 1.0,
             release_xfade_ms: 30.0,
             period: Some(48000.0 / (100.0 + s as f32)),

@@ -86,3 +86,15 @@ def test_cancel_token():
     assert token.cancelled
     with pytest.raises(ImportCancelled):
         token.check()
+
+
+def test_releases_by_hold_round_trip_and_are_optional(sample_voice):
+    data = json.loads(dumps(sample_voice))
+    layer = data["keys"][0]["layers"][0]
+    layer["releases_by_hold"] = [{"max_hold_ms": 150, "release": dict(layer["release"])}]
+    voice = load_voice(json.dumps(data))
+    (short,) = voice.keys[0].layers[0].releases_by_hold
+    assert short.max_hold_ms == 150 and short.release == voice.keys[0].layers[0].release
+    assert json.loads(dumps(voice)) == data
+    del layer["releases_by_hold"]
+    assert load_voice(json.dumps(data)).keys[0].layers[0].releases_by_hold == ()

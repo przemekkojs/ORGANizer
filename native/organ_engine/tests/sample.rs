@@ -33,6 +33,7 @@ fn parts<'a>(attack: &'a [f32], loop_range: Option<(usize, usize)>, release: Opt
         loop_range,
         loop_xfade: 0,
         release,
+        short: &[],
         release_rate_mul: 1.0,
         release_xfade_ms: 30.0,
         period: None,
@@ -390,4 +391,59 @@ fn a_key_released_again_during_the_fade_ends_both_cleanly() {
     // No click: the steepest slope is the 1 ms attack.
     assert!(max_step(&left[96..]) <= 1.1 * 0.25 / 48.0, "{}", max_step(&left[96..]));
     assert!(left[left.len() - 500..].iter().all(|&x| x == 0.0));
+}
+
+/// Attack 0.5, short releases 0.125 (150 ms) and 0.25 (500 ms), long release 0.375.
+fn by_hold(long_len: usize) -> SampleSource {
+    let a = vec![0.5f32; 48000];
+    let (s150, s500, long) = (vec![0.125f32; 4800], vec![0.25f32; 4800], vec![0.375f32; long_len]);
+    let short = [
+        ShortPart { max_hold_ms: 150.0, data: &s150, rate_mul: 1.0, xfade_ms: 10.0 },
+        ShortPart { max_hold_ms: 500.0, data: &s500, rate_mul: 1.0, xfade_ms: 10.0 },
+    ];
+    let mut p = parts(&a, Some((0, 48000)), Some(&long));
+    p.short = &short;
+    build_sample(&p).unwrap().0
+}
+
+/// Holds for `ms`, releases and returns everything played after key up.
+fn after_holding(src: &SampleSource, ms: usize, limit_ms: f32) -> Vec<f32> {
+    let mut v = started(src, 1.0);
+    v.release_limit_ms = limit_ms;
+    run(src, &mut v, ms * 48);
+    src.release(&mut v);
+    run(src, &mut v, 100_000)
+}
+
+#[test]
+fn the_release_is_chosen_by_the_held_time() {
+    let src = by_hold(9600);
+    for (ms, level, len) in [(100, 0.125, 4800), (300, 0.25, 4800), (2000, 0.375, 9600)] {
+        let out = after_holding(&src, ms, 0.0);
+        assert_eq!(out.len(), len, "held {ms} ms");
+        assert!((out[2000] - level).abs() < 1e-5, "held {ms} ms: {}", out[2000]);
+    }
+}
+
+#[test]
+fn the_release_limit_applies_to_the_chosen_release() {
+    let src = by_hold(48000);
+    // 100 ms of short release fit in 200 ms; the 1 s long one is cut.
+    assert_eq!(after_holding(&src, 100, 200.0).len(), 4800);
+    assert_eq!(after_holding(&src, 2000, 200.0).len(), 9600);
+}
+
+#[test]
+fn a_short_release_is_aligned_like_the_long_one() {
+    let a = sine(48000, 440.0, 0.5, 0.0);
+    let r = sine(9600, 440.0, 0.5, 1.9);
+    let mut p = parts(&a, Some((0, 48000)), Some(&r));
+    p.period = Some(SR / 440.0);
+    let (long, _) = build_sample(&p).unwrap();
+    let other = vec![0.0f32; 9600];
+    let short = [ShortPart { max_hold_ms: 150.0, data: &r, rate_mul: 1.0, xfade_ms: 30.0 }];
+    p.release = Some(&other);
+    p.short = &short;
+    let (chosen, _) = build_sample(&p).unwrap();
+    assert_eq!(after_holding(&chosen, 101, 0.0), after_holding(&long, 101, 0.0));
 }

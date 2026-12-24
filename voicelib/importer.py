@@ -6,7 +6,7 @@ import re
 import shutil
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from fractions import Fraction
 from pathlib import Path
@@ -19,7 +19,7 @@ from voicelib.pitch import (PitchSample, SourceTuning, estimate_tuning, layer_re
                             measure_pitch, nominal_hz, sounding_note)
 from voicelib.preview import ImportPreview, Problem, VoicePreview, _Issues
 from voicelib.progress import CancelToken, Progress, ProgressFn
-from voicelib.voicefile import (AttackData, ImportManifest, KeyLayers, LayerData, ReleaseData,
+from voicelib.voicefile import (AttackData, HoldRelease, ImportManifest, KeyLayers, LayerData, ReleaseData,
                                 SourceInfo, VoiceFile, VoiceFormatError, dumps, load_manifest)
 from voicelib.wav import UnsupportedAudio, WavInfo, read_wav_info
 
@@ -54,6 +54,15 @@ class ImportChoices:
     mode: str = "new"  # "new" | "replace"
     replace_folder: str | None = None
     folder_name: str | None = None  # default "<organ>-<perspective>"; unused on replace
+    multiple_releases: bool = True  # False: only the release of the longest hold
+
+
+def _single_release(keys):
+    """The same keys with the short releases of their pipes left out."""
+    return {key: tuple(replace(pipe, layers=tuple(replace(layer, short_releases=())
+                                                  for layer in pipe.layers))
+                       for pipe in pipes)
+            for key, pipes in keys.items()}
 
 
 @dataclass
@@ -324,8 +333,7 @@ def _attack(layer, copies: _Copies) -> AttackData:
         choice.loop_crossfade_ms)
 
 
-def _release(layer, copies: _Copies, issues: _Issues) -> ReleaseData | None:
-    choice = layer.release
+def _release(choice, copies: _Copies, issues: _Issues) -> ReleaseData | None:
     if choice is None:
         return None
     key = _key(choice)
@@ -340,15 +348,26 @@ def _release(layer, copies: _Copies, issues: _Issues) -> ReleaseData | None:
         choice.auto_scale, choice.phase_align)
 
 
+def _releases(layer, copies: _Copies,
+              issues: _Issues) -> tuple[ReleaseData | None, tuple[HoldRelease, ...]]:
+    release = _release(layer.release, copies, issues)
+    short = [(max(1, round(c.max_hold_ms)), data) for c in layer.short_releases
+             if (data := _release(c, copies, issues)) is not None]
+    if release is None and short:  # the longest one left takes its place
+        release = short.pop()[1]
+    return release, tuple(HoldRelease(hold, data) for hold, data in short)
+
+
 def _layer(preview: ImportPreview, pipe: PipeRef, layer, copies: _Copies, pitch: _Pitch,
            issues: _Issues) -> LayerData:
     info = copies.info[_key(layer.attack)]
+    release, by_hold = _releases(layer, copies, issues)
     return LayerData(
         preview.structure.ranks[pipe.rank_id].name, pipe.pipe_id, pipe.harmonic,
         sounding_note(pipe.note, pipe.harmonic), pitch.nominal, pitch.hz, pitch.source,
         _deviation_cents(pipe), layer.gain_db, _attack(layer, copies),
-        _release(layer, copies, issues), info.sample_rate, info.channels, info.bits,
-        info.format_tag == 3)
+        release, info.sample_rate, info.channels, info.bits,
+        info.format_tag == 3, releases_by_hold=by_hold)
 
 
 def _voice(preview: ImportPreview, voice: VoicePreview, keys, override: VoiceOverride,
@@ -463,12 +482,15 @@ def run_import(preview: ImportPreview, choices: ImportChoices, library: Library,
               if v.stop_id in choices.selected_stop_ids and v.layer_count]
     if not chosen:
         raise ValueError("no voice to import")
-    files = sorted(frozenset().union(*(v.files for v in chosen)))
+    files = sorted(frozenset().union(*(
+        v.files if choices.multiple_releases else v.single_files for v in chosen)))
     _check_space(library, sum(preview.wav_info[f].file_size for f in files))
 
     stops = {s.stop_id: s for s in preview.structure.stops}
     keys = {v.stop_id: preview.structure.filtered_keys(
         stops[v.stop_id], preview.perspective, keep_noise=v.noise) for v in chosen}
+    if not choices.multiple_releases:
+        keys = {stop: _single_release(found) for stop, found in keys.items()}
     library.root.mkdir(parents=True, exist_ok=True)
     tmp = library.root / f".tmp-{uuid.uuid4().hex}"
     tmp.mkdir()

@@ -262,6 +262,7 @@ fn render_sample_sources_does_not_allocate_or_free() {
             loop_range: if k == 3 { None } else { Some((1000, 6000)) },
             loop_xfade: 200,
             release: if k == 2 { None } else { Some(&release) },
+            short: &[],
             release_rate_mul: 1.0,
             release_xfade_ms: 30.0,
             period: Some(48000.0 / (440.0 + k as f32)),

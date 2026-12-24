@@ -374,3 +374,15 @@ def test_broken_zip_is_a_source_failure(harness, tmp_path):
 def test_missing_archive_file_is_a_source_failure(harness, tmp_path):
     final = _open_archives(harness(), (str(tmp_path / "gone.zip"),))[-1]
     assert isinstance(final, Failed) and final.kind == "source"
+
+
+def test_recompute_without_multiple_releases(harness, mini_set, tmp_library):
+    h = harness()
+    _, got = open_and_preview(h, mini_set, tmp_library)
+    summary = got[-1].summary
+    selected = frozenset(v.stop_id for v in summary.voices if v.selected)
+    h.send(Recompute(3, selected, multiple_releases=False))
+    totals = h.until_final(3)[-1]
+    assert totals.ram_16 < summary.ram_16 and totals.disk_bytes < summary.disk_bytes
+    principal = next(v for v in summary.voices if v.name.startswith("Principal"))
+    assert 0 < principal.single_bytes_16 < principal.bytes_16

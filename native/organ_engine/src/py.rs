@@ -22,14 +22,14 @@ use crate::params::{MAX_PARAM_BLOCKS, PARAM_BLOCK_LEN};
 use crate::source::{SourceId, StartParams};
 use crate::stats::StatsSnapshot;
 use crate::synth::{SynthSource, STATIC_LEN, LIVE_LEN, SYNTH_BANDS, SYNTH_TABLE_LEN};
-use crate::sample::{build_sample, to_channels, SampleParts, Storage};
+use crate::sample::{build_sample, to_channels, SampleParts, ShortPart, Storage};
 use crate::sample_load::{read_interleaved, PcmFormat, SampleError};
 use crate::sample_mem::{force_lock_failure, locked_bytes, LockOutcome};
 use crate::table::TableSource;
 use crate::{MAX_BUSES, MAX_POLYPHONY, MAX_SOURCES, SLOT_CAPACITY};
 
 /// Bumped on every incompatible change; `sound/native.py` checks it.
-const API_VERSION: u32 = 10;
+const API_VERSION: u32 = 11;
 
 fn check_release_limit(ms: f32) -> PyResult<()> {
     if ms.is_finite() && ms >= 0.0 {
@@ -61,6 +61,20 @@ struct SampleSpecIn {
     period: Option<f32>,
     storage_bits: u32,
     lock: bool,
+    short_releases: Vec<ShortReleaseIn>,
+}
+
+/// One entry of `short_releases`: the release of a key held at most `max_hold_ms`.
+#[derive(FromPyObject)]
+#[pyo3(from_item_all)]
+struct ShortReleaseIn {
+    max_hold_ms: f32,
+    path: String,
+    format: Format,
+    start: u64,
+    end: u64,
+    rate_mul: f32,
+    xfade_ms: f32,
 }
 
 fn pcm(f: Format) -> PcmFormat {
@@ -347,7 +361,18 @@ impl PyEngine {
                     r_ch = (rfmt.channels as usize).min(2);
                 }
             }
-            let channels = a_ch.max(r_ch);
+            // A short release that cannot be read is left out: the long one plays.
+            let mut short = Vec::new();
+            for s in &spec.short_releases {
+                let fmt = pcm(s.format);
+                if fmt.channels == 0 || s.end <= s.start {
+                    continue;
+                }
+                if let Ok(data) = read_interleaved(std::path::Path::new(&s.path), &fmt, s.start, s.end) {
+                    short.push((s, data, (fmt.channels as usize).min(2)));
+                }
+            }
+            let channels = short.iter().fold(a_ch.max(r_ch), |m, &(_, _, c)| m.max(c));
             if a_ch != channels {
                 attack = to_channels(&attack, a_ch, channels);
             }
@@ -356,6 +381,20 @@ impl PyEngine {
                     *r = to_channels(r, r_ch, channels);
                 }
             }
+            for (_, data, c) in &mut short {
+                if *c != channels {
+                    *data = to_channels(data, *c, channels);
+                }
+            }
+            let short_parts: Vec<ShortPart> = short
+                .iter()
+                .map(|(s, data, _)| ShortPart {
+                    max_hold_ms: s.max_hold_ms,
+                    data: data.as_slice(),
+                    rate_mul: s.rate_mul,
+                    xfade_ms: s.xfade_ms,
+                })
+                .collect();
             if let Some((_, le)) = loop_range {
                 if le > attack.len() / channels {
                     return Err(PyValueError::new_err("loop beyond the end of the file"));
@@ -367,6 +406,7 @@ impl PyEngine {
                 loop_range,
                 loop_xfade: spec.loop_xfade,
                 release: release.as_deref(),
+                short: &short_parts,
                 release_rate_mul: spec.release_rate_mul,
                 release_xfade_ms: spec.release_xfade_ms,
                 period: spec.period,
@@ -376,6 +416,8 @@ impl PyEngine {
             .map_err(sample_err)?;
             drop(attack);
             drop(release);
+            drop(short_parts);
+            drop(short);
             use crate::source::Source;
             let bytes = src.bytes();
             let (locked, code) = match outcome {

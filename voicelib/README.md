@@ -83,7 +83,8 @@ and its parts (`voicefile.py`). Values here are illustrative.
    "pitch_hz": 65.43, "pitch_source": "smpl", "tuning_deviation_cents": null, "gain_db": -8.0,
    "sample_rate": 48000, "channels": 2, "bits": 24, "float_samples": false, "generated": false,
    "attack": {"file": "audio/001691/…/036-C.wav", "start": 0, "end": 412345, "loop": [180000, 402000], "loop_crossfade_ms": null},
-   "release": {"file": "audio/001691/…/rel/036-C.wav", "start": 0, "end": 210000, "crossfade_ms": null, "auto_scale": true, "phase_align": false}
+   "release": {"file": "audio/001691/…/rel/036-C.wav", "start": 0, "end": 210000, "crossfade_ms": null, "auto_scale": true, "phase_align": false},
+   "releases_by_hold": [{"max_hold_ms": 150, "release": {"file": "audio/001691/…/rel00150/036-C.wav", "start": 0, "end": 30000, "crossfade_ms": null, "auto_scale": true, "phase_align": false}}]
  }]}]
 }
 ```
@@ -98,6 +99,11 @@ Rules for readers:
 - Several layers on a key are several pipes (mixtures, L/R components); each is
   one unit of polyphony.
 - `release` may be `null`. `generated: true` marks compass extension layers.
+- `release` is the release of the longest hold. `releases_by_hold` (may be
+  absent) lists up to 3 shorter ones, ascending: a key held at most
+  `max_hold_ms` takes the first entry that covers it. Imports made before this
+  key existed have only `release`; import them again to get the others.
+  Generated layers never have it.
 - Unknown keys are kept when the file is saved again, except inside
   `source_tuning`. A `version` above the
   reader's raises `VoiceFormatError` (the voice is listed as broken). The

@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -6,6 +8,7 @@ from tests.voicelib.synth_pipes import pipe
 from voicelib.compass.dsp import ALGORITHM_VERSION, ShiftParams, octave_shift
 from voicelib.compass.render import (content_hash, level_slope, rebuild_loop, render_layer,
                                      sustain_db)
+from voicelib.voicefile import HoldRelease
 from voicelib.wav import read_frames, read_wav_info, write_wav24
 
 
@@ -86,6 +89,14 @@ def _source_db(library, src):
     path = library.root / FOLDER / src.attack.file
     info = read_wav_info(path)
     return sustain_db(read_frames(path, info, 0, src.attack.loop[1]), src.attack.loop)
+
+
+def test_generated_layer_has_one_release(tmp_path):
+    library = make_voice_library(tmp_path / "lib")
+    src = source_layer(library)
+    src = replace(src, releases_by_hold=(HoldRelease(150, src.release),))
+    r = render_layer(library, FOLDER, "principal", src, 78, 1, 0.0, ShiftParams())
+    assert r.layer.releases_by_hold == ()
 
 
 def test_level_matches_target(tmp_path):

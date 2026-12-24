@@ -1,6 +1,6 @@
 # Stage 3: releases by key duration — design
 
-Status: proposed, not yet reviewed by the owner.
+Status: approved by the owner on 2026-12-24, with the change under "Import option"; implemented.
 
 ## Why
 
@@ -15,7 +15,9 @@ longest hold, so staccato playing gets the full tail of a held chord.
   Each has its own phase alignment.
 - The `.voice` version stays 1: the key is additive, old readers keep working.
 - **Existing imports must be imported again** to get the extra releases.
-- Engine tab: "Load short releases" (default on), for machines short of RAM. The RAM estimate counts them.
+- **Import option** (replaces the planned Engine tab switch): the import preview has
+  "Import multiple releases" (default on). Off imports only the longest release. The RAM and disk
+  estimates follow the checkbox. The extra RAM is accepted as the cost of a sampler.
 - Generated (compass extension) pipes keep one release.
 
 ## Approaches

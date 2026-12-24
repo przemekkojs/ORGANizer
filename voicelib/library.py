@@ -123,7 +123,9 @@ class Library:
     def missing_audio(self, rel_path: str) -> list[str]:
         voice = self.load_voice(rel_path)
         files = dict.fromkeys(part.file for key in voice.keys for layer in key.layers
-                              for part in (layer.attack, layer.release) if part)
+                              for part in (layer.attack, layer.release,
+                                           *(r.release for r in layer.releases_by_hold))
+                              if part)
         missing = []
         for file in files:
             try:

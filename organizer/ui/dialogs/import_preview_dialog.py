@@ -7,7 +7,7 @@ from pathlib import Path
 import psutil
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QPushButton, QRadioButton, QTableWidget, QTableWidgetItem, QWidget)
 
 from organizer.models.voice_types import VoiceType
@@ -103,6 +103,14 @@ class ImportPreviewDialog(BaseDialog):
         self.totals_label.setWordWrap(True)
         self.content_layout.addWidget(self.totals_label)
 
+        self.releases_check = QCheckBox("Import multiple releases", self.surface)
+        self.releases_check.setObjectName("import-multiple-releases")
+        self.releases_check.setChecked(True)
+        self.releases_check.setToolTip(
+            "Also import the releases of short notes, where the set has them. "
+            "They need more disk space and RAM.")
+        self.content_layout.addWidget(self.releases_check)
+
         self.new_version_radio = QRadioButton("Add as a new version", self.surface)
         self.new_version_radio.setObjectName("import-new-version")
         self.replace_radio = QRadioButton("", self.surface)
@@ -128,6 +136,7 @@ class ImportPreviewDialog(BaseDialog):
         self.perspective_combo.currentIndexChanged.connect(self._perspective_changed)
         self.new_version_radio.toggled.connect(lambda _c: self._update_state())
         self.table.itemChanged.connect(self._item_changed)
+        self.releases_check.toggled.connect(self._releases_toggled)
         session.preview_ready.connect(self._preview_ready)
         session.totals_ready.connect(self._totals_ready)
         for name in ("failed", "cancelled"):
@@ -187,7 +196,7 @@ class ImportPreviewDialog(BaseDialog):
         self._building = False
         self._apply_noise_filter(self.hide_noise_button.isChecked())
         if shown_before:  # new perspective: totals follow the merged selection
-            self._session.recompute(self._selected_stops(), self._extend_stops())
+            self._recompute()
         self._update_state()
 
     def _extend_stops(self) -> frozenset[int]:
@@ -254,8 +263,7 @@ class ImportPreviewDialog(BaseDialog):
                     extend.setToolTip("Arrives with compass extension.")
             extend.setFlags(flags)
             self.table.setItem(index, _EXT, extend)
-            ram = row.bytes_24 if self._bits == 24 else row.bytes_16
-            self.table.setItem(index, _RAM, QTableWidgetItem(f"{ram / _MIB:.0f} MB"))
+            self.table.setItem(index, _RAM, QTableWidgetItem(self._ram_text(row)))
             problems = QTableWidgetItem(str(len(row.problems)) if row.problems else "")
             if row.problems:
                 problems.setToolTip("\n".join(p.message for p in row.problems))
@@ -264,6 +272,24 @@ class ImportPreviewDialog(BaseDialog):
                 problems.setForeground(manager.color(worst))
             self.table.setItem(index, _PROB, problems)
         self.table.resizeColumnsToContents()
+
+    def _ram_text(self, row) -> str:
+        if self.releases_check.isChecked():
+            ram = row.bytes_24 if self._bits == 24 else row.bytes_16
+        else:
+            ram = row.single_bytes_24 if self._bits == 24 else row.single_bytes_16
+        return f"{ram / _MIB:.0f} MB"
+
+    def _releases_toggled(self, _checked: bool) -> None:
+        self._building = True
+        for index, row in enumerate(self._summary.voices):
+            self.table.item(index, _RAM).setText(self._ram_text(row))
+        self._building = False
+        self._recompute()
+
+    def _recompute(self) -> None:
+        self._session.recompute(self._selected_stops(), self._extend_stops(),
+                                self.releases_check.isChecked())
 
     # -- editing -------------------------------------------------------
 
@@ -285,7 +311,7 @@ class ImportPreviewDialog(BaseDialog):
             edit.anches = checked
         elif column == _EXT:
             edit.extend = checked
-            self._session.recompute(self._selected_stops(), self._extend_stops())
+            self._recompute()
 
     def _type_changed(self, stop: int, box: QComboBox) -> None:
         self._edits[stop].voice_type = box.currentData()
@@ -323,7 +349,7 @@ class ImportPreviewDialog(BaseDialog):
         return frozenset(s for s, e in self._edits.items() if e.selected)
 
     def _selection_changed(self) -> None:
-        self._session.recompute(self._selected_stops(), self._extend_stops())
+        self._recompute()
         self._update_state()
 
     def _extend_stops(self) -> frozenset[int]:
@@ -402,7 +428,8 @@ class ImportPreviewDialog(BaseDialog):
         replace = not self.replace_radio.isHidden() and self.replace_radio.isChecked()
         return rules.choices(self._summary, self._edits,
                              mode="replace" if replace else "new",
-                             replace_folder=self._latest if replace else None)
+                             replace_folder=self._latest if replace else None,
+                             multiple_releases=self.releases_check.isChecked())
 
     def done(self, code) -> None:  # noqa: N802
         for signal, slot in ((self._session.preview_ready, self._preview_ready),
