@@ -25,7 +25,10 @@ from organizer.models import (
     is_assigned,
     midi_control_id,
 )
-from organizer.services.midi_components.assignments import AssignmentFeedback
+from organizer.services.midi_components.assignments import (
+    HOST,
+    AssignmentFeedback,
+)
 from organizer.services.midi_components.channels import ChannelPlanner
 from organizer.services.midi_components.context import MidiContext
 from organizer.services.midi_components.endpoints import EndpointManager
@@ -176,6 +179,9 @@ class MidiService(QObject):
                 pass  # LOG: placeholder
         # The app's own engine confirms every organ change (request/apply).
         self.attach_engine(self.driver)
+        # Messages of the other switch types are not keyboard notes.
+        self._feedback.refresh_filter()
+        self.driver.set_message_filter(self._feedback.consumes)
         # Tremolos are model-only: after a change, feed their assignment back.
         self._remove_tremolo_listener = organ_service.add_tremolo_listener(
             self._feedback.send_state_feedback
@@ -375,6 +381,7 @@ class MidiService(QObject):
         if not self._begin_job("rescan"):
             return
         self.note_inputs_reset.emit()  # devices are disconnected and reopened
+        self._feedback.reset_decoders()
         self._run_job("rescan", self._rescan)
 
     def scan_automatically(self) -> bool:
@@ -419,7 +426,12 @@ class MidiService(QObject):
             self._assignment_scan_control_id = None
             self.status_changed.emit("Cancelling automatic MIDI scan...")
 
+    def set_combination_set_state(self, predicate: Callable[[], bool]) -> None:
+        """Tell whether the Combinations Set mode is on (UI thread)."""
+        self._feedback.combination_set_state = predicate
+
     def ensure_assigned_devices(self) -> None:
+        self._feedback.refresh_filter()
         self._run_auxiliary("register devices", self._register_assigned_devices)
 
     def reload_profile_devices(self) -> None:
@@ -483,6 +495,7 @@ class MidiService(QObject):
         self.cancel_automatic_scan()
         self._remove_external_listener()
         self._remove_tremolo_listener()
+        self.driver.set_message_filter(None)
         if self._engine_adapter is not None:
             self.organ_service.set_change_requester(None)
         self._send_queue.put(None)
@@ -609,6 +622,7 @@ class MidiService(QObject):
 
     def refresh_engine_routes(self) -> None:
         """Rebuild the engine's control routes after structural changes."""
+        self._feedback.refresh_filter()
         if self._engine_adapter is not None:
             self._engine_adapter.invalidate()
 
@@ -629,6 +643,7 @@ class MidiService(QObject):
         engine.send_unconfirmed(voice_key(voice_id), 0, {"host"})
 
     def poll_messages(self) -> None:
+        self._feedback.refresh_filter()  # catches pruned or replaced assignments
         for device in tuple(self._devices.values()):
             for message in device.get_messages():
                 self._emit_assignment_message(device.device_id, message)
@@ -676,6 +691,7 @@ class MidiService(QObject):
     def _job_completed(self, kind: str, result: Any, error: Any) -> None:
         self._busy_kind = None
         self._auto_scan_cancel = None
+        self._feedback.refresh_filter()  # device owners may have changed
         if kind == "rescan":
             # Notes pressed while the rescan reopened the inputs.
             self.note_inputs_reset.emit()
@@ -730,6 +746,7 @@ class MidiService(QObject):
     @Slot(str, object, object)
     def _auxiliary_completed(self, kind: str, result: Any, error: Any) -> None:
         del result
+        self._feedback.refresh_filter()
         if kind.startswith(_ENDPOINT_JOBS):
             self.note_inputs_reset.emit()
         if error is not None:
@@ -784,8 +801,12 @@ class MidiService(QObject):
             ),
             None,
         )
+        # With no device on the channel, non-plain assignments still hear
+        # their host note.
+        self._emit_assignment_message(
+            device_id if device_id is not None else HOST, message, from_host=True
+        )
         if device_id is not None:
-            self._emit_assignment_message(device_id, message, from_host=True)
             self.message_received.emit(device_id, message.copy())
 
     def _with_lock(self, operation: Callable[[], Any]) -> Any:

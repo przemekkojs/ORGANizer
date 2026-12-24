@@ -1,4 +1,8 @@
-"""MIDI control assignments: dispatch of device Note On/Off to controls.
+"""MIDI control assignments: dispatch of device messages to controls.
+
+Note assignments match Note On/Off; the other message types (see
+``midi.switches``) are decoded and interpreted here, and the driver is told
+through ``consumes`` not to forward them as keyboard notes.
 
 Feedback to devices (LEDs) and echo handling belong to the confirming engine
 (``MidiCommunicationDriver`` via ``EngineAdapter``): there are no echo windows
@@ -10,9 +14,28 @@ import time
 from collections.abc import Callable
 
 from midi import MidiDevice
-from midi.constants import NOTE_OFF, NOTE_ON
+from midi.constants import (
+    CONTROL_CHANGE,
+    NOTE_OFF,
+    NOTE_ON,
+    PROGRAM_CHANGE,
+    STATUS_CHANNEL_MASK,
+    STATUS_COMMAND_MASK,
+)
+from midi.switches import (
+    DATA_LSB_CC,
+    DATA_MSB_CC,
+    DEFAULT_TYPE,
+    NRPN_LSB_CC,
+    NRPN_MSB_CC,
+    SYSEX_START,
+    Debouncer,
+    SwitchDecoder,
+    interpret,
+)
 from organizer.models import (
     COMBINATION_SET_CONTROL_ID,
+    MidiControlAssignment,
     combination_controls,
     midi_control_id,
 )
@@ -44,6 +67,53 @@ HOST = "host"
 # device that does not mirror cannot swallow a real press right after.
 PULSE_ECHO_TIMEOUT = 0.25
 
+_NRPN_CCS = (NRPN_MSB_CC, NRPN_LSB_CC, DATA_MSB_CC, DATA_LSB_CC)
+
+
+def _listened(assignment: MidiControlAssignment) -> list[tuple]:
+    """Signatures of the device messages a non-plain assignment takes: its
+    input, and what an output override sends (the device may send it back)."""
+    kind = assignment.type
+    if kind == DEFAULT_TYPE:
+        signatures = [("note", assignment.channel, assignment.note)]
+    elif kind == "momentary-sysex":
+        signatures = [("sysex", assignment.sysex)]
+    else:
+        family = "program" if kind.endswith("program") else kind.rpartition("-")[2]
+        channel, number = assignment.input_channel, assignment.number
+        signatures = [
+            ("nrpn", channel) if family == "nrpn" else (family, channel, number)
+        ]
+    output = assignment.output
+    if output is not None and output.kind == "note":
+        signatures.append(("note", output.channel, output.number))
+    elif output is not None and output.kind == "nrpn":
+        signatures.append(("nrpn", output.channel))
+    return signatures
+
+
+def _signatures(message: list[int]) -> list[tuple]:
+    """The signatures a raw device message can match."""
+    if not message:
+        return []
+    status = message[0]
+    if status == SYSEX_START:
+        return [("sysex", bytes(message).hex(" "))]
+    command = status & STATUS_COMMAND_MASK
+    channel = (status & STATUS_CHANNEL_MASK) + 1
+    if command == PROGRAM_CHANGE and len(message) >= 2:
+        return [("program", channel, message[1])]
+    if len(message) < 3:
+        return []
+    if command in (NOTE_ON, NOTE_OFF):
+        return [("note", channel, message[1])]
+    if command == CONTROL_CHANGE:
+        signatures = [("cc", channel, message[1])]
+        if message[1] in _NRPN_CCS:
+            signatures.append(("nrpn", channel))
+        return signatures
+    return []
+
 
 class AssignmentFeedback:
     def __init__(
@@ -73,6 +143,14 @@ class AssignmentFeedback:
         self._expected_feedback: dict[
             tuple[str, int, int], list[tuple[bool, float]]
         ] = {}
+        # NRPN assembly per device, and contact bounce of momentary switches.
+        self._decoders: dict[str, SwitchDecoder] = {}
+        self._debouncer = Debouncer(clock=lambda: self._clock())
+        # Signature -> devices it is taken from (None: any). Replaced as a
+        # whole on the UI thread, only read by the input thread.
+        self._filter: dict[tuple, frozenset[str] | None] = {}
+        # Whether the Combinations Set mode is on (for switches that toggle it).
+        self.combination_set_state: Callable[[], bool] = lambda: False
 
     @property
     def organ_service(self):
@@ -99,65 +177,178 @@ class AssignmentFeedback:
             or self._owning_profile_id(device_id) in confirmers
         )
 
-    def _emit_assignment_message(
-        self, device_id: str, message: list[int], *, from_host: bool = False
-    ) -> None:
-        """Dispatch a device's Note On/Off to the controls assigned to it.
+    # -- what the driver must not forward ------------------------------------
 
-        ``from_host``: a host message attributed to the device on its logical
-        channel; tremolos are skipped (``host_message`` handles them)."""
-        if self._assignment_scan_control_id is not None:
-            return
-        if len(message) < 3 or not 0x80 <= message[0] < 0xF0:
-            return
-        command = message[0] & 0xF0
-        if command not in {NOTE_ON, NOTE_OFF}:
-            return
-        if self._consume_feedback_echo(device_id, message):
-            return
-        channel = (message[0] & 0x0F) + 1
-        note, velocity = message[1], message[2]
-        if not 0 <= note <= 127 or not 0 <= velocity <= 127:
-            return
-        valid_control_ids = self.organ_service.midi_control_ids()
-        matching = [
-            control_id
-            for control_id, assignment
-            in self.organ_service.state.midi_assignments.items()
-            if control_id in valid_control_ids
-            and not (from_host and control_id.startswith(TREMOLO_PREFIX))
-            and assignment.channel == channel
-            and assignment.note == note
-            and (
-                assignment.device_ids is None
-                or device_id in assignment.device_ids
-                or device_id in {
+    def refresh_filter(self) -> None:
+        """Rebuild the snapshot ``consumes`` reads (UI thread)."""
+        typed = [
+            (control_id, assignment)
+            for control_id, assignment in tuple(
+                self.organ_service.state.midi_assignments.items()
+            )
+            if not assignment.is_plain
+        ]
+        # Called on every poll: do nothing costly for an all-note console.
+        valid_control_ids = (
+            self.organ_service.midi_control_ids() if typed else set()
+        )
+        snapshot: dict[tuple, frozenset[str] | None] = {}
+        for control_id, assignment in typed:
+            if control_id not in valid_control_ids:
+                continue
+            devices = None
+            if assignment.device_ids is not None:
+                devices = frozenset(assignment.device_ids) | {
                     self._owning_profile_id(item)
                     for item in assignment.device_ids
                 }
-            )
-        ]
+            for signature in _listened(assignment):
+                known = snapshot.get(signature, frozenset())
+                snapshot[signature] = (
+                    None if devices is None or known is None else known | devices
+                )
+        self._filter = snapshot
+
+    def consumes(self, device_id: str, message: list[int]) -> bool:
+        """Driver filter (input thread): the message belongs to a switch of a
+        non-plain assignment, so it is not a keyboard note."""
+        snapshot = self._filter
+        if not snapshot:
+            return False
+        for signature in _signatures(message):
+            if signature in snapshot:
+                devices = snapshot[signature]
+                if devices is None or device_id in devices:
+                    return True
+        return False
+
+    def reset_decoders(self) -> None:
+        """Forget half-received NRPNs and bounce memory (inputs reopen)."""
+        self._decoders = {}
+        self._debouncer = Debouncer(clock=lambda: self._clock())
+
+    # -- dispatch -----------------------------------------------------------
+
+    def _authorised(
+        self, assignment: MidiControlAssignment, device_id: str
+    ) -> bool:
+        return (
+            assignment.device_ids is None
+            or device_id in assignment.device_ids
+            or device_id in {
+                self._owning_profile_id(item)
+                for item in assignment.device_ids
+            }
+        )
+
+    def _emit_assignment_message(
+        self, device_id: str, message: list[int], *, from_host: bool = False
+    ) -> None:
+        """Dispatch a device message to the controls assigned to it.
+
+        ``from_host``: a host message attributed to the device on its logical
+        channel (``HOST`` when no device is on it). Only notes count, read as
+        on/off; non-plain assignments match their host note whatever their
+        devices; tremolos are skipped (``host_message`` handles them)."""
+        if self._assignment_scan_control_id is not None:
+            return
+        # Decoded before any length check: a program change is two bytes.
+        decoder = (
+            SwitchDecoder() if from_host
+            else self._decoders.setdefault(device_id, SwitchDecoder())
+        )
+        event = decoder.feed(message)
+        if event is None:
+            return
+        is_note = event.kind in {"note_on", "note_off"}
+        if is_note:
+            if self._consume_feedback_echo(device_id, message):
+                return
+            if not (0 <= event.number <= 127 and 0 <= event.value <= 127):
+                return
+        elif from_host:
+            return
+        note_action = (
+            "on" if event.kind == "note_on" and event.value > 0 else "off"
+        )
+        valid_control_ids = self.organ_service.midi_control_ids()
+        matching: list[tuple[str, MidiControlAssignment, str]] = []
+        for control_id, assignment in (
+            self.organ_service.state.midi_assignments.items()
+        ):
+            if control_id not in valid_control_ids or (
+                from_host and control_id.startswith(TREMOLO_PREFIX)
+            ):
+                continue
+            host_note = from_host and not assignment.is_plain
+            if not host_note and (
+                device_id == HOST or not self._authorised(assignment, device_id)
+            ):
+                continue
+            if from_host or assignment.type == DEFAULT_TYPE:
+                action = (
+                    note_action
+                    if is_note
+                    and assignment.channel == event.channel
+                    and assignment.note == event.number
+                    else None
+                )
+            else:
+                action = interpret(
+                    assignment.type,
+                    assignment.input_channel,
+                    assignment.number,
+                    assignment.sysex,
+                    event,
+                )
+            if action is not None:
+                matching.append((control_id, assignment, action))
         # The engine already applied (External/Apply) controls it routes with
         # this device as a confirmer; dispatching them again would re-request.
         matching = [
-            control_id
-            for control_id in matching
-            if not self._engine_owns(control_id, device_id)
+            item for item in matching
+            if not self._engine_owns(item[0], device_id)
         ]
-        if matching and command == NOTE_ON and velocity > 0 and not from_host:
-            # A confirming device that pressed a combination button is sent the
-            # value back (the origin is told last) and mirrors it: that mirror
-            # is not another press.
-            for control_id in matching:
-                if (control_id in combination_controls()
-                        and control_id != COMBINATION_SET_CONTROL_ID):
-                    self._expect_origin_echo(control_id, device_id, channel, note)
-        if matching:
+        if not from_host and any(
+            assignment.type.startswith("momentary-")
+            or assignment.type == "toggle-program"
+            for _, assignment, _ in matching
+        ):
+            if not self._debouncer.accept((device_id, event)):
+                matching = [
+                    item for item in matching
+                    if not (item[1].type.startswith("momentary-")
+                            or item[1].type == "toggle-program")
+                ]
+        groups: dict[bool, list[str]] = {}
+        states: dict[str, bool] | None = None
+        for control_id, assignment, action in matching:
+            if control_id == COMBINATION_SET_CONTROL_ID:
+                # A switch, not a button: it has an off position.
+                enabled = (
+                    not self.combination_set_state()
+                    if action == "toggle" else action == "on"
+                )
+            elif control_id in combination_controls():
+                if action == "off" and not assignment.is_plain:
+                    continue
+                enabled = action != "off"
+                # A confirming device that pressed a combination button is
+                # sent the value back (the origin is told last) and mirrors
+                # it: that mirror is not another press.
+                if enabled and assignment.is_plain and not from_host:
+                    self._expect_origin_echo(
+                        control_id, device_id, event.channel, event.number)
+            elif action == "toggle":
+                if states is None:
+                    states = self.organ_service.midi_control_states()
+                enabled = not states[control_id]
+            else:
+                enabled = action == "on"
+            groups.setdefault(enabled, []).append(control_id)
+        for enabled, control_ids in groups.items():
             self._assignment_message_received(
-                device_id,
-                message.copy(),
-                command == NOTE_ON and velocity > 0,
-                matching,
+                device_id, message.copy(), enabled, control_ids
             )
 
     # -- device LED feedback for voices/couplers ----------------------------
@@ -182,6 +373,8 @@ class AssignmentFeedback:
         if assignment is None:
             return
         to_host = kind == "tremolo"
+        if not assignment.is_plain and not (to_host and assignment.has_host_note):
+            return  # feedback to the devices of other types is not a note
         if not assignment.device_ids and not to_host:
             return
         enabled = self._effective_state(control_id)
@@ -194,6 +387,8 @@ class AssignmentFeedback:
         message = [status, assignment.note, 127 if enabled else 0]
         if to_host:
             self._send_to_host(message)
+        if not assignment.is_plain:
+            return
         sent: set[str] = set()
         for device_id in assignment.device_ids or ():
             owner = self._owning_profile_id(device_id)
@@ -299,9 +494,21 @@ class AssignmentFeedback:
         this the mirrored Note On would be dispatched as a new press, run the
         control's action again and pulse again - endlessly."""
         assignment = self.organ_service.state.midi_assignments.get(control_id)
-        if assignment is None or not assignment.device_ids:
+        if assignment is None:
             return
         confirmers = self._engine_confirmers(control_id) or frozenset()
+        if not assignment.is_plain:
+            # No device is sent the pulse; only the host mirrors it back.
+            if assignment.has_host_note and HOST in confirmers:
+                for status, value in ((NOTE_ON, 127), (NOTE_OFF, 0)):
+                    self._expect_feedback_echo(
+                        HOST,
+                        [status | (assignment.channel - 1),
+                         assignment.note, value],
+                        timeout=PULSE_ECHO_TIMEOUT)
+            return
+        if not assignment.device_ids:
+            return
         receivers = 1 + (1 if HOST in confirmers else 0)
         on = [NOTE_ON | (assignment.channel - 1), assignment.note, 127]
         off = [NOTE_OFF | (assignment.channel - 1), assignment.note, 0]

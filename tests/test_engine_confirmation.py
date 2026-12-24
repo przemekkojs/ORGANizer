@@ -548,3 +548,34 @@ def test_intercepted_device_press_is_not_sent_or_awaited(tmp_path):
         assert rec.applied == [] and rec.timeouts == []
     finally:
         driver.stop()
+
+
+def test_typed_assignments_add_no_device_confirmer(tmp_path):
+    from organizer.models import MidiControlAssignment, midi_control_id
+    from organizer.services.midi_components.engine_adapter import build_routes
+    from organizer.services.organ_service import OrganService
+
+    organ = OrganService(tmp_path / "organizer.json")
+    keyboard = organ.add_keyboard("Great", "Manual", "great")
+    voice = organ.add_voice(keyboard.object_id, "Principal")
+    general = organ.create_general("Full")
+    voice_id = midi_control_id("voice", voice.voice_id)
+    general_id = midi_control_id("general", general.general_id)
+    assignments = organ.state.midi_assignments
+    assignments[voice_id] = MidiControlAssignment(
+        voice.midi_channel, voice.midi_note, ["a"], host_confirms=True,
+        type="momentary-program", input_channel=1, number=5)
+    assignments[general_id] = MidiControlAssignment(
+        None, None, ["a"], host_confirms=True,
+        type="momentary-program", input_channel=1, number=6)
+    _by_key, by_id, _ = build_routes(organ.state)
+    assert by_id[voice_id].confirmers == {"host"}
+    assert by_id[voice_id].unawaited == {"host"}
+    assert general_id not in by_id
+
+    assignments[general_id] = MidiControlAssignment(
+        9, 40, ["a"], host_confirms=True,
+        type="momentary-program", input_channel=1, number=6)
+    _by_key, by_id, _ = build_routes(organ.state)
+    assert by_id[general_id].confirmers == {"host"}
+    assert by_id[general_id].unawaited == {"host"}

@@ -19,6 +19,9 @@ Key mapping (CLAUDE.md protocol conventions):
   ``host_confirms``. Without an assignment they have no confirmers and stay
   model-only.
 
+Only plain (note, "same as input") assignments make a device a confirmer. The
+other types route at most to the host, never awaited, on their host note.
+
 The route table is rebuilt on the UI thread and swapped atomically, so the
 confirmer resolver (called on engine threads) only reads an immutable
 snapshot.
@@ -134,11 +137,12 @@ def build_routes(
         # is awaited only when the assignment has "receive host confirmation".
         confirmers = {HOST}
         assignment = state.midi_assignments.get(control_id)
-        if assignment is not None and (
+        plain = assignment is not None and assignment.is_plain
+        if plain and (
             ControlKey("note", assignment.channel, assignment.note) == key
         ):
             confirmers |= devices(assignment)
-        awaited = assignment is not None and assignment.host_confirms
+        awaited = plain and assignment.host_confirms
         add(
             control_id,
             key,
@@ -211,9 +215,9 @@ def build_routes(
             assigned.append((control_id, f"{scope_label}: {text}"))
     for control_id, label in assigned:
         assignment = state.midi_assignments.get(control_id)
-        if assignment is None:
+        if assignment is None or not assignment.has_host_note:
             continue
-        confirmers = devices(assignment)
+        confirmers = devices(assignment) if assignment.is_plain else set()
         if assignment.host_confirms and control_id not in canceler_ids:
             confirmers.add(HOST)
         add(
@@ -221,6 +225,7 @@ def build_routes(
             ControlKey("note", assignment.channel, assignment.note),
             confirmers,
             label,
+            frozenset() if assignment.is_plain else frozenset({HOST}),
         )
     return by_key, by_id, collisions
 
