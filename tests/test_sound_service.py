@@ -949,3 +949,13 @@ def test_a_fit_reaches_the_engine_as_a_voice_change(setup):
     setup.service.sync()
     assert wait_for(lambda: setup.process.messages(VoiceChanged))
     assert setup.process.messages(VoiceChanged)[0].correction == correction
+
+
+def test_modulation_carries_the_keyboard_tremolo_depth(setup):
+    setup.run()
+    kb = setup.great.object_id
+    setup.organ.set_tremolo_depth(kb, 30)
+    setup.service.sync()
+    assert wait_for(lambda: setup.process.messages(ModulationChanged))
+    assert setup.process.messages(ModulationChanged)[-1] == ModulationChanged(
+        (KeyboardModulation(kb, None, False, tremolo_depth_cents=30.0),))

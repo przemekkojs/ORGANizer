@@ -224,8 +224,12 @@ struct Tremolo {
     depth: f32,
     rate: f32,
     pitch_cents: f32,
-    amp: f32,
-    tone: f32,
+    /// Amplitude and tone depth glide (as the swell does) to their targets,
+    /// so that they can be edited under a held note.
+    amp: f64,
+    amp_target: f64,
+    tone: f64,
+    tone_target: f64,
     phase: f64,
     /// Depth and depth * LFO of each frame of the prepared block.
     depths: Box<[f32; BLOCK]>,
@@ -271,7 +275,9 @@ impl Bus {
                 rate: 5.6,
                 pitch_cents: 10.0,
                 amp: 0.18,
+                amp_target: 0.18,
                 tone: 0.15,
+                tone_target: 0.15,
                 phase: 0.0,
                 depths: Box::new([0.0; BLOCK]),
                 wave: Box::new([0.0; BLOCK]),
@@ -309,8 +315,8 @@ impl Bus {
             BusParam::TremoloOn => self.tremolo.on = value >= 0.5,
             BusParam::TremoloRate => self.tremolo.rate = value.clamp(0.5, 15.0),
             BusParam::TremoloPitch => self.tremolo.pitch_cents = value.clamp(0.0, 100.0),
-            BusParam::TremoloAmp => self.tremolo.amp = value.clamp(0.0, 0.9),
-            BusParam::TremoloTone => self.tremolo.tone = unit,
+            BusParam::TremoloAmp => self.tremolo.amp_target = value.clamp(0.0, 0.9) as f64,
+            BusParam::TremoloTone => self.tremolo.tone_target = unit as f64,
             BusParam::LowShelf => self.low_shelf.set(value),
             BusParam::HighShelf => self.high_shelf.set(value),
             BusParam::Delay => self.delay.set(value),
@@ -378,11 +384,13 @@ impl Bus {
         if self.pitch_active {
             let frames = t.wave.iter().zip(t.depths.iter());
             for ((a, b), (&wave, &depth)) in l.iter_mut().zip(r.iter_mut()).zip(frames) {
-                let amp = 1.0 + t.amp * wave;
+                approach(&mut t.amp, t.amp_target, self.swell.k, 1e-6);
+                approach(&mut t.tone, t.tone_target, self.swell.k, 1e-6);
+                let amp = 1.0 + t.amp as f32 * wave;
                 *a *= amp;
                 *b *= amp;
                 // Darkest at the trough of the LFO.
-                let dip = t.tone * 0.5 * (depth - wave);
+                let dip = t.tone as f32 * 0.5 * (depth - wave);
                 t.lp_l += t.lp_k * (*a - t.lp_l);
                 t.lp_r += t.lp_k * (*b - t.lp_r);
                 *a += dip * (t.lp_l - *a);
@@ -390,6 +398,7 @@ impl Bus {
             }
         } else {
             (t.lp_l, t.lp_r) = (0.0, 0.0);
+            (t.amp, t.tone) = (t.amp_target, t.tone_target);
         }
         self.swell.process(l, r, self.sample_rate);
         self.low_shelf.process(l, r, self.sample_rate);
@@ -470,6 +479,45 @@ mod tests {
     }
 
     const SR: f32 = 48000.0;
+
+    /// Run a tremolo over `x`, sending `param` at the block containing frame
+    /// `at`; returns the largest change of the left level between samples two
+    /// apart around that moment (the input only alternates in sign).
+    fn level_step(x: impl Fn(usize) -> f32, param: BusParam, value: f32, at: usize) -> f32 {
+        let mut bus = Bus::new(SR);
+        bus.set_param(BusParam::TremoloOn, 1.0);
+        let (mut out, mut frame) = (Vec::new(), 0);
+        for block in 0..at / BLOCK + 40 {
+            if block == at / BLOCK {
+                bus.set_param(param, value);
+            }
+            let mut l: Vec<f32> = (frame..frame + BLOCK).map(&x).collect();
+            let mut r = l.clone();
+            frame += BLOCK;
+            bus.prepare(BLOCK);
+            bus.process(&mut l, &mut r);
+            out.extend(l);
+        }
+        out[(at / BLOCK - 2) * BLOCK..]
+            .windows(3)
+            .map(|w| (w[2].abs() - w[0].abs()).abs())
+            .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn a_new_tremolo_amp_depth_glides() {
+        // The peak of the LFO, well past the turn-on ramp (period 8571 frames).
+        let step = level_step(|_| 0.5, BusParam::TremoloAmp, 0.36, 19286);
+        assert!(step < 1e-3, "{step}");
+    }
+
+    #[test]
+    fn a_new_tremolo_tone_depth_glides() {
+        // The trough, where the tone dip is deepest.
+        let x = |i: usize| if i % 2 == 0 { 0.5 } else { -0.5 };
+        let step = level_step(x, BusParam::TremoloTone, 0.0, 23571);
+        assert!(step < 1e-3, "{step}");
+    }
 
     /// Run `x` through the bus in blocks of `BLOCK`; returns the left output.
     fn run(bus: &mut Bus, x: &[f32]) -> Vec<f32> {

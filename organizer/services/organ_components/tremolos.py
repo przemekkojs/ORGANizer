@@ -17,7 +17,12 @@ import logging
 import math
 from collections.abc import Callable
 
-from organizer.models import TREMOLO_RATE_RANGE, Tremolo, midi_control_id
+from organizer.models import (
+    TREMOLO_DEPTH_RANGE,
+    TREMOLO_RATE_RANGE,
+    Tremolo,
+    midi_control_id,
+)
 from organizer.services.organ_components.context import OrganContext
 
 logger = logging.getLogger(__name__)
@@ -56,23 +61,40 @@ class TremoloManager:
         return True
 
     def set_tremolo_rate(self, keyboard_id: str, rate_hz: float | None) -> None:
+        self._set_parameter(
+            keyboard_id, "rate_hz", rate_hz, TREMOLO_RATE_RANGE, "rate", "Hz"
+        )
+
+    def set_tremolo_depth(self, keyboard_id: str, depth_cents: float | None) -> None:
+        self._set_parameter(
+            keyboard_id, "depth_cents", depth_cents,
+            TREMOLO_DEPTH_RANGE, "depth", "cents",
+        )
+
+    def _set_parameter(
+        self, keyboard_id: str, name: str, value: float | None,
+        bounds: tuple[float, float], label: str, unit: str,
+    ) -> None:
         tremolo = self.tremolo(keyboard_id)
-        if rate_hz is not None:
-            low, high = TREMOLO_RATE_RANGE
+        if value is not None:
+            low, high = bounds
             if (
-                isinstance(rate_hz, bool)
-                or not isinstance(rate_hz, (int, float))
-                or not math.isfinite(rate_hz)
-                or not low <= rate_hz <= high
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                or not low <= value <= high
             ):
-                raise ValueError(f"Tremolo rate must be between {low} and {high} Hz")
-            rate_hz = float(rate_hz)
-        if tremolo.rate_hz == rate_hz:
+                raise ValueError(
+                    f"Tremolo {label} must be between {low} and {high} {unit}"
+                )
+            value = float(value)
+        if getattr(tremolo, name) == value:
             return
-        tremolo.rate_hz = rate_hz
-        # No listener call: the rate is not a register state (no MIDI feedback);
-        # the sound service picks it up on its next sync.
-        self._ctx.host.save()
+        setattr(tremolo, name, value)
+        # No listener call: a parameter is not a register state (no MIDI
+        # feedback); the sound service picks it up on its next sync. Saved
+        # deferred, because it is edited with a slider.
+        self._ctx.host.save_profile_deferred()
 
     def effective_snapshot(self) -> dict[str, bool]:
         return {

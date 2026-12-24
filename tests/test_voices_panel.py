@@ -152,12 +152,18 @@ def test_tremolo_toggle_is_midi_assignable(tmp_path):
     _app, organ, midi, window, great, *_ = _build(tmp_path)
     try:
         opened = []
-        window._open_midi_assignment = lambda cid, name: opened.append((cid, name))
+        window._tremolo_menu = lambda keyboard_id, _position: opened.append(keyboard_id)
         window._render_all()
         toggle = window._tremolo_toggles[great.object_id][0]
         assert toggle.contextMenuPolicy() == Qt.ContextMenuPolicy.CustomContextMenu
         toggle.customContextMenuRequested.emit(toggle.rect().center())
-        assert opened == [
+        assert opened == [great.object_id]
+        assert "Assign MIDI..." in window._tremolo_menu_actions(great.object_id)
+        del window._tremolo_menu
+        picked = []
+        window._open_midi_assignment = lambda cid, name: picked.append((cid, name))
+        window._run_tremolo_menu_action(great.object_id, "Assign MIDI...")
+        assert picked == [
             (midi_control_id("tremolo", great.object_id), "Great: Tremolo")
         ]
     finally:

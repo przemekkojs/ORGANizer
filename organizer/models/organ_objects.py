@@ -30,6 +30,7 @@ MAX_ORGAN_KEYBOARDS = 6
 # A keyboard or swell created from samples has no MIDI device yet.
 UNASSIGNED_DEVICE = ""
 TREMOLO_RATE_RANGE = (0.5, 15.0)
+TREMOLO_DEPTH_RANGE = (1.0, 100.0)  # cents, peak deviation each way
 
 
 def is_assigned(device_id: str) -> bool:
@@ -205,6 +206,8 @@ class Tremolo:
     announced: bool | None = field(default=None, repr=False, compare=False)
     # Optional tremulant rate (Hz) taken from a sample set; None = default.
     rate_hz: float | None = None
+    # Optional pitch depth (cents); None = default.
+    depth_cents: float | None = None
 
     @property
     def drawn(self) -> bool:
@@ -454,6 +457,11 @@ class OrganState:
                     **(
                         {"rate_hz": tremolo.rate_hz}
                         if tremolo.rate_hz is not None
+                        else {}
+                    ),
+                    **(
+                        {"depth_cents": tremolo.depth_cents}
+                        if tremolo.depth_cents is not None
                         else {}
                     ),
                 }

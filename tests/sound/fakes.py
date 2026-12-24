@@ -21,6 +21,7 @@ class RecordingMixer:
         self.sounding: dict = {}
         self.closed = False
         self.tremolo_rates: dict = {}
+        self.tremolo_depths: dict = {}
         self.removed: list = []  # the predicates given to remove_sources
         self.gains: dict = {}
         self.pans: dict = {}
@@ -58,6 +59,7 @@ class RecordingMixer:
     def set_modulation(self, keyboard_id, swell, tremolo, **extra) -> None:
         self.calls.append(("set_modulation", keyboard_id, swell, tremolo))
         self.tremolo_rates[keyboard_id] = extra.get("tremolo_rate_hz")
+        self.tremolo_depths[keyboard_id] = extra.get("tremolo_depth_cents")
 
     def set_pan(self, key, pan: float) -> None:
         self.calls.append(("set_pan", key, pan))

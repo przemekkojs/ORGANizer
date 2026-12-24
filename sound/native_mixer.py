@@ -12,7 +12,8 @@ import itertools
 from collections.abc import Callable, Hashable
 from typing import Any
 
-from sound.expression import DEFAULT_TREMOLO, OPEN_SWELL, swell_params
+from sound.expression import (DEFAULT_TREMOLO, OPEN_SWELL, swell_params,
+                              tremolo_depths)
 import numpy as np
 
 from sound.samples import SourceRef
@@ -179,12 +180,18 @@ class NativeMixer:
             self._reset_bus(bus)
 
     def set_modulation(self, keyboard_id: str, swell: int | None, tremolo: bool,
-                       tremolo_rate_hz: float | None = None, **_extra) -> None:
+                       tremolo_rate_hz: float | None = None,
+                       tremolo_depth_cents: float | None = None, **_extra) -> None:
         bus = self.bus_for(keyboard_id)
         self._set_swell(bus, swell_params(swell))
         self._engine.set_bus_param(bus, BUS_TREMOLO_ON, float(bool(tremolo)))
         rate = DEFAULT_TREMOLO.rate_hz if tremolo_rate_hz is None else tremolo_rate_hz
         self._engine.set_bus_param(bus, BUS_TREMOLO_RATE, float(rate))
+        # Always all three, so a reset restores the defaults.
+        for param, value in zip(
+                (BUS_TREMOLO_PITCH, BUS_TREMOLO_AMP, BUS_TREMOLO_TONE),
+                tremolo_depths(tremolo_depth_cents)):
+            self._engine.set_bus_param(bus, param, value)
 
     def _set_swell(self, bus: int, params) -> None:
         self._engine.set_bus_param(bus, BUS_SWELL_GAIN, params.gain)

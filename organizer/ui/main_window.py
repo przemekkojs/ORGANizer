@@ -42,6 +42,7 @@ from organizer.ui.about_page import AboutPage
 from organizer.ui.render_scope import PANEL_TAB_KEYS, DirtyTracker, Panel
 from organizer.ui.dialogs.midi_assignment_dialog import MidiAssignmentDialog
 from organizer.ui.dialogs.synth_params_dialog import SynthParamsDialog
+from organizer.ui.dialogs.tremolo_params_dialog import TremoloParamsDialog
 from organizer.ui.panels.import_flow import ImportFlow
 from organizer.ui.panels.voices_panel import VoicesPanel
 from organizer.ui.panels.console_panel import ConsolePanel
@@ -99,6 +100,7 @@ class MainWindow(
         self._voice_toggles: dict[int, list[QCheckBox]] = {}
         self._width_controls: dict[int, list[tuple[QSlider, QLabel]]] = {}
         self._synth_dialogs: dict[int, SynthParamsDialog] = {}
+        self._tremolo_dialogs: dict[str, TremoloParamsDialog] = {}
         self._canceler_toggles: dict[
             tuple[str, str], list[GroupSwitchTile]
         ] = {}
@@ -510,6 +512,7 @@ class MainWindow(
         """Side effects of a render that are not widget work."""
         self.midi_service.refresh_engine_routes()
         self._close_stale_synth_dialogs()
+        self._close_stale_tremolo_dialogs()
         # Incremental structure + drawn state; the sound service's own poll
         # tick catches applied changes that bypass ``_refresh``.
         self.sound_service.sync()
