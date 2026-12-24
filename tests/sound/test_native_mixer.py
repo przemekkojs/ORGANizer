@@ -215,7 +215,8 @@ def test_set_modulation_sends_swell_and_tremolo_for_the_keyboard_bus():
     mixer.set_modulation("SW", 0, True, tremolo_rate_hz=6.0)
     assert engine.named("set_bus_param")[start:] == [
         (1, 1, pytest.approx(10 ** (-24 / 20))), (1, 2, 1500.0), (1, 3, 1.0), (1, 4, 1.0),
-        (1, 5, 6.0)]
+        (1, 5, 6.0), (1, 6, 10.0), (1, 7, pytest.approx(0.18)),
+        (1, 8, pytest.approx(0.15))]
 
 
 def test_tremolo_rate_is_sent_with_the_modulation():
@@ -231,6 +232,20 @@ def test_missing_rate_sends_the_default():
     start = len(engine.named("set_bus_param"))
     mixer.set_modulation("SW", None, True)
     assert (0, 5, DEFAULT_TREMOLO.rate_hz) in engine.named("set_bus_param")[start:]
+
+
+@pytest.mark.parametrize("depth,expected", [
+    (None, (10.0, 0.18, 0.15)),
+    (5, (5.0, 0.09, 0.075)),
+    (20, (20.0, 0.36, 0.30)),
+    (100, (100.0, 0.36, 0.30)),
+])
+def test_tremolo_depth_sends_pitch_amp_and_tone(depth, expected):
+    engine, mixer = make()
+    start = len(engine.named("set_bus_param"))
+    mixer.set_modulation("SW", None, True, tremolo_depth_cents=depth)
+    sent = bus_params(engine.named("set_bus_param")[start:])
+    assert [sent[(0, 6)], sent[(0, 7)], sent[(0, 8)]] == pytest.approx(list(expected))
 
 
 def test_released_bus_is_reset_and_reused_lowest_first():

@@ -40,3 +40,13 @@ class TremoloParams:
 
 
 DEFAULT_TREMOLO = TremoloParams()
+# Amplitude and tone follow the depth, up to twice their default.
+MAX_TREMOLO_SHAPE_FACTOR = 2.0
+
+
+def tremolo_depths(depth_cents: float | None) -> tuple[float, float, float]:
+    """(pitch cents, amp depth, tone depth) for a depth; ``None`` = default."""
+    pitch = DEFAULT_TREMOLO.pitch_cents if depth_cents is None else float(depth_cents)
+    factor = min(pitch / DEFAULT_TREMOLO.pitch_cents, MAX_TREMOLO_SHAPE_FACTOR)
+    return (pitch, DEFAULT_TREMOLO.amp_depth * factor,
+            DEFAULT_TREMOLO.tone_depth * factor)

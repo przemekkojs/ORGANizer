@@ -583,7 +583,9 @@ class SoundService(QObject):
                        and swell.value_received else None),
                 tremolo=tremolo is not None and bool(tremolo.is_enabled),
                 tremolo_rate_hz=(tremolo.rate_hz if tremolo is not None
-                                 else None)))
+                                 else None),
+                tremolo_depth_cents=(tremolo.depth_cents if tremolo is not None
+                                     else None)))
         return ModulationChanged(keyboards=tuple(entries))
 
     def _placement(self) -> PlacementChanged:

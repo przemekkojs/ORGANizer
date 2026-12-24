@@ -153,6 +153,7 @@ class KeyboardModulation:
     swell: int | None  # effective value 0..127; None = open
     tremolo: bool  # effective Tremolo.is_enabled
     tremolo_rate_hz: float | None = None  # None = the default rate
+    tremolo_depth_cents: float | None = None  # None = the default depth
 
 
 @dataclass(frozen=True)
