@@ -426,6 +426,19 @@ class MidiService(QObject):
         )
         return True
 
+    def scan_for_note(self) -> bool:
+        """The next key press; reported by ``scan_result`` as "note scan"."""
+        kind = "note scan"
+        if not self._begin_job(kind):
+            return False
+        cancel_event = threading.Event()
+        self._auto_scan_cancel = cancel_event
+        self._run_job(
+            kind,
+            lambda: self._wait_for_message(cancel_event, message_kind="note on"),
+        )
+        return True
+
     def scan_for_control_assignment(self, control_id: str) -> bool:
         kind = "control assignment scan"
         if not self._begin_job(kind):
@@ -779,6 +792,17 @@ class MidiService(QObject):
                 self.device_detected.emit(info)
                 self.scan_result.emit(kind, info, message)
                 self._set_status(f"Detected {info.name}")
+        elif kind == "note scan":
+            if result is None:
+                self._set_status("Note scan cancelled")
+            else:
+                info, message = result
+                self._infos.setdefault(info.device_id, info)
+                self._available_ids.add(info.device_id)
+                self.organ_service.set_device_infos(list(self._infos.values()))
+                self.devices_changed.emit()
+                self._set_status(f"Detected a key on {info.name}")
+                self.scan_result.emit(kind, info, message)
         elif kind == "control assignment scan":
             control_id = self._assignment_scan_control_id
             self._assignment_scan_control_id = None

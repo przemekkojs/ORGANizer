@@ -61,6 +61,9 @@ def matches_scan(
     status = message[0] & 0xF0
     if message_kind == "cc":
         return message if status == 0xB0 else None
+    if message_kind == "note on":
+        # A key press only: a release must not answer the next question.
+        return message if status == NOTE_ON and message[2] > 0 else None
     if message_kind == "note":
         matched = (
             status in {NOTE_ON, NOTE_OFF}

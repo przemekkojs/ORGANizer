@@ -42,6 +42,16 @@ MIDI messages on the output device's assigned logical channel; unlike
 `MidiRouter` routes, they do not forward messages to physical device outputs.
 For example, `("manual-a", "manual-b", 0)` emits B input on both B and A
 channels, and does not route A input to B.
+`driver.set_keyboard_couplers()` is the same with
+`(output_channel, input_channel, semitones)` tuples (channels 1-16); setting
+one form replaces the other.
+
+`driver.set_input_zones()` takes `InputZone(device_id, channel, low, high,
+transpose, target)` items (`midi.zones`). A note from a device with zones goes
+to the target channel of every zone it matches (transposed; dropped outside
+0-127) and is dropped when it matches none; devices without zones, and all
+other messages, use the device's own channel. Held keys follow a change.
+Unregistering a device releases the notes its held keys were sounding.
 
 Port names are used to rediscover physical devices because RtMidi does not
 expose a portable hardware identifier. Supply a stable `device_id` to preserve

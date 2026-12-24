@@ -19,6 +19,9 @@ from organizer.models.engine_options import (
     read_temperament,
     read_tuning_a4,
 )
+from organizer.models.keyboard_inputs import (
+    KeyboardInput, input_to_dict, read_inputs,
+)
 from organizer.models.sample_ref import SampleVoiceRef, read_sample_ref
 from organizer.models.synth_fit import VoiceFit, read_voice_fit
 from organizer.models.voice_types import VoiceType
@@ -70,6 +73,8 @@ class OrganKeyboard:
     position_lr: str | None = None
     position_height: str | None = None
     position_depth: str | None = None
+    # Empty = the one plain input ``device_id``; else the first is on it.
+    inputs: list[KeyboardInput] = field(default_factory=list)
     # Runtime only (never persisted): group switches, ON = group sounds.
     anches_on: bool = field(default=True, compare=False)
     fonds_on: bool = field(default=True, compare=False)
@@ -445,6 +450,8 @@ class OrganState:
                         else item.voice_ids
                     ),
                     **({"swell_id": item.swell_id} if item.swell_id else {}),
+                    **({"inputs": [input_to_dict(i) for i in item.inputs]}
+                       if item.inputs else {}),
                     **{key: getattr(item, key) for key, _values in _POSITION_VALUES
                        if getattr(item, key)},
                 }
@@ -691,6 +698,8 @@ class OrganState:
                     name=_required_string(item, "name"),
                     keyboard_type=_required_string(item, "type"),
                     device_id=_device_string(item, "device_id"),
+                    inputs=read_inputs(
+                        item.get("inputs"), _device_string(item, "device_id")),
                     channel=_integer(item, "channel", minimum=1, maximum=16),
                     voice_ids=voice_ids,
                     coupler_slot=coupler_slot,

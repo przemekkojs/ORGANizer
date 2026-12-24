@@ -65,7 +65,7 @@ def test_fit_round_trips_through_the_profile(tmp_path):
     organ.apply_voice_fit(voice.voice_id, C, MEASURED, "A")
     organ.flush()
     saved = json.loads(path.read_text(encoding="utf-8"))
-    assert saved["version"] == 9
+    assert saved["version"] == 10
     assert saved["state"]["voices"][0]["fit"]["source"] == "A"
     reloaded = OrganService(tmp_path / "organizer.json")
     assert reloaded.state.voices[voice.voice_id].fit == VoiceFit(C, BEFORE, "A")

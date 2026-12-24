@@ -3,6 +3,7 @@ import uuid
 from typing import Any
 
 from organizer.models import (
+    input_device_ids,
     CombinationPreset,
     MAX_COMBINATIONS,
     is_default_on_coupler,
@@ -410,9 +411,7 @@ class CombinationManager:
         self._ctx.host.save_deferred()
 
     def _validate_combinations_device(self, device_id: str) -> None:
-        assigned_devices = {
-            keyboard.device_id for keyboard in self._ctx.state.keyboards
-        }
+        assigned_devices = input_device_ids(self._ctx.state.keyboards)
         if device_id in assigned_devices:
             raise ValueError(
                 "The Combinations device cannot share a MIDI endpoint with "

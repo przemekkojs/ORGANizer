@@ -35,6 +35,7 @@ from midi.exceptions import (
 from midi.note_holds import NoteHoldTracker
 from midi.router import MidiRouter
 from midi.traffic import log_rx, log_tx
+from midi.zones import InputZone
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +85,10 @@ class MidiDriver:
         self._last_physical_channel: dict[str, int] = {}
         self._note_holds = NoteHoldTracker()
         self._channel_couplers: list[tuple[str, str, int]] | None = None
+        # The same by logical channel (the app); one of the two is in use.
+        self._keyboard_couplers: list[tuple[int, int, int]] | None = None
+        # device id -> its input zones; a device without any plays its channel.
+        self._input_zones: dict[str, list[InputZone]] = {}
         # App hook: True consumes a device message (no host, no coupling, no
         # note tap). Read without a lock; called on the input thread.
         self._message_filter: Callable[[str, list[int]], bool] | None = None
@@ -353,10 +358,23 @@ class MidiDriver:
             registered = self._devices.pop(device_id, None)
             if registered is None:
                 raise MissingDeviceError(f"MIDI device '{device_id}' is not registered")
-            self._channels.pop(device_id, None)
-            self._note_holds.drop_device(device_id)
+            channel = self._channels.pop(device_id, None)
+            # Other devices keep holding a keyboard that zones point them at.
+            targeted = {
+                zone.target
+                for other, zones in self._input_zones.items()
+                if other != device_id
+                for zone in zones
+            }
+            stopped = self._note_holds.drop_device(
+                device_id, () if channel in targeted else (channel,)
+            )
             self.connection_errors.pop(device_id, None)
             self._save_configuration()
+        # Keys held on the device would otherwise sound for ever.
+        for output_channel, note in stopped:
+            self._send_keyboard_message(
+                [NOTE_OFF | (output_channel - 1), note, 0])
         if disconnect:
             registered.disconnect()
 
@@ -438,6 +456,14 @@ class MidiDriver:
         self, couplers: Iterable[tuple[str, str, int]]
     ) -> None:
         return coupler_ops.set_channel_couplers(self, couplers)
+
+    def set_keyboard_couplers(
+        self, routes: Iterable[tuple[int, int, int]]
+    ) -> None:
+        return coupler_ops.set_keyboard_couplers(self, routes)
+
+    def set_input_zones(self, zones: Iterable[InputZone]) -> None:
+        return coupler_ops.set_input_zones(self, zones)
 
     def set_midi_through(self, enabled: bool) -> None:
         self.router.set_midi_through(enabled)

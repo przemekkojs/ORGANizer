@@ -7,7 +7,7 @@ from midi.constants import (
     RESERVED_LOGICAL_CHANNELS,
 )
 from midi.exceptions import InvalidChannelAssignment
-from organizer.models import is_assigned
+from organizer.models import input_device_ids, is_assigned, zoned_devices
 from organizer.services.midi_components.context import MidiContext
 
 logger = logging.getLogger("organizer.services.midi_service")
@@ -28,11 +28,20 @@ class ChannelPlanner:
     def suggested_channel(
         self, device_id: str, excluding_keyboard_id: str | None = None
     ) -> int:
+        keyboards = self.organ_service.state.keyboards
+        others = [k for k in keyboards if k.object_id != excluding_keyboard_id]
+        moving = [k for k in keyboards if k.object_id == excluding_keyboard_id]
+        # On a divided device every keyboard has its own channel.
+        zoned = zoned_devices(others) | {
+            i.device_id for k in moving for i in k.inputs[1:]}
+        if any(k.inputs for k in moving):
+            zoned.add(device_id)
         same_device = next(
             (
                 item.channel
                 for item in self.organ_service.state.keyboards
                 if is_assigned(device_id)
+                and device_id not in zoned
                 and item.device_id == device_id
                 and item.object_id != excluding_keyboard_id
             ),
@@ -41,7 +50,9 @@ class ChannelPlanner:
         if same_device is not None:
             return same_device
         reservations = self.driver.reserved_channels
-        if is_assigned(device_id) and device_id in reservations:
+        if (is_assigned(device_id) and device_id in reservations
+                and (device_id not in zoned or reservations[device_id]
+                     not in {k.channel for k in others})):
             reserved = reservations[device_id]
             if reserved in RESERVED_LOGICAL_CHANNELS:
                 raise ValueError(
@@ -104,7 +115,8 @@ class ChannelPlanner:
         old = keyboard.device_id
         if not is_assigned(old) or old == device_id:
             return None
-        used = {k.device_id for k in state.keyboards if k is not keyboard}
+        used = input_device_ids(k for k in state.keyboards if k is not keyboard)
+        used |= {i.device_id for i in keyboard.inputs[1:]}
         used |= self._cc_controller_device_ids()
         if state.combinations is not None:
             used.add(state.combinations.device_id)
@@ -142,11 +154,12 @@ class ChannelPlanner:
             None,
         )
         combination = self.organ_service.state.combinations
+        keyboard_inputs = input_device_ids(self.organ_service.state.keyboards)
         if (
             combination is not None
             and combination.device_id == device_id
         ):
-            if keyboard is not None:
+            if device_id in keyboard_inputs:
                 raise InvalidChannelAssignment(
                     "A Combinations device cannot share a MIDI endpoint with "
                     "a keyboard"
@@ -161,6 +174,11 @@ class ChannelPlanner:
             return keyboard.channel
 
         saved_channel = self.driver.reserved_channels.get(device_id)
+        # A device that is no keyboard's own gives up a saved channel that a
+        # keyboard has taken.
+        if saved_channel in {
+                item.channel for item in self.organ_service.state.keyboards}:
+            saved_channel = None
         if saved_channel in DEVICE_LOGICAL_CHANNELS:
             return saved_channel
         if (

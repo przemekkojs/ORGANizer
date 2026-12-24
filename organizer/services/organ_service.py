@@ -226,6 +226,10 @@ class OrganService:
     def clear_keyboard_channel(self, object_id: str, taken: int) -> None:
         self._keyboards.clear_keyboard_channel(object_id, taken)
 
+    def set_keyboard_inputs(self, object_id: str, inputs: list) -> None:
+        """Where the keyboard is played from (``KeyboardInput``s)."""
+        self._keyboards.set_keyboard_inputs(object_id, inputs)
+
     def suggested_channel(
         self, device_id: str, excluding_keyboard_id: str | None = None
     ) -> int:
