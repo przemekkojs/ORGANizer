@@ -439,7 +439,7 @@ class KeyboardsPanel:
             self._sync_coupler_toggles(coupler)
 
     def _sync_coupler_toggles(self, coupler: Coupler) -> None:
-        self._schedule_console_refresh()
+        getattr(self, "_schedule_console_refresh", lambda: None)()
         for toggle in getattr(self, "_coupler_toggles", {}).get(coupler.key, []):
             toggle.blockSignals(True)
             toggle.setChecked(coupler.enabled)

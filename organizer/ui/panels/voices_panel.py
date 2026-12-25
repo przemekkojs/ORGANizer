@@ -197,7 +197,7 @@ class VoicesPanel:
         self._sync_tremolo_toggles(keyboard_id)
 
     def _sync_tremolo_toggles(self, keyboard_id: str) -> None:
-        self._schedule_console_refresh()
+        getattr(self, "_schedule_console_refresh", lambda: None)()
         try:
             enabled = self.organ_service.tremolo_enabled(keyboard_id)
         except ValueError:
@@ -592,7 +592,7 @@ class VoicesPanel:
             self._refresh(*self._register_panels())
 
     def _sync_voice_toggles(self, voice_id: int) -> None:
-        self._schedule_console_refresh()
+        getattr(self, "_schedule_console_refresh", lambda: None)()
         voice = self.organ_service.state.voices.get(voice_id)
         if voice is None:
             return
