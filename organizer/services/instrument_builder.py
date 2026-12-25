@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import edition
 from organizer.models import (
@@ -12,7 +13,9 @@ from organizer.models import (
     KeyboardInput,
 )
 from organizer.models.engine_options import MAX_TUNING_A4, MIN_TUNING_A4
-from voicelib.worker_protocol import PreviewSummary, ReportSummary
+
+if TYPE_CHECKING:  # templates use this module in editions without a voice library
+    from voicelib.worker_protocol import PreviewSummary, ReportSummary
 
 PEDAL_NAME = re.compile(r"ped|p[ée]dal|peda[lł]|pedale", re.IGNORECASE)
 _PEDAL_MAX_KEYS = 32

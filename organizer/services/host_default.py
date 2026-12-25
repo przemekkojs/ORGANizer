@@ -9,6 +9,7 @@ import re
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
+import edition
 from midi.communication_driver import (
     DEFAULT_INPUT_PORT_NAME,
     DEFAULT_OUTPUT_PORT_NAME,
@@ -29,6 +30,12 @@ def _has_configuration(config_dir: Path) -> bool:
         (config_dir / "profiles").glob("*.json"))
 
 
+def uses_external_host(settings) -> bool:
+    """Without a sound engine there is nothing else to play: the saved choice is
+    ignored and kept."""
+    return not edition.sound() or settings.use_external_host is not False
+
+
 def resolve_external_host(
     settings,
     config_dir: Path,
@@ -37,6 +44,8 @@ def resolve_external_host(
     """The stored choice; else on when this installation was used before or a
     loopMIDI host port exists, otherwise off. Call before anything writes to
     ``config_dir``."""
+    if not edition.sound():
+        return True
     if settings.use_external_host is None:
         enabled = _has_configuration(Path(config_dir))
         if not enabled:

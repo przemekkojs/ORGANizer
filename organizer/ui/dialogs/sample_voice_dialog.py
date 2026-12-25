@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
+from organizer.ui.dialogs.library_voice_text import library_voice_text
 from organizer.models.sample_ref import (
     MAX_KEY_CENTS, MAX_KEY_VOLUME_DB, MAX_RELEASE_MS, MAX_SAMPLE_CENTS,
     MAX_SAMPLE_VOLUME_DB, MIN_KEY_VOLUME_DB, MIN_RELEASE_MS, MIN_SAMPLE_VOLUME_DB,
@@ -32,11 +33,6 @@ _DEFAULT_RELEASE_MS = 500
 _BURST_S = 0.02
 _NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 _VOLUME_COLUMN, _CENTS_COLUMN = 1, 2
-
-
-def _text(ref) -> str:
-    footage = f" {ref.footage}'" if ref.footage else ""
-    return f"{ref.name}{footage} - {ref.import_name}"
 
 
 def _key_label(note: int) -> str:
@@ -118,7 +114,7 @@ class SampleVoiceDialog(BaseDialog):
                           key=lambda r: (r.import_name.lower(), r.name.lower()))
         selected = none
         for ref in refs:
-            item = QListWidgetItem(_text(ref))
+            item = QListWidgetItem(library_voice_text(ref))
             item.setData(Qt.ItemDataRole.UserRole, ref)
             self.voice_list.addItem(item)
             if current and (ref.voice_id == current.library_voice_id

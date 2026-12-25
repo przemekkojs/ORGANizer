@@ -3,6 +3,7 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+import edition
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -36,6 +37,7 @@ from organizer.models import (
 )
 from organizer.services.midi_service import MidiService
 from organizer.services.organ_service import OrganService
+from organizer.services.host_default import uses_external_host
 from organizer.services.sound_service import SoundService
 from organizer.services.combination_controller import CombinationController
 from organizer.ui.widgets.console_toggle import GroupSwitchTile
@@ -43,7 +45,6 @@ from organizer.ui.about_page import AboutPage
 from organizer.ui.render_scope import PANEL_TAB_KEYS, DirtyTracker, Panel
 from organizer.ui.dialogs.midi_assignment_dialog import MidiAssignmentDialog
 from organizer.ui.dialogs.tremolo_params_dialog import TremoloParamsDialog
-from organizer.ui.panels.import_flow import ImportFlow
 from organizer.ui.panels.voices_panel import VoicesPanel
 from organizer.ui.panels.console_panel import ConsolePanel
 from organizer.ui.panels.second_console import SecondConsole
@@ -55,11 +56,24 @@ from organizer.ui.panels.combinations_panel import CombinationsPanel
 from organizer.ui.panels.profiles_panel import ProfilesPanel
 from organizer.ui.panels.record_controls import RecordControls
 from organizer.ui.panels.engine_panel import EnginePanel
-from sound.devices import list_output_devices
 from organizer.ui.widgets.safe_inputs import SafeComboBox
 
 if TYPE_CHECKING:
     from organizer.ui.dialogs.synth_params_dialog import SynthParamsDialog
+
+
+if edition.library():
+    from organizer.ui.panels.import_flow import ImportFlow
+else:
+    class ImportFlow:  # no sample sets to import in this edition
+        def _shutdown_import(self) -> None:
+            pass
+
+
+def _list_output_devices() -> list[str]:
+    from organizer.ui.sound_part import list_output_devices
+
+    return list_output_devices()
 
 
 class MainWindow(
@@ -97,10 +111,10 @@ class MainWindow(
         )
         # With the built-in engine playing, registers work without Hauptwerk.
         self.midi_service.set_local_sound(self.sound_service.plays_locally)
-        if ui_settings is not None and ui_settings.use_external_host is False:
+        if ui_settings is not None and not uses_external_host(ui_settings):
             self.midi_service.set_host_enabled(False)  # before MIDI starts
         # Audio output device names for the Engine tab (lazy, injectable).
-        self._device_lister = device_lister or list_output_devices
+        self._device_lister = device_lister or _list_output_devices
         self.setWindowTitle("ORGANizer")
         self.resize(1180, 820)
         self.setMinimumSize(780, 560)
@@ -238,6 +252,8 @@ class MainWindow(
         )
         for button in (self.create_from_samples_button, self.import_library_button):
             sample_actions.addWidget(button)
+        self.create_from_samples_button.setVisible(edition.SAMPLER)
+        self.import_library_button.setVisible(edition.library())
         self.create_from_template_button = QPushButton("Create from template")
         self.create_from_template_button.setObjectName("profile-from-template")
         self.create_from_template_button.setToolTip(
@@ -284,8 +300,10 @@ class MainWindow(
             "Combinations",
             (self.combinations_section,),
         )
-        self._build_engine_section()
-        self._add_panel_tab("Engine", (self.engine_section,))
+        self.engine_section = None  # a controller-only edition has none
+        if edition.sound():
+            self._build_engine_section()
+            self._add_panel_tab("Engine", (self.engine_section,))
         self.console_page = QWidget()
         self.tab_widget.addTab(self.console_page, "Console")
         self.tab_widget.addTab(AboutPage(), "About")
@@ -348,9 +366,10 @@ class MainWindow(
         preferences_action = QAction("Preferences...", self)
         preferences_action.triggered.connect(self._open_preferences)
         settings_menu.addAction(preferences_action)
-        library_action = QAction("Sample library...", self)
-        library_action.triggered.connect(self._open_library)
-        settings_menu.addAction(library_action)
+        if edition.sound():  # samples and reverbs
+            library_action = QAction("Sample library...", self)
+            library_action.triggered.connect(self._open_library)
+            settings_menu.addAction(library_action)
         view_menu = self.menuBar().addMenu("&View")
         self.second_console_action = QAction("Second console window", self)
         self.second_console_action.setCheckable(True)
@@ -425,6 +444,14 @@ class MainWindow(
         self.midi_service.panic_keyboards()
         self._reset_playing_aids()
 
+    def _ui_settings_or_default(self) -> UiSettings:
+        if self._ui_settings is None:
+            self._ui_settings = UiSettings()
+        return self._ui_settings
+
+    def _library_root(self) -> Path:
+        return self._ui_settings_or_default().library_directory
+
     def _sampler_preferences(self):
         """(library folder, RAM limit percent) for the sound service."""
         if self._ui_settings is None:
@@ -458,7 +485,7 @@ class MainWindow(
         PreferencesDialog(current_theme_manager(), self._ui_settings, self).exec()
         self.sound_service.sync_sampler_config()  # library folder / RAM limit
         self.midi_service.set_host_enabled(
-            self._ui_settings.use_external_host is not False)
+            uses_external_host(self._ui_settings))
         if self._ui_settings.register_button_size is not before:
             with busy(self, "Changing button size..."):
                 self._apply_register_button_size()

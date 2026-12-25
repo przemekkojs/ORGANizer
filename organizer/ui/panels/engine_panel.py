@@ -39,7 +39,6 @@ from organizer.models.engine_options import (
 from organizer.ui.dialogs.busy_dialog import busy, paint_now
 from organizer.ui.dialogs.engine_startup_dialog import EngineStartupDialog
 from organizer.ui.render_scope import Panel
-from sound.devices import device_for_driver, filter_devices, migrate_device_name
 from sound.settings import (
     DRIVER_SHARED,
     DRIVER_WASAPI_EXCLUSIVE,
@@ -242,6 +241,17 @@ class EnginePanel:
             self.engine_temperament.addItem(label, value)
         form.addRow("Temperament:", self.engine_temperament)
 
+        self._sample_dialog = None
+        self._sample_job: int | None = None
+        self._sample_job_finished = False
+        self._sample_timer = QTimer(self)
+        self._sample_timer.setSingleShot(True)
+        self._sample_timer.setInterval(self.SAMPLE_DIALOG_DELAY_MS)
+        self._sample_timer.timeout.connect(self._sample_dialog_open)
+        if edition.SAMPLER:
+            self._build_engine_samples(form)
+
+    def _build_engine_samples(self, form: QFormLayout) -> None:
         self.engine_sample_bits = SafeComboBox()
         self.engine_sample_bits.setObjectName("engine-sample-bits")
         for bits in SAMPLE_BITS:
@@ -263,13 +273,6 @@ class EnginePanel:
         samples_row.addWidget(self.engine_samples, 1)
         samples_row.addWidget(self.engine_load_samples)
         form.addRow("Samples:", samples_row)
-        self._sample_dialog = None
-        self._sample_job: int | None = None
-        self._sample_job_finished = False
-        self._sample_timer = QTimer(self)
-        self._sample_timer.setSingleShot(True)
-        self._sample_timer.setInterval(self.SAMPLE_DIALOG_DELAY_MS)
-        self._sample_timer.timeout.connect(self._sample_dialog_open)
         self._sample_update()
 
     def _render_engine_reverb(self) -> None:
@@ -312,6 +315,8 @@ class EnginePanel:
         finally:
             for widget in widgets:
                 widget.blockSignals(False)
+        if not edition.SAMPLER:
+            return
         self.engine_sample_bits.blockSignals(True)
         self.engine_sample_bits.setCurrentIndex(
             max(self.engine_sample_bits.findData(settings.sample_bits), 0))
@@ -320,6 +325,8 @@ class EnginePanel:
 
     # ---- samples (Sampler mode) ------------------------------------------
     def _sample_update(self) -> None:
+        if not edition.SAMPLER:
+            return
         sampler = self.sound_service.engine_mode == "sampler"
         self.engine_samples.setVisible(sampler)
         self.engine_load_samples.setVisible(sampler)
@@ -388,6 +395,8 @@ class EnginePanel:
                               Qt.ItemDataRole.ToolTipRole)
 
     def _connect_engine(self) -> None:
+        if self.engine_section is None:
+            return
         service = self.sound_service
         service.status_changed.connect(self._engine_status_changed)
         service.stage_changed.connect(self._engine_stage_changed)
@@ -400,6 +409,8 @@ class EnginePanel:
 
     # ---- render (sync widgets from settings) -----------------------------
     def _render_engine(self) -> None:
+        if self.engine_section is None:
+            return
         self._engine_flush()  # widgets must not revert a pending edit
         self._engine_flush_tuning()
         settings = self.sound_service.settings
@@ -434,6 +445,8 @@ class EnginePanel:
         ``"<name>, <host API>"``) shows as its first listed match, which is
         also what the engine opens for it; it is saved in the new form once
         the user picks a device."""
+        from organizer.ui.sound_part import migrate_device_name
+
         combo = self.engine_device
         if device is None:
             combo.setCurrentIndex(0)
@@ -467,6 +480,8 @@ class EnginePanel:
 
     def _engine_fill_devices(self) -> None:
         """List the devices the selected driver can use (signals: caller)."""
+        from organizer.ui.sound_part import filter_devices
+
         combo = self.engine_device
         combo.clear()
         combo.addItem(DEFAULT_DEVICE, None)
@@ -475,6 +490,8 @@ class EnginePanel:
             combo.addItem(name, name)
 
     def _engine_driver_changed(self, _index: int) -> None:
+        from organizer.ui.sound_part import device_for_driver
+
         driver = self.engine_driver.currentData()
         current = self.engine_device.currentData()
         device = device_for_driver(current, self._engine_all_devices, driver)
@@ -500,6 +517,8 @@ class EnginePanel:
 
     def _engine_flush(self) -> None:
         """Apply a pending restart-class edit now (timer, render, close)."""
+        if self.engine_section is None:
+            return
         self._engine_debounce.stop()
         pending, self._engine_pending = self._engine_pending, {}
         if pending:
@@ -569,6 +588,8 @@ class EnginePanel:
     def _engine_flush_tuning(self) -> None:
         """Apply a pending A4 edit now (timer, render, close). An edit made
         in a profile that is no longer the active one is dropped."""
+        if self.engine_section is None:
+            return
         self._engine_tuning_debounce.stop()
         pending, self._engine_tuning_pending = self._engine_tuning_pending, None
         if pending == (self.organ_service.active_profile_id,):

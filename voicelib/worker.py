@@ -2,7 +2,11 @@
 
 
 def run(inbox, outbox) -> None:
-    from voicelib.compass.extend import worker_hook
+    import edition
     from voicelib.worker_session import WorkerSession
 
-    WorkerSession(inbox, outbox, compass_hook=worker_hook).serve()
+    hook = None
+    if edition.SAMPLER:  # only a sampler plays generated pipes
+        from voicelib.compass.extend import worker_hook as hook
+
+    WorkerSession(inbox, outbox, compass_hook=hook).serve()

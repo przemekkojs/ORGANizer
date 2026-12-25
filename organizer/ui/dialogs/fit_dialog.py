@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 from organizer.models.voice_types import voice_label
 from organizer.services.fit_session import FitSession
 from organizer.ui.dialogs.base_dialog import BaseDialog
-from organizer.ui.dialogs.sample_voice_dialog import _text
+from organizer.ui.dialogs.library_voice_text import library_voice_text
 from sound.fit.protocol import FitRequest, FitResult
 from sound.synth.presets import effective_params
 from voicelib.library import Library
@@ -77,7 +77,7 @@ class FitDialog(BaseDialog):
             self.info_label.setText("" if refs else "The library has no voices.")
         self.info_label.setVisible(bool(self.info_label.text()))
         for ref in refs:
-            item = QListWidgetItem(_text(ref))
+            item = QListWidgetItem(library_voice_text(ref))
             item.setData(Qt.ItemDataRole.UserRole, ref)
             self.voice_list.addItem(item)
 

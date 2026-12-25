@@ -24,7 +24,7 @@ class VoiceManager:
     ) -> Voice:
         with self._ctx.host._voice_lock:
             keyboard = self._ctx.host._keyboard(keyboard_id)
-            if len(self._ctx.state.voices) >= edition.MAX_VOICES:
+            if edition.MAX_VOICES < 256 and len(self._ctx.state.voices) >= edition.MAX_VOICES:
                 raise ValueError(
                     f"This edition holds at most {edition.MAX_VOICES} voices.")
             voice_id = next(
