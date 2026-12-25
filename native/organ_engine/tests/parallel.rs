@@ -366,6 +366,7 @@ fn one_cpu_affinity_means_no_workers_and_no_stall() {
     assert!(p99 < 20_000_000, "the caller is not stalled for a quantum");
 }
 
+#[cfg(feature = "synth")]
 #[test]
 fn parallel_synth_render_matches_single_thread() {
     use organ_engine::synth::*;
@@ -419,6 +420,7 @@ fn parallel_synth_render_matches_single_thread() {
     assert!(max_diff < 1e-5, "max |a-b| = {max_diff}");
 }
 
+#[cfg(feature = "sampler")]
 #[test]
 #[ignore = "timing; run with --release -- --ignored --nocapture perf_"]
 fn perf_2000_sample_instances_with_mass_release() {

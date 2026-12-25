@@ -1,4 +1,5 @@
 //! `SynthSource` driven directly, block by block, with a real `ParamTable`.
+#![cfg(feature = "synth")]
 
 use std::sync::Arc;
 use std::time::Instant;

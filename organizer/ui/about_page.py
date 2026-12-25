@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import sys
+
+import edition
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
@@ -38,7 +41,9 @@ class AboutPage(QWidget):
         self.title_label.setFont(font)
         layout.addWidget(self.title_label)
 
-        self.version_label = QLabel(f"Version {__version__}")
+        # A package says which edition it is; a run from the sources has all.
+        built = f", {edition.NAME} edition" if getattr(sys, "frozen", False) else ""
+        self.version_label = QLabel(f"Version {__version__}{built}")
         self.version_label.setObjectName("about-version")
         layout.addWidget(self.version_label)
 

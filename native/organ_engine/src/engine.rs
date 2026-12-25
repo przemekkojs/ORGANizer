@@ -13,7 +13,7 @@
 use std::cell::UnsafeCell;
 use std::fmt;
 use std::ops::{Deref, DerefMut};
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
@@ -31,7 +31,7 @@ use crate::source::{BlockCtx, ReleaseMode, Source, SourceId, StartParams};
 use crate::stats::{SharedStats, StatsSnapshot};
 use crate::voices::{Slot, SlotPool, SlotState};
 use crate::{
-    BLOCK, MAX_BUSES, MAX_POLYPHONY, MAX_RENDER_THREADS, MAX_SOURCES, PARALLEL_MIN_ACTIVE,
+    BLOCK, MAX_BUSES, MAX_POLYPHONY, MAX_RENDER_THREADS, MAX_SOURCES, MAX_VOICES, PARALLEL_MIN_ACTIVE,
     RENDER_CHUNK, STEAL_FADE_MS,
 };
 
@@ -62,12 +62,17 @@ impl Default for EngineConfig {
 pub enum EngineError {
     /// All `MAX_SOURCES` ids are in use.
     TooManySources,
+    /// `MAX_VOICES` voices already hold sources.
+    TooManyVoices,
 }
 
 impl fmt::Display for EngineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             EngineError::TooManySources => f.write_str("too many sources"),
+            EngineError::TooManyVoices => {
+                write!(f, "no more than {MAX_VOICES} voices can sound")
+            }
         }
     }
 }
@@ -126,6 +131,7 @@ impl<T> Drop for AudioGuard<'_, T> {
 }
 
 pub struct Engine {
+    max_polyphony: AtomicU32,
     control: Mutex<Controller>,
     audio: AudioCell<Renderer>,
     stats: Arc<SharedStats>,
@@ -154,7 +160,9 @@ impl Engine {
         controller.attach_reverb_garbage(reverb_ring);
         let mut renderer = Renderer::new(&cfg, commands, garbage, Arc::clone(&stats), workers);
         renderer.reverb_garbage = Some(reverb_garbage);
+        let max_polyphony = cfg.max_polyphony.clamp(1, MAX_POLYPHONY);
         Engine {
+            max_polyphony: AtomicU32::new(max_polyphony),
             control: Mutex::new(controller),
             audio: AudioCell::new(renderer),
             stats,
@@ -193,10 +201,38 @@ impl Engine {
 
     /// Register a source; its id stays valid until `remove_source`.
     pub fn add_source(&self, src: Arc<dyn Source>) -> Result<SourceId, EngineError> {
+        self.register(None, src)
+    }
+
+    /// Register a source that belongs to a voice; at most `MAX_VOICES` voices
+    /// hold sources at once.
+    pub fn add_voice_source(&self, voice: u32, src: Arc<dyn Source>)
+        -> Result<SourceId, EngineError> {
+        self.register(Some(voice), src)
+    }
+
+    /// Count sources (shared by several voices) for others of them, all at once.
+    pub fn set_source_voices(&self, moves: &[(SourceId, u32)]) -> Result<(), EngineError> {
+        let moves: Vec<(u32, u32)> = moves.iter().map(|&(id, voice)| (id.0, voice)).collect();
+        if self.control().voices.reassign(&moves) {
+            Ok(())
+        } else {
+            Err(EngineError::TooManyVoices)
+        }
+    }
+
+    fn register(&self, voice: Option<u32>, src: Arc<dyn Source>)
+        -> Result<SourceId, EngineError> {
         let bytes = src.bytes() as u64;
         let mut c = self.control();
         self.housekeeping(&mut c);
+        if voice.is_some_and(|voice| !c.voices.allows(voice)) {
+            return Err(EngineError::TooManyVoices);
+        }
         let id = c.alloc_id().ok_or(EngineError::TooManySources)?;
+        if let Some(voice) = voice {
+            c.voices.add(id.0, voice);
+        }
         // Counted before the command is visible, so a quick drain cannot underflow.
         self.stats.sources.fetch_add(1, Ordering::Relaxed);
         self.stats.source_bytes.fetch_add(bytes, Ordering::Relaxed);
@@ -209,6 +245,7 @@ impl Engine {
     /// side has let go of it and a control call (e.g. `flush`) collected it.
     pub fn remove_source(&self, id: SourceId) {
         if (id.0 as usize) < MAX_SOURCES {
+            self.control().voices.remove(id.0);
             self.send(Command::RemoveSource(id));
         }
     }
@@ -304,9 +341,16 @@ impl Engine {
         }
     }
 
+    /// The limit in force (the last one asked for, clamped).
+    pub fn max_polyphony(&self) -> u32 {
+        self.max_polyphony.load(Ordering::Relaxed)
+    }
+
     /// Clamped to 1..=MAX_POLYPHONY; applies from the next start.
     pub fn set_max_polyphony(&self, n: u32) {
-        self.send(Command::SetMaxPolyphony(n.clamp(1, MAX_POLYPHONY)));
+        let n = n.clamp(1, MAX_POLYPHONY);
+        self.max_polyphony.store(n, Ordering::Relaxed);
+        self.send(Command::SetMaxPolyphony(n));
     }
 
     /// Changes ramp steps and `BlockCtx.sample_rate` only; instances keep playing.
@@ -642,7 +686,7 @@ impl Renderer {
     ) -> Renderer {
         let sample_rate = cfg.sample_rate.max(1) as f32;
         let mut pool = SlotPool::new();
-        pool.set_limit(cfg.max_polyphony);
+        pool.set_limit(cfg.max_polyphony.clamp(1, MAX_POLYPHONY));
         let zeros = |n: usize| vec![0.0f32; n].into_boxed_slice();
         Renderer {
             commands,

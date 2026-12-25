@@ -4,32 +4,41 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
+import edition
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QDialog, QFileDialog, QLabel, QListWidget, QListWidgetItem, QPushButton, QTreeWidget,
     QTreeWidgetItem, QWidget)
 
-from organizer.services.import_session import ImportSession
 from organizer.services.library_usage import profiles_using
-from organizer.ui.dialogs.compass_dialog import CompassDialog, CompassRow
-from organizer.ui.dialogs.import_progress_dialog import ImportProgressDialog
 from organizer.ui.dialogs.base_dialog import BaseDialog
 from organizer.ui.dialogs.messages import confirm, show_error, show_message
-from voicelib import features
-from voicelib.compass.targets import is_extended, missing_real_keys
 from voicelib.library import ImportInfo, Library
 from voicelib.reverbs import ReverbImportError, ReverbLibrary
+
+if edition.library():
+    from organizer.services.import_session import ImportSession
+if edition.SAMPLER:  # only compass extension runs jobs from here
+    from voicelib import features
+    from organizer.ui.dialogs.compass_dialog import CompassDialog, CompassRow
+    from organizer.ui.dialogs.import_progress_dialog import ImportProgressDialog
+    from voicelib.compass.targets import is_extended, missing_real_keys
 
 _GIB = 2 ** 30
 _EXTRA_LABELS = ("Extend compass...", "Remove generated pipes")
 _COLUMNS = ("Import", "Organ", "Perspective", "Created", "Voices", "Size")
 
 
+def _compass() -> bool:
+    """Extending a compass generates sample pipes."""
+    return edition.SAMPLER and features.COMPASS_EXTENSION
+
+
 class LibraryDialog(BaseDialog):
     def __init__(self, library_root: Path, profile_directory: Path,
                  parent: QWidget | None = None, *,
-                 session_factory: Callable[..., ImportSession] = ImportSession,
+                 session_factory: Callable[..., ImportSession] | None = None,
                  on_voices_changed: Callable[[set[str]], None] | None = None,
                  on_reverbs_changed: Callable[[], None] | None = None) -> None:
         super().__init__("Sample library", parent)
@@ -43,11 +52,14 @@ class LibraryDialog(BaseDialog):
         path = QLabel(str(library_root), self.surface)
         path.setObjectName("library-path")
         self.content_layout.addWidget(path)
-        self.tree = QTreeWidget(self.surface)
-        self.tree.setObjectName("library-imports")
-        self.tree.setHeaderLabels(list(_COLUMNS))
-        self.tree.setRootIsDecorated(False)
-        self.content_layout.addWidget(self.tree)
+        # The voice part: there only when something can use a library voice.
+        self.tree = None
+        if edition.library():
+            self.tree = QTreeWidget(self.surface)
+            self.tree.setObjectName("library-imports")
+            self.tree.setHeaderLabels(list(_COLUMNS))
+            self.tree.setRootIsDecorated(False)
+            self.content_layout.addWidget(self.tree)
         self._reverbs = ReverbLibrary(Path(library_root))
         reverb_title = QLabel("Reverbs (WAV impulses)", self.surface)
         self.content_layout.addWidget(reverb_title)
@@ -63,20 +75,29 @@ class LibraryDialog(BaseDialog):
         self.remove_reverb_button.clicked.connect(self._remove_reverb)
         self.reverb_list.currentItemChanged.connect(lambda *_: self._update_buttons())
         self.extra_buttons: list[QPushButton] = []
-        for index in range(len(_EXTRA_LABELS) if features.COMPASS_EXTENSION else 0):
+        for index in range(len(_EXTRA_LABELS) if _compass() else 0):
             button = self.add_button(_EXTRA_LABELS[index], "default")
             button.clicked.connect(lambda _=False, i=index: self._run_extra(i))
             self.extra_buttons.append(button)
-        self.delete_button = self.add_button("Delete import...", "destructive")
+        self.delete_button = None
+        if edition.library():
+            self.delete_button = self.add_button("Delete import...", "destructive")
+            self.delete_button.clicked.connect(self._delete)
         self.open_button = self.add_button("Open folder", "default")
         self.close_action = self.add_button(
             "Close", "default", result=QDialog.DialogCode.Rejected, default=True)
-        self.delete_button.clicked.connect(self._delete)
         self.open_button.clicked.connect(self._open_folder)
-        self.tree.currentItemChanged.connect(lambda *_: self._update_buttons())
+        if self.tree is not None:
+            self.tree.currentItemChanged.connect(lambda *_: self._update_buttons())
         self.reload()
 
     def reload(self) -> None:
+        if self.tree is not None:
+            self._reload_imports()
+        self.reload_reverbs()
+        self._update_buttons()
+
+    def _reload_imports(self) -> None:
         self.tree.clear()
         self._infos = {}
         for info in self._library.imports():
@@ -88,8 +109,6 @@ class LibraryDialog(BaseDialog):
             item.setData(0, 256, info.folder)
             self.tree.addTopLevelItem(item)
             self._infos[info.folder] = info
-        self.reload_reverbs()
-        self._update_buttons()
 
     def reload_reverbs(self) -> None:
         self.reverb_list.clear()
@@ -142,17 +161,18 @@ class LibraryDialog(BaseDialog):
             self._on_reverbs_changed()
 
     def _selected(self) -> ImportInfo | None:
-        item = self.tree.currentItem()
+        item = self.tree.currentItem() if self.tree is not None else None
         return self._infos.get(item.data(0, 256)) if item is not None else None
 
     def _update_buttons(self) -> None:
-        self.delete_button.setEnabled(self._selected() is not None)
+        if self.delete_button is not None:
+            self.delete_button.setEnabled(self._selected() is not None)
         self.remove_reverb_button.setEnabled(self.reverb_list.currentItem() is not None)
         for button in self.extra_buttons:
             button.setEnabled(self._selected() is not None)
 
     def _extra_import_actions(self, info: ImportInfo) -> list[tuple[str, Callable[[], None]]]:
-        if not features.COMPASS_EXTENSION:
+        if not _compass():
             return []
         return [(_EXTRA_LABELS[0], lambda: self._extend_compass(info)),
                 (_EXTRA_LABELS[1], lambda: self._remove_generated(info))]
@@ -196,7 +216,7 @@ class LibraryDialog(BaseDialog):
         self._run_job(items)
 
     def _run_job(self, items: tuple[tuple[str, bool], ...]) -> None:
-        session = self._session_factory(parent=self)
+        session = (self._session_factory or ImportSession)(parent=self)
         try:
             progress = ImportProgressDialog(session, self, title="Compass extension")
             session.compass_job(self._library.root, items)

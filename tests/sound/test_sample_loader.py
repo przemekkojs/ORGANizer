@@ -145,8 +145,8 @@ def test_limit_crossed_during_load_aborts_and_frees(rig, mini_library):
     count = {"n": 0}
     original = r.engine.add_sample
 
-    def counting(spec):
-        result = original(spec)
+    def counting(*args):
+        result = original(*args)
         count["n"] += 1
         if count["n"] == 2:
             state["drop"] = True
@@ -173,9 +173,9 @@ def test_user_cancel_frees_new_sources_and_keeps_old(rig):
     gate = threading.Event()
     original = r.engine.add_sample
 
-    def gated(spec):
+    def gated(*args):
         gate.wait(5)
-        return original(spec)
+        return original(*args)
 
     r.engine.add_sample = gated
     job = r.job(("Trompette 8", "Principal 8"))
@@ -196,9 +196,9 @@ def test_new_job_supersedes_running_job_without_freeing_shared(rig):
     gate = threading.Event()
     original = r.engine.add_sample
 
-    def gated(spec):
+    def gated(*args):
         gate.wait(5)
-        return original(spec)
+        return original(*args)
 
     r.engine.add_sample = gated
     a = r.job(("Principal 8",))
@@ -291,7 +291,7 @@ def test_add_sample_os_error_drops_the_layer_and_continues(rig, mini_library):
 def test_memory_error_aborts_with_error(rig):
     r = rig()
 
-    def boom(spec):
+    def boom(*args):
         raise MemoryError("no memory")
 
     r.engine.add_sample = boom
@@ -305,7 +305,7 @@ def test_stop_joins_threads_quickly(rig):
     r = rig()
     gate = threading.Event()
     original = r.engine.add_sample
-    r.engine.add_sample = lambda spec: (gate.wait(5), original(spec))[1]
+    r.engine.add_sample = lambda *args: (gate.wait(5), original(*args))[1]
     r.loader.submit(r.job())
     assert wait_for(lambda: any(isinstance(p, LoadProgress) and p.phase == "samples" for p in r.reports))
     start = time.monotonic()
@@ -335,3 +335,16 @@ def test_loaded_layer_carries_retune_cents(rig, mini_library):
     voice_loaded = next(iter(loaded.voices.values()))
     assert voice_loaded.keys[37][0].retune_cents == pytest.approx(180.0, abs=1e-6)
     assert voice_loaded.keys[36][0].retune_cents == 0.0
+
+
+def test_each_source_is_counted_for_a_voice_that_uses_it(rig, mini_library):
+    """The engine limits voices by the voice number of each source; a source
+    shared with a removed voice moves to one that stays."""
+    r = rig()
+    ref = mini_library.refs["Principal 8"]
+    shared = VoiceSample(ref.voice_id, ref.rel_path)
+    r.run(r.job((), extra={5: shared, 9: shared}))
+    assert {args[1] for args in r.adds()} == {5}
+    r.run(r.job((), extra={9: shared}))
+    (moves,) = r.engine.named("set_source_voices")[0]
+    assert len(moves) == len(r.adds()) and {voice for _source, voice in moves} == {9}

@@ -5,6 +5,7 @@ import shutil
 from pathlib import Path
 
 import psutil
+import edition
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget,
@@ -37,6 +38,10 @@ def disk_free_bytes(path: Path) -> int:
 
 def ram_total_bytes() -> int:
     return int(psutil.virtual_memory().total)
+
+
+def _compass() -> bool:
+    return edition.SAMPLER and features.COMPASS_EXTENSION
 
 
 class ImportPreviewDialog(BaseDialog):
@@ -87,6 +92,7 @@ class ImportPreviewDialog(BaseDialog):
         self.table = QTableWidget(0, len(COLUMNS), self.surface)
         self.table.setObjectName("import-voices")
         self.table.setHorizontalHeaderLabels(list(COLUMNS))
+        self.table.setColumnHidden(_EXT, not edition.SAMPLER)
         self.table.verticalHeader().hide()
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.table.setMinimumHeight(260)
@@ -218,6 +224,8 @@ class ImportPreviewDialog(BaseDialog):
         self._update_state()
 
     def _extend_stops(self) -> frozenset[int]:
+        if not edition.SAMPLER:  # generated pipes are samples
+            return frozenset()
         return rules.extend_stops(self._summary, self._edits)
 
     def _fill_table(self) -> None:
@@ -267,7 +275,7 @@ class ImportPreviewDialog(BaseDialog):
             extend = QTableWidgetItem()
             flags = Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled
             missing = rules.missing_keys(row)
-            if features.COMPASS_EXTENSION and missing:
+            if _compass() and missing:
                 extend.setCheckState(Qt.CheckState.Checked if edit.extend
                                      else Qt.CheckState.Unchecked)
                 extend.setToolTip(
@@ -275,7 +283,7 @@ class ImportPreviewDialog(BaseDialog):
             else:
                 flags = Qt.ItemFlag.NoItemFlags
                 extend.setCheckState(Qt.CheckState.Unchecked)
-                if features.COMPASS_EXTENSION:
+                if _compass():
                     extend.setToolTip("Nothing to add: the voice reaches the top.")
                 else:
                     extend.setToolTip("Arrives with compass extension.")
@@ -383,9 +391,6 @@ class ImportPreviewDialog(BaseDialog):
         self._recompute()
         self._update_state()
 
-    def _extend_stops(self) -> frozenset[int]:
-        return rules.extend_stops(self._summary, self._edits)
-
     # -- replies -------------------------------------------------------
 
     def _perspective_changed(self, index: int) -> None:
@@ -457,11 +462,12 @@ class ImportPreviewDialog(BaseDialog):
 
     def result_choices(self):
         replace = not self.replace_radio.isHidden() and self.replace_radio.isChecked()
-        return rules.choices(self._summary, self._edits,
-                             mode="replace" if replace else "new",
-                             replace_folder=self._latest if replace else None,
-                             multiple_releases=self.releases_check.isChecked(),
-                             tremmed=self.tremmed_check.isChecked())
+        chosen, extend = rules.choices(
+            self._summary, self._edits, mode="replace" if replace else "new",
+            replace_folder=self._latest if replace else None,
+            multiple_releases=self.releases_check.isChecked(),
+            tremmed=self.tremmed_check.isChecked())
+        return chosen, extend if edition.SAMPLER else frozenset()
 
     def done(self, code) -> None:  # noqa: N802
         for signal, slot in ((self._session.preview_ready, self._preview_ready),

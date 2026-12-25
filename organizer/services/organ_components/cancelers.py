@@ -114,7 +114,7 @@ class CancelerManager:
         """Run ``mutate``, refresh the cancelled flags and tell the host about
         voices whose sounding state changed because of the cancellation."""
         before = {
-            voice_id: (voice.is_enabled, voice.cancelled)
+            voice_id: (voice.is_enabled, (voice.cancelled, voice.locked))
             for voice_id, voice in self._ctx.state.voices.items()
         }
         mutate()
@@ -126,6 +126,6 @@ class CancelerManager:
                 old = before.get(voice_id)
                 if old is None:
                     continue
-                if voice.is_enabled != old[0] and voice.cancelled != old[1]:
+                if voice.is_enabled != old[0] and (voice.cancelled, voice.locked) != old[1]:
                     send_host(midi_control_id("voice", voice_id), int(voice.is_enabled))
         self._ctx.host.save()

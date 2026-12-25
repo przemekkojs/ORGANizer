@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+import edition
+
 FALLBACK_RAM_BYTES = 32 * 1024**3
 FALLBACK_CORES = 8
 WARN_AT = 0.60
@@ -137,9 +139,13 @@ class ResourceMeters(QWidget):
         self.readings: dict[str, Reading] = {
             "RAM": Reading(0.0, "RAM"),
             "CPU": Reading(0.0, "CPU"),
-            "POLY": poly_reading(0, self._max_polyphony()),
-            "LEVEL": level_reading(0.0),
         }
+        # Without a sound engine there are no pipes, level or limiter.
+        self._names = _NAMES if edition.sound() else _NAMES[:2]
+        self._lamp = BAR_SPACING + LAMP_SIZE if edition.sound() else 0
+        if edition.sound():
+            self.readings["POLY"] = poly_reading(0, self._max_polyphony())
+            self.readings["LEVEL"] = level_reading(0.0)
         self.limiter_lit = False
         self.setObjectName("resource-meters")
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -164,16 +170,17 @@ class ResourceMeters(QWidget):
             return None
         step = self.bar_width + BAR_SPACING
         index, offset = divmod(x, step)
-        if index == len(_NAMES):
+        if self._lamp and index == len(self._names):
             if offset >= LAMP_SIZE:
                 return None
             return "Limiter active" if self.limiter_lit else "Limiter idle"
-        if index > len(_NAMES) or offset >= self.bar_width:
+        if index >= len(self._names) or offset >= self.bar_width:
             return None
-        return self.readings[_NAMES[index]].text
+        return self.readings[self._names[index]].text
 
     def _max_polyphony(self) -> int:
-        return int(getattr(self._service.settings, "max_polyphony", 0))
+        return min(int(getattr(self._service.settings, "max_polyphony", 0)),
+                   edition.MAX_POLYPHONY)
 
     def set_sampling(self, active: bool) -> None:
         if active:
@@ -192,11 +199,15 @@ class ResourceMeters(QWidget):
         self.update()
 
     def _update_poly(self, active_pipes: int) -> None:
+        if "POLY" not in self._names:
+            return
         running = self._service.status == "running"
         self.readings["POLY"] = poly_reading(
             int(active_pipes) if running else 0, self._max_polyphony())
 
     def _update_level(self, peak: float) -> None:
+        if "LEVEL" not in self._names:
+            return
         running = self._service.status == "running"
         self.readings["LEVEL"] = level_reading(peak if running else 0.0)
 
@@ -214,14 +225,14 @@ class ResourceMeters(QWidget):
 
     def place(self, menubar_width: int, left_limit: int, right_limit: int) -> None:
         layout = meter_layout(menubar_width, left_limit, right_limit,
-                              spacing=BAR_SPACING, bars=len(_NAMES),
-                              extra=BAR_SPACING + LAMP_SIZE)
+                              spacing=BAR_SPACING, bars=len(self._names),
+                              extra=self._lamp)
         if layout is None:
             self.hide()
             return
         self.bar_width = layout.bar_width
-        width = (len(_NAMES) * layout.bar_width + (len(_NAMES) - 1) * BAR_SPACING
-                 + BAR_SPACING + LAMP_SIZE)
+        width = (len(self._names) * layout.bar_width
+                 + (len(self._names) - 1) * BAR_SPACING + self._lamp)
         parent = self.parentWidget()
         height = parent.height() if parent is not None else BAR_HEIGHT
         self.setGeometry(layout.x, max(0, (height - BAR_HEIGHT) // 2), width, BAR_HEIGHT)
@@ -239,7 +250,7 @@ class ResourceMeters(QWidget):
         font = QFont(self.font())
         font.setPixelSize(10)
         painter.setFont(font)
-        for index, name in enumerate(_NAMES):
+        for index, name in enumerate(self._names):
             reading = self.readings[name]
             rect = QRectF(index * (self.bar_width + BAR_SPACING), 0,
                           self.bar_width, BAR_HEIGHT).adjusted(0.5, 0.5, -0.5, -0.5)
@@ -255,7 +266,10 @@ class ResourceMeters(QWidget):
                     3, 3)
             painter.setPen(text)
             painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, name)
-        lamp = QRectF(len(_NAMES) * (self.bar_width + BAR_SPACING), 0,
+        if not self._lamp:
+            painter.end()
+            return
+        lamp = QRectF(len(self._names) * (self.bar_width + BAR_SPACING), 0,
                       LAMP_SIZE, BAR_HEIGHT).adjusted(2.5, 2.5, -2.5, -2.5)
         painter.setPen(border)
         painter.setBrush(QColor(manager.color("error" if self.limiter_lit else "surface_elevated")))

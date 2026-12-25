@@ -35,7 +35,8 @@ def unavailable_register_ids(
     }
     keyboard_ids = {keyboard.object_id for keyboard in state.keyboards}
     return (
-        {voice_id for voice_id in state.voices if voice_id not in assigned},
+        {voice_id for voice_id, voice in state.voices.items()
+         if voice_id not in assigned or voice.locked},
         {
             coupler.key
             for coupler in state.couplers

@@ -16,8 +16,7 @@ from sound.expression import (DEFAULT_TREMOLO, OPEN_SWELL, swell_params,
                               tremolo_depths)
 import numpy as np
 
-from sound.samples import SourceRef
-from sound.sources import SynthData, TableData
+from sound.sources import SourceRef, SynthData, TableData
 from sound.spatial import NEUTRAL_CUES, BusCues
 
 # Per-pipe gain: one 8' pipe sounds at about -33 dBFS RMS (0.02-0.04), so a
@@ -48,7 +47,9 @@ def _upload_table(engine, data: TableData) -> int:
 
 
 def _upload_synth(engine, data: SynthData) -> int:
-    return engine.add_synth(data.tables, data.statics, data.block, data.sample_rate)
+    # The live parameter block is numbered by the voice.
+    return engine.add_synth(data.tables, data.statics, data.block, data.sample_rate,
+                            data.block)
 
 
 UPLOADERS: dict[type, Uploader] = {

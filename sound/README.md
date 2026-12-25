@@ -56,7 +56,7 @@ audio thread, so changes are heard on held notes without a rebuild.
 - `sources.py`: `TableData` (table, attack, release), `SynthData` (tables, statics, block, sample rate) and `Layer` (source key,
   builder, rate, gain, pan, release limit); a pipe's `layers()` returns what it plays.
 - `native.py`: `load_native()` / `create_engine()` import the build from
-  `native/organ_engine/build/site` and check `API_VERSION` (11)
+  `native/organ_engine/build/site` and check `API_VERSION` (13)
   (`NativeEngineUnavailable` otherwise); `source_hash()` detects stale builds.
 - `native_mixer.py`: `NativeMixer(engine, sample_rate, max_polyphony)` with
   `note_on(key, pipe, gain=DEFAULT_GAIN, pan=0.0)`, `set_pan(key, pan)` and

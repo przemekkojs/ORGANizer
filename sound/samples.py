@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from sound.sample_pitch import retune_cents
+from sound.sources import SourceRef  # noqa: F401 - re-exported
 from voicelib.library import Library
 from voicelib.pitch import SourceTuning
 from voicelib.voicefile import AttackData, ReleaseData, VoiceFile
@@ -83,12 +84,6 @@ class SampleSpec:
             "short_releases": [asdict(s) for s in self.short_releases],
             "loops": list(self.loops),
         }
-
-
-@dataclass(frozen=True)
-class SourceRef:
-    """A preloaded engine source; NativeMixer never uploads or removes it."""
-    source_id: int
 
 
 @dataclass(frozen=True)

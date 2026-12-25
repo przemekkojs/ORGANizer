@@ -69,6 +69,7 @@ class BankEntry:
     source_id: int
     bytes: int
     locked: bool
+    voice: int  # the engine counts the source for this voice
 
 
 class SampleLoader:
@@ -151,14 +152,14 @@ class SampleLoader:
         if not ok:
             self._finish_aborted(job, plans, reasons, "cancelled", "")
             return
-        needed: dict[SampleSpec, None] = {}
-        for plan in plans.values():
+        needed: dict[SampleSpec, int] = {}  # -> the first voice that plays it
+        for voice_id, plan in plans.items():
             for layers in plan.keys.values():
                 for layer in layers:
-                    needed.setdefault(layer.spec)
+                    needed.setdefault(layer.spec, voice_id)
                     for extra in (layer.tremmed, layer.off):
                         if extra is not None:
-                            needed.setdefault(extra)
+                            needed.setdefault(extra, voice_id)
 
         # 2. Free what no plan needs, then wait for the memory to come back.
         progress.send("free", 0, 0, 0, 0, force=True)
@@ -166,6 +167,14 @@ class SampleLoader:
             self._engine.remove_source(self._bank.pop(spec).source_id)
         if not self._bank:
             self._lock_warning = None
+        # A source kept for another voice must not count for one that is gone.
+        moved = [s for s, entry in self._bank.items()
+                 if entry.voice != needed[s] and entry.voice not in job.voices]
+        if moved:
+            self._engine.set_source_voices(
+                [(self._bank[s].source_id, needed[s]) for s in moved])
+            for spec in moved:
+                self._bank[spec].voice = needed[spec]
         deadline = time.monotonic() + FREE_WAIT_S
         while (self._engine.stats().source_bytes > self._bank_bytes()
                and time.monotonic() < deadline and not self._interrupted()):
@@ -188,7 +197,7 @@ class SampleLoader:
                 return
 
         # 4. Load
-        status, message, failed, job_new = self._load(job, new_specs, estimate, limit, progress)
+        status, message, failed, job_new = self._load(job, new_specs, needed, estimate, limit, progress)
 
         # 5. Stop paths
         if status == "superseded":
@@ -250,7 +259,7 @@ class SampleLoader:
             progress.send("headers", done, total, 0, 0)
         return plans, reasons, True
 
-    def _load(self, job, new_specs, estimate, limit, progress):
+    def _load(self, job, new_specs, voices, estimate, limit, progress):
         total = len(new_specs)
         status, message = "ok", ""
         failed: set[SampleSpec] = set()
@@ -277,7 +286,7 @@ class SampleLoader:
                 if status == "ok":
                     status, message = "error", f"Loading failed: {exc}"
                 return
-            self._bank[spec] = BankEntry(source_id, size, locked)
+            self._bank[spec] = BankEntry(source_id, size, locked, voices[spec])
             job_new.append(spec)
             done += 1
             bytes_done += size
@@ -294,7 +303,8 @@ class SampleLoader:
                 break
             while queue and len(in_flight) < MAX_IN_FLIGHT:
                 spec = queue.pop(0)
-                in_flight[self._pool.submit(self._engine.add_sample, spec.to_native(True))] = spec
+                in_flight[self._pool.submit(
+                    self._engine.add_sample, spec.to_native(True), voices[spec])] = spec
             finished, _ = wait(list(in_flight), timeout=MEMORY_CHECK_INTERVAL, return_when=FIRST_COMPLETED)
             for future in finished:
                 collect(future, in_flight.pop(future))

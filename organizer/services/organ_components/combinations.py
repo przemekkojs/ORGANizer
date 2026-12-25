@@ -68,6 +68,8 @@ class CombinationManager:
         request = self._ctx.host._request_change
         for voice_id, enabled in voice_states.items():
             voice = voices[voice_id]
+            if voice.locked:
+                continue
             if not voice.cancelled and voice.is_enabled != bool(enabled) and request(
                 midi_control_id("voice", voice_id),
                 int(bool(enabled)),
@@ -114,8 +116,9 @@ class CombinationManager:
         self._store_preset(number, CombinationPreset(
             voice_states={
                 # Cancelers are not stored: keep the drawn state.
-                voice_id: voice.drawn
-                for voice_id, voice in self._ctx.state.voices.items()
+                voice_id: self._captured(
+                    voice_id, previous.voice_states if previous else {})
+                for voice_id in self._ctx.state.voices
             },
             coupler_states={
                 coupler.key: coupler.is_enabled
@@ -128,15 +131,22 @@ class CombinationManager:
             divisionals=dict(previous.divisionals) if previous else {},
         ), previous)
 
+    def _captured(self, voice_id: int, previous: dict[int, bool]) -> bool:
+        """What a Set stores for a voice: its drawn state, or for a voice beyond
+        the voice limit whatever was stored before."""
+        voice = self._ctx.state.voices[voice_id]
+        return previous.get(voice_id, False) if voice.locked else voice.drawn
+
     def save_divisional(self, number: int, keyboard_id: str, index: int) -> None:
         validate_combination_number(number)
         keyboard = self._divisional_keyboard(keyboard_id, index)
         previous = self._ctx.state.combination_presets.get(number)
         preset = previous or CombinationPreset()
         tremolo = self._ctx.state.tremolos.get(keyboard_id)
+        kept = preset.divisionals.get((keyboard_id, index))
         divisional = Divisional(
             {
-                voice_id: self._ctx.state.voices[voice_id].drawn
+                voice_id: self._captured(voice_id, kept.voice_states if kept else {})
                 for voice_id in keyboard.voice_ids or []
             },
             tremolo is not None and tremolo.is_enabled,

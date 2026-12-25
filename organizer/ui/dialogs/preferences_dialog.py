@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import edition
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -15,6 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from organizer.services.host_default import uses_external_host
 from organizer.ui.console_sizes import ButtonSize
 from organizer.ui.dialogs.base_dialog import BaseDialog
 from organizer.ui.dialogs.busy_dialog import busy
@@ -74,17 +76,19 @@ class PreferencesDialog(BaseDialog):
         self.content_layout.addWidget(size_label)
         self.content_layout.addWidget(self.size_combo)
 
-        limit_label = QLabel("Stop loading samples above this RAM usage", self.surface)
-        limit_label.setObjectName("dialog-message")
-        self.memory_limit_spin = SafeSpinBox(self.surface)
-        self.memory_limit_spin.setObjectName("preferences-memory-limit")
-        self.memory_limit_spin.setAccessibleName("RAM usage limit")
-        self.memory_limit_spin.setRange(MIN_MEMORY_LIMIT, MAX_MEMORY_LIMIT)
-        self.memory_limit_spin.setSuffix(" %")
-        self.memory_limit_spin.setValue(settings.memory_limit_percent)
-        limit_label.setBuddy(self.memory_limit_spin)
-        self.content_layout.addWidget(limit_label)
-        self.content_layout.addWidget(self.memory_limit_spin)
+        self.memory_limit_spin = None
+        if edition.SAMPLER:
+            limit_label = QLabel("Stop loading samples above this RAM usage", self.surface)
+            limit_label.setObjectName("dialog-message")
+            self.memory_limit_spin = SafeSpinBox(self.surface)
+            self.memory_limit_spin.setObjectName("preferences-memory-limit")
+            self.memory_limit_spin.setAccessibleName("RAM usage limit")
+            self.memory_limit_spin.setRange(MIN_MEMORY_LIMIT, MAX_MEMORY_LIMIT)
+            self.memory_limit_spin.setSuffix(" %")
+            self.memory_limit_spin.setValue(settings.memory_limit_percent)
+            limit_label.setBuddy(self.memory_limit_spin)
+            self.content_layout.addWidget(limit_label)
+            self.content_layout.addWidget(self.memory_limit_spin)
 
         library_label = QLabel("Sample library folder", self.surface)
         library_label.setObjectName("dialog-message")
@@ -105,7 +109,8 @@ class PreferencesDialog(BaseDialog):
         self.external_host_check = QCheckBox(
             "Use an external organ program (Hauptwerk, GrandOrgue)", self.surface)
         self.external_host_check.setObjectName("preferences-external-host")
-        self.external_host_check.setChecked(settings.use_external_host is not False)
+        self.external_host_check.setChecked(uses_external_host(settings))
+        self.external_host_check.setEnabled(edition.sound())
         self.content_layout.addWidget(self.external_host_check)
 
         self.cancel_button = self.add_button(
@@ -132,9 +137,12 @@ class PreferencesDialog(BaseDialog):
         # Save what is actually active (a broken theme falls back to Graphite).
         self._settings.save_theme(self._manager.theme_name)
         self._settings.save_register_button_size(self.size_combo.currentData())
-        self._settings.save_external_host(self.external_host_check.isChecked())
+        if edition.sound():
+            self._settings.save_external_host(self.external_host_check.isChecked())
+        limit = (self._settings.memory_limit_percent if self.memory_limit_spin is None
+                 else self.memory_limit_spin.value())
         self._settings.save_sampler_preferences(
-            self.memory_limit_spin.value(), self.library_edit.text().strip())
+            limit, self.library_edit.text().strip())
         super().accept()
 
     def reject(self) -> None:

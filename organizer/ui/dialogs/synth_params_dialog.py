@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 
+import edition
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from organizer.models.synth_fit import applied_overrides
 from organizer.models.voice_types import voice_label
 from organizer.ui.dialogs.base_dialog import BaseDialog
 from sound.synth.params import PARAM_SPECS, resolved
@@ -48,7 +50,7 @@ class SynthParamsDialog(BaseDialog):
         self.voice = voice
         self._organ = organ_service
         self._sound = sound_service
-        self._opening = dict(voice.synth)
+        self._opening = dict(applied_overrides(voice))
         self._sliders: dict[str, QSlider] = {}
         self._labels: dict[str, QLabel] = {}
         self.choruses: QComboBox | None = None
@@ -110,11 +112,12 @@ class SynthParamsDialog(BaseDialog):
     def reload(self) -> None:
         """Show the voice as it is now; Revert returns to this (after a fit too)."""
         voice = self._current()
-        self._opening = dict(voice.synth)
-        self.fitted.setText(f"Fitted to {voice.fit.source}" if voice.fit else "")
-        self.fitted.setVisible(voice.fit is not None)
+        self._opening = dict(applied_overrides(voice))
+        fit = voice.fit if edition.FIT else None  # without it the fit is not played
+        self.fitted.setText(f"Fitted to {fit.source}" if fit else "")
+        self.fitted.setVisible(fit is not None)
         # Reset would drop the measured values and keep the correction; "Remove fit" undoes both.
-        self.reset_button.setEnabled(voice.fit is None)
+        self.reset_button.setEnabled(fit is None)
         self._load(self._opening)
 
     # -- building --------------------------------------------------------
@@ -163,7 +166,7 @@ class SynthParamsDialog(BaseDialog):
     def _changed(self, name: str) -> None:
         """Store the one parameter that was touched; the rest keep following the name."""
         self._update_labels()
-        self._commit({**self._current().synth, name: self._value(name)})
+        self._commit({**applied_overrides(self._current()), name: self._value(name)})
 
     def _apply(self, overrides) -> None:
         self._load(overrides)

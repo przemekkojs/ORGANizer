@@ -3,12 +3,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import edition
 from organizer.models.voice_types import normalize_footage
 from voicelib.compass.targets import missing_top_keys
 from voicelib.importer import ImportChoices, VoiceOverride
 from voicelib.worker_protocol import PreviewSummary, VoiceRow
 
-MAX_VOICES = 256  # organizer voice registry
 MAX_KEYBOARDS = 6
 _GIB = 2 ** 30
 _DISK_MARGIN = 64 * 2 ** 20
@@ -54,9 +54,9 @@ def _selected_rows(summary: PreviewSummary, edits: dict[int, RowEdit]) -> list[V
 def create_blockers(summary: PreviewSummary, edits: dict[int, RowEdit]) -> list[str]:
     rows = _selected_rows(summary, edits)
     blockers = []
-    if len(rows) > MAX_VOICES:
-        blockers.append(
-            f"{len(rows)} voices are selected; a profile holds at most {MAX_VOICES}.")
+    if len(rows) > edition.MAX_VOICES:
+        blockers.append(f"{len(rows)} voices are selected; "
+                        f"a profile holds at most {edition.MAX_VOICES}.")
     keyboards = {row.keyboard_id for row in rows if row.keyboard_id is not None}
     if len(keyboards) > MAX_KEYBOARDS:
         blockers.append(f"The selected voices sit on {len(keyboards)} keyboards; "

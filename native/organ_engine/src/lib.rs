@@ -10,15 +10,20 @@ pub mod limiter;
 pub mod params;
 pub mod pool;
 pub mod reverb;
+#[cfg(feature = "sampler")]
 pub mod sample;
+#[cfg(feature = "sampler")]
 pub mod sample_load;
+#[cfg(feature = "sampler")]
 pub mod sample_mem;
 pub mod shelf;
 pub mod source;
 pub mod stats;
 pub mod svf;
+#[cfg(feature = "synth")]
 pub mod synth;
 pub mod table;
+pub mod voice_limit;
 pub mod voices;
 
 pub use bus::BusParam;
@@ -28,8 +33,11 @@ pub use stats::StatsSnapshot;
 #[cfg(feature = "python")]
 mod py;
 
-/// Highest polyphony limit (sounding plus releasing instances).
-pub const MAX_POLYPHONY: u32 = 16384;
+/// Highest polyphony limit (sounding plus releasing instances). An edition
+/// build sets a lower one with `ORGAN_MAX_POLYPHONY`.
+pub const MAX_POLYPHONY: u32 = compiled_limit(option_env!("ORGAN_MAX_POLYPHONY"), 16384);
+/// Most voices that can hold sources at once (`ORGAN_MAX_VOICES`).
+pub const MAX_VOICES: u32 = compiled_limit(option_env!("ORGAN_MAX_VOICES"), 256);
 /// Slots in the pool: room for `MAX_POLYPHONY` plus as many fading stolen ones.
 pub const SLOT_CAPACITY: usize = 32768;
 /// Entries in the `handle -> slot` map (a power of two, twice `SLOT_CAPACITY`).
@@ -48,3 +56,20 @@ pub const PARALLEL_MIN_ACTIVE: usize = 64;
 pub const RENDER_CHUNK: usize = 32;
 /// Most render threads (the audio thread included) an engine starts.
 pub const MAX_RENDER_THREADS: usize = 64;
+
+/// A limit given at compile time: 1..=`highest`, `highest` when unset. Anything
+/// else stops the build.
+const fn compiled_limit(text: Option<&str>, highest: u32) -> u32 {
+    let Some(text) = text else { return highest };
+    let digits = text.as_bytes();
+    let mut value: u32 = 0;
+    let mut i = 0;
+    while i < digits.len() {
+        assert!(digits[i].is_ascii_digit(), "a limit must be a whole number");
+        value = value * 10 + (digits[i] - b'0') as u32;
+        assert!(value <= highest, "a limit is above its highest value");
+        i += 1;
+    }
+    assert!(value >= 1, "a limit must be at least 1");
+    value
+}

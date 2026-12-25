@@ -10,8 +10,12 @@ name = "organ_engine"
 crate-type = ["cdylib", "rlib"]
 
 [features]
+default = ["synth", "sampler"]
 # Off by default so that `cargo test` needs no Python; maturin turns it on.
 python = ["dep:pyo3"]
+# What an edition includes (`packaging/editions.toml`).
+synth = []
+sampler = []
 
 [dependencies]
 pyo3 = { version = "0.27", features = ["abi3-py311"], optional = true }

@@ -1,8 +1,6 @@
 """Create from samples / Import library: the window side of the import."""
 from __future__ import annotations
 
-from pathlib import Path
-
 from PySide6.QtWidgets import QDialog
 
 from organizer.ui.dialogs.busy_dialog import busy
@@ -14,7 +12,6 @@ from organizer.ui.dialogs.import_progress_dialog import ImportProgressDialog
 from organizer.ui.dialogs.import_report_dialog import ImportReportDialog
 from organizer.ui.dialogs.import_source_dialog import ImportSourceDialog
 from organizer.ui.dialogs.messages import ask_text, confirm, show_error
-from organizer.ui.theming.settings import UiSettings
 
 _TITLE = "Import samples"
 
@@ -23,14 +20,6 @@ class ImportFlow:
     """Mixin for ``MainWindow``."""
 
     _import_session: ImportSession | None = None
-
-    def _ui_settings_or_default(self) -> UiSettings:
-        if self._ui_settings is None:
-            self._ui_settings = UiSettings()
-        return self._ui_settings
-
-    def _library_root(self) -> Path:
-        return self._ui_settings_or_default().library_directory
 
     def _start_import(self, purpose: str) -> None:
         if self._import_session is not None:

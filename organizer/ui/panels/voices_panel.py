@@ -3,6 +3,7 @@
 Mixed into MainWindow; methods operate on the window's state and
 widgets so they stay callable as ``MainWindow.<method>``."""
 
+import edition
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -26,7 +27,6 @@ from organizer.models import (
     voice_label,
 )
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
-from organizer.ui.dialogs.synth_params_dialog import SynthParamsDialog
 from organizer.ui.dialogs.tremolo_params_dialog import TremoloParamsDialog
 from organizer.ui.dialogs.voice_dialog import VoiceDialog
 from organizer.ui.widgets.console_toggle import SWITCHES, GroupSwitchTile
@@ -41,7 +41,7 @@ class VoicesPanel:
         if not self.organ_service.state.keyboards:
             self.voices_body.addWidget(QLabel("Add a keyboard to configure voices."))
             return
-        voice_limit_reached = len(self.organ_service.state.voices) >= 256
+        voice_limit_reached = len(self.organ_service.state.voices) >= edition.MAX_VOICES
         self.voices_body.addWidget(self._canceler_row("general", "General"))
         for keyboard in self.organ_service.state.keyboards:
             group = QGroupBox(keyboard.name)
@@ -52,7 +52,7 @@ class VoicesPanel:
             header.addWidget(
                 QLabel(
                     f"{len(voices)} assigned · "
-                    f"{len(self.organ_service.state.voices)} / 256 total"
+                    f"{len(self.organ_service.state.voices)} / {edition.MAX_VOICES} total"
                 )
             )
             header.addStretch(1)
@@ -231,14 +231,20 @@ class VoicesPanel:
 
     def _voice_menu_actions(self, voice: Voice) -> list[str]:
         actions = ["Assign MIDI..."]
+        mixed = edition.SYNTH and edition.SAMPLER  # a synth voice beside samples
         if self.sound_service.engine_mode == "sampler":
             if voice.synthesized:
-                actions.extend(("Synthesized", "Parameters...", "Match to sample set..."))
+                if mixed:
+                    actions.append("Synthesized")
+                    if edition.VOICE_PARAMS:
+                        actions.append("Parameters...")
+                    if edition.FIT:
+                        actions.append("Match to sample set...")
                 return actions
-            if voice.noise_role is None:
+            if mixed and voice.noise_role is None:
                 actions.append("Synthesized")
             actions.extend(("Sample voice...", "Noise role"))
-        elif self.sound_service.engine_mode == "synth":
+        elif self.sound_service.engine_mode == "synth" and edition.VOICE_PARAMS:
             actions.append("Parameters...")
         return actions
 
@@ -334,6 +340,7 @@ class VoicesPanel:
         """One modeless dialog per voice; a second request raises the open one."""
         dialog = self._synth_dialogs.get(voice.voice_id)
         if dialog is None:
+            from organizer.ui.dialogs.synth_params_dialog import SynthParamsDialog
             dialog = SynthParamsDialog(voice, self.organ_service, self.sound_service, self)
             self._synth_dialogs[voice.voice_id] = dialog
             dialog.finished.connect(
@@ -355,8 +362,10 @@ class VoicesPanel:
         row = QWidget()
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
-        user_toggle = QCheckBox(voice_label(voice))
-        user_toggle.setChecked(voice.enabled)
+        label = voice_label(voice)
+        user_toggle = QCheckBox(f"{label} (Unavailable)" if voice.locked else label)
+        user_toggle.setChecked(voice.enabled and not voice.locked)
+        user_toggle.setEnabled(not voice.locked)
         user_toggle.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         user_toggle.customContextMenuRequested.connect(
             lambda position, voice_item=voice, widget=user_toggle:
@@ -542,7 +551,7 @@ class VoicesPanel:
 
     def _edit_voice(self, voice: Voice) -> None:
         fit = {}
-        if self.sound_service.engine_mode == "synth":
+        if edition.FIT and self.sound_service.engine_mode == "synth":
             fit = {"fit_action": lambda: self._open_fit(voice, dialog),
                    "fit_status": lambda: f"Fitted to {voice.fit.source}" if voice.fit else ""}
         dialog = VoiceDialog(voice, self, **fit)

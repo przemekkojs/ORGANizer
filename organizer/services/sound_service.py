@@ -44,7 +44,8 @@ from voicelib.library import default_library_root
 from voicelib.reverbs import ReverbLibrary
 
 from organizer.models.engine_options import effective_engine_mode, read_temperament, read_tuning_a4
-from sound.synth.presets import effective_params
+from organizer.models.synth_fit import applied_overrides
+import edition
 from sound.protocol import (
     STREAM_STOPPED,
     AudioConfigChanged,
@@ -197,16 +198,36 @@ class _Session:
         handle.close()
 
 
+def _capped(settings: SoundSettings) -> SoundSettings:
+    """``settings`` as the engine gets them: polyphony within this edition. The
+    saved value is kept."""
+    return replace(settings, max_polyphony=min(settings.max_polyphony,
+                                               edition.MAX_POLYPHONY))
+
+
+def _voicing(voice) -> tuple[dict, tuple]:
+    """The synth parameters and fit correction this edition applies. What it
+    may not apply stays stored: editing the profile unlocks nothing."""
+    if not edition.SYNTH:
+        return {}, ()
+    from sound.synth.presets import effective_params
+
+    fit = voice.fit
+    hand = applied_overrides(voice) if edition.VOICE_PARAMS else {}
+    return (effective_params(voice.name, voice.voice_type.value, None, hand),
+            fit.correction if fit is not None and edition.FIT else ())
+
+
 def _voice_message(cls, voice):
     ref = voice.sample
     sample = (VoiceSample(ref.library_voice_id, ref.rel_path, float(ref.volume_db),
                           float(ref.cents), ref.release_ms, ref.notes)
               if ref is not None else None)
-    synth = effective_params(voice.name, voice.voice_type.value, None, voice.synth)
+    synth, correction = _voicing(voice)
     return cls(voice.voice_id, voice.name, voice.voice_type.value, voice.footage,
                synth=tuple(sorted(synth.items())), sample=sample,
                width=voice.width,
-               correction=voice.fit.correction if voice.fit else (),
+               correction=correction,
                noise_role=voice.noise_role,
                synthesized=voice.synthesized)
 
@@ -369,7 +390,7 @@ class SoundService(QObject):
         factory = self._factory or _SpawnedProcess
         self._set_status(STARTING)
         try:
-            handle = factory(replace(self._settings))
+            handle = factory(_capped(self._settings))
         except Exception as exc:  # noqa: BLE001 - reported to the UI
             # LOG: logger.exception("Could not start the sound engine")
             reason = str(exc) or type(exc).__name__
@@ -425,7 +446,8 @@ class SoundService(QObject):
             self.sync_sampler_config()
         if ((new.sample_rate, new.max_polyphony, new.master_volume)
                 != (old.sample_rate, old.max_polyphony, old.master_volume)):
-            self._send(SettingsChanged(int(new.sample_rate), int(new.max_polyphony),
+            self._send(SettingsChanged(int(new.sample_rate),
+                                       int(_capped(new).max_polyphony),
                                        float(new.master_volume)))
 
     def _teardown(self, graceful: bool) -> None:
@@ -577,9 +599,11 @@ class SoundService(QObject):
         voices = {
             voice_id: _voice_message(VoiceAdded, voice)
             for voice_id, voice in state.voices.items()
+            if not voice.locked  # the engine refuses voices beyond the limit
         }
         keyboards = KeyboardsChanged(tuple(
-            (keyboard.object_id, int(keyboard.channel), tuple(keyboard.voice_ids or []))
+            (keyboard.object_id, int(keyboard.channel),
+             tuple(i for i in keyboard.voice_ids or [] if i in voices))
             for keyboard in state.keyboards
         ))
         return voices, keyboards

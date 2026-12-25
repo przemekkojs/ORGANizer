@@ -24,6 +24,8 @@ class PanicManager:
         if controller is not None:
             controller.active = False
         for voice in state.voices.values():
+            if voice.locked:  # its stored state is kept
+                continue
             voice.enabled = False
             voice.crescendo_enabled = False
             voice.general_enabled = None

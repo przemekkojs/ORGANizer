@@ -8,6 +8,12 @@ import numpy as np
 
 
 @dataclass(frozen=True)
+class SourceRef:
+    """A preloaded engine source; NativeMixer never uploads or removes it."""
+    source_id: int
+
+
+@dataclass(frozen=True)
 class TableData:
     table: np.ndarray        # float32, power-of-two length
     attack_ms: float = 8.0

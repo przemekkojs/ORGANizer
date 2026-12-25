@@ -7,6 +7,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+import edition
+from organizer.models.engine_options import default_new_mode
 from organizer.models import KeyboardInput
 from organizer.services.instrument_builder import (
     InstrumentPlan,
@@ -38,7 +40,7 @@ class Template:
         keyboards = tuple(
             replace(keyboard, keyboard_input=inputs.get(keyboard.name))
             for keyboard in self.keyboards)
-        return InstrumentPlan(keyboards, 440.0, "equal", (), engine_mode="synth")
+        return InstrumentPlan(keyboards, 440.0, "equal", (), engine_mode=default_new_mode())
 
 
 def _template(data: dict) -> Template:
@@ -54,11 +56,15 @@ def _template(data: dict) -> Template:
 
 
 def load_templates() -> list[Template]:
-    return [
+    """The instruments this edition can hold."""
+    every = [
         _template(json.loads(
             (_DIRECTORY / f"{stem}.json").read_text(encoding="utf-8")))
         for stem in _FILES
     ]
+    return [template for template in every
+            if sum(len(keyboard.voices) for keyboard in template.keyboards)
+            <= edition.MAX_VOICES]
 
 
 def free_name(name: str, existing: Iterable[str]) -> str:
