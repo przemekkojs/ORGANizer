@@ -14,7 +14,7 @@ from organizer.services.organ_service import OrganService
 
 
 def is_default_on_coupler(key):
-    source_id, destination_id, octave_shift = key
+    source_id, destination_id, octave_shift = key[:3]  # bass/melody: 4 parts
     return source_id == destination_id and octave_shift == 0
 
 

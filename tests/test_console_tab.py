@@ -270,7 +270,7 @@ def test_coupler_toggles_get_octave_variants(tmp_path):
                     expected[coupler.octave_shift] if coupler.mode == "all"
                     else f"coupler-{coupler.mode}")
                 seen.add(toggle._variant)
-        assert seen == set(expected.values())
+        assert seen == set(expected.values()) | {"coupler-bass", "coupler-melody"}
     finally:
         close(window, midi)
 
@@ -753,7 +753,7 @@ def test_one_voice_groups_fit_their_canceler_rows_side_by_side(tmp_path):
 
     window, organ, midi = make_window(tmp_path, populate)
     try:
-        window.resize(1100, 1800)
+        window.resize(1100, 2600)  # 5 keyboards: 55 couplers
         window.show()
         show_console(window)
         QApplication.processEvents()
@@ -951,7 +951,11 @@ def _expected_blocks(organ):
     blocks = []
     for destination in order:
         block = [c for c in organ.state.couplers if c.destination_id == destination]
-        block.sort(key=lambda c: (_SHIFTS.index(c.octave_shift), rank[c.source_id]))
+        # Plain couplers by octave then source, then melody/bass per source.
+        block.sort(key=lambda c: (
+            (0, _SHIFTS.index(c.octave_shift), rank[c.source_id])
+            if c.mode == "all"
+            else (1, rank[c.source_id], c.mode == "bass")))
         if block:
             blocks.append((destination, [c.key for c in block]))
     return blocks
