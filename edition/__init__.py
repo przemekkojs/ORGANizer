@@ -13,6 +13,8 @@ VOICE_PARAMS = True
 FIT = True
 MAX_VOICES = 256
 MAX_POLYPHONY = 16384
+# The modules a package of this edition must not be able to import (its self-test).
+EXCLUDED = ()
 
 
 def sound() -> bool:

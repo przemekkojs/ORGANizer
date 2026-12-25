@@ -76,13 +76,15 @@ def override(base: Edition, *, no_synth: bool = False, no_sampler: bool = False,
     return result if result == base else replace(result, custom=True)
 
 
-def write_package(edition: Edition, root: Path) -> None:
+def write_package(edition: Edition, root: Path,
+                  excluded: tuple[str, ...] = ()) -> None:
     """Write `root/edition/__init__.py` for `edition`: the source file with its
-    values replaced."""
+    values replaced. `excluded`: the modules the package lacks."""
     text = SOURCE_PACKAGE.read_text(encoding="utf-8")
-    for key, value in asdict(edition).items():
-        if key == "custom":
-            continue
+    values = asdict(edition)
+    del values["custom"]
+    values["excluded"] = tuple(excluded)
+    for key, value in values.items():
         line = f"{key.upper()} = {value!r}"
         text, count = re.subn(rf"(?m)^{key.upper()} = .*$", lambda _: line, text)
         if count != 1:

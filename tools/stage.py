@@ -130,6 +130,28 @@ def _without_nested(paths: list[str]) -> list[str]:
             if not any(path.startswith(folder + "/") for folder in folders)]
 
 
+def _remove_empty_folders(root: Path) -> None:
+    """A folder left without files would still import, as a namespace package."""
+    for folder in sorted((path for path in root.rglob("*") if path.is_dir()),
+                         key=lambda path: len(path.parts), reverse=True):
+        if not any(folder.iterdir()):
+            folder.rmdir()
+
+
+def excluded_modules(edition: Edition) -> tuple[str, ...]:
+    """The names a package of `edition` must not be able to import."""
+    modules = set()
+    for item in excluded(edition):
+        path = ROOT / item
+        for file in (path.rglob("*.py") if path.is_dir() else [path]):
+            parts = file.relative_to(ROOT).with_suffix("").parts
+            if file.suffix == ".py" and parts[0] != "native":
+                modules.add(".".join(parts).removesuffix(".__init__"))
+    if not (edition.synth or edition.sampler):
+        modules |= {"numpy", "sounddevice", "organ_engine"}
+    return tuple(sorted(modules))
+
+
 def stage(edition: Edition, dest: Path = STAGE) -> Path:
     """Write the sources of `edition` into `dest`, replacing what was there."""
     dest = Path(dest).resolve()
@@ -160,7 +182,9 @@ def stage(edition: Edition, dest: Path = STAGE) -> Path:
             shutil.rmtree(target)
         else:
             target.unlink()
+    _remove_empty_folders(dest)
+    modules = excluded_modules(edition)
     if edition.custom:
         edition = replace(edition, name=f"{edition.name}-custom")
-    editions.write_package(edition, dest)
+    editions.write_package(edition, dest, modules)
     return dest
