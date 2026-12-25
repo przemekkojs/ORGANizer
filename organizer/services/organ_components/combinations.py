@@ -1,13 +1,22 @@
 """Combination presets and named combination sets (slots 0000-9999)."""
 import uuid
+from dataclasses import replace
 from typing import Any
 
 from organizer.models import (
     input_device_ids,
     CombinationPreset,
+    DIVISIONALS_PER_KEYBOARD,
+    Divisional,
     MAX_COMBINATIONS,
     is_default_on_coupler,
     midi_control_id,
+)
+from organizer.models.serialization import (
+    _coupler_key_record,
+    _divisional_records,
+    _read_coupler_key,
+    _read_divisionals,
 )
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import validate_combination_number, required_name
@@ -102,7 +111,7 @@ class CombinationManager:
     def save_combination(self, number: int) -> None:
         validate_combination_number(number)
         previous = self._ctx.state.combination_presets.get(number)
-        self._ctx.state.combination_presets[number] = CombinationPreset(
+        self._store_preset(number, CombinationPreset(
             voice_states={
                 # Cancelers are not stored: keep the drawn state.
                 voice_id: voice.drawn
@@ -116,7 +125,58 @@ class CombinationManager:
                 keyboard_id: tremolo.is_enabled
                 for keyboard_id, tremolo in self._ctx.state.tremolos.items()
             },
+            divisionals=dict(previous.divisionals) if previous else {},
+        ), previous)
+
+    def save_divisional(self, number: int, keyboard_id: str, index: int) -> None:
+        validate_combination_number(number)
+        keyboard = self._divisional_keyboard(keyboard_id, index)
+        previous = self._ctx.state.combination_presets.get(number)
+        preset = previous or CombinationPreset()
+        tremolo = self._ctx.state.tremolos.get(keyboard_id)
+        divisional = Divisional(
+            {
+                voice_id: self._ctx.state.voices[voice_id].drawn
+                for voice_id in keyboard.voice_ids or []
+            },
+            tremolo is not None and tremolo.is_enabled,
         )
+        self._store_preset(number, replace(preset, divisionals={
+            **preset.divisionals, (keyboard_id, index): divisional,
+        }), previous)
+
+    def recall_divisional(
+        self, number: int, keyboard_id: str, index: int
+    ) -> tuple[dict[int, bool], dict[str, bool]] | None:
+        """Apply a stored divisional to its keyboard; None when empty."""
+        validate_combination_number(number)
+        keyboard = self._divisional_keyboard(keyboard_id, index)
+        preset = self._ctx.state.combination_presets.get(number)
+        divisional = preset and preset.divisionals.get((keyboard_id, index))
+        if not divisional:
+            return None
+        voices = {
+            voice_id: divisional.voice_states.get(voice_id, False)
+            for voice_id in keyboard.voice_ids or []
+        }
+        tremolos = {keyboard_id: divisional.tremolo}
+        self.set_combination_states(voices, {}, tremolos)
+        return voices, tremolos
+
+    def _divisional_keyboard(self, keyboard_id: str, index: int) -> Any:
+        if not 0 <= index < DIVISIONALS_PER_KEYBOARD:
+            raise ValueError("Divisional number must be between 1 and 8")
+        keyboard = next(
+            (k for k in self._ctx.state.keyboards if k.object_id == keyboard_id), None)
+        if keyboard is None:
+            raise ValueError(f"Unknown keyboard: {keyboard_id}")
+        return keyboard
+
+    def _store_preset(
+        self, number: int, preset: CombinationPreset,
+        previous: CombinationPreset | None,
+    ) -> None:
+        self._ctx.state.combination_presets[number] = preset
         try:
             self._ctx.host.save()
             self._save_combination_slots()
@@ -285,11 +345,7 @@ class CombinationManager:
                 for item in slot["voice_states"]
             }
             coupler_states = {
-                (
-                    item["source_id"],
-                    item["destination_id"],
-                    item["octave_shift"],
-                ): item["state"]
+                _read_coupler_key(item): item["state"]
                 for item in slot["coupler_states"]
             }
             # Optional (additive): missing = every tremolo off.
@@ -297,9 +353,10 @@ class CombinationManager:
                 item["keyboard_id"]: item["state"]
                 for item in slot.get("tremolo_states", [])
             }
-            if voice_states or coupler_states or tremolo_states:
+            divisionals = _read_divisionals(slot.get("divisionals", []))
+            if voice_states or coupler_states or tremolo_states or divisionals:
                 presets[slot["number"]] = CombinationPreset(
-                    voice_states, coupler_states, tremolo_states
+                    voice_states, coupler_states, tremolo_states, divisionals
                 )
         return presets
 
@@ -309,7 +366,9 @@ class CombinationManager:
         known_voice_ids = set(self._ctx.state.voices)
         known_coupler_keys = {item.key for item in self._ctx.state.couplers}
         for number, preset in presets.items():
-            if not set(preset.voice_states) <= known_voice_ids:
+            if not set(preset.voice_states).union(
+                *(item.voice_states for item in preset.divisionals.values())
+            ) <= known_voice_ids:
                 raise ValueError(
                     f"Combination set '{name}', slot {number} references an unknown voice"
                 )
@@ -346,9 +405,7 @@ class CombinationManager:
                     "coupler_states": (
                         [
                             {
-                                "source_id": key[0],
-                                "destination_id": key[1],
-                                "octave_shift": key[2],
+                                **_coupler_key_record(key),
                                 "state": state,
                             }
                             for key, state in sorted(preset.coupler_states.items())
@@ -363,6 +420,7 @@ class CombinationManager:
                         if tremolo_records
                         else {}
                     ),
+                    **_divisional_records(preset.divisionals if preset else {}),
                 }
             )
         return slots

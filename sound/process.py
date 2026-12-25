@@ -20,7 +20,8 @@ Threads:
   thread that touches the core and the ``NativeMixer``. ``SettingsChanged`` with
   a new sample rate and ``AudioConfigChanged`` record a reopen request and wake
   the main thread. ``Shutdown`` or a closed inbox stops the process.
-- **Audio callback**: ``engine.render(outdata)`` only.
+- **Audio callback**: ``engine.render(outdata)``, then a copy of the block for
+  the recorder's writer thread while a recording runs (``sound.recording``).
 
 A failed open never ends the process: it stays alive and silent until
 ``AudioConfigChanged`` or ``Shutdown``. On shutdown the backend closes (the
@@ -48,9 +49,10 @@ from sound.native import create_engine
 from sound.native_mixer import NativeMixer
 from sound.sample_loader import SampleLoader
 from sound.protocol import (
-    STREAM_STOPPED, AudioConfigChanged, Failed, Ready, SettingsChanged, Shutdown,
-    Stage, Stats, StreamStatus,
+    STREAM_STOPPED, AudioConfigChanged, Failed, Ready, RecordStart, RecordStatus,
+    RecordStop, SettingsChanged, Shutdown, Stage, Stats, StreamStatus,
 )
+from sound.recording import WavRecorder
 from sound.settings import DRIVER_WASAPI_EXCLUSIVE, SoundSettings
 
 STATS_INTERVAL = 0.25
@@ -197,6 +199,8 @@ class _SoundProcess:
         self._open_driver = settings.driver  # driver of the last open attempt
         self._limiter_hits = 0
         self._idle_buf = np.zeros((IDLE_PUMP_FRAMES, 2), np.float32)
+        # Set by the control thread, read by the audio callback.
+        self._recorder: WavRecorder | None = None
         # Audio thread only (read by the main thread for Stats).
         self._render_errors = 0
 
@@ -236,6 +240,7 @@ class _SoundProcess:
                 self._backend.close()  # the stream stops rendering first
             except Exception:  # noqa: BLE001
                 pass
+            self._stop_recording()  # nothing renders any more
             if self._loader is not None:
                 try:
                     self._loader.stop()  # after the stream, before the engine frees sources
@@ -368,6 +373,13 @@ class _SoundProcess:
                                          buffer_size=int(msg.buffer_size),
                                          driver=msg.driver)
                     continue
+                if isinstance(msg, RecordStart):
+                    self._start_recording(msg.path)
+                    continue
+                if isinstance(msg, RecordStop):
+                    self._stop_recording()
+                    self._report(RecordStatus(False))
+                    continue
                 try:
                     core.handle(msg)
                 except Exception:  # noqa: BLE001 - one bad message, keep going
@@ -376,6 +388,10 @@ class _SoundProcess:
                     with self._lock:
                         rate_changed = int(msg.sample_rate) != self._config.sample_rate
                     if rate_changed:
+                        if self._recorder is not None:
+                            self._stop_recording()
+                            self._report(RecordStatus(
+                                False, "Recording stopped: the sample rate changed"))
                         self._request_reopen(sample_rate=int(msg.sample_rate))
                 self._drain_events(core)
                 if not self._inbox.poll(0):
@@ -420,6 +436,30 @@ class _SoundProcess:
             self._reopen = True
         self._wake.set()
 
+    # -- recording (control thread) -------------------------------------
+
+    def _start_recording(self, path: str) -> None:
+        self._stop_recording()
+        with self._lock:
+            rate = self._config.sample_rate
+
+        def report(message: str) -> None:
+            recorder = self._recorder
+            self._report(RecordStatus(
+                recorder is not None and not recorder.failed, message))
+
+        try:
+            self._recorder = WavRecorder(path, rate, report)
+        except OSError as exc:
+            self._report(RecordStatus(False, str(exc)))
+            return
+        self._report(RecordStatus(True))
+
+    def _stop_recording(self) -> None:
+        recorder, self._recorder = self._recorder, None
+        if recorder is not None:
+            recorder.stop()
+
     # -- audio callback -------------------------------------------------
 
     def _render(self, out: np.ndarray) -> None:
@@ -428,6 +468,9 @@ class _SoundProcess:
         except Exception:  # noqa: BLE001 - never kill the stream
             self._render_errors += 1
             out.fill(0)
+        recorder = self._recorder
+        if recorder is not None:
+            recorder.push(out)
 
 
 def run_sound_process(inbox: Connection, outbox: Connection, settings: SoundSettings,

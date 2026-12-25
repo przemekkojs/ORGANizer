@@ -1,0 +1,180 @@
+"""MIDI recording and playback of what is played on the organ: keyboard
+messages as sent to the virtual output, and registers as protocol notes."""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtCore import QObject, Signal
+
+from midi.constants import (
+    NOTE_OFF,
+    NOTE_ON,
+    RESERVED_LOGICAL_CHANNELS,
+    STATUS_CHANNEL_MASK,
+    STATUS_COMMAND_MASK,
+    VOICE_LOGICAL_CHANNELS,
+)
+from midi.recorder import Player, Recorder, load
+from organizer.models import EDGE_COUPLER_LOGICAL_CHANNEL, midi_control_id
+
+# Tremolos have no protocol note: in a take they follow the bass and melody
+# couplers on their channel, one note per keyboard slot.
+_TREMOLO_NOTE = 72
+
+
+class MidiRecording(QObject):
+    """Owned by the window; ``capture_registers`` runs on its poll timer."""
+
+    playback_ended = Signal()
+    register_played = Signal(str, bool)  # control id, on: the window applies it
+    _register_message = Signal(object)
+
+    def __init__(self, organ: Any, midi: Any, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._organ = organ
+        self._midi = midi
+        self.clock: Callable[[], float] = time.monotonic
+        self._recorder: Recorder | None = None
+        self._registers: dict[tuple[int, int], bool] = {}
+        self._remove_listener: Callable[[], None] | None = None
+        self._player: Player | None = None
+        self._lock = threading.Lock()  # the player, shared with its thread
+        self._wake = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._register_message.connect(self._apply_register)
+
+    # -- recording -----------------------------------------------------------
+
+    @property
+    def recording(self) -> bool:
+        return self._recorder is not None and self._recorder.recording
+
+    def start_recording(self) -> None:
+        self._recorder = recorder = Recorder(lambda: self.clock())
+        recorder.start()
+        self._registers = {}
+        self.capture_registers()  # the registration the take starts with
+        self._remove_listener = self._midi.driver.add_keyboard_message_listener(
+            recorder.feed)
+
+    def capture_registers(self) -> None:
+        """Record every register that changed since the last call."""
+        if not self.recording:
+            return
+        for (channel, note), on in self._register_states().items():
+            if self._registers.get((channel, note)) == on:
+                continue
+            self._registers[channel, note] = on
+            command = NOTE_ON if on else NOTE_OFF
+            self._recorder.feed([command | (channel - 1), note, 127 if on else 0])
+
+    def stop_recording(self, path: str | Path | None) -> None:
+        """Save the take to ``path``; None throws it away. A take that cannot
+        be saved (OSError) stays for another try."""
+        if self._recorder is None:
+            return
+        self.capture_registers()
+        self._recorder.stop()
+        if self._remove_listener is not None:
+            self._remove_listener()
+            self._remove_listener = None
+        if path is not None:
+            self._recorder.save(path)
+        self._recorder = None
+
+    def _register_states(self) -> dict[tuple[int, int], bool]:
+        state = self._organ.state
+        states = {
+            (voice.midi_channel, voice.midi_note): voice.is_enabled
+            for voice in state.voices.values()
+        }
+        for coupler in state.couplers:
+            states[coupler.midi_channel, coupler.midi_note] = coupler.is_enabled
+        for keyboard in state.keyboards:
+            tremolo = state.tremolos.get(keyboard.object_id)
+            states[EDGE_COUPLER_LOGICAL_CHANNEL,
+                   _TREMOLO_NOTE + keyboard.coupler_slot] = bool(
+                tremolo and tremolo.is_enabled)
+        return states
+
+    # -- playback ------------------------------------------------------------
+
+    @property
+    def playing(self) -> bool:
+        return self._player is not None
+
+    def play(self, path: str | Path) -> None:
+        events = load(path)  # ValueError / OSError: nothing changes
+        self.stop_playback()
+        if not events:
+            self.playback_ended.emit()
+            return
+        player = Player(self.play_message, lambda: self.clock())
+        with self._lock:
+            self._player = player
+            player.start(events)
+        self._wake.clear()
+        self._thread = threading.Thread(
+            target=self._run, args=(player,), name="midi-playback", daemon=True)
+        self._thread.start()
+
+    def stop_playback(self) -> None:
+        with self._lock:
+            player, self._player = self._player, None
+            if player is not None:
+                player.stop()
+        self._wake.set()
+        thread, self._thread = self._thread, None
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(1.0)
+
+    def _run(self, player: Player) -> None:
+        while True:
+            with self._lock:
+                if self._player is not player:
+                    return
+                delay = player.tick()
+                if delay is None:
+                    self._player = None
+                    break
+            self._wake.wait(delay)
+        self.playback_ended.emit()
+
+    def play_message(self, message: list[int]) -> None:
+        """Keys go out as they were recorded (already coupled and transposed);
+        registers are applied like a user's."""
+        channel = (message[0] & STATUS_CHANNEL_MASK) + 1
+        if channel not in RESERVED_LOGICAL_CHANNELS:
+            self._midi.driver.play_keyboard_message(message)
+        elif message[0] & STATUS_COMMAND_MASK in (NOTE_ON, NOTE_OFF):
+            self._register_message.emit(list(message))
+
+    def _apply_register(self, message: list[int]) -> None:
+        """UI thread."""
+        channel = (message[0] & STATUS_CHANNEL_MASK) + 1
+        note = message[1]
+        on = message[0] & STATUS_COMMAND_MASK == NOTE_ON and message[2] > 0
+        control_id = self._control_of(channel, note)
+        if control_id is not None:  # else: no such register here
+            self.register_played.emit(control_id, on)
+
+    def _control_of(self, channel: int, note: int) -> str | None:
+        state = self._organ.state
+        if channel in VOICE_LOGICAL_CHANNELS:
+            voice_id = (channel - VOICE_LOGICAL_CHANNELS[0]) * 128 + note
+            if voice_id in state.voices:
+                return midi_control_id("voice", voice_id)
+            return None
+        for coupler in state.couplers:
+            if (coupler.midi_channel, coupler.midi_note) == (channel, note):
+                return midi_control_id("coupler", *coupler.key)
+        if channel == EDGE_COUPLER_LOGICAL_CHANNEL:
+            for keyboard in state.keyboards:
+                if _TREMOLO_NOTE + keyboard.coupler_slot == note:
+                    return midi_control_id("tremolo", keyboard.object_id)
+        return None

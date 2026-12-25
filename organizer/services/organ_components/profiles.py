@@ -202,7 +202,9 @@ class ProfileManager:
         known_voice_ids = set(loaded_state.voices)
         known_coupler_keys = {item.key for item in loaded_state.couplers}
         for number, preset in loaded_state.combination_presets.items():
-            if not set(preset.voice_states) <= known_voice_ids:
+            if not set(preset.voice_states).union(
+                *(item.voice_states for item in preset.divisionals.values())
+            ) <= known_voice_ids:
                 raise ValueError(
                     f"Combination {number} references an unknown voice"
                 )

@@ -26,6 +26,8 @@
   "toggle_on_coupler_super": "#C8C8C8",
   "toggle_on_coupler": "#969696",
   "toggle_on_coupler_sub": "#5A5A5A",
+  "toggle_on_coupler_bass": "#B8743A",
+  "toggle_on_coupler_melody": "#8A63C4",
   "indicator_reed": "#FF1F1F",
   "indicator_mixture": "#00B8D4",
   "indicator_crescendo": "#FFA000",

@@ -73,6 +73,9 @@ from sound.protocol import (
     VoiceChanged,
     VoiceRemoved,
     VoiceSample,
+    RecordStart,
+    RecordStatus,
+    RecordStop,
 )
 from sound.reverb.bank import KIND_LIBRARY, LIBRARY_PREFIX, ReverbEntry, builtin_entries
 from sound.settings import DRIVER_SHARED, DRIVER_WASAPI_EXCLUSIVE, SoundSettings, SoundSettingsStore, default_settings_path
@@ -221,6 +224,7 @@ class SoundService(QObject):
     load_progress = Signal(object)  # LoadProgress
     load_finished = Signal(object)  # LoadFinished
     sampler_status_changed = Signal()
+    recording_changed = Signal(bool)  # the output is being written to a file
 
     def __init__(
         self,
@@ -252,6 +256,7 @@ class SoundService(QObject):
         self._active_pipes = 0
         self._level = 0.0
         self._shut_down = False
+        self._recording = False
         self._sent_voices: dict[int, VoiceAdded] = {}
         self._sent_keyboards: KeyboardsChanged | None = None
         self._sent_drawn: DrawnState | None = None
@@ -319,6 +324,33 @@ class SoundService(QObject):
         """Whether this app makes the sound: the mode is not off, and the
         engine process is not blocked by ``ORGANIZER_DISABLE_SOUND``."""
         return self.engine_mode != "off" and not self._spawn_blocked()
+
+    @property
+    def recording(self) -> bool:
+        return self._recording
+
+    def record_start(self, path: str) -> bool:
+        """Ask the engine to write its output to ``path``; the answer comes as
+        ``recording_changed`` or ``error_occurred``."""
+        if self._status != RUNNING:
+            self.error_occurred.emit(
+                "Audio recording needs the built-in sound engine to be running")
+            return False
+        self._send(RecordStart(str(path)))
+        return True
+
+    def record_stop(self) -> None:
+        self._send(RecordStop())
+
+    def _record_status(self, msg: RecordStatus) -> None:
+        self._set_recording(bool(msg.active))
+        if msg.error:
+            self.error_occurred.emit(msg.error)
+
+    def _set_recording(self, active: bool) -> None:
+        if active != self._recording:
+            self._recording = active
+            self.recording_changed.emit(active)
 
     def _spawn_blocked(self) -> bool:
         return self._factory is None and bool(os.environ.get(DISABLE_ENV))
@@ -399,6 +431,7 @@ class SoundService(QObject):
         self._note_queue = None
         self._ready = False
         self._stream_open = False
+        self._set_recording(False)  # the process closes the file
         self._set_limiter(False)
         self._set_level(0.0)
         self._active_pipes = 0
@@ -503,6 +536,8 @@ class SoundService(QObject):
             self.sync_registry()
             if self._session is not None:
                 self._note_queue = self._session.queue
+        elif isinstance(msg, RecordStatus):
+            self._record_status(msg)
         elif isinstance(msg, Failed):
             self._fail(msg.error)  # fatal: never a reason to change driver
         elif isinstance(msg, LoadProgress):

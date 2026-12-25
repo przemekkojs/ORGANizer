@@ -6,6 +6,7 @@ from typing import Any
 
 class ProfileStorageError(ValueError):
     pass
+from organizer.models.serialization import _read_divisionals
 
 
 def validate_combination_file(
@@ -55,11 +56,18 @@ def validate_slots(store: Any, slots: Any) -> None:
                 or not isinstance(coupler.get("destination_id"), str)
                 or type(coupler.get("octave_shift")) is not int
                 or not -127 <= coupler["octave_shift"] <= 127
+                or coupler.get("mode", "all") not in ("all", "bass", "melody")
                 or not isinstance(coupler.get("state"), bool)
             ):
                 raise ProfileStorageError(
                     f"Invalid coupler state in combination slot {number}"
                 )
+        try:  # optional (additive): missing = no divisionals
+            _read_divisionals(slot.get("divisionals", []))
+        except ValueError as exc:
+            raise ProfileStorageError(
+                f"Invalid divisional in combination slot {number}"
+            ) from exc
         # Optional (additive, no version bump): missing = every tremolo off.
         tremolo_states = slot.get("tremolo_states", [])
         if not isinstance(tremolo_states, list) or any(

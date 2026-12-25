@@ -4,6 +4,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from midi.constants import COMBINATION_LOGICAL_CHANNEL, COUPLER_LOGICAL_CHANNEL
 from midi.switches import (DEFAULT_TYPE, NRPN_LSB_CC, NRPN_MSB_CC, SWITCH_TYPES,
                            SYSEX_END, SYSEX_START)
 from organizer.models.engine_options import (
@@ -42,6 +43,7 @@ def is_assigned(device_id: str) -> bool:
     return bool(device_id) and device_id != UNASSIGNED_DEVICE
 MAX_COMBINATIONS = 10000
 COUPLER_NOTES_PER_DESTINATION = 21
+EDGE_COUPLER_LOGICAL_CHANNEL = COMBINATION_LOGICAL_CHANNEL
 _COUPLER_SHIFT_NOTE_OFFSETS = {0: 0, 12: 1, -12: 2}
 
 
@@ -263,11 +265,16 @@ class Voice:
         return self.voice_id % 128
 
 
-def is_default_on_coupler(key: tuple[str, str, int]) -> bool:
+EDGE_COUPLER_MODES = ("bass", "melody")
+
+
+def is_default_on_coupler(key: tuple) -> bool:
     """Same-keyboard unison couplers (I/I, II/II, P/P) are ON by default:
     without one no channel-coupler route targets that keyboard, so it is
     silent. Used wherever a coupler state is seeded (new coupler, General,
     empty combination slot, Cancel)."""
+    if len(key) != 3:  # bass and melody couplers
+        return False
     source_id, destination_id, octave_shift = key
     return source_id == destination_id and octave_shift == 0
 
@@ -282,10 +289,23 @@ class Coupler:
     source_slot: int = 0
     destination_slot: int = 0
     general_enabled: bool | None = field(default=None, repr=False, compare=False)
+    mode: str = "all"  # or "bass" / "melody": the lowest / highest held key
 
     @property
-    def key(self) -> tuple[str, str, int]:
+    def route(self) -> tuple[str, str, int]:
         return self.source_id, self.destination_id, self.octave_shift
+
+    @property
+    def key(self) -> tuple:
+        """(source, destination, shift), plus the mode for bass and melody."""
+        return self.route if self.mode == "all" else (*self.route, self.mode)
+
+    @property
+    def midi_channel(self) -> int:
+        return (
+            COUPLER_LOGICAL_CHANNEL if self.mode == "all"
+            else EDGE_COUPLER_LOGICAL_CHANNEL
+        )
 
     @property
     def is_enabled(self) -> bool:
@@ -295,6 +315,12 @@ class Coupler:
 
     @property
     def midi_note(self) -> int:
+        if self.mode != "all":
+            return (
+                self.destination_slot * 2 * MAX_ORGAN_KEYBOARDS
+                + self.source_slot * 2
+                + EDGE_COUPLER_MODES.index(self.mode)
+            )
         return coupler_midi_note(
             self.source_slot, self.destination_slot, self.octave_shift
         )
@@ -340,11 +366,24 @@ class CrescendoStage:
     tremolo_actions: dict[str, bool] = field(default_factory=dict)
 
 
+DIVISIONALS_PER_KEYBOARD = 8
+
+
+@dataclass
+class Divisional:
+    """One keyboard's voices and tremolo, stored in a combination number."""
+
+    voice_states: dict[int, bool] = field(default_factory=dict)
+    tremolo: bool = False
+
+
 @dataclass
 class CombinationPreset:
     voice_states: dict[int, bool] = field(default_factory=dict)
     coupler_states: dict[tuple[str, str, int], bool] = field(default_factory=dict)
     tremolo_states: dict[str, bool] = field(default_factory=dict)
+    # (keyboard_id, 0..7) -> Divisional
+    divisionals: dict[tuple[str, int], Divisional] = field(default_factory=dict)
 
 
 @dataclass
@@ -491,6 +530,7 @@ class OrganState:
                     "source_id": item.source_id,
                     "destination_id": item.destination_id,
                     "octave_shift": item.octave_shift,
+                    **({"mode": item.mode} if item.mode != "all" else {}),
                     "enabled": item.enabled,
                     "crescendo_enabled": item.crescendo_enabled,
                 }
@@ -505,9 +545,7 @@ class OrganState:
                     ],
                     "coupler_actions": [
                         {
-                            "source_id": key[0],
-                            "destination_id": key[1],
-                            "octave_shift": key[2],
+                            **_coupler_key_record(key),
                             "state": state,
                         }
                         for key, state in stage.coupler_actions.items()
@@ -525,14 +563,13 @@ class OrganState:
                     ],
                     "coupler_states": [
                         {
-                            "source_id": key[0],
-                            "destination_id": key[1],
-                            "octave_shift": key[2],
+                            **_coupler_key_record(key),
                             "state": state,
                         }
                         for key, state in preset.coupler_states.items()
                     ],
                     **_tremolo_records("tremolo_states", preset.tremolo_states),
+                    **_divisional_records(preset.divisionals),
                 }
                 for number, preset in sorted(self.combination_presets.items())
             ],
@@ -547,9 +584,7 @@ class OrganState:
                     ],
                     "coupler_states": [
                         {
-                            "source_id": key[0],
-                            "destination_id": key[1],
-                            "octave_shift": key[2],
+                            **_coupler_key_record(key),
                             "state": state,
                         }
                         for key, state in general.coupler_states.items()
@@ -784,6 +819,7 @@ class OrganState:
                     octave_shift=_integer(
                         item, "octave_shift", minimum=-127, maximum=127
                     ),
+                    mode=_read_coupler_mode(item),
                     enabled=_boolean(item, "enabled", False),
                     crescendo_enabled=_boolean(
                         item, "crescendo_enabled", False
@@ -792,6 +828,7 @@ class OrganState:
                     destination_slot=keyboard_slots[destination_id],
                 )
             )
+        _add_edge_couplers(keyboards, couplers)
         crescendo_stages = _read_crescendo_stages(
             data.get("crescendo_stages", [])
         )
@@ -853,6 +890,26 @@ class OrganState:
 
 
 
+def _add_edge_couplers(
+    keyboards: list[OrganKeyboard], couplers: list[Coupler]
+) -> None:
+    """Profiles saved before bass and melody couplers get them, all off."""
+    present = {coupler.key for coupler in couplers}
+    for destination in keyboards:
+        for source in keyboards:
+            if source.object_id == destination.object_id:
+                continue
+            for mode in EDGE_COUPLER_MODES:
+                key = (source.object_id, destination.object_id, 0, mode)
+                if key not in present:
+                    couplers.append(Coupler(
+                        source.object_id, destination.object_id, 0,
+                        source_slot=source.coupler_slot,
+                        destination_slot=destination.coupler_slot,
+                        mode=mode,
+                    ))
+
+
 def coupler_midi_note(
     source_slot: int, destination_slot: int, octave_shift: int
 ) -> int:
@@ -886,6 +943,21 @@ _COMBINATION_TRUNCATIONS = (
     (1000, "_0xx"),
     (0, "0xxx"),
 )
+
+
+def divisional_controls(state: "OrganState") -> dict[str, str]:
+    """{control_id: display name} of every divisional piston."""
+    return {
+        midi_control_id("divisional", keyboard.object_id, index):
+            f"{keyboard.name}: Divisional {index + 1}"
+        for keyboard in state.keyboards
+        for index in range(DIVISIONALS_PER_KEYBOARD)
+    }
+
+
+def is_button_control(control_id: str) -> bool:
+    """A one-shot button: a Combinations panel control or a divisional."""
+    return control_id.startswith("divisional:") or control_id in combination_controls()
 
 
 def combination_controls() -> dict[str, str]:
@@ -933,6 +1005,10 @@ from organizer.models.serialization import (  # noqa: E402
     _lowest_available_voice_id,
     _preserve_legacy_midi_message,
     _read_combination_presets,
+    _divisional_records,
+    _coupler_key_record,
+    _read_coupler_key,
+    _read_coupler_mode,
     _read_controller,
     _device_string,
     _read_crescendo_stages,

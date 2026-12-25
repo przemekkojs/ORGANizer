@@ -41,7 +41,12 @@ from midi.constants import (
     VOICE_LOGICAL_CHANNELS,
 )
 from midi.messages import ControlKey
-from organizer.models import combination_controls, midi_control_id, voice_label
+from organizer.models import (
+    combination_controls,
+    divisional_controls,
+    midi_control_id,
+    voice_label,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -83,8 +88,8 @@ def voice_key(voice_id: int) -> ControlKey:
     )
 
 
-def coupler_key(midi_note: int) -> ControlKey:
-    return ControlKey("note", COUPLER_LOGICAL_CHANNEL, midi_note)
+def coupler_key(coupler: Any) -> ControlKey:
+    return ControlKey("note", coupler.midi_channel, coupler.midi_note)
 
 
 def build_routes(
@@ -158,9 +163,10 @@ def build_routes(
         source = keyboard_names.get(coupler.source_id, "?")
         destination = keyboard_names.get(coupler.destination_id, "?")
         suffix = {-12: " Sub", 12: " Super"}.get(coupler.octave_shift, "")
+        suffix += {"bass": " Bass", "melody": " Melody"}.get(coupler.mode, "")
         protocol(
             midi_control_id("coupler", *coupler.key),
-            coupler_key(coupler.midi_note),
+            coupler_key(coupler),
             f"coupler {source}/{destination}{suffix}",
         )
     for kind, items in (
@@ -199,6 +205,7 @@ def build_routes(
         if controller is not None
     )
     assigned.extend(combination_controls().items())
+    assigned.extend(divisional_controls(state).items())
     # Cancelers silence voices toward the host: their routes never include it.
     canceler_ids = set()
     for scope, scope_label in [("general", "General")] + [
@@ -523,7 +530,7 @@ class EngineAdapter(QObject):
             return False
         controls = [(voice_key(voice_id), 0) for voice_id in range(256)]
         controls += [
-            (coupler_key(coupler.midi_note), 0) for coupler in self._organ.state.couplers
+            (coupler_key(coupler), 0) for coupler in self._organ.state.couplers
         ]
         channels = (COUPLER_LOGICAL_CHANNEL, *VOICE_LOGICAL_CHANNELS)
         panic(

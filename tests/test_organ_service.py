@@ -26,14 +26,14 @@ def test_keyboard_add_remove_generates_and_preserves_only_relevant_couplers(
     pedal = service.add_keyboard("Pedal", "Pedal", "pedal-device")
     service.add_keyboard("Swell", "Manual", "swell-device")
 
-    assert len(service.state.couplers) == 27
+    assert len(service.state.couplers) == 27 + 12  # plus bass and melody
     assert next(
         item for item in service.state.couplers if item.key == self_super.key
     ).enabled
     service.remove_keyboard(pedal.object_id)
 
     assert len(service.state.keyboards) == 2
-    assert len(service.state.couplers) == 12
+    assert len(service.state.couplers) == 12 + 4
     assert all(
         item.source_id != pedal.object_id
         and item.destination_id != pedal.object_id
@@ -70,8 +70,9 @@ def test_coupler_midi_notes_are_stable_and_fit_six_keyboard_limit(tmp_path):
     assert [
         coupler_note(0, 1, shift) for shift in (0, 12, -12)
     ] == [21, 22, 23]
-    assert len(service.state.couplers) == 108
-    assert len({item.midi_note for item in service.state.couplers}) == 108
+    assert len(service.state.couplers) == 108 + 60  # plus bass and melody
+    assert len({(item.midi_channel, item.midi_note)
+                for item in service.state.couplers}) == 168
     assert max(item.midi_note for item in service.state.couplers) <= 127
 
     stable_id = coupler_note(2, 4, -12)
@@ -1170,7 +1171,7 @@ def test_new_keyboards_get_default_unison_couplers(tmp_path):
     service = OrganService(tmp_path / "organizer.json")
     a = service.add_keyboard("Great", "Manual", "d1")
     b = service.add_keyboard("Swell", "Manual", "d2")
-    assert len(service.state.couplers) == 12
+    assert len(service.state.couplers) == 12 + 4
     for item in service.state.couplers:
         unison = (
             item.source_id == item.destination_id and item.octave_shift == 0

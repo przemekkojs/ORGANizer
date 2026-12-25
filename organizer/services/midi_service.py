@@ -21,7 +21,7 @@ from midi.constants import (
 from midi.exceptions import InvalidChannelAssignment
 from organizer.models import (
     OrganState,
-    combination_controls,
+    is_button_control,
     is_assigned,
     midi_control_id,
 )
@@ -631,6 +631,13 @@ class MidiService(QObject):
                 tremolo.announced = tremolo.is_enabled
                 self._feedback.send_state_feedback(control_id)
 
+    @property
+    def transpose(self) -> int:
+        return self.driver.transpose
+
+    def set_transpose(self, semitones: int) -> None:
+        self.driver.set_transpose(semitones)
+
     def panic_registers(self) -> None:
         """Panic: Off to the host and devices at once (no confirmation), then
         every register OFF in the model, then device lamps follow."""
@@ -978,7 +985,7 @@ class MidiService(QObject):
         Every confirmer of the control receives it (the engine has no
         per-device exclusion); returns False when the control is not routed.
         """
-        if control_id not in combination_controls():
+        if not is_button_control(control_id):
             return False
         self._switch_output.pulse(control_id)
         if self._engine_adapter is None:

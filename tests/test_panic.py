@@ -223,7 +223,8 @@ def test_panic_registers_burst_covers_all_voice_and_coupler_keys(tmp_path):
         for voice_id in range(256):
             assert [0x8D + voice_id // 128, voice_id % 128, 0] in sent
         for coupler in setup.organ.state.couplers:
-            assert [0x8B, coupler.midi_note, 0] in sent
+            status = 0x80 | (coupler.midi_channel - 1)  # bass/melody: 13
+            assert [status, coupler.midi_note, 0] in sent
         for channel in (12, 14, 15):
             assert [0xB0 | (channel - 1), 123, 0] in sent
             assert [0xB0 | (channel - 1), 120, 0] in sent

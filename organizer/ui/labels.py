@@ -4,8 +4,11 @@ from organizer.models import OrganKeyboard
 
 
 def coupler_label(
-    source: OrganKeyboard, destination: OrganKeyboard, octave_shift: int
+    source: OrganKeyboard, destination: OrganKeyboard, octave_shift: int,
+    mode: str = "all",
 ) -> str:
+    if mode != "all":
+        return f"{source.name}/{destination.name} {'B' if mode == 'bass' else 'M'}"
     if source.object_id == destination.object_id:
         if octave_shift == -12:
             return f"{source.name}-Sub"

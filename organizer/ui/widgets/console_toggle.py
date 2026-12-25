@@ -56,6 +56,8 @@ ON_ROLES = {
     "coupler-super": "toggle_on_coupler_super",
     "coupler": "toggle_on_coupler",
     "coupler-sub": "toggle_on_coupler_sub",
+    "coupler-bass": "toggle_on_coupler_bass",
+    "coupler-melody": "toggle_on_coupler_melody",
 }
 
 
@@ -74,8 +76,10 @@ def contrast_ratio(a: QColor, b: QColor) -> float:
     return (high + 0.05) / (low + 0.05)
 
 
-def coupler_variant(octave_shift: int) -> str:
+def coupler_variant(octave_shift: int, mode: str = "all") -> str:
     """ON_ROLES variant of a coupler: +12 super, -12 sub, otherwise plain."""
+    if mode != "all":
+        return f"coupler-{mode}"
     if octave_shift > 0:
         return "coupler-super"
     if octave_shift < 0:

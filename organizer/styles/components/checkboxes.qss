@@ -57,3 +57,27 @@ QCheckBox#crescendo-cell {
 QCheckBox:disabled, QRadioButton:disabled {
     color: {{disabled_text}};
 }
+
+/* Bass and melody couplers on Registers, in the colours of their Console tiles. */
+QCheckBox[couplerMode="bass"] {
+    color: {{toggle_on_coupler_bass}};
+}
+
+QCheckBox[couplerMode="bass"]::indicator {
+    border-color: {{toggle_on_coupler_bass}};
+}
+
+QCheckBox[couplerMode="bass"]::indicator:checked {
+    background-color: {{toggle_on_coupler_bass}};
+}
+QCheckBox[couplerMode="melody"] {
+    color: {{toggle_on_coupler_melody}};
+}
+
+QCheckBox[couplerMode="melody"]::indicator {
+    border-color: {{toggle_on_coupler_melody}};
+}
+
+QCheckBox[couplerMode="melody"]::indicator:checked {
+    background-color: {{toggle_on_coupler_melody}};
+}

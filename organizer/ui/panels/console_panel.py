@@ -24,7 +24,9 @@ from PySide6.QtWidgets import (
 
 from organizer.models import (
     VoiceType,
+    DIVISIONALS_PER_KEYBOARD,
     combination_controls,
+    divisional_controls,
     midi_control_id,
     voice_label,
 )
@@ -92,6 +94,9 @@ def _spread(widgets, max_width: int = SPREAD_MAX_WIDTH) -> QWidget:
             layout.addStretch(1)
         layout.addWidget(widget)
     return row
+
+
+DIVISIONAL_WIDTH = 18  # eight fit the narrowest keyboard group
 
 
 def _centered(layout: QVBoxLayout, widget: QWidget) -> None:
@@ -208,6 +213,9 @@ class ConsolePanel:
         root.addWidget(title_row)
 
         fixed = [title_row]
+        aids = self._console_build_aids()
+        root.addWidget(aids)
+        fixed.append(aids)
         combos = self._console_build_combinations()
         root.addWidget(combos)
         fixed.append(combos)
@@ -221,8 +229,9 @@ class ConsolePanel:
         # The R/M/A/F rows are fixed 30 px (not grid-sized): they count in the
         # fixed height, the General row plus one per-keyboard row when any.
         self._console_extra_rows = 0
+        # General R/M/A/F row; per keyboard its row and the divisionals.
         switch_rows_height = SWITCH_SIZE + (
-            SWITCH_SIZE + GAP if self._console_group_counts else 0
+            2 * (SWITCH_SIZE + GAP) if self._console_group_counts else 0
         )
         bottom = self._console_build_bottom()
         root.addWidget(bottom)
@@ -232,7 +241,7 @@ class ConsolePanel:
         self._console_fixed_height = (
             sum(widget.sizeHint().height() for widget in fixed)
             + HEADER_HEIGHT
-            + GAP * 2 * 6
+            + GAP * 2 * 7
             + 16
             # titled panels (Couplers, Voice cancellers) and Voices padding
             + 2 * PANEL_EXTRA_HEIGHT
@@ -465,10 +474,11 @@ class ConsolePanel:
                         keyboards[coupler.source_id],
                         keyboards[coupler.destination_id],
                         coupler.octave_shift,
+                        coupler.mode,
                     ),
                     "coupler",
                     len(generals),
-                    variant=coupler_variant(coupler.octave_shift),
+                    variant=coupler_variant(coupler.octave_shift, coupler.mode),
                     size=self._console_size(),
                 )
                 toggle.clicked_toggle.connect(
@@ -570,6 +580,7 @@ class ConsolePanel:
                     keyboard_id, generals, f"console-cancelers-{keyboard_id}"
                 )
             )
+            column.addWidget(self._console_divisional_row(keyboard_id))
             keyboard_grids: list[tuple[QGridLayout, list[ConsoleToggle]]] = []
             sizes: list[int] = []
             for key, members in (
@@ -616,6 +627,35 @@ class ConsolePanel:
             row.addWidget(group, 0, Qt.AlignmentFlag.AlignTop)
         row.addStretch(1)
         return panel
+
+    def _console_divisional_row(self, keyboard_id: str) -> QWidget:
+        """The keyboard's 8 divisional pistons (Set + press stores)."""
+        row = QWidget()
+        row.setObjectName(f"console-divisionals-{keyboard_id}")
+        # Fills the group's planned width, never widens it.
+        row.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(GAP // 2)
+        names = divisional_controls(self.organ_service.state)
+        for index in range(DIVISIONALS_PER_KEYBOARD):
+            control_id = midi_control_id("divisional", keyboard_id, index)
+            piston = QPushButton(str(index + 1))
+            piston.setObjectName(f"console-divisional-{keyboard_id}-{index}")
+            piston.setProperty("compact", True)
+            piston.setFixedHeight(SWITCH_SIZE)
+            piston.setMinimumWidth(DIVISIONAL_WIDTH)
+            piston.setMaximumWidth(SWITCH_SIZE)
+            piston.setToolTip(names[control_id])
+            piston.clicked.connect(
+                lambda checked=False, cid=control_id, kid=keyboard_id, i=index: (
+                    self._press_divisional(kid, i),
+                    self.midi_service.pulse_control_output(cid),
+                )
+            )
+            self._make_midi_assignable(piston, control_id, names[control_id])
+            layout.addWidget(piston)
+        return row
 
     def _console_header_slider(self, keyboard, swell) -> QSlider:
         """The keyboard's swell next to its name (same handler as the bottom

@@ -70,7 +70,7 @@ class OrganOutput:
             if any(i.device_id in registered_ids for i in effective_inputs(item))
         }
         # (output channel, input channel, semitones)
-        keyboard_couplers: list[tuple[int, int, int]] = []
+        keyboard_couplers: list[tuple] = []
         legacy_routes: set[tuple[str, str, int]] = set()
         for coupler in state.couplers:
             source = keyboards.get(coupler.source_id)
@@ -83,13 +83,15 @@ class OrganOutput:
                 is_assigned(source.device_id)
                 and is_assigned(destination.device_id)
                 and source.device_id != destination.device_id
+                and coupler.mode == "all"
             ):
                 legacy_routes.add(
                     (source.device_id, destination.device_id, coupler.octave_shift)
                 )
             if coupler.is_enabled:
+                route = (source.channel, destination.channel, coupler.octave_shift)
                 keyboard_couplers.append(
-                    (source.channel, destination.channel, coupler.octave_shift)
+                    route if coupler.mode == "all" else (*route, coupler.mode)
                 )
 
         for route in list(self.driver.router.routes):

@@ -26,6 +26,9 @@ class NoteHoldTracker:
         self._presses: dict[PressKey, deque[Press]] = defaultdict(deque)
         self._counts: dict[Output, int] = defaultdict(int)
 
+    def held_keys(self) -> tuple[PressKey, ...]:
+        return tuple(self._presses)
+
     def press(
         self, key: PressKey, velocity: int, outputs: Iterable[Output]
     ) -> list[Output]:

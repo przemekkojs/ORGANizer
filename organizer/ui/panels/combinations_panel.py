@@ -3,6 +3,7 @@
 Mixed into MainWindow; methods operate on the window's state and
 widgets so they stay callable as ``MainWindow.<method>``."""
 
+import json
 from collections.abc import Callable
 
 import shiboken6
@@ -371,9 +372,35 @@ class CombinationsPanel:
         # One-shot feedback through the engine (request On, then Off).
         self.midi_service.pulse_control_output(control_id)
 
+    def _press_divisional(self, keyboard_id: str, index: int) -> None:
+        """Set + piston stores into the selected number; else recall."""
+        organ = self.organ_service
+        number = organ.state.selected_combination
+        if self._combination_set_mode:
+            self._clear_combination_set_mode()
+            if self._perform(
+                lambda: organ.save_divisional(number, keyboard_id, index)
+            ):
+                self._application_status_changed(
+                    f"Divisional {index + 1} saved in {number:04d}"
+                )
+            return
+        recalled: list = []
+        if self._perform(lambda: recalled.append(
+            organ.recall_divisional(number, keyboard_id, index)
+        )) and recalled[0] is not None:
+            self._mark_combination_modified()
+            self._sync_combination_toggles(recalled[0][0], {})
+            self._console_refresh()
+
     def _apply_combination_control(
         self, control_id: str, enabled: bool
     ) -> bool:
+        kind, _, rest = control_id.partition(":")
+        if kind == "divisional":
+            if enabled:
+                self._press_divisional(*json.loads(rest))
+            return True
         if control_id == COMBINATION_SET_CONTROL_ID:
             self.combination_set_checkbox.setChecked(enabled)
             return True

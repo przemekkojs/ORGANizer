@@ -38,7 +38,7 @@
 
 ### Task 2: Bass and melody couplers
 
-**Files:** Modify `organ_objects.py` (`Coupler.mode: str = "all"` / `"bass"` / `"melody"`, note offsets 18, 19), `organ_components/keyboards.py`, `midi/couplers.py`, `ui/coupler_order.py`; test `tests/test_bass_melody_couplers.py`.
+**Files:** Modify `organ_objects.py` (`Coupler.mode: str = "all"` / `"bass"` / `"melody"`; key of a bass/melody coupler is `(source, destination, 0, mode)`; channel 13 note, see spec), `serialization.py`, `organ_components/`, `midi/couplers.py`, `ui/coupler_order.py`, `ui/labels.py`, `widgets/console_toggle.py`, themes and styles; test `tests/test_bass_melody_couplers.py`.
 
 - [ ] **Step 1:** Failing tests: C-E-G held → bass couples C only; releasing C couples E; melody couples G; protocol notes unique for all slots.
 - [ ] **Step 2:** Run → FAIL. **Step 3:** Implement through the held-note retarget. **Step 4:** PASS. Commit.
@@ -68,7 +68,6 @@
 - [ ] **Step 1:** Failing tests: frames written equal frames rendered; unwritable path → `RecordStatus(False, error)`; a full queue drops blocks and reports once; engine stop closes a valid file.
 - [ ] **Step 2:** Run → FAIL. **Step 3:** Implement. **Step 4:** PASS. Commit.
 
-### Task 6 (optional, needs hardware): LCD panels
+### Task 6: LCD panels
 
-- [ ] **Step 1:** Capture the message a Hauptwerk installation sends to the panel (`tools/dev/capture_mirror.py`) and write the bytes into the spec. Stop here if no capture is available.
-- [ ] **Step 2:** Failing test of `lcd_message(panel_id, line1, line2) -> list[int]` against the captured bytes. **Step 3:** Implement in `midi/lcd.py`, send on combination number and Crescendo stage changes, one setting for port and panel id. **Step 4:** `python -m pytest -q` → PASS. Commit.
+Dropped: the owner has no LCD panels.

@@ -23,6 +23,12 @@ from organizer.models.organ_objects import (
     combination_controls,
     coupler_midi_note,
     is_default_on_coupler,
+    DIVISIONALS_PER_KEYBOARD,
+    EDGE_COUPLER_MODES,
+    EDGE_COUPLER_LOGICAL_CHANNEL,
+    Divisional,
+    divisional_controls,
+    is_button_control,
     midi_control_id,
 )
 from organizer.models.keyboard_inputs import (
@@ -78,5 +84,11 @@ __all__ = [
     "Voice",
     "coupler_midi_note",
     "is_default_on_coupler",
+    "DIVISIONALS_PER_KEYBOARD",
+    "EDGE_COUPLER_MODES",
+    "EDGE_COUPLER_LOGICAL_CHANNEL",
+    "Divisional",
+    "divisional_controls",
+    "is_button_control",
     "midi_control_id",
 ]

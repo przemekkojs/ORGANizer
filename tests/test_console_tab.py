@@ -266,9 +266,11 @@ def test_coupler_toggles_get_octave_variants(tmp_path):
         seen = set()
         for coupler in organ.state.couplers:
             for toggle in window._console_coupler_toggles[coupler.key]:
-                assert toggle._variant == expected[coupler.octave_shift]
+                assert toggle._variant == (
+                    expected[coupler.octave_shift] if coupler.mode == "all"
+                    else f"coupler-{coupler.mode}")
                 seen.add(toggle._variant)
-        assert seen == set(expected.values())
+        assert seen == set(expected.values()) | {"coupler-bass", "coupler-melody"}
     finally:
         close(window, midi)
 
@@ -287,7 +289,7 @@ def test_voice_group_flows_row_by_row_in_console_order(tmp_path):
         group = window.console_page.findChild(QWidget, f"console-group-{kb_id}")
         voice_toggles = group.findChildren(QWidget, "console-voice")
         assert len(voice_toggles) == 30
-        grid = group.layout().itemAt(2).layout()  # header, canceler row, grid
+        grid = group.layout().itemAt(3).layout()  # header, cancelers, divisionals, grid
         _, columns = window._console_voice_grids[0][0], window._console_plan.columns[0]
         assert columns >= 1
         placed = []
@@ -649,7 +651,7 @@ def test_console_group_canceler_row_is_above_voice_grid(canceler_env):
         if layout.itemAt(i).layout() is not None
         and layout.itemAt(i).layout().indexOf(voice) >= 0
     )
-    assert row_index == 1 and grid_index == 2  # header, cancelers, grid
+    assert row_index == 1 and grid_index == 3  # header, cancelers, divisionals, grid
 
 
 def test_console_canceler_toggle_engages_and_lights_reed_indicator(canceler_env):
@@ -751,7 +753,7 @@ def test_one_voice_groups_fit_their_canceler_rows_side_by_side(tmp_path):
 
     window, organ, midi = make_window(tmp_path, populate)
     try:
-        window.resize(1100, 1800)
+        window.resize(1100, 2600)  # 5 keyboards: 55 couplers
         window.show()
         show_console(window)
         QApplication.processEvents()
@@ -949,7 +951,11 @@ def _expected_blocks(organ):
     blocks = []
     for destination in order:
         block = [c for c in organ.state.couplers if c.destination_id == destination]
-        block.sort(key=lambda c: (_SHIFTS.index(c.octave_shift), rank[c.source_id]))
+        # Plain couplers by octave then source, then melody/bass per source.
+        block.sort(key=lambda c: (
+            (0, _SHIFTS.index(c.octave_shift), rank[c.source_id])
+            if c.mode == "all"
+            else (1, rank[c.source_id], c.mode == "bass")))
         if block:
             blocks.append((destination, [c.key for c in block]))
     return blocks

@@ -117,7 +117,7 @@ class GeneralsPanel:
         elif (
             route_kind == "coupler"
             and isinstance(route_id, tuple)
-            and len(route_id) == 3
+            and len(route_id) in (3, 4)
             and isinstance(route_id[0], str)
             and isinstance(route_id[1], str)
             and isinstance(route_id[2], int)

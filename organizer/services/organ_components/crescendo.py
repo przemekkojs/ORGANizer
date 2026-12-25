@@ -323,7 +323,7 @@ class CrescendoManager:
         elif route_kind == "coupler":
             if (
                 not isinstance(route_id, tuple)
-                or len(route_id) != 3
+                or len(route_id) not in (3, 4)
                 or not isinstance(route_id[0], str)
                 or not isinstance(route_id[1], str)
                 or not isinstance(route_id[2], int)
@@ -404,8 +404,8 @@ class CrescendoManager:
                 if voice is not None:
                     voice.crescendo_enabled = action
             for coupler in self._ctx.state.couplers:
-                action = stage.coupler_actions.get(coupler.key)
-                coupler.crescendo_enabled = action
+                coupler.crescendo_enabled = bool(
+                    stage.coupler_actions.get(coupler.key, False))
             for keyboard_id, tremolo in self._ctx.state.tremolos.items():
                 tremolo.crescendo_enabled = bool(
                     stage.tremolo_actions.get(keyboard_id, False)

@@ -29,6 +29,9 @@ from organizer.models.organ_objects import (
     Tremolo,
     Voice,
     is_default_on_coupler,
+    DIVISIONALS_PER_KEYBOARD,
+    EDGE_COUPLER_MODES,
+    Divisional,
 )
 
 # Keep the original logger name so log records are unchanged.
@@ -113,11 +116,7 @@ def _read_crescendo_stages(value: Any) -> list[CrescendoStage]:
         for action in _list_of_dicts(
             item.get("coupler_actions", []), "coupler_actions"
         ):
-            key = (
-                _required_string(action, "source_id"),
-                _required_string(action, "destination_id"),
-                _integer(action, "octave_shift", minimum=-127, maximum=127),
-            )
+            key = _read_coupler_key(action)
             if key in coupler_actions:
                 raise ValueError("Duplicate Crescendo coupler route")
             coupler_actions[key] = _action_state(action.get("state"))
@@ -165,11 +164,7 @@ def _read_combination_presets(
         for action in _list_of_dicts(
             item.get("coupler_states", []), "combination coupler states"
         ):
-            key = (
-                _required_string(action, "source_id"),
-                _required_string(action, "destination_id"),
-                _integer(action, "octave_shift", minimum=-127, maximum=127),
-            )
+            key = _read_coupler_key(action)
             if key in coupler_states:
                 raise ValueError("Duplicate combination coupler route")
             coupler_states[key] = _boolean(action, "state", False)
@@ -180,8 +175,71 @@ def _read_combination_presets(
             _read_tremolo_states(
                 item.get("tremolo_states", []), "combination tremolo"
             ),
+            _read_divisionals(item.get("divisionals", [])),
         )
     return presets
+
+
+def _read_coupler_mode(record: dict[str, Any]) -> str:
+    """Optional "mode" of a coupler record: missing = a plain coupler."""
+    mode = record.get("mode", "all")
+    if mode not in ("all", *EDGE_COUPLER_MODES):
+        raise ValueError(f"Unsupported coupler mode: {mode}")
+    return mode
+
+
+def _read_coupler_key(record: dict[str, Any]) -> tuple:
+    key = (
+        _required_string(record, "source_id"),
+        _required_string(record, "destination_id"),
+        _integer(record, "octave_shift", minimum=-127, maximum=127),
+    )
+    mode = _read_coupler_mode(record)
+    return key if mode == "all" else (*key, mode)
+
+
+def _coupler_key_record(key: tuple) -> dict[str, Any]:
+    record = {"source_id": key[0], "destination_id": key[1], "octave_shift": key[2]}
+    if len(key) > 3:
+        record["mode"] = key[3]
+    return record
+
+
+def _divisional_records(
+    divisionals: dict[tuple[str, int], Divisional],
+) -> dict[str, list]:
+    """The optional "divisionals" entry of a preset or slot record."""
+    if not divisionals:
+        return {}
+    return {"divisionals": [
+        {
+            "keyboard_id": keyboard_id,
+            "index": index,
+            "voice_states": [
+                {"voice_id": voice_id, "state": state}
+                for voice_id, state in sorted(item.voice_states.items())
+            ],
+            "tremolo": item.tremolo,
+        }
+        for (keyboard_id, index), item in sorted(divisionals.items())
+    ]}
+
+
+def _read_divisionals(value: Any) -> dict[tuple[str, int], Divisional]:
+    result: dict[tuple[str, int], Divisional] = {}
+    for item in _list_of_dicts(value, "divisionals"):
+        key = (
+            _required_string(item, "keyboard_id"),
+            _integer(item, "index", minimum=0, maximum=DIVISIONALS_PER_KEYBOARD - 1),
+        )
+        if key in result:
+            raise ValueError("Duplicate divisional")
+        voice_states: dict[int, bool] = {}
+        for action in _list_of_dicts(item.get("voice_states", []), "divisional voice states"):
+            voice_id = _integer(action, "voice_id", minimum=0, maximum=255)
+            voice_states[voice_id] = _boolean(action, "state", False)
+        result[key] = Divisional(voice_states, _boolean(item, "tremolo", False))
+    return result
 
 
 def _read_generals(
@@ -217,11 +275,7 @@ def _read_generals(
         for action in _list_of_dicts(
             item.get("coupler_states", []), "General coupler states"
         ):
-            key = (
-                _required_string(action, "source_id"),
-                _required_string(action, "destination_id"),
-                _integer(action, "octave_shift", minimum=-127, maximum=127),
-            )
+            key = _read_coupler_key(action)
             if key in coupler_states:
                 raise ValueError("Duplicate General coupler route")
             if key not in coupler_keys:
