@@ -77,3 +77,32 @@ Owner decisions (2026-12-25): the second window is the other half of the console
 
 How to resume: read the spec section and tasks 4-5 of the plan, `git log main..HEAD`,
 `python tools/build_engine.py`.
+
+### State at the stop (owner asked to stop, 2026-12-25)
+
+**Task 4 is written but NOT verified.** It is in a separate WIP commit:
+`organizer/ui/widgets/console_view.py` (new, `ConsoleView(window)`, the whole Console moved from the
+mixin) and `organizer/ui/panels/console_panel.py` (now a thin host with `_ViewAttribute` forwarding
+of the private names). The test run over it was stopped before any result.
+
+Baseline before the change (same filter): 231 passed, 1 skipped.
+
+Next steps:
+
+1. `python -m pytest -q -k "console or divisional or recorder or transposer or concert or coupler or voices_panel or midi_assignments or render_counters or theme or safe_inputs or dialogs"`;
+   fix failures without editing tests.
+2. Remove the unused `ButtonSize` import if pyflakes still reports it in `console_view.py`; check
+   the other imports of both files.
+3. `ConsoleView` has no `side` argument yet (the plan's `side` belongs to task 5).
+4. Mark task 4 done above, commit, then task 5.
+
+Design notes for task 5 (decided while reading the code, not yet written):
+
+- Split: left = `order[:n // 2]`, right = `order[n // 2:]`; odd n: all couplers left.
+- The second window is a parentless top-level (so `window.findChild` does not see it); close it
+  in `MainWindow.closeEvent`, keeping `open` saved.
+- Registers toggles do not call `_console_refresh` (`_sync_voice_toggles`, `_sync_coupler_toggles`,
+  `_sync_tremolo_toggles`, `_sync_controller_values`, `_refresh_non_ui`): schedule one coalesced
+  refresh of the second view from these.
+- `_render_all` must rebuild the second view (it replaces the `OrganState` its widgets hold).
+- `_sync_combination_set_widgets` must cover the Set button of both views.
