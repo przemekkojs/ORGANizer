@@ -36,12 +36,16 @@ def check() -> int:
 
 
 def build(debug: bool, features: Sequence[str] | None = None,
-          env: Mapping[str, str] | None = None) -> int:
+          env: Mapping[str, str] | None = None,
+          native_dir: Path | None = None) -> int:
     """`features`: the Cargo features of an edition (None = all of them); `env`:
-    compile-time variables such as `ORGAN_MAX_VOICES`."""
+    compile-time variables such as `ORGAN_MAX_VOICES`; `native_dir`: the crate of
+    a staged copy, built into its own `build/site`."""
+    crate = native_dir or native.NATIVE_DIR
+    site = crate / "build" / "site" if native_dir else native.NATIVE_SITE
     with tempfile.TemporaryDirectory() as wheels:
         command = [sys.executable, "-m", "maturin", "build",
-                   "--manifest-path", str(native.NATIVE_DIR / "Cargo.toml"),
+                   "--manifest-path", str(crate / "Cargo.toml"),
                    "--interpreter", sys.executable, "--out", wheels]
         if not debug:
             command.append("--release")
@@ -53,13 +57,13 @@ def build(debug: bool, features: Sequence[str] | None = None,
             return code
         wheel = next(Path(wheels).glob("*.whl"))
         try:
-            if native.NATIVE_SITE.exists():
-                shutil.rmtree(native.NATIVE_SITE)
+            if site.exists():
+                shutil.rmtree(site)
         except PermissionError:
             print("Close ORGANizer (the sound engine module is in use) and run again.")
             return 2
         return subprocess.call([sys.executable, "-m", "pip", "install", "--no-deps",
-                                "--target", str(native.NATIVE_SITE), str(wheel)])
+                                "--target", str(site), str(wheel)])
 
 
 def main(argv: list[str] | None = None) -> int:

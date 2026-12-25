@@ -1,6 +1,11 @@
 """Build the Windows package: `dist/ORGANizer/` and its ZIP.
 
     python tools/build_app.py [--sign THUMBPRINT]
+    python tools/build_app.py --edition lite [--no-fit ...]
+
+With `--edition` (packaging/editions.toml) or an override, the package is built
+from a staged copy of the sources without what the edition lacks (tools/stage.py),
+with its own engine build.
 
 With a certificate thumbprint (`--sign`, or the ORGANIZER_SIGN_THUMBPRINT
 environment variable) ORGANizer's own binaries are signed before the ZIP is
@@ -23,10 +28,12 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.append(str(ROOT))
 
 from organizer import __version__  # noqa: E402
-from tools import build_engine  # noqa: E402
+from tools import build_engine, editions  # noqa: E402
+from tools import stage as staging  # noqa: E402
 
 DIST = ROOT / "dist"
 SPEC = ROOT / "packaging" / "organizer.spec"
+STAGE = staging.STAGE
 NAME = "ORGANizer"
 # What this project builds itself; Python and Qt files carry their vendors' signatures.
 OWN_BINARIES = (f"{NAME}.exe", "organ_engine*.pyd")
@@ -66,8 +73,8 @@ def sign(signtool: str, app_dir: Path, thumbprint: str) -> int:
             or subprocess.call([signtool, "verify", "/pa", *files]))
 
 
-def write_zip(app_dir: Path, dist: Path, version: str) -> Path:
-    archive = dist / f"{NAME}-{version}-win64.zip"
+def write_zip(app_dir: Path, dist: Path, version: str, label: str = "") -> Path:
+    archive = dist / f"{NAME}-{version}{f'-{label}' if label else ''}-win64.zip"
     partial = archive.with_suffix(".tmp")
     with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as out:
         for path in sorted(app_dir.rglob("*")):
@@ -77,17 +84,55 @@ def write_zip(app_dir: Path, dist: Path, version: str) -> Path:
     return archive
 
 
+def chosen_edition(args) -> editions.Edition | None:
+    """The edition asked for; None for the plain build of the sources as they are."""
+    switches = {key: getattr(args, key) for key in
+                ("no_synth", "no_sampler", "no_voice_params", "no_fit",
+                 "max_voices", "max_polyphony")}
+    if args.edition is None and all(value is None or value is False
+                                    for value in switches.values()):
+        return None
+    known = editions.load()
+    name = args.edition or "full"
+    if name not in known:
+        raise ValueError(f"unknown edition {name!r}; known: {', '.join(known)}")
+    return editions.override(known[name], **switches)
+
+
+def build_staged_engine(edition: editions.Edition, root: Path) -> int:
+    features = [name for name in ("synth", "sampler") if getattr(edition, name)]
+    if not features:
+        return 0  # a controller-only edition has no engine
+    return build_engine.build(
+        False, features=features, native_dir=root / "native" / "organ_engine",
+        env={"ORGAN_MAX_VOICES": str(edition.max_voices),
+             "ORGAN_MAX_POLYPHONY": str(edition.max_polyphony),
+             "CARGO_TARGET_DIR": str(ROOT / "build" / "cargo" / edition.name)})
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--sign", metavar="THUMBPRINT",
                         default=os.environ.get("ORGANIZER_SIGN_THUMBPRINT"),
                         help="SHA-1 thumbprint of the code signing certificate")
-    thumbprint = parser.parse_args(argv).sign
+    parser.add_argument("--edition", help="an edition of packaging/editions.toml")
+    for feature in ("synth", "sampler", "voice-params", "fit"):
+        parser.add_argument(f"--no-{feature}", action="store_true",
+                            help=f"leave {feature} out")
+    parser.add_argument("--max-voices", type=int)
+    parser.add_argument("--max-polyphony", type=int)
+    args = parser.parse_args(argv)
+    thumbprint = args.sign
+    try:
+        edition = chosen_edition(args)
+    except ValueError as error:
+        print(error)
+        return 4
     signtool = find_signtool() if thumbprint else None
     if thumbprint and not signtool:
         print("signtool.exe not found; install the Windows SDK (Signing Tools).")
         return 3
-    if build_engine.check():
+    if edition is None and build_engine.check():
         return 1
     app_dir = DIST / NAME
     try:
@@ -95,10 +140,18 @@ def main(argv: list[str] | None = None) -> int:
     except PermissionError:
         print(f"Close ORGANizer (running from {app_dir}) and run again.")
         return 2
+    source, spec, label = ROOT, SPEC, ""
+    if edition is not None:
+        source = staging.stage(edition, STAGE)
+        spec = source / "packaging" / SPEC.name
+        label = f"{edition.name}-custom" if edition.custom else edition.name
+        code = build_staged_engine(edition, source)
+        if code:
+            return code
     code = subprocess.call(
         [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
-         "--distpath", str(DIST), "--workpath", str(ROOT / "build"), str(SPEC)],
-        cwd=ROOT)
+         "--distpath", str(DIST), "--workpath", str(ROOT / "build"), str(spec)],
+        cwd=source)
     if code:
         return code
     if thumbprint:
@@ -106,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
         if code:
             print("Signing failed; no ZIP was written.")
             return code
-    print(f"Package: {write_zip(app_dir, DIST, __version__)}")
+    print(f"Package: {write_zip(app_dir, DIST, __version__, label)}")
     return 0
 
 
