@@ -1,6 +1,6 @@
 # Stage 7: resume file
 
-Stopped on the owner's request on 2026-12-25, after task 1 of 4.
+Resumed 2026-12-25; tasks 1 and 2 of 4 are done.
 
 ## Done
 - Design approved by the owner (2026-12-25), see "Approved decisions".
@@ -12,25 +12,15 @@ Stopped on the owner's request on 2026-12-25, after task 1 of 4.
   `tests/sound` (831 passed, 5 skipped, 3 outdated expectations failed); after updating those three
   (menu list, version tuple, golden profile hashes) their files passed (40 passed).
 
+- Task 2, hybrid core (`sound/core.py`, `_sampled`): a synthesized voice is a synth `Voice`, stays
+  out of the load job and the status. Tests at the end of `tests/sound/test_core_sampler.py`;
+  `tests/sound` 665 passed, 5 skipped.
+
 ## Not checked
 - Full `python -m pytest` and `cargo test`.
 - Nothing looked at on screen or listened to (tests run offscreen).
 
-## Current state of the app
-The flag is stored and sent to the engine, but `sound/core.py` ignores it until task 2: in Sampler
-mode a voice marked "Synthesized" still plays its samples (or is silent without one), and it has no
-"Voice silent" mark. Do not merge before task 2.
-
 ## Remaining
-1. **Task 2, hybrid core** (`sound/core.py`, `tests/sound/test_core_sampler.py` or `test_core.py`).
-   Things stage 4 code would get wrong:
-   - `_voice_added` / `_voice_changed` / `_sampler_voice_changed`: a synthesized voice needs a synth
-     `Voice` (with correction and live block); toggling the flag swaps it and restarts its keys.
-   - `_sample_of` / `flush_pending`: its samples stay out of the load job.
-   - `_samples_loaded` replaces every non-silent voice without loaded samples with `SilentVoice`
-     (skip synthesized voices).
-   - `_status` would report "no-sample" for it (skip).
-   - `_full_sync` must reset any new per-voice set.
 2. **Task 3**, `organizer/services/character_match.py` + `tests/test_character_match.py`.
 3. **Task 4**, `ui/dialogs/match_character_dialog.py`, menu item "Match to sample set..." for
    synthesized voices (the expected menu list in `tests/test_synthesized_voice.py` grows), then
