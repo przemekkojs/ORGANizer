@@ -169,3 +169,14 @@ an edition cannot use it.
 
 Module boundaries and file names inside each package, how the engine counts
 voices, the exact wording of messages, and the order of the untangling steps.
+
+## Features added since the design (2026-12-25, planner's reading of the rules above)
+
+- Console features are in every edition: keyboard inputs, second console window, divisionals,
+  bass/melody couplers, transposer, MIDI and audio recording, ready instruments, setup wizard,
+  optional external program. A controller-only edition has no audio recording.
+- Sample playback features (releases by hold, several loops, recorded tremulant, noise voices)
+  go with `sampler`.
+- A synthesized voice in sampler mode needs `synth` and `sampler`; "Match to sample set" also
+  needs `fit`.
+- A controller-only edition always uses the external organ program.
