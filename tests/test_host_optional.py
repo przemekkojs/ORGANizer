@@ -331,3 +331,178 @@ def test_registers_available_follows_host_or_local_sound(tmp_path):
         assert service.registers_available() is True
     finally:
         service.shutdown()
+
+
+# -- the external organ program switched off (Preferences) -------------------
+
+HOST_PORTS = ("ORGANizer-Input", "ORGANizer-Output")
+
+
+def _host_ports_opened(rtmidi) -> list:
+    return [
+        name for name in HOST_PORTS
+        if rtmidi.inputs_opened_on(name) or rtmidi.outputs_opened_on(name)
+    ]
+
+
+def test_host_disabled_opens_no_ports_and_applies_model_only(tmp_path):
+    organ, (voice, _), rtmidi, service, errors = _service(tmp_path, ports=HOST_PORTS)
+    _host_confirms(organ, voice)
+    service.set_host_enabled(False)
+    try:
+        service.driver.start()
+        assert _host_ports_opened(rtmidi) == []
+        assert service.driver.virtual_midi_error is None
+        assert service.host_available() is False
+        organ.set_voice_enabled(voice.voice_id, True)
+        assert wait_until(lambda: organ.state.voices[voice.voice_id].enabled)
+        _settle()
+        assert errors == []
+    finally:
+        service.shutdown()
+
+
+def test_host_disabled_rescan_warns_about_nothing(tmp_path):
+    _organ, _voices, _rtmidi, service, errors = _service(tmp_path)
+    warnings: list[str] = []
+    service.virtual_midi_unavailable.connect(warnings.append)
+    finished: list[bool] = []
+    service.scan_state_changed.connect(
+        lambda active, _kind: finished.append(True) if not active else None
+    )
+    service.set_host_enabled(False)
+    try:
+        service.start()
+        assert wait_until(lambda: finished)
+        assert warnings == [] and errors == []
+    finally:
+        service.shutdown()
+
+
+def test_host_switches_off_and_on_while_running(tmp_path):
+    organ, _voices, rtmidi, service, errors = _service(tmp_path, ports=HOST_PORTS)
+    try:
+        service.driver.start()
+        assert _host_ports_opened(rtmidi) == list(HOST_PORTS)
+        service.set_host_enabled(False)
+        assert _host_ports_opened(rtmidi) == []
+        service.set_host_enabled(True)
+        assert _host_ports_opened(rtmidi) == list(HOST_PORTS)
+        assert service.host_available() is True
+        # Hauptwerk is told the coupler state again.
+        assert wait_until(lambda: any(o.sent for o in rtmidi.outputs_opened_on("ORGANizer-Output")))
+        assert errors == []
+    finally:
+        service.shutdown()
+
+
+def test_host_switched_on_with_missing_ports_warns(tmp_path):
+    _organ, _voices, _rtmidi, service, _errors = _service(tmp_path)
+    warnings: list[str] = []
+    service.virtual_midi_unavailable.connect(warnings.append)
+    service.set_host_enabled(False)
+    try:
+        service.driver.start()
+        service.set_host_enabled(True)
+        assert len(warnings) == 1
+    finally:
+        service.shutdown()
+
+
+# -- the default, decided once at the first start -----------------------------
+
+@pytest.mark.parametrize(
+    ("existing", "ports", "expected"),
+    [
+        (None, [], False),
+        (None, ["Keys"], False),
+        ("organizer.json", [], True),
+        ("profiles/abc.json", [], True),
+        (None, ["ORGANizer-Input 1"], True),
+        (None, ["ORGANizer-Output"], True),
+    ],
+)
+def test_default_host_setting_is_decided_and_saved(tmp_path, existing, ports, expected):
+    from organizer.services.host_default import resolve_external_host
+    from organizer.ui.theming.settings import UiSettings
+
+    if existing is not None:
+        path = tmp_path / existing
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("{}", encoding="utf-8")
+    settings = UiSettings(tmp_path / "ui-settings.json")
+    assert settings.use_external_host is None
+
+    assert resolve_external_host(settings, tmp_path, lambda: ports) is expected
+    assert UiSettings(settings.path).use_external_host is expected
+    # Decided once: a port or profile appearing later changes nothing.
+    assert resolve_external_host(
+        settings, tmp_path, lambda: list(HOST_PORTS) if not expected else []
+    ) is expected
+
+
+def test_default_host_setting_without_midi_backend_is_off(tmp_path):
+    from organizer.services.host_default import resolve_external_host
+    from organizer.ui.theming.settings import UiSettings
+
+    def broken():
+        raise RuntimeError("no MIDI")
+
+    settings = UiSettings(tmp_path / "ui-settings.json")
+    assert resolve_external_host(settings, tmp_path, broken) is False
+
+
+# -- Preferences and the window ------------------------------------------------
+
+def _window(tmp_path, use_external_host):
+    from organizer.ui.main_window import MainWindow
+    from organizer.ui.theming.settings import UiSettings
+
+    app = qt_app()
+    organ = OrganService(tmp_path / "organizer.json")
+    rtmidi = FakeRtMidi(list(HOST_PORTS))
+    midi = MidiService(organ, rtmidi_module=rtmidi)
+    settings = UiSettings(tmp_path / "ui-settings.json")
+    settings.use_external_host = use_external_host
+    window = MainWindow(organ, midi, ui_settings=settings)
+    app.processEvents()
+    return window, midi, rtmidi, settings
+
+
+def _close_window(window, midi) -> None:
+    window.close()
+    midi.shutdown()
+    window.deleteLater()
+
+
+@pytest.mark.parametrize(("stored", "opened"), [(False, []), (None, list(HOST_PORTS))])
+def test_window_applies_the_stored_host_setting(tmp_path, stored, opened):
+    window, midi, rtmidi, _settings = _window(tmp_path, stored)
+    try:
+        assert wait_until(lambda: midi.driver.running and not window._pending_scan_target)
+        _settle()
+        assert _host_ports_opened(rtmidi) == opened
+    finally:
+        _close_window(window, midi)
+
+
+def test_preferences_checkbox_switches_the_host(tmp_path, monkeypatch):
+    from organizer.ui.dialogs.preferences_dialog import PreferencesDialog
+
+    window, midi, rtmidi, settings = _window(tmp_path, None)
+    try:
+        assert wait_until(lambda: midi.driver.running)
+
+        def untick(dialog):
+            assert dialog.external_host_check.objectName() == "preferences-external-host"
+            assert dialog.external_host_check.isChecked()
+            dialog.external_host_check.setChecked(False)
+            dialog.accept()
+            return 1
+
+        monkeypatch.setattr(PreferencesDialog, "exec", untick)
+        window._open_preferences()
+        assert settings.use_external_host is False
+        assert _host_ports_opened(rtmidi) == []
+    finally:
+        _close_window(window, midi)

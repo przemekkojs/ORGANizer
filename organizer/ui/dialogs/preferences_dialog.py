@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -101,6 +102,12 @@ class PreferencesDialog(BaseDialog):
         self.content_layout.addWidget(library_label)
         self.content_layout.addLayout(library_row)
 
+        self.external_host_check = QCheckBox(
+            "Use an external organ program (Hauptwerk, GrandOrgue)", self.surface)
+        self.external_host_check.setObjectName("preferences-external-host")
+        self.external_host_check.setChecked(settings.use_external_host is not False)
+        self.content_layout.addWidget(self.external_host_check)
+
         self.cancel_button = self.add_button(
             "Cancel", "default", "action-cancel", QDialog.DialogCode.Rejected
         )
@@ -125,6 +132,7 @@ class PreferencesDialog(BaseDialog):
         # Save what is actually active (a broken theme falls back to Graphite).
         self._settings.save_theme(self._manager.theme_name)
         self._settings.save_register_button_size(self.size_combo.currentData())
+        self._settings.save_external_host(self.external_host_check.isChecked())
         self._settings.save_sampler_preferences(
             self.memory_limit_spin.value(), self.library_edit.text().strip())
         super().accept()

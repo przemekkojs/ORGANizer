@@ -30,6 +30,8 @@ class UiSettings:
         self.library_path: str | None = None
         self.import_source_root: str | None = None
         self.import_archive_dir: str | None = None
+        # Hauptwerk/GrandOrgue ports; None until decided at the first start.
+        self.use_external_host: bool | None = None
         self._load()
 
     def _load(self) -> None:
@@ -57,6 +59,9 @@ class UiSettings:
         archive_dir = data.get("import_archive_dir")
         if isinstance(archive_dir, str) and archive_dir:
             self.import_archive_dir = archive_dir
+        external = data.get("use_external_host")
+        if isinstance(external, bool):
+            self.use_external_host = external
         try:
             self.register_button_size = ButtonSize(data.get("register_button_size"))
         except ValueError:
@@ -70,6 +75,7 @@ class UiSettings:
             "library_path": self.library_path,
             "import_source_root": self.import_source_root,
             "import_archive_dir": self.import_archive_dir,
+            "use_external_host": self.use_external_host,
         }
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -84,6 +90,10 @@ class UiSettings:
 
     def save_import_archive_dir(self, path: str | None) -> None:
         self.import_archive_dir = path or None
+        self._save()
+
+    def save_external_host(self, enabled: bool) -> None:
+        self.use_external_host = bool(enabled)
         self._save()
 
     def save_theme(self, name: str) -> None:

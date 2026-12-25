@@ -90,6 +90,8 @@ class MainWindow(
         )
         # With the built-in engine playing, registers work without Hauptwerk.
         self.midi_service.set_local_sound(self.sound_service.plays_locally)
+        if ui_settings is not None and ui_settings.use_external_host is False:
+            self.midi_service.set_host_enabled(False)  # before MIDI starts
         # Audio output device names for the Engine tab (lazy, injectable).
         self._device_lister = device_lister or list_output_devices
         self.setWindowTitle("ORGANizer")
@@ -430,6 +432,8 @@ class MainWindow(
         before = self._ui_settings.register_button_size
         PreferencesDialog(current_theme_manager(), self._ui_settings, self).exec()
         self.sound_service.sync_sampler_config()  # library folder / RAM limit
+        self.midi_service.set_host_enabled(
+            self._ui_settings.use_external_host is not False)
         if self._ui_settings.register_button_size is not before:
             with busy(self, "Changing button size..."):
                 self._apply_register_button_size()
