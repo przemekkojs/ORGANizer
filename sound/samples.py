@@ -100,6 +100,8 @@ class LayerPlan:
     retune_cents: float = 0.0  # a recording far from its slot, see sample_pitch.retune_cents
     tremmed: SampleSpec | None = None  # the pipe recorded with the tremulant running
     tremmed_rate: int = 0  # its file rate
+    off: SampleSpec | None = None  # a key or stop noise: the sound of letting go
+    off_rate: int = 0
 
 
 @dataclass(frozen=True)
@@ -121,7 +123,8 @@ def _loop_xfade(attack: AttackData, rate: int, loop: tuple[int, int]) -> int:
 
 
 def plan_voice(voice: VoiceFile, rel_path: str, library: Library, storage_bits: int,
-               header: Callable[[Path], WavInfo] = read_wav_info) -> VoicePlan:
+               header: Callable[[Path], WavInfo] = read_wav_info,
+               noise_role: str | None = None) -> VoicePlan:
     cache: dict[Path, WavInfo | None] = {}
 
     def info_of(path: Path) -> WavInfo | None:
@@ -185,11 +188,26 @@ def plan_voice(voice: VoiceFile, rel_path: str, library: Library, storage_bits: 
             found.rate_mul if found else 1.0, found.xfade_ms if found else 0.0,
             period, storage_bits, tuple(short), loops), rate
 
+    def one_shot(part: AttackData | ReleaseData, layer) -> tuple[SampleSpec, int] | None:
+        return spec_of(AttackData(part.file, part.start, part.end, None, None), None, (), layer)
+
     keys: dict[int, tuple[LayerPlan, ...]] = {}
     dropped = False
     for key in voice.keys:
         plans = []
         for layer in key.layers:
+            if noise_role in ("key", "stop"):  # one shots, played as recorded
+                main = one_shot(layer.attack, layer)
+                if main is None:
+                    dropped = True
+                    continue
+                off = None
+                if layer.release is not None:
+                    off = one_shot(layer.release, layer)
+                    dropped = dropped or off is None
+                plans.append(LayerPlan(main[0], main[1], None, layer.gain_db, 0.0,
+                                       None, 0, *(off or (None, 0))))
+                continue
             main = spec_of(layer.attack, layer.release, layer.releases_by_hold, layer)
             if main is None:
                 dropped = True
@@ -198,10 +216,11 @@ def plan_voice(voice: VoiceFile, rel_path: str, library: Library, storage_bits: 
             if layer.tremmed is not None:
                 tremmed = spec_of(layer.tremmed.attack, layer.tremmed.release, (), layer)
                 dropped = dropped or tremmed is None
+            noise = noise_role is not None
             plans.append(LayerPlan(
-                main[0], main[1], layer.sounding_note, layer.gain_db,
-                retune_cents(layer.sounding_note, layer.nominal_hz, layer.pitch_hz,
-                             voice.source_tuning),
+                main[0], main[1], None if noise else layer.sounding_note, layer.gain_db,
+                0.0 if noise else retune_cents(
+                    layer.sounding_note, layer.nominal_hz, layer.pitch_hz, voice.source_tuning),
                 *(tremmed or (None, 0))))
         if plans:
             keys[key.key] = tuple(plans)

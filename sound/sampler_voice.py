@@ -20,6 +20,8 @@ class LoadedLayer:
     retune_cents: float = 0.0
     tremmed_id: int | None = None  # the recording with the tremulant running
     tremmed_rate: int = 0
+    off_id: int | None = None  # the noise of letting a key or a register go
+    off_rate: int = 0
 
 
 @dataclass(frozen=True)
@@ -50,6 +52,25 @@ class SamplerVoice:
         self.sample_rate = sample_rate
         self.tuning = tuning
         self._cache: dict[tuple[int, bool], SampledPipe] = {}
+
+    @property
+    def noise_keys(self) -> list[int]:
+        return sorted(self.loaded.keys)
+
+    def noise(self, note: int, released: bool) -> SampledPipe:
+        """The noise of the nearest key, as recorded: no tuning, no tremolo."""
+        layers = []
+        if self.loaded.keys:
+            note = min(self.loaded.keys, key=lambda key: abs(key - note))
+            for layer in self.loaded.keys[note]:
+                sid = layer.off_id if released else layer.source_id
+                if sid is None:
+                    continue
+                rate = layer.off_rate if released else layer.file_rate
+                layers.append(Layer(
+                    ("sample", sid), lambda sid=sid: SourceRef(sid), rate / self.sample_rate,
+                    layer_gain(layer.gain_db, self.sample.volume_db), 0.0, 0.0, False))
+        return SampledPipe(note, tuple(layers))
 
     def has_tremmed(self, note: int) -> bool:
         return any(layer.tremmed_id is not None for layer in self.loaded.keys.get(note, ()))

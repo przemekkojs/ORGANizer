@@ -156,8 +156,9 @@ class SampleLoader:
             for layers in plan.keys.values():
                 for layer in layers:
                     needed.setdefault(layer.spec)
-                    if layer.tremmed is not None:
-                        needed.setdefault(layer.tremmed)
+                    for extra in (layer.tremmed, layer.off):
+                        if extra is not None:
+                            needed.setdefault(extra)
 
         # 2. Free what no plan needs, then wait for the memory to come back.
         progress.send("free", 0, 0, 0, 0, force=True)
@@ -236,7 +237,8 @@ class SampleLoader:
             else:
                 try:
                     voice = library.load_voice(ref.rel_path)
-                    plan = plan_voice(voice, ref.rel_path, library, config.sample_bits)
+                    plan = plan_voice(voice, ref.rel_path, library, config.sample_bits,
+                                      noise_role=sample.noise_role)
                 except (VoiceFormatError, OSError):
                     reasons[voice_id] = "broken-voice"
                 else:
@@ -336,11 +338,16 @@ class SampleLoader:
                         tremmed = self._bank.get(layer.tremmed) if layer.tremmed else None
                         if layer.tremmed is not None and tremmed is None:
                             dropped = True  # the pipe plays, its recording does not
+                        off = self._bank.get(layer.off) if layer.off else None
+                        if layer.off is not None and off is None:
+                            dropped = True
                         kept.append(LoadedLayer(self._bank[layer.spec].source_id, layer.file_rate,
                                                 layer.sounding_note, layer.gain_db,
                                                 layer.retune_cents,
                                                 tremmed.source_id if tremmed else None,
-                                                layer.tremmed_rate))
+                                                layer.tremmed_rate,
+                                                off.source_id if off else None,
+                                                layer.off_rate))
                 if kept:
                     keys[key] = tuple(kept)
             if unmet:

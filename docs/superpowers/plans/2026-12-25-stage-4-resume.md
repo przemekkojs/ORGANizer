@@ -9,14 +9,15 @@ Branch: `claude/sad-maxwell-c96545` (worktree `sad-maxwell-c96545`). Do not merg
 - Task 2 (several loops in the engine, `API_VERSION` 12): cargo tests and `tests/sound` 630 passed.
 - Task 3 (recorded tremulant, LFO bypass): cargo tests and `tests/sound` 636 passed.
 - Task 4 (noise role in the app, `ProfileStore.VERSION` 11): the app tests it touches passed (293).
+- Task 5 (noise playback): `tests/sound` 649 passed, 5 skipped.
 
 ## Remaining
 
-Task 5 of the plan, a self-review, `cargo test`, full `python -m pytest`.
+Self-review of the branch, `cargo test`, the full `python -m pytest`, a self-review, `cargo test`, full `python -m pytest`.
 
 ## Next step
 
-Task 5: noise playback in the core.
+Self-review of the branch.
 
 ## Findings (installed sets, 2026-12-25)
 

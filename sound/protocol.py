@@ -15,6 +15,7 @@ class VoiceSample:
     cents: float = 0.0
     release_ms: int | None = None  # None: the whole recorded release
     notes: tuple[tuple[int, float, float], ...] = ()  # (note, dB, cents) on top, sorted
+    noise_role: str | None = None  # set by the engine from VoiceAdded/Changed
 
 
 @dataclass(frozen=True)
