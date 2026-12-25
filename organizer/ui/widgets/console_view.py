@@ -32,7 +32,6 @@ from organizer.models import (
     voice_label,
 )
 from organizer.ui.render_scope import Panel
-from organizer.ui.console_sizes import ButtonSize
 from organizer.ui.console_layout import (
     HEADER_MIN_WIDTH,
     digit_square_side,

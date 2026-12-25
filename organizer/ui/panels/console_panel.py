@@ -39,6 +39,30 @@ class ConsolePanel:
     _console_tremolo_toggles = _ViewAttribute()
     _console_voice_grids = _ViewAttribute()
     _console_coupler_blocks = _ViewAttribute()
+    _console_group_counts = _ViewAttribute()
+    _console_coupler_counts = _ViewAttribute()
+    _console_general_count = _ViewAttribute()
+    _console_general_buttons = _ViewAttribute()
+    _console_hr_button = _ViewAttribute()
+    _console_header_sliders = _ViewAttribute()
+    _console_controller_views = _ViewAttribute()
+    _console_crescendo_title_label = _ViewAttribute()
+    _console_fixed_height = _ViewAttribute()
+    _console_extra_rows = _ViewAttribute()
+    # Actions and layout steps, run by the view.
+    _console_build = _ViewAttribute()
+    _console_fingerprint = _ViewAttribute()
+    _console_update_states = _ViewAttribute()
+    _console_apply_scale = _ViewAttribute()
+    _console_update_combination_display = _ViewAttribute()
+    _console_move_group = _ViewAttribute()
+    _console_toggle_voice = _ViewAttribute()
+    _console_toggle_tremolo = _ViewAttribute()
+    _console_toggle_canceler = _ViewAttribute()
+    _console_toggle_coupler = _ViewAttribute()
+    _console_toggle_controller_active = _ViewAttribute()
+    _console_hand_registration = _ViewAttribute()
+    _console_trigger_general = _ViewAttribute()
 
     # ------------------------------------------------------------------ setup
     def _console_prepare(self) -> None:
@@ -59,18 +83,6 @@ class ConsolePanel:
     def _apply_register_button_size(self) -> None:
         """Rebuild the Console after the size changed (the fingerprint carries it)."""
         self._console_refresh()
-
-    def _console_build(self) -> None:
-        self._console_view.rebuild()
-
-    def _console_fingerprint(self) -> tuple:
-        return self._console_view._console_fingerprint()
-
-    def _console_update_states(self) -> None:
-        self._console_view._console_update_states()
-
-    def _console_apply_scale(self) -> None:
-        self._console_view._console_apply_scale()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
