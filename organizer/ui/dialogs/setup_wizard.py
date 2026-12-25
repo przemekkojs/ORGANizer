@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QLabel
 from midi.constants import STATUS_CHANNEL_MASK
 from organizer.models import KeyboardInput
 from organizer.ui.dialogs.base_dialog import BaseDialog
-from organizer.ui.widgets.safe_inputs import SafeComboBox
+from organizer.ui.widgets.safe_inputs import SafeComboBox, disable_item
 
 _TEMPLATE_PAGE = -1
 
@@ -39,7 +39,10 @@ class SetupWizard(BaseDialog):
         self.template_combo.setObjectName("setup-wizard-template")
         self.template_combo.setAccessibleName("Instrument")
         for template in self._templates:
-            self.template_combo.addItem(template.summary, template)
+            self.template_combo.addItem(template.label, template)
+            if template.unavailable_reason:
+                disable_item(self.template_combo,
+                             self.template_combo.count() - 1)
         self.content_layout.addWidget(self.template_combo)
         self.status = QLabel("", self.surface)
         self.status.setObjectName("setup-wizard-status")

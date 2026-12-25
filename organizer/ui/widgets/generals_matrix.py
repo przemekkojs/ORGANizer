@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from organizer.ui.widgets.locked import locked_voice_reason
 from organizer.ui.widgets.stripes import apply_stripe
 from organizer.models import Coupler, RegisterGeneral, Voice, midi_control_id, voice_label
 
@@ -79,6 +80,11 @@ class GeneralsMatrix(QWidget):
             unavailable_coupler_keys,
             tremolos,
         )
+        locked = {
+            voice.voice_id
+            for voices in (*(v for _, v in sections), unassigned_voices)
+            for voice in voices if voice.locked
+        }
         column_count = max(1, len(generals))
         ordinal = 0
         for row, (kind, label, route_kind, route_id, unavailable) in enumerate(
@@ -102,6 +108,8 @@ class GeneralsMatrix(QWidget):
             route_label.setToolTip(
                 f"{route_kind.capitalize()} routing identifier: {route_id}"
                 + (
+                    f"; {locked_voice_reason()}."
+                    if route_kind == "voice" and route_id in locked else
                     "; not on any keyboard, or the host MIDI port is down."
                     if unavailable
                     else ""
@@ -186,6 +194,9 @@ class GeneralsMatrix(QWidget):
                     checkbox.setToolTip(
                         f"Include in {general.name}"
                     )
+                    if route_kind == "voice" and route_id in locked:
+                        checkbox.setEnabled(False)
+                        checkbox.setToolTip(locked_voice_reason())
                     checkbox.toggled.connect(
                         lambda value, general_id=general.general_id,
                         item_kind=route_kind, identifier=route_id:

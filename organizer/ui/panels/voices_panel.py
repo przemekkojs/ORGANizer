@@ -214,6 +214,10 @@ class VoicesPanel:
         "missing-voice": ("Silent", "warning", "The chosen library voice is missing."),
         "broken-voice": ("Silent", "warning", "The chosen library voice cannot be read."),
         "missing-audio": ("Silent", "warning", "The audio files of this voice are missing."),
+        "no-synth": (
+            "Silent", "warning",
+            "A synthesized stop, and this edition has no synthesizer: switch "
+            "Synthesized off in the voice menu to use a sample."),
         "not-loaded": ("Silent", "warning", "The samples are not loaded: press Load samples."),
         "partial": ("Partial", "warning", "Some notes of this voice have no sample."),
     }
@@ -240,6 +244,8 @@ class VoicesPanel:
                         actions.append("Parameters...")
                     if edition.FIT:
                         actions.append("Match to sample set...")
+                elif edition.SAMPLER:  # no synthesizer: it can be switched off
+                    actions.append("Synthesized")
                 return actions
             if mixed and voice.noise_role is None:
                 actions.append("Synthesized")

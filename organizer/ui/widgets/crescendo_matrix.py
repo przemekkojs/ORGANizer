@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from organizer.ui.widgets.locked import locked_voice_reason
 from organizer.ui.widgets.stripes import apply_stripe
 from organizer.models import (
     CrescendoStage,
@@ -137,6 +138,11 @@ class CrescendoMatrix(QWidget):
             sections, unassigned_voices, couplers, tremolos
         )
         self._row_specs_cache = row_specs
+        self._locked = {
+            voice.voice_id
+            for voices in (*(v for _, v in sections), unassigned_voices)
+            for voice in voices if voice.locked
+        }
         ordinal = 0
         for row, (kind, label, route_kind, route_id) in enumerate(row_specs):
             if kind == "section":
@@ -148,12 +154,15 @@ class CrescendoMatrix(QWidget):
                 divider.setFixedHeight(self._SECTION_HEIGHT)
                 matrix_layout.addWidget(divider, row, 0)
             else:
-                route_label = QLabel(label)
+                unavailable = route_kind == "voice" and route_id in self._locked
+                route_label = QLabel(
+                    f"{label} (Unavailable)" if unavailable else label)
                 apply_stripe(route_label, ordinal)
                 ordinal += 1
                 route_label.setFixedHeight(self._ROUTE_HEIGHT)
                 route_label.setToolTip(
                     f"{route_kind.capitalize()} routing identifier: {route_id}"
+                    + (f"; {locked_voice_reason()}." if unavailable else "")
                 )
                 label_layout.addWidget(route_label)
 
@@ -372,6 +381,9 @@ class CrescendoMatrix(QWidget):
             checkbox.setFixedSize(self._STAGE_WIDTH, self._ROUTE_HEIGHT)
             checkbox.setToolTip("Unchecked: deactivate; checked: activate.")
             checkbox.setChecked(bool(action))
+            if route_kind == "voice" and route_id in self._locked:
+                checkbox.setEnabled(False)
+                checkbox.setToolTip(locked_voice_reason())
             checkbox.stateChanged.connect(
                 lambda value, stage_id=stage.stage_id, kind=route_kind,
                 identifier=route_id: self.routing_changed.emit(

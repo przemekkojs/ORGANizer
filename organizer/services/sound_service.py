@@ -740,7 +740,7 @@ class SoundService(QObject):
             return None
         voice = self._organ.state.voices.get(voice_id)
         if voice is not None and voice.synthesized:
-            return None
+            return None if edition.SYNTH else "no-synth"
         if voice is not None and voice.sample is None:
             return "no-sample"
         return self._silence.get(voice_id)

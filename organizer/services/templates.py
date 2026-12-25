@@ -26,10 +26,28 @@ class Template:
     keyboards: tuple[PlannedKeyboard, ...]
 
     @property
+    def voice_count(self) -> int:
+        return sum(len(keyboard.voices) for keyboard in self.keyboards)
+
+    @property
+    def unavailable_reason(self) -> str | None:
+        """Why this edition cannot hold the instrument, else ``None``."""
+        if self.voice_count <= edition.MAX_VOICES:
+            return None
+        return (f"needs {self.voice_count} stops; "
+                f"this edition holds {edition.MAX_VOICES}")
+
+    @property
+    def label(self) -> str:
+        """The text to offer it with."""
+        reason = self.unavailable_reason
+        return self.summary if reason is None else f"{self.summary} ({reason})"
+
+    @property
     def summary(self) -> str:
         manuals = sum(k.keyboard_type == "Manual" for k in self.keyboards)
-        voices = sum(len(k.voices) for k in self.keyboards)
-        return f"{self.name}: {manuals} manuals and pedal, {voices} stops"
+        return (f"{self.name}: {manuals} manuals and pedal, "
+                f"{self.voice_count} stops")
 
     def plan(
         self, keyboard_inputs: Mapping[str, KeyboardInput] | None = None
@@ -55,16 +73,16 @@ def _template(data: dict) -> Template:
     return Template(data["name"], tuple(keyboards))
 
 
-def load_templates() -> list[Template]:
-    """The instruments this edition can hold."""
+def load_templates(include_unavailable: bool = False) -> list[Template]:
+    """The instruments this edition can hold, or all of them for a list that
+    shows the others as unavailable."""
     every = [
         _template(json.loads(
             (_DIRECTORY / f"{stem}.json").read_text(encoding="utf-8")))
         for stem in _FILES
     ]
     return [template for template in every
-            if sum(len(keyboard.voices) for keyboard in template.keyboards)
-            <= edition.MAX_VOICES]
+            if include_unavailable or template.unavailable_reason is None]
 
 
 def free_name(name: str, existing: Iterable[str]) -> str:

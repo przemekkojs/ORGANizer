@@ -7,7 +7,7 @@ and silent. Return values mirror the Qt helpers they replace.
 
 from __future__ import annotations
 
-from typing import Callable, Sequence
+from typing import Callable, Collection, Sequence
 
 from PySide6.QtWidgets import QDialog, QWidget
 
@@ -91,8 +91,10 @@ def ask_item(
     label: str,
     items: Sequence[str],
     current: int = 0,
+    disabled: Collection[int] = (),
 ) -> tuple[str, bool]:
     """``(selected item, accepted)`` like the native item prompt."""
-    dialog = InputDialog(title, label, parent, items=items, current=current)
+    dialog = InputDialog(title, label, parent, items=items, current=current,
+                         disabled=disabled)
     accepted = dialog.exec() == QDialog.DialogCode.Accepted
     return dialog.value(), accepted
