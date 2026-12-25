@@ -8,7 +8,7 @@ Branch: `claude/sad-maxwell-c96545` (worktree `sad-maxwell-c96545`). Do not merg
 - Task 1 (import): loops, `tremmed`, noise voices; `tests/voicelib` 575 passed (real sets included).
 - Task 2 (several loops in the engine, `API_VERSION` 12): cargo tests and `tests/sound` 630 passed.
 - Task 3 (recorded tremulant, LFO bypass): cargo tests and `tests/sound` 636 passed.
-- Task 4 (noise role in the app, `ProfileStore.VERSION` 11): the app tests it touches passed (293).
+- Task 4 (noise role in the app, `ProfileStore.VERSION` 12): the app tests it touches passed (293).
 - Task 5 (noise playback): `tests/sound` 649 passed, 5 skipped.
 
 ## Remaining
@@ -42,8 +42,8 @@ None.
 
 ## Notes for implementation
 
-- Next free numbers: `ProfileStore.VERSION` 11, engine `API_VERSION` 12 (stage 6 or 5 may take the
-  same; settle at merge).
+- Next free numbers: `ProfileStore.VERSION` 12, engine `API_VERSION` 12 (stage 6 or 5 may take the
+  `tests/golden/profile_tree.json`.
 - The plan's "noise uses the first loaded key" fits blower and stop noise, not key noise (per key).
 
 ## How to resume

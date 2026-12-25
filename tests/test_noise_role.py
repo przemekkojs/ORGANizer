@@ -29,7 +29,7 @@ def test_the_role_is_kept_in_the_profile(tmp_path):
     service.save_profile()
     service.load_profile(profile_id)
     assert service.state.voices[voice.voice_id].noise_role == "blower"
-    assert service.profile_store.VERSION == 11
+    assert service.profile_store.VERSION == 12
 
 
 def test_an_unknown_role_is_refused_and_loads_as_none(tmp_path):

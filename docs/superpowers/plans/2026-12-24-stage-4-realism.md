@@ -47,7 +47,7 @@ sample_loader.py,sampler_voice.py,core.py,native_mixer.py}`. `API_VERSION` 12.
 
 ### Task 4: Noise role in the app
 
-`Voice.noise_role` (`ProfileStore.VERSION` 11), `OrganService.set_voice_noise_role`, voice menu
+`Voice.noise_role` (`ProfileStore.VERSION` 12), `OrganService.set_voice_noise_role`, voice menu
 "Noise role" (sampler mode), instrument builder, import preview checkboxes, `VoiceAdded.noise_role`.
 
 ### Task 5: Noise playback

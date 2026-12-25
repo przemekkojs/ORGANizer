@@ -169,7 +169,7 @@ def test_profile_version_is_6(tmp_path):
     paths = list(directory.glob("*.json")) + [directory / ".last-used.json"]
     assert len(paths) >= 4
     for path in paths:
-        assert json.loads(path.read_text(encoding="utf-8"))["version"] == 11
+        assert json.loads(path.read_text(encoding="utf-8"))["version"] == 12
     for version in (1, 2, 3):
         for path in set(paths):
             data = json.loads(path.read_text(encoding="utf-8"))
