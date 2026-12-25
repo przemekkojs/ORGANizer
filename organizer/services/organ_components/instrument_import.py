@@ -20,6 +20,9 @@ class InstrumentImporter:
             for index, planned in enumerate(plan.keyboards):
                 keyboard = organ.add_keyboard(
                     planned.name, planned.keyboard_type, UNASSIGNED_DEVICE)
+                if planned.keyboard_input is not None:
+                    organ.set_keyboard_inputs(
+                        keyboard.object_id, [planned.keyboard_input])
                 for voice in planned.voices:
                     created = organ.add_voice(
                         keyboard.object_id, voice.name, VoiceType(voice.voice_type),

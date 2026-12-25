@@ -704,10 +704,19 @@ class MidiService(QObject):
             return  # the host ports are down: nothing to tell
         engine.send_unconfirmed(voice_key(voice_id), 0, {"host"})
 
+    def set_input_capture(self, active: bool) -> None:
+        """While on, what devices send is heard by scans only: it plays
+        nothing, operates nothing and reaches no host."""
+        if not active:
+            self.poll_messages()  # drop what was queued meanwhile
+        self.driver.input_capture = bool(active)
+
     def poll_messages(self) -> None:
         self._feedback.refresh_filter()  # catches pruned or replaced assignments
         for device in tuple(self._devices.values()):
             for message in device.get_messages():
+                if self.driver.input_capture:
+                    continue
                 self._emit_assignment_message(device.device_id, message)
                 self.message_received.emit(device.device_id, message)
         self._switch_output.sync()

@@ -6,6 +6,7 @@ widgets so they stay callable as ``MainWindow.<method>``."""
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QDialog,
     QFileDialog,
 )
 from organizer.services import templates
@@ -18,6 +19,7 @@ from organizer.ui.dialogs.messages import (
     show_warning,
 )
 from organizer.ui.dialogs.midi_devices_dialog import MidiDevicesDialog
+from organizer.ui.dialogs.setup_wizard import SetupWizard
 
 
 class ProfilesPanel:
@@ -203,7 +205,42 @@ class ProfilesPanel:
             self._create_from_plan(
                 template.name, template.plan(), "Create from template")
 
-    def _create_from_plan(self, name: str, plan, title: str) -> bool:
+    def offer_setup_wizard(self) -> None:
+        """At the start of the app: once, when there is no profile yet."""
+        settings = self._ui_settings_or_default()
+        if settings.wizard_offered or self.organ_service.list_profiles():
+            return
+        settings.save_wizard_offered()
+        if confirm(
+                self, "Setup wizard",
+                "Set up your instrument now? You pick a ready instrument and "
+                "press keys on your MIDI keyboards. The wizard is also in the "
+                "MIDI menu.", confirm_text="Set up"):
+            self._run_setup_wizard()
+
+    def _run_setup_wizard(self) -> None:
+        wizard = SetupWizard(
+            self.midi_service, templates.load_templates(), self)
+        accepted = wizard.exec() == QDialog.DialogCode.Accepted
+        template, inputs, swells = wizard.choices()
+        wizard.deleteLater()
+        if accepted:
+            self._create_from_plan(
+                template.name, template.plan(inputs), "Setup wizard",
+                lambda: self._finish_setup(swells))
+
+    def _finish_setup(self, swells: dict[str, tuple[str, int]]) -> None:
+        """The wizard's devices and swell pedals, in the new profile."""
+        organ = self.organ_service
+        organ.set_device_infos(list(self.midi_service.device_infos))
+        for keyboard in list(organ.state.keyboards):
+            if keyboard.name in swells and keyboard.swell_id:
+                device_id, cc = swells[keyboard.name]
+                organ.update_controller(
+                    "Swell", keyboard.swell_id, device_id=device_id, cc=cc)
+        organ.save_profile()
+
+    def _create_from_plan(self, name: str, plan, title: str, finish=None) -> bool:
         """A new profile from ``plan``, named ``name`` or the next free
         ``name N``; asks first when it replaces a configuration."""
         state = self.organ_service.state
@@ -219,13 +256,15 @@ class ProfilesPanel:
         name = templates.free_name(
             name, (p["name"] for p in self.organ_service.list_profiles()))
         with busy(self, "Creating profile..."):
-            created = self._create_profile_from_instrument(name, plan)
+            created = self._create_profile_from_instrument(name, plan, finish)
         if created:
             self._application_status_changed(f"Profile '{name}' created")
         return created
 
-    def _create_profile_from_instrument(self, name: str, plan) -> bool:
-        """Create it and bring the window, devices and sound along."""
+    def _create_profile_from_instrument(
+            self, name: str, plan, finish=None) -> bool:
+        """Create it, run ``finish`` on the new profile, and bring the window,
+        devices and sound along."""
         old_voice_states = {
             voice_id: voice.is_enabled
             for voice_id, voice in self.organ_service.state.voices.items()
@@ -233,6 +272,8 @@ class ProfilesPanel:
         created = self._perform(
             lambda: self.organ_service.create_profile_from_plan(name, plan))
         if created:
+            if finish is not None:
+                self._perform(finish)
             for voice_id, was_enabled in old_voice_states.items():
                 if was_enabled:
                     self.midi_service.release_voice(voice_id)

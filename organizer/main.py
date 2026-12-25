@@ -50,6 +50,7 @@ def main() -> int:
     dismiss_splash_on_engine_start(window.sound_service, splash)
     remaining_ms = max(0, int((SPLASH_MIN_SECONDS - (time.monotonic() - started)) * 1000))
     QTimer.singleShot(remaining_ms, splash.dismiss)
+    QTimer.singleShot(remaining_ms + 200, window.offer_setup_wizard)
     return application.exec()
 
 

@@ -83,6 +83,8 @@ class MidiCommunicationDriver(MidiDriver):
         # False: the two host ports are never opened (no external program).
         self.host_enabled = True
         self._host_lock = threading.Lock()
+        # True: device input only reaches listeners (a setup wizard is open).
+        self.input_capture = False
         self._input_overflow_count = 0
         self._output_overflow_count = 0
         # Counters are bumped from rtmidi, input and caller threads.
@@ -517,6 +519,11 @@ class MidiCommunicationDriver(MidiDriver):
 
     def _dispatch_device_message(self, device: MidiDevice, packet: list[int]) -> None:
         device._notify_received(packet)
+        if self.input_capture and not (
+            packet[0] & 0xF0 == 0x80
+            or packet[0] & 0xF0 == 0x90 and packet[-1] == 0
+        ):
+            return  # a note off still passes: nothing may stick
         try:
             if self._confirm_from_device(device, packet):
                 return

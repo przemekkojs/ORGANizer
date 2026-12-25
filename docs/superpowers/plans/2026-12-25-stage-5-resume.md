@@ -19,14 +19,15 @@ Tasks 4-5 wait for stage 6 and are not part of this run.
 
 - Task 1, optional host.
 - Task 2, ready instruments.
+- Task 3, setup wizard.
 
 ## Remaining
 
-- Task 3 (wizard), final review, full `python -m pytest`.
+- Final review, full `python -m pytest`.
 
 ## Next step
 
-Task 3.
+Final review of `main..HEAD`, then the full suite.
 
 ## Open decisions
 
