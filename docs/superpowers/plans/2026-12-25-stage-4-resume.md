@@ -4,17 +4,16 @@ Branch: `claude/sad-maxwell-c96545` (worktree `sad-maxwell-c96545`). Do not merg
 
 ## Done
 
-- Design checked against `main` (`f151cd5`) and against the installed sample sets (read-only).
-- No plan task started. No source file changed.
+- Owner approved the recommendations (2026-12-25); design and plan rewritten to them.
+- Task 1 (import): loops, `tremmed`, noise voices; `tests/voicelib` 575 passed (real sets included).
 
 ## Remaining
 
-Plan `2026-12-24-stage-4-realism.md`, tasks 1-5, then `cargo test` and the full `python -m pytest`.
+Tasks 2-5 of the plan, a self-review, `cargo test`, full `python -m pytest`.
 
 ## Next step
 
-Wait for the owner's answers to the open decisions; then update the design and the plan, and start
-task 1.
+Task 2: several loops in the engine.
 
 ## Findings (installed sets, 2026-12-25)
 
@@ -35,12 +34,7 @@ task 1.
 
 ## Open decisions (owner)
 
-1. Noise: import noise ranks as voices with an automatically proposed role, editable by hand
-   (recommended), or roles by hand only as the design says.
-2. "Import multiple attacks": the owner's decision of 2026-12-24 is in the design; no installed set
-   has such data. Recommended: leave repeat attacks out of this stage.
-3. Re-import of sets is needed to get the new data. Acceptable?
-4. RAM cost above, with import checkboxes to leave the tremulant recordings (and noises) out.
+None.
 
 ## Notes for implementation
 
