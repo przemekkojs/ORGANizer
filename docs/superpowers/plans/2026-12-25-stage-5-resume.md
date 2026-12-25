@@ -73,7 +73,7 @@ Owner decisions (2026-12-25): the second window is the other half of the console
 - [x] Spec and plan updated.
 - [x] Task 4, `ConsoleView` (435 console-related tests pass without edits).
 - [x] Task 5, second window (View menu is last, so menu indexes stay; one menu-title test updated).
-- [ ] Full `python -m pytest`, `CLAUDE.md`.
+- [x] Full `python -m pytest`, `CLAUDE.md`.
 
 How to resume: read the spec section and tasks 4-5 of the plan, `git log main..HEAD`,
 `python tools/build_engine.py`.
@@ -88,3 +88,13 @@ Design notes for task 5 (decided while reading the code, not yet written):
   refresh of the second view from these.
 - `_render_all` must rebuild the second view (it replaces the `OrganState` its widgets hold).
 - `_sync_combination_set_widgets` must cover the Set button of both views.
+
+## Result of tasks 4-5
+
+- Full `python -m pytest`: 3209 passed, 8 skipped (engine built in this worktree). `CLAUDE.md` updated.
+- Self-review only (no reviewer subagent). Not merged, not pushed; nothing remains in the tasks.
+- Not checked: a real second monitor (and another DPI scaling), the started application (offscreen
+  renders only), F11/Esc by hand, reopening at start through `organizer.main`, MIDI hardware, a
+  running sound engine, concert mode with the second window open, the other themes, the refresh cost
+  of two consoles under heavy MIDI traffic, the Windows package.
+- With the Large instrument at 1600x960 each half still scrolls (many couplers).
