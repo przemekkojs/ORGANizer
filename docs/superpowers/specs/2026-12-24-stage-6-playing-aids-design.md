@@ -1,6 +1,6 @@
 # Stage 6: playing aids — design
 
-Status: proposed, not yet reviewed by the owner.
+Status: approved by the owner on 2026-12-25, with the changes below.
 
 ## Why
 
@@ -11,13 +11,20 @@ Missing everyday console functions compared with Hauptwerk and GrandOrgue.
 - **Reversible pistons:** already covered by project 0 (momentary types toggle). No work here.
 - **Divisionals:** 8 per keyboard, stored inside the general combination number (as on real organs:
   "Set" + piston). They change only that keyboard's voices and tremolo.
-- **Bass and melody couplers:** couple only the lowest / highest held key of the source keyboard.
-  They use the two free notes per destination block on channel 12 (one source per destination each).
+- **Bass and melody couplers:** every ordered pair of different keyboards has a bass (B) and a
+  melody (M) coupler, labelled like other couplers (`II/I B`: the lowest key held on I also plays
+  II). Shown with the other couplers on Registers and on the Console, in two colours of their own.
+  They are played by the app; their protocol notes are on logical channel **13**, note =
+  played slot * 12 + sounding slot * 2 + (0 bass, 1 melody), 0..71 (channel 12 has too few free
+  notes). Combinations, Generals and Crescendo treat them like other couplers.
 - **Transposer:** -11..+11 semitones for all keyboards, not saved, shown on the Console; applies to
   host and built-in engine.
-- **MIDI recorder:** records the notes and register changes sent to the virtual output into `.mid`;
-  playback feeds them back through the same paths.
-- **Audio recording:** the built-in engine writes its output to a WAV file.
+- **MIDI recorder:** records keyboard notes (as sent to the virtual output) and register changes
+  (the registration at the start, then every effective change, as protocol notes) into `.mid`,
+  with or without a host; playback plays the notes to the same output and applies the registers.
+  Buttons on the Console.
+- **Audio recording:** the built-in engine streams its output to a 24-bit WAV file while playing
+  (bounded queue, nothing kept in RAM).
 - **LCD panels:** Hauptwerk-compatible text panels showing combination number and Crescendo stage.
   The message format is **not in the user guide and must be confirmed on real hardware** before
   implementing; the task is last and optional.
@@ -30,8 +37,4 @@ Missing everyday console functions compared with Hauptwerk and GrandOrgue.
 
 ## Owner decisions
 
-Do you have (or plan) LCD panels? Without one, Task 6 is skipped.
-
-## Estimated time
-
-4–6 h with tests (LCD +0.5 h).
+No LCD panels: Task 6 is dropped.
