@@ -903,7 +903,8 @@ class ConsoleView(QWidget):
                 organ.canceler_state("mixture", s) for s in ("general", *carriers)
             )
             for toggle in toggles:
-                toggle.set_checked(voice.enabled)
+                # A locked voice keeps its stored state but never looks drawn.
+                toggle.set_checked(voice.enabled and not voice.locked)
                 toggle.indicators.set_states(
                     reed, mixture, voice.crescendo_enabled, lit, hints
                 )

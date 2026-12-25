@@ -46,3 +46,8 @@ class SafeSlider(QSlider):
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         self.setValue(0)
         event.accept()
+
+
+def disable_item(combo: QComboBox, index: int) -> None:
+    """Show an entry that cannot be chosen (its text says why)."""
+    combo.model().item(index).setEnabled(False)

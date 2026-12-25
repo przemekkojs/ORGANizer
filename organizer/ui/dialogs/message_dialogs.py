@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Callable, Sequence
+from typing import Callable, Collection, Sequence
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 
 from organizer.ui.dialogs.base_dialog import BaseDialog
 from organizer.ui.theming.manager import current_theme_manager
-from organizer.ui.widgets.safe_inputs import SafeComboBox
+from organizer.ui.widgets.safe_inputs import SafeComboBox, disable_item
 
 # kind -> (icon file stem, theme color role of the icon)
 _KINDS = {
@@ -174,6 +174,7 @@ class InputDialog(BaseDialog):
         text: str = "",
         items: Sequence[str] | None = None,
         current: int = 0,
+        disabled: Collection[int] = (),
         validator: Callable[[str], str | None] | None = None,
         modal: bool = True,
     ) -> None:
@@ -186,6 +187,8 @@ class InputDialog(BaseDialog):
             combo.addItems(list(items))
             if 0 <= current < len(items):
                 combo.setCurrentIndex(current)
+            for index in disabled:
+                disable_item(combo, index)
             self.input: QLineEdit | QComboBox = combo
         else:
             edit = QLineEdit(text, self.surface)

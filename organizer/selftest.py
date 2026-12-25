@@ -176,7 +176,8 @@ def run(report: Path, sample_root: Path, library_root: Path) -> int:
                    if edition.library() else dict(_ABSENT)),
     }
     passed = all(result["ok"] for result in results.values())
-    results["frozen"] = bool(getattr(sys, "frozen", False))
+    # PyInstaller sets sys.frozen; Nuitka defines __compiled__ in each module.
+    results["frozen"] = bool(getattr(sys, "frozen", False)) or "__compiled__" in globals()
     report.write_text(json.dumps(results, indent=2), encoding="utf-8")
     return 0 if passed else 1
 

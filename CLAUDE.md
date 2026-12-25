@@ -10,6 +10,7 @@ python tools/build_engine.py               # build the Rust sound core into nati
 python tools/build_engine.py --check       # is that build present and current?
 python tools/build_docs.py                 # user manual PDF (LuaLaTeX) - only when asked to update the documentation
 python tools/build_app.py --edition lite   # package of one edition (packaging/editions.toml); --no-fit, --max-voices N ... = "custom"
+python tools/build_app.py --edition lite --nuitka   # experimental: compiled by Nuitka (tools/nuitka_build.py, needs `pip install nuitka`), output in dist/nuitka/; not used by release.ps1
 python tools/build_app.py                  # Windows package in dist/ (folder + ZIP; packaging/organizer.spec; `ORGANizer.exe --self-test` checks it; signs its own binaries when `ORGANIZER_SIGN_THUMBPRINT` is set)
 cargo test --manifest-path native/organ_engine/Cargo.toml   # crate tests (no Python needed)
 python -m organizer.main                     # run the Qt app (also: python main.py)

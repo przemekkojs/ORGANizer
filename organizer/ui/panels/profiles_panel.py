@@ -197,9 +197,12 @@ class ProfilesPanel:
         )
 
     def _create_from_template(self) -> None:
-        loaded = {item.summary: item for item in templates.load_templates()}
+        offered = templates.load_templates(include_unavailable=True)
+        loaded = {item.label: item for item in offered}
         chosen, accepted = ask_item(
-            self, "Create from template", "Instrument:", list(loaded))
+            self, "Create from template", "Instrument:", list(loaded),
+            disabled=[index for index, item in enumerate(offered)
+                      if item.unavailable_reason])
         if accepted:
             template = loaded[chosen]
             self._create_from_plan(
@@ -220,7 +223,8 @@ class ProfilesPanel:
 
     def _run_setup_wizard(self) -> None:
         wizard = SetupWizard(
-            self.midi_service, templates.load_templates(), self)
+            self.midi_service,
+            templates.load_templates(include_unavailable=True), self)
         accepted = wizard.exec() == QDialog.DialogCode.Accepted
         template, inputs, swells = wizard.choices()
         wizard.deleteLater()
