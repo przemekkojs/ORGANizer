@@ -15,10 +15,10 @@ Wznowienie: przeczytać ten plik i plan, wziąć pierwsze niezrobione zadanie.
 - [x] 4. Rozplątanie silnika dźwięku
 - [x] 5. Dane i tryby silnika
 - [x] 6. Parametry głosów, Fit, głosy syntetyzowane
-- [ ] 7. Sampler, biblioteka, sam kontroler
-- [ ] 8. Budowanie z kopii roboczej
-- [ ] 9. Import i self-test każdej edycji
-- [ ] 10. Skrypt wydania i dokumentacja
+- [x] 7. Sampler, biblioteka, sam kontroler
+- [x] 8. Budowanie z kopii roboczej
+- [x] 9. Import i self-test każdej edycji
+- [x] 10. Skrypt wydania i dokumentacja
 - [ ] Przegląd gałęzi i poprawki
 
 ## Decyzje odbiegające od planu
@@ -30,3 +30,9 @@ Wznowienie: przeczytać ten plik i plan, wziąć pierwsze niezrobione zadanie.
 - Zadanie 3: próbka współdzielona przez kilka głosów liczy się dla jednego z nich; po jego
   usunięciu loader przepisuje ją na inny (`Engine.set_source_voices`), inaczej silnik mógłby
   fałszywie odmówić. Silnik trzeba po zmianach zbudować: `python tools/build_engine.py`.
+- Zadanie 7: edycja bez dźwięku nie ma zakładki Engine ani pozycji "Sample library..."; bez samplera
+  okno ustawień nie ma limitu RAM, a podgląd importu kolumny "Extend compass".
+- Zadanie 8: pakiet z nadpisaniami ma nazwę edycji z dopiskiem "-custom"; About pokazuje edycję tylko
+  w zbudowanym programie.
+- Zadanie 9: self-test sprawdza limit polifonii tylko przez stałą wkompilowaną w silnik; limit głosów
+  próbą (w edycjach z syntezą).

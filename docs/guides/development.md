@@ -28,6 +28,32 @@ The result is the folder `dist/ORGANizer/` and `dist/ORGANizer-<version>-win64.z
 package a missing or outdated sound engine, and asks you to close ORGANizer if
 the previous build is running.
 
+### Editions
+
+`packaging/editions.toml` defines the editions (`lite`, `standard`, `full`):
+which of `synth`, `sampler`, `voice_params` and `fit` are in, and the limits on
+voices and polyphony. The repository itself is "full" (`edition/__init__.py`).
+
+```powershell
+python tools/build_app.py --edition lite
+python tools/build_app.py --edition full --no-fit --max-voices 64
+```
+
+With `--edition` or an override, the package is built from a copy of the sources
+in `build/stage` that does not contain the excluded code (`tools/stage.py`), with
+its own engine build (compiled limits and Cargo features; no prior
+`build_engine.py` needed). The ZIP is named `ORGANizer-<version>-<edition>-win64.zip`,
+or `...-<edition>-custom-win64.zip` with any of `--no-synth`, `--no-sampler`,
+`--no-voice-params`, `--no-fit`, `--max-voices`, `--max-polyphony`. Without
+`--edition` and overrides the package is built from the sources as they are.
+
+New optional code must be imported inside a function or under an
+`if edition....:` condition, and added to the lists in `tools/stage.py`;
+`tests/test_stage.py` and `tests/test_stage_import.py` check every edition.
+
+The engine counts voices by the numbers the app passes with each source, so its
+voice limit does not stop someone who changes the Python code.
+
 ### Code signing
 
 Signing is off unless a certificate is named. Install the Windows SDK (its
@@ -63,7 +89,8 @@ $check = Start-Process .\dist\ORGANizer\ORGANizer.exe -Wait -PassThru -ArgumentL
 $check.ExitCode
 ```
 
-The exit code is 0 when both work; `report.json` has the details. The sample set
+The exit code is 0 when every check passes; `report.json` has the details,
+including the edition, its limits and that the excluded modules are absent. The sample set
 folder contains `OrganDefinitions` and `OrganInstallationPackages`. The first
 organ in it is imported in full into the library folder, so use a small set.
 
@@ -74,9 +101,12 @@ organ in it is imported in full into the library folder, so use a small set.
 ```
 
 Run it on a clean `main`. It sets the version, builds the engine, runs all tests
-(about 30 minutes), builds and checks the package, then commits, tags and pushes
-to GitHub. It stops at the first failure. `-NoPush` rehearses everything without
-a commit, tag or push. `--no-test` skips the tests and also publishes nothing;
+(about 30 minutes), builds and checks a package of every edition, then commits,
+tags and pushes to GitHub. It stops at the first failure. `-Edition <name>`
+builds one edition. `-NoPush` rehearses everything without a commit, tag or push,
+from any branch. `-NoSynth`, `-NoSampler`, `-NoVoiceParams`, `-NoFit`,
+`-MaxVoices` and `-MaxPolyphony` need `-NoPush`: a custom package is never
+published. `--no-test` skips the tests and also publishes nothing;
 add `--force-push` to publish an untested release anyway. Attaching the ZIP to a GitHub release stays manual.
 
 LuaLaTeX is also needed for a release: the script rebuilds the
