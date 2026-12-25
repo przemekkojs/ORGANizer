@@ -1,0 +1,27 @@
+# The editions `tools/release.ps1` builds. Every key is required.
+# voice_params needs synth; fit needs voice_params; max_voices 1..256,
+# max_polyphony 1..16384. The values are the owner's placeholders.
+
+[lite]
+synth = true
+sampler = false
+voice_params = false
+fit = false
+max_voices = 32
+max_polyphony = 256
+
+[standard]
+synth = true
+sampler = true
+voice_params = true
+fit = false
+max_voices = 128
+max_polyphony = 2048
+
+[full]
+synth = true
+sampler = true
+voice_params = true
+fit = true
+max_voices = 256
+max_polyphony = 16384
