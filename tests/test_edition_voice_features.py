@@ -83,7 +83,7 @@ def _window(tmp_path, mode="synth"):
     ("sampler", ("VOICE_PARAMS", "FIT"), True, ["Assign MIDI...", "Synthesized"]),
     ("sampler", ("SYNTH", "VOICE_PARAMS", "FIT"), False,
      ["Assign MIDI...", "Sample voice...", "Noise role"]),
-    ("sampler", ("SYNTH", "VOICE_PARAMS", "FIT"), True, ["Assign MIDI..."]),
+    ("sampler", ("SYNTH", "VOICE_PARAMS", "FIT"), True, ["Assign MIDI...", "Synthesized"]),
 ])
 def test_menu_items_per_capability(monkeypatch, tmp_path, mode, off, synthesized, expected):
     window, midi = _window(tmp_path, mode)
