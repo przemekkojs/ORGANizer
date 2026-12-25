@@ -4,15 +4,16 @@
 - Owner approved the design (2026-12-25): no LCD; bass/melody couplers for every keyboard pair,
   in their own colours; audio recording streams to disk. Spec and plan updated.
 
+- Task 5 audio recording (tests/sound/test_recording.py, tests/test_recorder.py).
 - Task 1 divisionals (tests/test_divisionals.py).
 - Task 2 bass/melody couplers, Task 3 transposer, Task 4 MIDI recorder (own tests pass;
   failures of the whole app suite still to be fixed).
 
 ## Remaining
-Task 5 audio recording, final review, full `python -m pytest`.
+final review, full `python -m pytest`.
 
 ## Next step
-Fix app-suite failures, then Task 5.
+Fix app-suite failures, then review and the full suite.
 
 ## Open decisions
 None.
@@ -28,3 +29,4 @@ Build the engine with `python tools/build_engine.py`. Do not merge or push.
 - Transposer: poly aftertouch is not transposed; cleared by Panic and another profile.
 - Recorder: registers come from a diff on the 30 ms poll (works without a host); tremolos are
   stored as channel 13 notes 72..77 inside the take only. Cancelling the save dialog drops the take.
+- Audio: recording stops with a message on a sample-rate change or past 4 GB; Panic does not stop it.

@@ -180,6 +180,26 @@ class PlacementChanged:
 
 
 @dataclass(frozen=True)
+class RecordStart:
+    """Record the output into a WAV file at ``path``."""
+
+    path: str
+
+
+@dataclass(frozen=True)
+class RecordStop:
+    pass
+
+
+@dataclass(frozen=True)
+class RecordStatus:
+    """Engine -> app: ``active`` with an ``error`` means parts were lost."""
+
+    active: bool
+    error: str | None = None
+
+
+@dataclass(frozen=True)
 class Shutdown:
     pass
 

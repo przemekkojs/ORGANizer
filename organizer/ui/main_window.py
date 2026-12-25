@@ -465,6 +465,8 @@ class MainWindow(
         self.midi_service.device_detected.connect(self._device_detected)
         self.midi_service.scan_result.connect(self._scan_result)
         self.sound_service.error_occurred.connect(self._sound_error)
+        self.sound_service.recording_changed.connect(
+            lambda _active: self._sync_record_buttons())
         self._connect_engine()
         self.sound_service.driver_fallback.connect(self._driver_fallback)
         self.sound_service.sampler_status_changed.connect(

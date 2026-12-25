@@ -164,3 +164,70 @@ def test_console_buttons(tmp_path, monkeypatch):
         assert not find("console-play-midi").isChecked()
     finally:
         close(window, midi)
+
+
+# -- audio -------------------------------------------------------------------
+
+
+def test_sound_service_records_through_the_engine(tmp_path):
+    from sound.protocol import RecordStart, RecordStatus, RecordStop, Ready
+    from tests.test_sound_service import Setup, wait_for
+
+    setup = Setup(tmp_path)
+    service = setup.service
+    changes = []
+    service.recording_changed.connect(changes.append)
+    try:
+        assert service.record_start("a.wav") is False  # no engine running
+        assert setup.errors
+        service.start()
+        process = setup.processes[0]
+        process.started()
+        service.poll()
+        assert service.record_start("a.wav") is True
+        assert wait_for(lambda: process.messages(RecordStart))
+        process.outbox.append(RecordStatus(True))
+        service.poll()
+        assert service.recording and changes == [True]
+        process.outbox.append(RecordStatus(True, "lost blocks"))
+        service.poll()
+        assert service.recording and setup.errors[-1] == "lost blocks"
+        service.record_stop()
+        assert wait_for(lambda: process.messages(RecordStop))
+        process.outbox.append(RecordStatus(False))
+        service.poll()
+        assert not service.recording and changes == [True, False]
+        process.outbox.append(RecordStatus(True))
+        service.poll()
+        service.stop()
+        assert not service.recording and changes[-1] is False
+    finally:
+        service.shutdown()
+
+
+def test_audio_button(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog, QPushButton
+
+    from tests.test_console_tab import close
+
+    window, organ, midi = make(tmp_path)
+    try:
+        window.tab_widget.setCurrentWidget(window.console_page)
+        window._console_build()
+        button = window._console_scroll.findChild(QPushButton, "console-record-audio")
+        calls = []
+        service = window.sound_service
+        monkeypatch.setattr(QFileDialog, "getSaveFileName",
+                            lambda *a, **k: (str(tmp_path / "take"), ""))
+        monkeypatch.setattr(service, "record_start",
+                            lambda path: calls.append(path) or True)
+        monkeypatch.setattr(service, "record_stop", lambda: calls.append("stop"))
+        button.click()
+        assert calls == [str(tmp_path / "take.wav")]
+        assert button.isChecked() is False  # until the engine confirms
+        service._record_status(__import__("sound.protocol").protocol.RecordStatus(True))
+        assert button.isChecked()
+        button.click()
+        assert calls[-1] == "stop"
+    finally:
+        close(window, midi)

@@ -41,6 +41,7 @@ class RecordControls:
         for name, text, action in (
             ("console-record-midi", "Record MIDI", self._toggle_midi_recording),
             ("console-play-midi", "Play MIDI", self._toggle_midi_playback),
+            ("console-record-audio", "Record audio", self._toggle_audio_recording),
         ):
             button = QPushButton(text)
             button.setObjectName(name)
@@ -56,6 +57,7 @@ class RecordControls:
         return {
             "console-record-midi": self.midi_recording.recording,
             "console-play-midi": self.midi_recording.playing,
+            "console-record-audio": self.sound_service.recording,
         }
 
     def _sync_record_buttons(self) -> None:
@@ -94,6 +96,20 @@ class RecordControls:
             box.blockSignals(True)
             box.setValue(self.midi_service.transpose)
             box.blockSignals(False)
+
+    def _toggle_audio_recording(self) -> None:
+        sound = self.sound_service
+        if sound.recording:
+            sound.record_stop()
+        else:
+            path, _ = QFileDialog.getSaveFileName(
+                self, "Record audio", "", "WAV files (*.wav)")
+            if path:
+                if not Path(path).suffix:
+                    path += ".wav"
+                sound.record_start(path)
+        # Checked only once the engine says it is recording.
+        self._sync_record_buttons()
 
     def _shutdown_playing_aids(self) -> None:
         self.midi_recording.stop_playback()
