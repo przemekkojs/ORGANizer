@@ -44,6 +44,7 @@ from voicelib.library import default_library_root
 from voicelib.reverbs import ReverbLibrary
 
 from organizer.models.engine_options import effective_engine_mode, read_temperament, read_tuning_a4
+from organizer.models.synth_fit import applied_overrides
 import edition
 from sound.protocol import (
     STREAM_STOPPED,
@@ -212,11 +213,7 @@ def _voicing(voice) -> tuple[dict, tuple]:
     from sound.synth.presets import effective_params
 
     fit = voice.fit
-    hand = voice.synth
-    if fit is not None and not edition.FIT:
-        hand = fit.previous  # the sliders from before the fit
-    if not edition.VOICE_PARAMS:
-        hand = {}
+    hand = applied_overrides(voice) if edition.VOICE_PARAMS else {}
     return (effective_params(voice.name, voice.voice_type.value, None, hand),
             fit.correction if fit is not None and edition.FIT else ())
 

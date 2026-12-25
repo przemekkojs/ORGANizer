@@ -38,6 +38,29 @@ def test_excluded_lists_follow_the_table():
     assert all((ROOT / path).exists() for path in [*lite, *controller])
 
 
+def test_the_code_applying_a_correction_goes_with_fit():
+    assert "sound/synth/correction.py" in stage.excluded(EDITIONS["lite"])
+    assert "sound/synth/correction.py" in stage.excluded(EDITIONS["standard"])
+    assert "sound/synth/correction.py" not in stage.excluded(FULL)
+
+
+def test_a_pipe_ignores_a_correction_without_fit(monkeypatch):
+    import numpy as np
+
+    import edition
+    from sound.synth.pipe import build_pipe_data
+
+    loud = tuple((12.0,) + (0.0,) * 31 for _ in range(6))
+
+    def tables(correction):
+        return build_pipe_data(1, "principal", 60, 261.6, 0, 1.0, 48000,
+                               correction=correction).tables
+
+    assert not np.array_equal(tables(loud), tables(None))
+    monkeypatch.setattr(edition, "FIT", False)
+    assert np.array_equal(tables(loud), tables(None))
+
+
 def _module_imports(path: Path):
     """The imports that run when `path` is imported: not those in a function or
     under a condition."""

@@ -1,4 +1,6 @@
 """Voices: add/enable/assign/remove/update and lookup."""
+from dataclasses import replace
+
 import edition
 from organizer.models import SampleVoiceRef, Voice, VoiceType, midi_control_id, voice_sort_key
 from organizer.models.sample_ref import NOISE_ROLES
@@ -7,7 +9,7 @@ from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import required_name
 from sound.spatial import MAX_WIDTH
 from organizer.models.synth_data import clean_correction, clean_overrides
-from organizer.models.synth_fit import NEUTRAL_PARAMS, VoiceFit
+from organizer.models.synth_fit import NEUTRAL_PARAMS, VoiceFit, applied_overrides
 
 
 class VoiceManager:
@@ -135,9 +137,12 @@ class VoiceManager:
         """Store the cleaned synth parameters; the write is deferred (slider edits)."""
         voice = self._voice(voice_id)
         cleaned = clean_overrides(params)
-        if cleaned == voice.synth:
+        if cleaned == applied_overrides(voice):
             return
-        voice.synth = cleaned
+        if voice.fit is not None and not edition.FIT:  # the fit stays as measured
+            voice.fit = replace(voice.fit, previous=cleaned)
+        else:
+            voice.synth = cleaned
         self._ctx.host.save_deferred()
 
     def apply_voice_fit(self, voice_id: int, correction, measured, source: str) -> None:

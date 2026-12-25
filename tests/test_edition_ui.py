@@ -125,6 +125,9 @@ def test_controller_only_has_no_sound_in_the_window(tmp_path, monkeypatch):
         meters.place(2000, 0, 2000)
         meters.grab()  # paints without the sound bars
         assert window.midi_service.driver.host_enabled
+        window.tab_widget.setCurrentWidget(window.console_page)
+        assert _named(window, "console-record-midi") is not None
+        assert _named(window, "console-record-audio") is None  # nothing to record
         assert settings.use_external_host is False  # kept for the next edition
         window._render_all()
     finally:

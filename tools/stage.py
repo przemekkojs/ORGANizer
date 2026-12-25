@@ -35,7 +35,8 @@ _NO_LIBRARY = ("sound/samples.py", "sound/sample_pitch.py",
 _SYNTH = ("sound/synth", "sound/synth_part.py", "sound/voice.py", "sound/pipes.py",
           f"{_DIALOGS}/synth_params_dialog.py")
 _VOICE_PARAMS = (f"{_DIALOGS}/synth_params_dialog.py",)
-_FIT = ("sound/fit", f"{_DIALOGS}/fit_dialog.py", f"{_DIALOGS}/match_character_dialog.py",
+_FIT = ("sound/fit", "sound/synth/correction.py", f"{_DIALOGS}/fit_dialog.py",
+        f"{_DIALOGS}/match_character_dialog.py",
         "organizer/services/fit_session.py", "organizer/services/character_match.py")
 _NO_SOUND = ("organizer/ui/sound_part.py", "native")
 

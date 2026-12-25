@@ -4,6 +4,7 @@ Mixed into MainWindow."""
 
 from pathlib import Path
 
+import edition
 import shiboken6
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QPushButton, QWidget
 
@@ -44,11 +45,14 @@ class RecordControls:
         self.console_transpose = box
         layout.addWidget(box)
         self._record_buttons = {}
-        for name, text, action in (
+        actions = [
             ("console-record-midi", "Record MIDI", self._toggle_midi_recording),
             ("console-play-midi", "Play MIDI", self._toggle_midi_playback),
-            ("console-record-audio", "Record audio", self._toggle_audio_recording),
-        ):
+        ]
+        if edition.sound():  # the built-in engine is what records audio
+            actions.append(
+                ("console-record-audio", "Record audio", self._toggle_audio_recording))
+        for name, text, action in actions:
             button = QPushButton(text)
             button.setObjectName(name)
             button.setCheckable(True)

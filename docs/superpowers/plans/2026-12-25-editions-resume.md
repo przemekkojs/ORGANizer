@@ -19,7 +19,7 @@ Wznowienie: przeczytać ten plik i plan, wziąć pierwsze niezrobione zadanie.
 - [x] 8. Budowanie z kopii roboczej
 - [x] 9. Import i self-test każdej edycji
 - [x] 10. Skrypt wydania i dokumentacja
-- [ ] Przegląd gałęzi i poprawki
+- [x] Przegląd gałęzi i poprawki
 
 ## Decyzje odbiegające od planu
 
@@ -36,3 +36,7 @@ Wznowienie: przeczytać ten plik i plan, wziąć pierwsze niezrobione zadanie.
   w zbudowanym programie.
 - Zadanie 9: self-test sprawdza limit polifonii tylko przez stałą wkompilowaną w silnik; limit głosów
   próbą (w edycjach z syntezą).
+- Po przeglądzie: gotowe instrumenty większe niż limit głosów nie są proponowane (lite: bez Large);
+  bez Fit dopasowany głos gra i edytuje suwaki sprzed dopasowania; kod nakładający korektę wypada z
+  pakietu razem z Fit; bez dźwięku nie ma "Record audio"; `release.ps1` przywraca też
+  `docs/manual/en/version.tex`.

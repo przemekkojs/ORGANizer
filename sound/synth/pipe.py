@@ -7,10 +7,12 @@ from fractions import Fraction
 
 import numpy as np
 
+import edition
+
 from sound.sources import Layer, SynthData
 from sound.synth import layout as L
 from sound.synth import mixture
-from sound.synth.fit_data import Correction, correction_at, key_harmonic_db, upper_db
+from sound.synth.fit_data import Correction
 from sound.synth.variation import pipe_random
 from sound.synth.voicing import (HEADROOM_CENTS, TARGET_RMS, cutoff_gain, level_curve_gain, pitch_tilt,
                                  voicing_for)
@@ -85,18 +87,6 @@ def harmonic_amplitudes(voice_id: int, voice_type: str, note: int, frequency: fl
     return np.array(amps) * scale
 
 
-def _corrected(amps: list[float], correction: Correction, note: int, rank: float) -> list[float]:
-    """``amps`` with the fit applied: a single-rank pipe by its own harmonics, a mixture
-    rank by the harmonics of the key. Applied after normalising, so level changes stay."""
-    row = correction_at(correction, note)
-    if rank:
-        db = [key_harmonic_db(row, rank * n) for n in range(1, len(amps) + 1)]
-    else:
-        above = upper_db(row)
-        db = [row[i] if i < len(row) else above for i in range(len(amps))]
-    return [a * 10.0 ** (d / 20.0) for a, d in zip(amps, db)]
-
-
 def build_pipe_data(voice_id: int, voice_type: str, note: int, frequency: float, rank: int,
                     rank_gain: float, sample_rate: int, quint: float = 0.0,
                     nasal: float = 0.0, correction: Correction | None = None) -> SynthData | None:
@@ -106,8 +96,10 @@ def build_pipe_data(voice_id: int, voice_type: str, note: int, frequency: float,
     v = voicing_for(voice_type)
     amps, phases, scale, rank_gain, rnd = _shape(voice_id, voice_type, note, f0, rank, rank_gain,
                                                  sample_rate, quint, nasal)
-    if correction:
-        amps = _corrected(amps, correction, note, rank)
+    if correction and edition.FIT:
+        from sound.synth.correction import corrected
+
+        amps = corrected(amps, correction, note, rank)
     spec = np.zeros((len(L.BANDS), L.TABLE_LEN // 2 + 1), dtype=np.complex128)
     for b, band in enumerate(L.BANDS):
         if b == len(L.BANDS) - 1:

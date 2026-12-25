@@ -22,6 +22,7 @@ with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as log:
 if os.environ.get("FAKE_FAIL") and os.environ["FAKE_FAIL"] in call:
     sys.exit(1)
 if "build_docs" in call:
+    Path("docs/manual/en/version.tex").write_bytes(Path("organizer/__init__.py").read_bytes())
     Path("docs/manual/ORGANizer-Manual.pdf").write_bytes(b"manual " + Path("organizer/__init__.py").read_bytes())
 if "build_app" in call:
     Path("dist/ORGANizer").mkdir(parents=True, exist_ok=True)
@@ -63,6 +64,8 @@ class Checkout:
         (self.root / "organizer" / "__init__.py").write_bytes(b'__version__ = "0.1.0"\n')
         (self.root / "docs" / "manual").mkdir(parents=True)
         (self.root / "docs" / "manual" / "ORGANizer-Manual.pdf").write_bytes(b"old manual")
+        (self.root / "docs" / "manual" / "en").mkdir()
+        (self.root / "docs" / "manual" / "en" / "version.tex").write_bytes(b"old version")
         (self.root / ".gitignore").write_text("build/\ndist/\n")
         subprocess.run(["git", "init", "-q", "--bare", str(self.origin)], check=True)
         self.git("init", "-q", "-b", "main")
@@ -124,7 +127,8 @@ def test_release_builds_tests_checks_and_pushes_commit_and_tag(checkout):
     assert checkout.origin_subject() == "release: 0.2.0"
     assert checkout.origin_tags() == "v0.2.0"
     released = checkout.git("show", "--name-only", "--format=", "main", cwd=checkout.origin)
-    assert sorted(released.split()) == ["docs/manual/ORGANizer-Manual.pdf", "organizer/__init__.py"]
+    assert sorted(released.split()) == ["docs/manual/ORGANizer-Manual.pdf",
+                                       "docs/manual/en/version.tex", "organizer/__init__.py"]
     assert checkout.git("status", "--porcelain") == ""
 
 

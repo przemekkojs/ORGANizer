@@ -4,7 +4,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QComboBox, QLabel  # noqa: E402
+from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QWidget  # noqa: E402
 
 import edition  # noqa: E402
 from organizer.models import Voice  # noqa: E402
@@ -155,3 +155,28 @@ def test_parameter_dialogs_are_not_imported_until_used():
           "organizer.ui.dialogs.match_character_dialog", "organizer.services.fit_session",
           "organizer.services.character_match", "sound.fit"],
         VOICE_PARAMS=False, FIT=False)
+
+
+def test_without_fit_the_parameters_edit_what_is_heard(tmp_path, monkeypatch):
+    from organizer.ui.dialogs.synth_params_dialog import SynthParamsDialog
+
+    window, _midi = _window(tmp_path)
+    try:
+        organ = window.organ_service
+        keyboard = organ.add_keyboard("Great", "Manual", "")
+        voice = organ.add_voice(keyboard.object_id, "Principal")
+        organ.set_voice_synth(voice.voice_id, {"brightness": 0.9})
+        organ.apply_voice_fit(voice.voice_id, CORRECTION, {"volume_db": 3.0}, "Recorded")
+        stored = dict(voice.synth)
+        monkeypatch.setattr(edition, "FIT", False)
+        dialog = SynthParamsDialog(voice, organ, window.sound_service, window)
+        slider = dialog.findChild(QWidget, "synth-brightness")
+        assert slider.value() == 90  # what plays: the sliders from before the fit
+        assert dialog.findChild(QLabel, "synth-fitted").isHidden()
+        assert dialog.reset_button.isEnabled()
+        slider.setValue(10)
+        assert _sent(voice)[0]["brightness"] == pytest.approx(0.1)
+        assert voice.synth == stored and voice.fit.correction == CORRECTION
+        dialog.close()
+    finally:
+        dispose_window(window)

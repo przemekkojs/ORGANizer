@@ -57,6 +57,7 @@ $ErrorActionPreference = "Continue"
 $Root = Split-Path -Parent $PSScriptRoot
 $VersionFile = Join-Path $Root "organizer\__init__.py"
 $ManualPdf = Join-Path $Root "docs\manual\ORGANizer-Manual.pdf"
+$ManualVersion = Join-Path $Root "docs\manual\en\version.tex"    # written by build_docs.py
 $Tag = "v$Version"
 $CheckDir = "build/release-check"
 
@@ -87,6 +88,7 @@ function Invoke-SelfTest {
 Push-Location $Root
 $original = $null
 $originalManual = $null
+$originalManualVersion = $null
 $committed = $false
 try {
     if ($unknown) { throw "Unknown argument: $($unknown -join ' ')" }
@@ -111,6 +113,7 @@ try {
 
     $original = [IO.File]::ReadAllText($VersionFile)
     $originalManual = [IO.File]::ReadAllBytes($ManualPdf)
+    $originalManualVersion = [IO.File]::ReadAllBytes($ManualVersion)
     Set-Version ($original -replace '__version__ = "[^"]*"', "__version__ = `"$Version`"")
 
     # The cover carries the version, so a new version means a new PDF.
@@ -135,9 +138,9 @@ try {
     if (-not $publish) {
         Write-Host "`nBuilt and checked: $($packages -join ', '). Nothing was committed, tagged or pushed." -ForegroundColor Green
     } else {
-        if (git status --porcelain -- $VersionFile $ManualPdf) {
+        if (git status --porcelain -- $VersionFile $ManualPdf $ManualVersion) {
             Invoke-Step "Commit the version" {
-                git commit --quiet -m "release: $Version" -- $VersionFile $ManualPdf
+                git commit --quiet -m "release: $Version" -- $VersionFile $ManualPdf $ManualVersion
             }
         }
         $committed = $true
@@ -154,6 +157,9 @@ try {
     if ($original -ne $null -and -not $committed) { Set-Version $original }
     if ($originalManual -ne $null -and -not $committed) {
         [IO.File]::WriteAllBytes($ManualPdf, $originalManual)
+    }
+    if ($originalManualVersion -ne $null -and -not $committed) {
+        [IO.File]::WriteAllBytes($ManualVersion, $originalManualVersion)
     }
     Pop-Location
 }

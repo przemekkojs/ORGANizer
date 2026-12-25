@@ -104,3 +104,18 @@ def test_models_import_without_the_synthesizer():
                        "channel": 1, "voice_ids": [1]}]})
     assert state.voices[1].synth == {"brightness": 0.7}
     """, ["sound.synth", "sound.synth_part"], SYNTH=False, VOICE_PARAMS=False, FIT=False)
+
+
+@pytest.mark.parametrize("name", ["lite", "standard", "full"])
+def test_every_offered_template_can_be_created(tmp_path, monkeypatch, name):
+    from organizer.services import templates
+    from organizer.services.organ_service import OrganService
+    from tools import editions
+
+    chosen = editions.load()[name]
+    monkeypatch.setattr(edition, "MAX_VOICES", chosen.max_voices)
+    offered = templates.load_templates()
+    assert offered
+    organ = OrganService(tmp_path / "organizer.json")
+    for template in offered:
+        organ.create_profile_from_plan(template.name, template.plan())
