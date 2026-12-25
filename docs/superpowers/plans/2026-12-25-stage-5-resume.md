@@ -62,3 +62,18 @@ Code-signing certificate (design, not part of the tasks).
 ## How to resume
 
 Read this file and the plan, `git log main..HEAD`; build the engine with `python tools/build_engine.py`.
+
+## Tasks 4-5 (second run)
+
+Branch: `claude/clever-ishizaka-780fe2` (from main de39279; not merged, not pushed).
+
+Owner decisions (2026-12-25): the second window is the other half of the console; see the spec,
+"Second console window". A screen-configuration screen is a later idea, not to be implemented.
+
+- [x] Spec and plan updated.
+- [ ] Task 4, `ConsoleView`.
+- [ ] Task 5, second window.
+- [ ] Full `python -m pytest`, `CLAUDE.md`.
+
+How to resume: read the spec section and tasks 4-5 of the plan, `git log main..HEAD`,
+`python tools/build_engine.py`.
