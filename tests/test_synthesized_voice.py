@@ -55,7 +55,7 @@ def test_the_menu_of_a_synthesized_voice(win):  # noqa: F811
         "Assign MIDI...", "Synthesized", "Sample voice...", "Noise role"]
     win._set_synthesized(voice, True)
     assert voice.synthesized is True
-    assert win._voice_menu_actions(voice) == ["Assign MIDI...", "Synthesized", "Parameters..."]
+    assert win._voice_menu_actions(voice) == ["Assign MIDI...", "Synthesized", "Parameters...", "Match to sample set..."]
     win._set_synthesized(voice, False)
     assert "Sample voice..." in win._voice_menu_actions(voice)
 

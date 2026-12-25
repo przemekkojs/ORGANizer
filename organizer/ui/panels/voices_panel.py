@@ -232,7 +232,7 @@ class VoicesPanel:
         actions = ["Assign MIDI..."]
         if self.sound_service.engine_mode == "sampler":
             if voice.synthesized:
-                actions.extend(("Synthesized", "Parameters..."))
+                actions.extend(("Synthesized", "Parameters...", "Match to sample set..."))
                 return actions
             if voice.noise_role is None:
                 actions.append("Synthesized")
@@ -269,6 +269,8 @@ class VoicesPanel:
                 midi_control_id("voice", voice.voice_id), voice_label(voice))
         elif chosen.text() == "Synthesized":
             self._set_synthesized(voice, not voice.synthesized)
+        elif chosen.text() == "Match to sample set...":
+            self._open_match(voice)
         elif chosen.text() == "Parameters...":
             self._open_synth_params(voice)
         else:
@@ -315,6 +317,14 @@ class VoicesPanel:
         from organizer.ui.dialogs.fit_dialog import FitDialog
         root, _limit = self._sampler_preferences()
         FitDialog(voice, self.organ_service, self.sound_service, root, parent).exec()
+        parameters = self._synth_dialogs.get(voice.voice_id)
+        if parameters is not None:
+            parameters.reload()
+
+    def _open_match(self, voice: Voice) -> None:
+        from organizer.ui.dialogs.match_character_dialog import MatchCharacterDialog
+        root, _limit = self._sampler_preferences()
+        MatchCharacterDialog(voice, self.organ_service, self.sound_service, root, self).exec()
         parameters = self._synth_dialogs.get(voice.voice_id)
         if parameters is not None:
             parameters.reload()

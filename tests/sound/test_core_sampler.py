@@ -296,7 +296,7 @@ def test_offsets_outside_the_compass_are_ignored(rig):
 
 
 def synthesized(vid=2, sample=None, cls=VoiceAdded, **kwargs):
-    return cls(vid, f"V{vid}", "gamba", "8", sample, synthesized=True, **kwargs)
+    return cls(vid, f"V{vid}", "string", "8", sample, synthesized=True, **kwargs)
 
 
 def hybrid(sample=None, **kwargs):
@@ -366,7 +366,7 @@ def test_clearing_the_flag_loads_the_samples_again(rig):
     rig.handle(hybrid(sample=A), NoteEvent(1, 60, True))
     rig.core.flush_pending()
     rig.mixer.calls.clear()
-    rig.handle(VoiceChanged(2, "V2", "gamba", "8", A))
+    rig.handle(VoiceChanged(2, "V2", "string", "8", A))
     assert ("off", ("GO", 2, 60)) in rig.mixer.calls
     rig.core.flush_pending()
     assert set(rig.loader.jobs[-1].voices) == {1, 2}
