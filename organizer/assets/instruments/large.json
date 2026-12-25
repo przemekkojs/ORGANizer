@@ -1,0 +1,49 @@
+{
+  "name": "Large",
+  "keyboards": [
+    {"name": "Pedal", "type": "Pedal", "voices": [
+      ["Untersatz", "flute", "32"],
+      ["Contrabass", "string", "16"],
+      ["Subbass", "flute", "16"],
+      ["Octavbass", "principal", "8"],
+      ["Choralbass", "principal", "4"],
+      ["Posaune", "reed", "16"],
+      ["Trompete", "reed", "8"]
+    ]},
+    {"name": "Great", "type": "Manual", "voices": [
+      ["Principal", "principal", "16"],
+      ["Principal", "principal", "8"],
+      ["Hohlflöte", "flute", "8"],
+      ["Gamba", "string", "8"],
+      ["Octave", "principal", "4"],
+      ["Flöte", "flute", "4"],
+      ["Quinte", "principal", "2 2/3"],
+      ["Octave", "principal", "2"],
+      ["Cornett III", "mixture", "2 2/3"],
+      ["Mixtur IV", "mixture", "2"],
+      ["Trompette", "reed", "8"]
+    ]},
+    {"name": "Swell", "type": "Manual", "swell": "Swell", "tremolo_rate_hz": 6.0, "voices": [
+      ["Bourdon", "flute", "16"],
+      ["Diapason", "principal", "8"],
+      ["Gedackt", "flute", "8"],
+      ["Salicional", "string", "8"],
+      ["Vox Celeste", "string", "8"],
+      ["Principal", "principal", "4"],
+      ["Traversflöte", "flute", "4"],
+      ["Flöte", "flute", "2"],
+      ["Scharf III", "mixture", "1"],
+      ["Trompette harmonique", "reed", "8"],
+      ["Oboe", "reed", "8"]
+    ]},
+    {"name": "Positive", "type": "Manual", "voices": [
+      ["Gedackt", "flute", "8"],
+      ["Principal", "principal", "4"],
+      ["Flöte", "flute", "4"],
+      ["Octave", "principal", "2"],
+      ["Quinte", "principal", "1 1/3"],
+      ["Cymbel III", "mixture", "2/3"],
+      ["Krummhorn", "reed", "8"]
+    ]}
+  ]
+}

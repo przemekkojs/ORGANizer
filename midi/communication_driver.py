@@ -80,6 +80,11 @@ class MidiCommunicationDriver(MidiDriver):
         ] = queue.Queue(
             maxsize=output_queue_size
         )
+        # False: the two host ports are never opened (no external program).
+        self.host_enabled = True
+        self._host_lock = threading.Lock()
+        # True: device input only reaches listeners (a setup wizard is open).
+        self.input_capture = False
         self._input_overflow_count = 0
         self._output_overflow_count = 0
         # Counters are bumped from rtmidi, input and caller threads.
@@ -192,7 +197,9 @@ class MidiCommunicationDriver(MidiDriver):
         # Nothing queued before/while stopped survives a restart.
         self._drain(self._input_queue)
         self._drain(self._output_queue)
-        self._connect_virtual_ports()
+        with self._host_lock:
+            if self.host_enabled:
+                self._connect_virtual_ports()
         input_thread = threading.Thread(
             target=self._input_loop, name=self.input_thread_name, daemon=True
         )
@@ -277,6 +284,34 @@ class MidiCommunicationDriver(MidiDriver):
                 return
 
     # -- ports ----------------------------------------------------------
+
+    def set_host_enabled(self, enabled: bool) -> bool:
+        """Use the host ports or not; a running driver opens or closes them at
+        once. True when the setting changed."""
+        enabled = bool(enabled)
+        with self._host_lock:
+            if enabled == self.host_enabled:
+                return False
+            self.host_enabled = enabled
+            if not enabled:
+                self._close_virtual_ports()
+            elif self.running:
+                self._connect_virtual_ports()
+        return True
+
+    def _close_virtual_ports(self) -> None:
+        with self._lock:
+            virtual_input = self._virtual_input
+            self._virtual_input = None
+            self._virtual_input_available = False
+            self._virtual_output_available = False
+            self._virtual_backend_name = None
+            self._virtual_midi_error = None
+        MidiDevice._close_port(virtual_input, cancel_callback=True)
+        with self._virtual_output_lock:
+            virtual_output = self._virtual_output
+            self._virtual_output = None
+        MidiDevice._close_port(virtual_output)
 
     def _connect_virtual_ports(self) -> None:
         errors: list[str] = []
@@ -484,6 +519,11 @@ class MidiCommunicationDriver(MidiDriver):
 
     def _dispatch_device_message(self, device: MidiDevice, packet: list[int]) -> None:
         device._notify_received(packet)
+        if self.input_capture and not (
+            packet[0] & 0xF0 == 0x80
+            or packet[0] & 0xF0 == 0x90 and packet[-1] == 0
+        ):
+            return  # a note off still passes: nothing may stick
         try:
             if self._confirm_from_device(device, packet):
                 return

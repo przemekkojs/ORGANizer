@@ -1,0 +1,23 @@
+{
+  "name": "Small",
+  "keyboards": [
+    {"name": "Pedal", "type": "Pedal", "voices": [
+      ["Subbass", "flute", "16"],
+      ["Octavbass", "principal", "8"],
+      ["Choralbass", "principal", "4"]
+    ]},
+    {"name": "Great", "type": "Manual", "voices": [
+      ["Principal", "principal", "8"],
+      ["Gedackt", "flute", "8"],
+      ["Octave", "principal", "4"],
+      ["Superoctave", "principal", "2"],
+      ["Mixtur IV", "mixture", "2"]
+    ]},
+    {"name": "Swell", "type": "Manual", "swell": "Swell", "tremolo_rate_hz": 6.0, "voices": [
+      ["Salicional", "string", "8"],
+      ["Gedackt", "flute", "8"],
+      ["Flöte", "flute", "4"],
+      ["Oboe", "reed", "8"]
+    ]}
+  ]
+}

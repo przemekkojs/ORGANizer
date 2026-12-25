@@ -120,6 +120,9 @@ Other keyword arguments go to `MidiDriver`. The driver reports a missing port
 in `virtual_midi_status` (`input_port`, `output_port`, `running`) and
 `virtual_midi_error`, and continues with the port that exists.
 
+`driver.set_host_enabled(False)` keeps both ports closed (no error is
+recorded); a running driver closes or reopens them at once.
+
 ### Confirmation API
 
 - `set_control_confirmers(resolver)`: `resolver(ControlKey) -> set[str]` returns

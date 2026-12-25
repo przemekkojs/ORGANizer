@@ -307,7 +307,8 @@ class OrganService:
         return self._profiles.create_empty_profile(name)
 
     def create_profile_from_plan(self, name: str, plan) -> str:
-        """A Sampler profile from an import; rolled back as a whole on failure."""
+        """A profile from a plan (import or ready instrument); rolled back as a
+        whole on failure."""
         from organizer.services.organ_components.instrument_import import InstrumentImporter
 
         return InstrumentImporter(self).create(name, plan)

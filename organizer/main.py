@@ -1,10 +1,12 @@
 # LOG: import logging
 import sys
 import time
+from pathlib import Path
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
+from organizer.services.host_default import resolve_external_host
 from organizer.ui.main_window import MainWindow
 from organizer.ui.theming.bootstrap import install_theme
 from organizer.ui.splash import SplashWindow
@@ -37,6 +39,8 @@ def main() -> int:
     application.setApplicationName("ORGANizer")
     application.setOrganizationName("ORGANizer")
     settings = UiSettings()
+    # Before anything writes to the configuration folder.
+    resolve_external_host(settings, Path.home() / ".organizer")
     install_theme(application, settings)  # before any widget is created
     splash = SplashWindow()
     splash.show_centered()
@@ -46,6 +50,7 @@ def main() -> int:
     dismiss_splash_on_engine_start(window.sound_service, splash)
     remaining_ms = max(0, int((SPLASH_MIN_SECONDS - (time.monotonic() - started)) * 1000))
     QTimer.singleShot(remaining_ms, splash.dismiss)
+    QTimer.singleShot(remaining_ms + 200, window.offer_setup_wizard)
     return application.exec()
 
 

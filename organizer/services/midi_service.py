@@ -306,8 +306,23 @@ class MidiService(QObject):
         return self._endpoints.is_output_connected(device_id)
 
     def host_available(self) -> bool:
-        """The virtual host (Hauptwerk) ports opened without error."""
-        return not self.driver.virtual_midi_error
+        """The virtual host (Hauptwerk) ports are in use and opened without
+        error."""
+        return self.driver.host_enabled and not self.driver.virtual_midi_error
+
+    def set_host_enabled(self, enabled: bool) -> None:
+        """Use an external organ program or not (Preferences). Off: its ports
+        stay closed and every change applies model-only."""
+        if not self.driver.set_host_enabled(enabled):
+            return
+        if enabled and self.driver.running:
+            if self.driver.virtual_midi_error:
+                self.error_occurred.emit(self.driver.virtual_midi_error)
+                self.virtual_midi_unavailable.emit(self.driver.virtual_midi_error)
+            else:
+                self._startup_couplers_sent = False
+                self._send_startup_couplers()  # the program learns the state
+        self.devices_changed.emit()
 
     def missing_host_ports(self) -> tuple[str, ...]:
         """Names of the loopMIDI host ports that did not open."""
@@ -560,7 +575,8 @@ class MidiService(QObject):
             device_has_output=self._device_has_output,
             routes_signature=lambda: tuple(sorted(self.driver.assignments.items())),
             host_available=self.host_available,
-            host_optional=lambda: self._local_sound(),
+            host_optional=lambda: (
+                not self.driver.host_enabled or self._local_sound()),
             parent=self,
         )
         adapter.midi_error.connect(self.error_occurred.emit)
@@ -688,10 +704,19 @@ class MidiService(QObject):
             return  # the host ports are down: nothing to tell
         engine.send_unconfirmed(voice_key(voice_id), 0, {"host"})
 
+    def set_input_capture(self, active: bool) -> None:
+        """While on, what devices send is heard by scans only: it plays
+        nothing, operates nothing and reaches no host."""
+        if not active:
+            self.poll_messages()  # drop what was queued meanwhile
+        self.driver.input_capture = bool(active)
+
     def poll_messages(self) -> None:
         self._feedback.refresh_filter()  # catches pruned or replaced assignments
         for device in tuple(self._devices.values()):
             for message in device.get_messages():
+                if self.driver.input_capture:
+                    continue
                 self._emit_assignment_message(device.device_id, message)
                 self.message_received.emit(device.device_id, message)
         self._switch_output.sync()

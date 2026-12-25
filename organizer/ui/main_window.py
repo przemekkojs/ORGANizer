@@ -90,6 +90,8 @@ class MainWindow(
         )
         # With the built-in engine playing, registers work without Hauptwerk.
         self.midi_service.set_local_sound(self.sound_service.plays_locally)
+        if ui_settings is not None and ui_settings.use_external_host is False:
+            self.midi_service.set_host_enabled(False)  # before MIDI starts
         # Audio output device names for the Engine tab (lazy, injectable).
         self._device_lister = device_lister or list_output_devices
         self.setWindowTitle("ORGANizer")
@@ -229,6 +231,13 @@ class MainWindow(
         )
         for button in (self.create_from_samples_button, self.import_library_button):
             sample_actions.addWidget(button)
+        self.create_from_template_button = QPushButton("Create from template")
+        self.create_from_template_button.setObjectName("profile-from-template")
+        self.create_from_template_button.setToolTip(
+            "A ready synthesizer instrument as a new profile.")
+        self.create_from_template_button.clicked.connect(
+            lambda _checked=False: self._create_from_template())
+        sample_actions.addWidget(self.create_from_template_button)
         sample_actions.addStretch(1)
         instrument_layout.addLayout(sample_actions)
         self.profile_error_label = QLabel()
@@ -320,6 +329,9 @@ class MainWindow(
         rescan_action = QAction("Rescan MIDI devices", self)
         rescan_action.triggered.connect(self.midi_service.rescan)
         midi_menu.addAction(rescan_action)
+        wizard_action = QAction("Setup wizard...", self)
+        wizard_action.triggered.connect(lambda _checked=False: self._run_setup_wizard())
+        midi_menu.addAction(wizard_action)
         manage_devices_action = QAction("Manage MIDI Device Endpoints...", self)
         manage_devices_action.triggered.connect(self._manage_midi_devices)
         midi_menu.addAction(manage_devices_action)
@@ -430,6 +442,8 @@ class MainWindow(
         before = self._ui_settings.register_button_size
         PreferencesDialog(current_theme_manager(), self._ui_settings, self).exec()
         self.sound_service.sync_sampler_config()  # library folder / RAM limit
+        self.midi_service.set_host_enabled(
+            self._ui_settings.use_external_host is not False)
         if self._ui_settings.register_button_size is not before:
             with busy(self, "Changing button size..."):
                 self._apply_register_button_size()

@@ -1,4 +1,4 @@
-"""Build a Sampler profile from an ``InstrumentPlan`` (all or nothing)."""
+"""Build a profile from an ``InstrumentPlan`` (all or nothing)."""
 from __future__ import annotations
 
 from organizer.models import UNASSIGNED_DEVICE, OrganState, VoiceType
@@ -20,20 +20,24 @@ class InstrumentImporter:
             for index, planned in enumerate(plan.keyboards):
                 keyboard = organ.add_keyboard(
                     planned.name, planned.keyboard_type, UNASSIGNED_DEVICE)
+                if planned.keyboard_input is not None:
+                    organ.set_keyboard_inputs(
+                        keyboard.object_id, [planned.keyboard_input])
                 for voice in planned.voices:
                     created = organ.add_voice(
                         keyboard.object_id, voice.name, VoiceType(voice.voice_type),
                         voice.footage, voice.anches)
-                    organ.set_voice_sample(
-                        created.voice_id,
-                        SampleVoiceRef(voice.library_voice_id, voice.rel_path))
+                    if voice.library_voice_id:
+                        organ.set_voice_sample(
+                            created.voice_id,
+                            SampleVoiceRef(voice.library_voice_id, voice.rel_path))
                 if planned.swell_name:
                     swell = organ.add_controller(
                         "Swell", planned.swell_name, UNASSIGNED_DEVICE, 11 + index)
                     organ.set_keyboard_swell(keyboard.object_id, swell.object_id)
                 if planned.tremolo_rate_hz is not None:
                     organ.set_tremolo_rate(keyboard.object_id, planned.tremolo_rate_hz)
-            organ.set_engine_mode("sampler")
+            organ.set_engine_mode(plan.engine_mode)
             organ.set_tuning(plan.tuning_a4, plan.temperament)
             organ.save_profile()
             return new_id

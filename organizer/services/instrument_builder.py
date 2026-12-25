@@ -1,11 +1,15 @@
-"""Turn an import into a plan for a new Sampler profile (Qt-free)."""
+"""Plans for new profiles, and the plan of an import (Qt-free)."""
 from __future__ import annotations
 
 import math
 import re
 from dataclasses import dataclass
 
-from organizer.models import MAX_ORGAN_KEYBOARDS, TREMOLO_RATE_RANGE
+from organizer.models import (
+    MAX_ORGAN_KEYBOARDS,
+    TREMOLO_RATE_RANGE,
+    KeyboardInput,
+)
 from organizer.models.engine_options import MAX_TUNING_A4, MIN_TUNING_A4
 from voicelib.worker_protocol import PreviewSummary, ReportSummary
 
@@ -21,8 +25,8 @@ class PlannedVoice:
     voice_type: str
     footage: str | None
     anches: bool
-    library_voice_id: str
-    rel_path: str
+    library_voice_id: str = ""  # empty: a synthesizer voice
+    rel_path: str = ""
 
 
 @dataclass(frozen=True)
@@ -33,6 +37,7 @@ class PlannedKeyboard:
     voices: tuple[PlannedVoice, ...]
     swell_name: str | None
     tremolo_rate_hz: float | None
+    keyboard_input: KeyboardInput | None = None
 
 
 @dataclass(frozen=True)
@@ -41,6 +46,7 @@ class InstrumentPlan:
     tuning_a4: float
     temperament: str
     notes: tuple[str, ...]
+    engine_mode: str = "sampler"
 
 
 def _is_pedal(keyboard) -> bool:
