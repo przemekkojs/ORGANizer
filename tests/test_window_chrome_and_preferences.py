@@ -383,7 +383,7 @@ def test_main_window_has_meters_in_menu_bar_and_they_do_not_overlap_menus(themed
     _, settings = themed
     window, midi = _make_window(app, tmp_path, settings)
     try:
-        window.resize(1180, 700)
+        window.resize(1280, 700)  # offscreen fonts make the menus wide
         app.processEvents()
         meters = window._chrome.meters
         assert meters.parent() is window.menuBar()
@@ -432,7 +432,7 @@ def test_meter_tooltips_per_bar_and_filter(themed, app, tmp_path):
     _, settings = themed
     window, midi = _make_window(app, tmp_path, settings)
     try:
-        window.resize(1180, 700)
+        window.resize(1280, 700)  # offscreen fonts make the menus wide
         app.processEvents()
         chrome = window._chrome
         meters = chrome.meters
