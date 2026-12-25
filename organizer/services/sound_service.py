@@ -45,7 +45,6 @@ from voicelib.reverbs import ReverbLibrary
 
 from organizer.models.engine_options import effective_engine_mode, read_temperament, read_tuning_a4
 import edition
-from sound.synth.presets import effective_params
 from sound.protocol import (
     STREAM_STOPPED,
     AudioConfigChanged,
@@ -205,16 +204,33 @@ def _capped(settings: SoundSettings) -> SoundSettings:
                                                edition.MAX_POLYPHONY))
 
 
+def _voicing(voice) -> tuple[dict, tuple]:
+    """The synth parameters and fit correction this edition applies. What it
+    may not apply stays stored: editing the profile unlocks nothing."""
+    if not edition.SYNTH:
+        return {}, ()
+    from sound.synth.presets import effective_params
+
+    fit = voice.fit
+    hand = voice.synth
+    if fit is not None and not edition.FIT:
+        hand = fit.previous  # the sliders from before the fit
+    if not edition.VOICE_PARAMS:
+        hand = {}
+    return (effective_params(voice.name, voice.voice_type.value, None, hand),
+            fit.correction if fit is not None and edition.FIT else ())
+
+
 def _voice_message(cls, voice):
     ref = voice.sample
     sample = (VoiceSample(ref.library_voice_id, ref.rel_path, float(ref.volume_db),
                           float(ref.cents), ref.release_ms, ref.notes)
               if ref is not None else None)
-    synth = effective_params(voice.name, voice.voice_type.value, None, voice.synth)
+    synth, correction = _voicing(voice)
     return cls(voice.voice_id, voice.name, voice.voice_type.value, voice.footage,
                synth=tuple(sorted(synth.items())), sample=sample,
                width=voice.width,
-               correction=voice.fit.correction if voice.fit else (),
+               correction=correction,
                noise_role=voice.noise_role,
                synthesized=voice.synthesized)
 

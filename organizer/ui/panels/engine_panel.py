@@ -33,8 +33,8 @@ from organizer.models.engine_options import (
     DEFAULT_TUNING_A4,
     MAX_TUNING_A4,
     MIN_TUNING_A4,
-    SELECTABLE_ENGINE_MODES,
     SELECTABLE_TEMPERAMENTS,
+    selectable_modes,
 )
 from organizer.ui.dialogs.busy_dialog import busy, paint_now
 from organizer.ui.dialogs.engine_startup_dialog import EngineStartupDialog
@@ -52,7 +52,8 @@ from organizer.ui.widgets.safe_inputs import SafeComboBox, SafeDoubleSpinBox, Sa
 DEFAULT_DEVICE = "Default"
 _NOT_YET = "Not available yet: arrives with the new sound engine."
 _MODE_LABELS = (("Synthesizer", "synth"), ("Sampler", "sampler"), ("Off", "off"))
-_SAMPLER_LATER = "Arrives with the sampler."
+_ABSENT_MODE = {"synth": "This edition has no synthesizer.",
+                "sampler": "This edition has no sampler."}
 _SAMPLED_ONLY = "Only for sampled voices."
 _TEMPERAMENT_LABELS = (
     ("Equal", "equal"),
@@ -220,8 +221,10 @@ class EnginePanel:
         """Per-profile engine mode and tuning (sample memory: not yet)."""
         self.engine_mode = SafeComboBox()
         self.engine_mode.setObjectName("engine-mode")
+        modes = selectable_modes()
         for label, value in _MODE_LABELS:
-            self.engine_mode.addItem(label, value)
+            if value in modes:
+                self.engine_mode.addItem(label, value)
         form.addRow("Simulation:", self.engine_mode)
 
         self.engine_tuning = SafeDoubleSpinBox()
@@ -298,12 +301,11 @@ class EnginePanel:
             widget.blockSignals(True)
         try:
             self._engine_enable_items(
-                self.engine_mode, SELECTABLE_ENGINE_MODES, _SAMPLER_LATER)
-            self._engine_enable_items(
                 self.engine_temperament,
                 SELECTABLE_TEMPERAMENTS[state.engine_mode], _SAMPLED_ONLY)
+            # -1 (nothing chosen): the stored mode is not in this edition.
             self.engine_mode.setCurrentIndex(
-                max(self.engine_mode.findData(state.engine_mode), 0))
+                self.engine_mode.findData(state.engine_mode))
             self.engine_tuning.setValue(state.tuning_a4)
             self.engine_temperament.setCurrentIndex(
                 max(self.engine_temperament.findData(state.temperament), 0))
@@ -537,6 +539,8 @@ class EnginePanel:
     # ---- widget -> profile -----------------------------------------------
     def _engine_mode_changed(self, _index: int) -> None:
         mode = self.engine_mode.currentData()
+        if mode is None:
+            return
         # Turning on has its own popup; turning off waits for the process to end.
         message = "Stopping the sound engine..." if mode == "off" else "Changing mode..."
         with busy(self, message):
@@ -582,6 +586,9 @@ class EnginePanel:
             text = f"Error: {self._engine_error_text}"
         if self.sound_service.engine_mode == "off":
             text = "Off for this profile"
+            stored = self.organ_service.state.engine_mode
+            if stored not in selectable_modes():
+                text = _ABSENT_MODE.get(stored, text)
         self.engine_status.setText(text)
         self.engine_status.setProperty("state", status)
         style = self.engine_status.style()

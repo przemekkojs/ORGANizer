@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QIcon, QKeySequence, QShortcut
@@ -41,7 +42,6 @@ from organizer.ui.widgets.console_toggle import GroupSwitchTile
 from organizer.ui.about_page import AboutPage
 from organizer.ui.render_scope import PANEL_TAB_KEYS, DirtyTracker, Panel
 from organizer.ui.dialogs.midi_assignment_dialog import MidiAssignmentDialog
-from organizer.ui.dialogs.synth_params_dialog import SynthParamsDialog
 from organizer.ui.dialogs.tremolo_params_dialog import TremoloParamsDialog
 from organizer.ui.panels.import_flow import ImportFlow
 from organizer.ui.panels.voices_panel import VoicesPanel
@@ -57,6 +57,9 @@ from organizer.ui.panels.record_controls import RecordControls
 from organizer.ui.panels.engine_panel import EnginePanel
 from sound.devices import list_output_devices
 from organizer.ui.widgets.safe_inputs import SafeComboBox
+
+if TYPE_CHECKING:
+    from organizer.ui.dialogs.synth_params_dialog import SynthParamsDialog
 
 
 class MainWindow(
