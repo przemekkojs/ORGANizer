@@ -37,23 +37,26 @@ import traceback
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from multiprocessing.connection import Connection
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
 
+import edition
 from sound.core import SoundEngineCore
 from sound.devices import (
     list_output_devices, resolve_output_device, wasapi_default_output,
 )
 from sound.native import create_engine
 from sound.native_mixer import NativeMixer
-from sound.sample_loader import SampleLoader
 from sound.protocol import (
     STREAM_STOPPED, AudioConfigChanged, Failed, Ready, RecordStart, RecordStatus,
     RecordStop, SettingsChanged, Shutdown, Stage, Stats, StreamStatus,
 )
 from sound.recording import WavRecorder
 from sound.settings import DRIVER_WASAPI_EXCLUSIVE, SoundSettings
+
+if TYPE_CHECKING:
+    from sound.sample_loader import SampleLoader
 
 STATS_INTERVAL = 0.25
 IDLE_PUMP_FRAMES = 256
@@ -215,7 +218,10 @@ class _SoundProcess:
             self._engine = engine = self._engine_factory(int(s.sample_rate),
                                                          int(s.max_polyphony))
             self._send(Stage("Loading sound engine", 0.3))
-            self._loader = SampleLoader(engine, self._events.put, self._report)
+            if edition.SAMPLER:
+                from sound import sampler_part
+                self._loader = sampler_part.SampleLoader(engine, self._events.put,
+                                                         self._report)
             self._core = SoundEngineCore(
                 lambda rate, polyphony: NativeMixer(engine, rate, polyphony),
                 sampler=self._loader, report=self._report)

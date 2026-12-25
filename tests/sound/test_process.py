@@ -770,9 +770,9 @@ def test_idle_pump_frees_loader_sources_while_the_stream_is_closed(harness, mini
 
 def test_shutdown_stops_the_loader_before_closing_the_engine(harness, monkeypatch):
     order = []
-    from sound import process as process_module
+    from sound import sampler_part
 
-    class RecordingSampleLoader(process_module.SampleLoader):
+    class RecordingSampleLoader(sampler_part.SampleLoader):
         def stop(self, timeout=2.0):
             order.append("loader.stop")
             super().stop(timeout)
@@ -782,7 +782,7 @@ def test_shutdown_stops_the_loader_before_closing_the_engine(harness, monkeypatc
             order.append("engine.close")
             super().close()
 
-    monkeypatch.setattr(process_module, "SampleLoader", RecordingSampleLoader)
+    monkeypatch.setattr(sampler_part, "SampleLoader", RecordingSampleLoader)
     h = harness(engine_class=RecordingEngine)
     h.ready()
     h.stop()
