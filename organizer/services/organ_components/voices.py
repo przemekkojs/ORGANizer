@@ -178,7 +178,20 @@ class VoiceManager:
             raise ValueError(f"noise role must be one of {NOISE_ROLES} or None")
         if voice.noise_role == role:
             return
+        if role is not None and voice.synthesized:
+            raise ValueError("A synthesized voice cannot be a noise.")
         voice.noise_role = role
+        self._ctx.host.save_profile_deferred()
+
+    def set_voice_synthesized(self, voice_id: int, synthesized: bool) -> None:
+        """Sampler mode: the synth plays the voice; its sample stays stored."""
+        voice = self._voice(voice_id)
+        synthesized = bool(synthesized)
+        if voice.synthesized == synthesized:
+            return
+        if synthesized and voice.noise_role is not None:
+            raise ValueError("A noise voice cannot be synthesized.")
+        voice.synthesized = synthesized
         self._ctx.host.save_profile_deferred()
 
     def set_voice_enabled(self, voice_id: int, enabled: bool) -> bool:

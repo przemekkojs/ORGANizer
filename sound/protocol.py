@@ -29,6 +29,7 @@ class VoiceAdded:
     width: int = 0  # -100..100: how far the pipes stand apart (sound.spatial)
     correction: tuple = ()  # sound.synth.fit_data.Correction; () = not fitted
     noise_role: str | None = None  # "blower" | "stop" | "key": a noise, not a pipe
+    synthesized: bool = False  # sampler mode: the synth plays it
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,7 @@ class VoiceChanged:
     width: int = 0  # -100..100: how far the pipes stand apart (sound.spatial)
     correction: tuple = ()  # sound.synth.fit_data.Correction; () = not fitted
     noise_role: str | None = None  # "blower" | "stop" | "key": a noise, not a pipe
+    synthesized: bool = False  # sampler mode: the synth plays it
 
 
 @dataclass(frozen=True)
