@@ -109,6 +109,14 @@ Rules for readers:
   reader's raises `VoiceFormatError` (the voice is listed as broken). The
   version changes only for a semantic change.
 
+- `loops` (only with more than one) lists up to 8 loops of an attack, by position; `loop`
+  stays the longest of them and the frames kept reach the end of the last one.
+- `tremmed` (`{"attack", "release"}`, optional per layer) is the same pipe recorded with the
+  tremulant running, from a rank named "tremmed" (`ImportChoices.tremmed`).
+- `noise_role` (voice, `"blower"` | `"stop"` | `"key"`) marks a noise voice made of noise ranks
+  (`organ/noises.py`): its "release" is the sound of the key or knob going back. A key noise
+  voice has one key per keyboard key. Its stop id is negative.
+
 ## Tuning
 
 `source_tuning` is the tuning the set was recorded in: `a4_hz` and 12 offsets in

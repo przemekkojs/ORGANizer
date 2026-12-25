@@ -46,6 +46,9 @@ pub struct SampleParts<'a> {
     pub attack: &'a [f32],
     pub loop_range: Option<(usize, usize)>,
     pub loop_xfade: usize,
+    /// (start, end, crossfade) of every loop; used instead of `loop_range`
+    /// when there are two or more.
+    pub loops: &'a [(usize, usize, usize)],
     /// The release of the longest hold.
     pub release: Option<&'a [f32]>,
     /// Releases of shorter holds, ascending; used only beside `release`.
@@ -63,6 +66,17 @@ struct Segment {
     len: u32,
 }
 
+/// One of several loops: its last frames, crossfaded towards the frames before
+/// its start, live in a segment of their own, so loops may overlap.
+#[derive(Clone, Copy)]
+struct Loop {
+    start: f64,
+    end: f64,
+    /// From here on the tail is read instead of the attack.
+    fade_from: f64,
+    tail: Segment,
+}
+
 /// One recorded release and how it is entered.
 struct Release {
     seg: Segment,
@@ -77,10 +91,23 @@ pub struct SampleSource {
     storage: Storage,
     attack: Segment,
     loop_range: Option<(f64, f64)>,
+    /// Empty unless there are two or more.
+    loops: Vec<Loop>,
     release: Option<Release>,
     /// (longest hold in ms, release), ascending.
     short: Vec<(f32, Release)>,
     attack_peak: f32,
+}
+
+/// xorshift32 on the bits kept in `aux[2]`.
+#[inline(always)]
+fn next_random(v: &mut VoiceState) -> u32 {
+    let mut x = v.aux[2].to_bits();
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    v.aux[2] = f32::from_bits(x);
+    x
 }
 
 /// Duplicates mono frames to stereo (or leaves the data as it is).
@@ -208,14 +235,23 @@ pub fn build_sample(parts: &SampleParts) -> Result<(SampleSource, LockOutcome), 
     }
     let na = parts.attack.len() / ch;
     let mut attack = parts.attack.to_vec();
-    let mut loop_range = parts.loop_range;
+    let several: &[(usize, usize, usize)] = if parts.loops.len() > 1 { parts.loops } else { &[] };
+    if several.iter().any(|&(ls, le, _)| le <= ls || le > na) {
+        return Err(SampleError::Format("bad loop range".into()));
+    }
+    // With several, the longest one stands for the loop where one is wanted.
+    let loop_range = several
+        .iter()
+        .map(|&(ls, le, _)| (ls, le))
+        .max_by_key(|&(ls, le)| le - ls)
+        .or(parts.loop_range);
     if let Some((ls, le)) = loop_range {
         if le <= ls || le > na {
             return Err(SampleError::Format("bad loop range".into()));
         }
     }
-    // Loop crossfade bake.
-    if let Some((ls, le)) = loop_range {
+    // Loop crossfade bake (several loops keep the attack as recorded).
+    if let Some((ls, le)) = loop_range.filter(|_| several.is_empty()) {
         let n = parts.loop_xfade.min(ls).min((le - ls) / 2);
         for i in 0..n {
             let g = (i + 1) as f32 / n as f32;
@@ -243,7 +279,17 @@ pub fn build_sample(parts: &SampleParts) -> Result<(SampleSource, LockOutcome), 
         Storage::I24 => 3,
     };
     let release_frames: usize = releases.iter().map(|r| 1 + r.len() / ch + 3).sum();
-    let total_frames = 1 + na + 3 + release_frames.max(4);
+    // (start, end, crossfade, frames) per tail; at least two frames, so the
+    // interpolation never reads past the loop's end.
+    let tails: Vec<(usize, usize, usize, usize)> = several
+        .iter()
+        .map(|&(ls, le, xfade)| {
+            let n = xfade.min(ls).min((le - ls) / 2);
+            (ls, le, n, n.max(2).min(le - ls))
+        })
+        .collect();
+    let tail_frames: usize = tails.iter().map(|t| 1 + t.3 + 3).sum();
+    let total_frames = 1 + na + 3 + release_frames.max(4) + tail_frames;
     let bytes = round_up_4k(total_frames * frame_bytes + 8);
     let mut mem = SampleMemory::alloc(bytes)?;
     {
@@ -272,7 +318,39 @@ pub fn build_sample(parts: &SampleParts) -> Result<(SampleSource, LockOutcome), 
             }
             rbase += nr + 3 + 1;
         }
+        let mut tbase = 1 + na + 3 + release_frames.max(4);
+        for &(ls, le, n, len) in &tails {
+            let first = le - len;
+            w.put_frame(tbase, &frame(&attack, first.saturating_sub(1)));
+            tbase += 1;
+            for i in 0..len {
+                let mut f = frame(&attack, first + i);
+                // The last `n` frames fade into the `n` before the start.
+                if i + n >= len {
+                    let j = i + n - len;
+                    let g = (j + 1) as f32 / n as f32;
+                    let other = frame(&attack, ls - n + j);
+                    for c in 0..ch {
+                        f[c] = (1.0 - g) * f[c] + g * other[c];
+                    }
+                }
+                w.put_frame(tbase + i, &f);
+            }
+            for k in 0..3 {
+                w.put_frame(tbase + len + k, &frame(&attack, (ls + k).min(le - 1)));
+            }
+            tbase += len + 3;
+        }
     }
+    let mut tbase = 1 + na + 3 + release_frames.max(4);
+    let loops: Vec<Loop> = tails
+        .iter()
+        .map(|&(ls, le, _, len)| {
+            let tail = Segment { base: (tbase + 1) as u32, len: len as u32 };
+            tbase += 1 + len + 3;
+            Loop { start: ls as f64, end: le as f64, fade_from: (le - len) as f64, tail }
+        })
+        .collect();
     let attack_seg = Segment { base: 1, len: na as u32 };
     // Peak of the loop region (else the whole attack).
     let (p0, p1) = loop_range.unwrap_or((0, na));
@@ -305,13 +383,13 @@ pub fn build_sample(parts: &SampleParts) -> Result<(SampleSource, LockOutcome), 
     let short: Vec<(f32, Release)> = short.iter().map(|s| s.max_hold_ms).zip(built).collect();
 
     let outcome = if parts.lock { mem.lock() } else { LockOutcome::NotRequested };
-    loop_range = loop_range.filter(|_| true);
     let src = SampleSource {
         mem,
         channels: ch,
         storage: parts.storage,
         attack: attack_seg,
         loop_range: loop_range.map(|(a, b)| (a as f64, b as f64)),
+        loops,
         release,
         short,
         attack_peak,
@@ -388,6 +466,39 @@ impl SampleSource {
         }
     }
 
+    /// The attack frame under the playhead (`aux[1]`: the loop being played).
+    #[inline(always)]
+    fn head(&self, v: &VoiceState, pos: f64) -> (f32, f32) {
+        match self.loops.get(v.aux[1] as usize) {
+            Some(l) if pos >= l.fade_from && pos < l.end => self.at(l.tail, pos - l.fade_from),
+            _ => self.at(self.attack, pos),
+        }
+    }
+
+    /// The playhead after moving to `pos`. At a loop's end it jumps to that
+    /// loop's start and picks at random (`aux[2]`: the voice's own state) a
+    /// loop whose tail is still ahead to play to next.
+    #[inline(always)]
+    fn advance(&self, v: &mut VoiceState, pos: f64) -> f64 {
+        if self.loops.is_empty() {
+            return self.wrap(pos);
+        }
+        let Some(l) = self.loops.get(v.aux[1] as usize) else { return pos };
+        if pos < l.end {
+            return pos;
+        }
+        let new = l.start + (pos - l.start) % (l.end - l.start);
+        let ahead = |x: &&Loop| x.fade_from >= new;
+        let count = self.loops.iter().filter(ahead).count();
+        if count > 0 {
+            let pick = next_random(v) as usize % count;
+            if let Some((i, _)) = self.loops.iter().enumerate().filter(|(_, x)| ahead(x)).nth(pick) {
+                v.aux[1] = i as f32;
+            }
+        }
+        new
+    }
+
     /// The release picked at key up (`aux_i[3]`: 0 = the long one).
     #[inline(always)]
     fn chosen(&self, v: &VoiceState) -> Option<&Release> {
@@ -430,10 +541,10 @@ impl SampleSource {
                     if v.pos >= na {
                         return j;
                     }
-                    let (a, b) = self.at(self.attack, v.pos);
+                    let (a, b) = self.head(v, v.pos);
                     l[j] = a;
                     r[j] = b;
-                    v.pos = self.wrap(v.pos + step);
+                    v.pos = self.advance(v, v.pos + step);
                     if self.loop_range.is_none() && v.pos >= na {
                         return j + 1;
                     }
@@ -447,11 +558,11 @@ impl SampleSource {
                         return j;
                     }
                     let g = (v.aux_i[1] + 1) as f32 / v.aux_i[2] as f32;
-                    let (al, ar) = if v.pos < na { self.at(self.attack, v.pos) } else { (0.0, 0.0) };
+                    let (al, ar) = if v.pos < na { self.head(v, v.pos) } else { (0.0, 0.0) };
                     let (rl, rr) = self.at(rel.seg, v.pos2);
                     l[j] = (1.0 - g) * al + g * rl;
                     r[j] = (1.0 - g) * ar + g * rr;
-                    v.pos = self.wrap(v.pos + step);
+                    v.pos = self.advance(v, v.pos + step);
                     v.pos2 += step * rel.rate_mul;
                     v.aux_i[1] += 1;
                     if v.aux_i[1] >= v.aux_i[2] {
@@ -481,7 +592,7 @@ impl SampleSource {
 }
 
 impl Source for SampleSource {
-    fn start(&self, v: &mut VoiceState, p: &StartParams, _random: f64) {
+    fn start(&self, v: &mut VoiceState, p: &StartParams, random: f64) {
         v.pos = 0.0;
         v.pos2 = 0.0;
         v.rate = p.rate;
@@ -489,6 +600,12 @@ impl Source for SampleSource {
         v.limit_frames = 0;
         v.released_frames = 0;
         v.aux[0] = 0.0; // milliseconds held
+        v.aux[1] = 0.0;
+        if !self.loops.is_empty() {
+            let seed = (random * u32::MAX as f64) as u32 | 1;
+            v.aux[2] = f32::from_bits(seed);
+            v.aux[1] = (next_random(v) as usize % self.loops.len()) as f32;
+        }
         v.aux_i = [SUSTAIN, 0, 0, 0];
         v.released = false;
     }
@@ -535,9 +652,11 @@ impl Source for SampleSource {
             return;
         }
         let pos = v.pos.min(self.attack.len as f64 - 1.0).max(0.0);
-        let (l0, r0) = self.at(self.attack, pos);
+        let (l0, r0) = self.head(v, pos);
         let y0 = 0.5 * (l0 + r0);
-        let (l1, r1) = self.at(self.attack, self.wrap(pos + 1.0).min(self.attack.len as f64 - 1.0));
+        let mut next = *v; // a look ahead must not spend the voice's random state
+        let after = self.advance(&mut next, pos + 1.0).min(self.attack.len as f64 - 1.0);
+        let (l1, r1) = self.head(&next, after);
         let y1 = 0.5 * (l1 + r1);
         let slope = (y1 >= y0) as usize;
         // The first short release that covers the hold, else the long one.
@@ -576,6 +695,7 @@ mod tests {
             attack,
             loop_range: Some((0, attack.len())),
             loop_xfade: 0,
+            loops: &[],
             release,
             short: &[],
             release_rate_mul: 1.0,

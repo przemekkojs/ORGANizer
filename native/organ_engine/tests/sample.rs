@@ -32,6 +32,7 @@ fn parts<'a>(attack: &'a [f32], loop_range: Option<(usize, usize)>, release: Opt
         attack,
         loop_range,
         loop_xfade: 0,
+        loops: &[],
         release,
         short: &[],
         release_rate_mul: 1.0,
@@ -446,4 +447,71 @@ fn a_short_release_is_aligned_like_the_long_one() {
     p.short = &short;
     let (chosen, _) = build_sample(&p).unwrap();
     assert_eq!(after_holding(&chosen, 101, 0.0), after_holding(&long, 101, 0.0));
+}
+
+fn looped<'a>(attack: &'a [f32], loops: &'a [(usize, usize, usize)]) -> SampleParts<'a> {
+    let mut p = parts(attack, Some((loops[0].0, loops[0].1)), None);
+    p.loop_xfade = loops[0].2;
+    p.loops = loops;
+    p
+}
+
+/// (output, loop indices seen) over `blocks` blocks of 256 frames.
+fn visit(src: &SampleSource, random: f64, blocks: usize) -> (Vec<f32>, Vec<usize>) {
+    let mut v = VoiceState::default();
+    src.start(&mut v, &StartParams { rate: 1.0, gain: 1.0, pan: 0.0, release_limit_ms: 0.0 }, random);
+    let (mut out, mut seen) = (Vec::new(), Vec::new());
+    for _ in 0..blocks {
+        out.extend(run(src, &mut v, 256));
+        seen.push(v.aux[1] as usize);
+    }
+    (out, seen)
+}
+
+#[test]
+fn one_listed_loop_plays_exactly_as_without_a_list() {
+    let a = sine(9600, 437.0, 0.5, 0.3);
+    let one = [(1000usize, 7000usize, 300usize)];
+    let mut plain = parts(&a, Some((1000, 7000)), None);
+    plain.loop_xfade = 300;
+    let (plain, _) = build_sample(&plain).unwrap();
+    let (listed, _) = build_sample(&looped(&a, &one)).unwrap();
+    assert_eq!(visit(&plain, 0.7, 200).0, visit(&listed, 0.7, 200).0);
+}
+
+#[test]
+fn both_of_two_loops_are_played() {
+    let a = sine(9600, 440.0, 0.5, 0.0);
+    let loops = [(1200usize, 4800usize, 100usize), (2400, 7200, 100)];
+    let (src, _) = build_sample(&looped(&a, &loops)).unwrap();
+    for random in [0.0, 0.4, 0.999] {
+        let (out, seen) = visit(&src, random, 1400); // well past 100 passes
+        assert!(seen.contains(&0) && seen.contains(&1), "random {random}");
+        assert_eq!(out.len(), 1400 * 256);
+    }
+    assert_ne!(visit(&src, 0.1, 1400).1, visit(&src, 0.8, 1400).1);
+}
+
+#[test]
+fn a_loop_switch_adds_no_step() {
+    // 440 Hz repeats every 1200 frames, so these loops are in phase.
+    let a = sine(9600, 440.0, 0.5, 0.0);
+    for xfade in [0usize, 200] {
+        let loops = [(1200usize, 4800usize, xfade), (2400, 7200, xfade), (3600, 8400, xfade)];
+        let (src, _) = build_sample(&looped(&a, &loops)).unwrap();
+        let out = visit(&src, 0.3, 1400).0;
+        assert!(max_step(&out) <= max_step(&a) * 1.05, "xfade {xfade}: {}", max_step(&out));
+    }
+    // Out of phase, each loop's own crossfade hides its jump.
+    let loops = [(1000usize, 4730usize, 500usize), (2300, 7111, 500)];
+    let (src, _) = build_sample(&looped(&a, &loops)).unwrap();
+    let out = visit(&src, 0.3, 1400).0;
+    assert!(max_step(&out) <= max_step(&a) + 2.0 * 0.5 / 500.0 + 1e-4, "{}", max_step(&out));
+}
+
+#[test]
+fn a_bad_loop_of_a_list_is_refused() {
+    let a = sine(4800, 440.0, 0.5, 0.0);
+    let loops = [(0usize, 4800usize, 0usize), (100, 4801, 0)];
+    assert!(build_sample(&looped(&a, &loops)).is_err());
 }

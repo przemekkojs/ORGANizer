@@ -1,5 +1,6 @@
 """Voices: add/enable/assign/remove/update and lookup."""
 from organizer.models import SampleVoiceRef, Voice, VoiceType, midi_control_id, voice_sort_key
+from organizer.models.sample_ref import NOISE_ROLES
 from organizer.models.voice_types import UNSET, normalize_footage
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import required_name
@@ -170,6 +171,15 @@ class VoiceManager:
         if voice.sample == ref:
             return
         voice.sample = ref
+
+    def set_voice_noise_role(self, voice_id: int, role: str | None) -> None:
+        voice = self._voice(voice_id)
+        if role is not None and role not in NOISE_ROLES:
+            raise ValueError(f"noise role must be one of {NOISE_ROLES} or None")
+        if voice.noise_role == role:
+            return
+        voice.noise_role = role
+        self._ctx.host.save_profile_deferred()
 
     def set_voice_enabled(self, voice_id: int, enabled: bool) -> bool:
         voice = self._voice(voice_id)

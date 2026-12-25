@@ -361,6 +361,10 @@ class SampleVoiceDialog(BaseDialog):
                 hay = f"{data.name} {data.import_name}".lower()
             item.setHidden(needle not in hay)
 
+    def result_noise_role(self) -> str | None:
+        """The noise role of the picked library voice (None for a pipe voice)."""
+        return getattr(self._current_data(), "noise_role", None)
+
     def result_ref(self) -> SampleVoiceRef | None:
         data = self._current_data()
         if data is None:

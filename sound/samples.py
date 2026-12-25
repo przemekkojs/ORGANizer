@@ -13,7 +13,7 @@ from pathlib import Path
 from sound.sample_pitch import retune_cents
 from voicelib.library import Library
 from voicelib.pitch import SourceTuning
-from voicelib.voicefile import ReleaseData, VoiceFile
+from voicelib.voicefile import AttackData, ReleaseData, VoiceFile
 from voicelib.wav import UnsupportedAudio, WavInfo, read_wav_info
 
 LOOP_XFADE_MAX_MS = 100.0
@@ -52,6 +52,7 @@ class SampleSpec:
     period: float | None
     storage_bits: int
     short_releases: tuple[ShortRelease, ...] = ()  # ascending max_hold_ms
+    loops: tuple[tuple[int, int, int], ...] = ()  # (start, end, xfade) when more than one
 
     def channels(self) -> int:
         formats = [self.attack_format, self.release_format,
@@ -63,6 +64,8 @@ class SampleSpec:
         release = max(0, self.release_end - self.release_start) if self.release_path else 0
         frames = 1 + attack + 3 + 1 + release + 3
         frames += sum(1 + max(0, s.end - s.start) + 3 for s in self.short_releases)
+        # each of several loops keeps its crossfaded end apart
+        frames += sum(1 + max(n, 2) + 3 for _, _, n in self.loops)
         raw = frames * self.channels() * (self.storage_bits // 8) + 8
         return -(-raw // _PAGE) * _PAGE
 
@@ -78,6 +81,7 @@ class SampleSpec:
             "release_xfade_ms": self.release_xfade_ms,
             "period": self.period, "storage_bits": self.storage_bits, "lock": lock,
             "short_releases": [asdict(s) for s in self.short_releases],
+            "loops": list(self.loops),
         }
 
 
@@ -94,6 +98,10 @@ class LayerPlan:
     sounding_note: int | None
     gain_db: float
     retune_cents: float = 0.0  # a recording far from its slot, see sample_pitch.retune_cents
+    tremmed: SampleSpec | None = None  # the pipe recorded with the tremulant running
+    tremmed_rate: int = 0  # its file rate
+    off: SampleSpec | None = None  # a key or stop noise: the sound of letting go
+    off_rate: int = 0
 
 
 @dataclass(frozen=True)
@@ -108,8 +116,15 @@ def _format(info: WavInfo) -> Format:
             info.block_align, info.frames)
 
 
+def _loop_xfade(attack: AttackData, rate: int, loop: tuple[int, int]) -> int:
+    start, end = loop
+    ms = min(max(attack.loop_crossfade_ms or 0.0, 0.0), LOOP_XFADE_MAX_MS)
+    return max(0, min(round(ms * rate / 1000), start - attack.start, (end - start) // 2))
+
+
 def plan_voice(voice: VoiceFile, rel_path: str, library: Library, storage_bits: int,
-               header: Callable[[Path], WavInfo] = read_wav_info) -> VoicePlan:
+               header: Callable[[Path], WavInfo] = read_wav_info,
+               noise_role: str | None = None) -> VoicePlan:
     cache: dict[Path, WavInfo | None] = {}
 
     def info_of(path: Path) -> WavInfo | None:
@@ -132,56 +147,81 @@ def plan_voice(voice: VoiceFile, rel_path: str, library: Library, storage_bits: 
         return ShortRelease(0, str(path), _format(info), release.start, release.end,
                             info.sample_rate / rate, release.crossfade_ms or 0.0)
 
+    def spec_of(attack: AttackData, release: ReleaseData | None, holds, layer
+                ) -> tuple[SampleSpec, int] | None:
+        """(the spec, its file rate); None when the attack cannot be read."""
+        try:
+            attack_path = library.audio_path(rel_path, attack.file)
+        except ValueError:
+            return None
+        ainfo = info_of(attack_path)
+        if ainfo is None:
+            return None
+        rate = ainfo.sample_rate
+        if attack.loop is not None:
+            loop_start, loop_end = attack.loop
+            attack_end = max([loop_end, *(end for _, end in attack.loops)])
+            xfade = _loop_xfade(attack, rate, attack.loop)
+        else:
+            loop_start = loop_end = None
+            attack_end = attack.end
+            xfade = 0
+        loops = tuple((start, end, _loop_xfade(attack, rate, (start, end)))
+                      for start, end in attack.loops) if attack.loop is not None else ()
+        found = release_of(release, rate) if release is not None else None
+        short = []
+        for entry in holds:
+            one = release_of(entry.release, rate)
+            if one is not None:
+                short.append(replace(one, max_hold_ms=entry.max_hold_ms))
+        short.sort(key=lambda s: s.max_hold_ms)
+        if found is None and short:  # the longest one left takes its place
+            found = short.pop()
+        period = None
+        if layer.sounding_note is not None and layer.pitch_hz and layer.pitch_hz > 0:
+            period = rate / layer.pitch_hz
+        return SampleSpec(
+            str(attack_path), _format(ainfo), attack.start, attack_end,
+            loop_start, loop_end, xfade,
+            found.path if found else None, found.format if found else None,
+            found.start if found else 0, found.end if found else 0,
+            found.rate_mul if found else 1.0, found.xfade_ms if found else 0.0,
+            period, storage_bits, tuple(short), loops), rate
+
+    def one_shot(part: AttackData | ReleaseData, layer) -> tuple[SampleSpec, int] | None:
+        return spec_of(AttackData(part.file, part.start, part.end, None, None), None, (), layer)
+
     keys: dict[int, tuple[LayerPlan, ...]] = {}
     dropped = False
     for key in voice.keys:
         plans = []
         for layer in key.layers:
-            try:
-                attack_path = library.audio_path(rel_path, layer.attack.file)
-            except ValueError:
+            if noise_role in ("key", "stop"):  # one shots, played as recorded
+                main = one_shot(layer.attack, layer)
+                if main is None:
+                    dropped = True
+                    continue
+                off = None
+                if layer.release is not None:
+                    off = one_shot(layer.release, layer)
+                    dropped = dropped or off is None
+                plans.append(LayerPlan(main[0], main[1], None, layer.gain_db, 0.0,
+                                       None, 0, *(off or (None, 0))))
+                continue
+            main = spec_of(layer.attack, layer.release, layer.releases_by_hold, layer)
+            if main is None:
                 dropped = True
                 continue
-            ainfo = info_of(attack_path)
-            if ainfo is None:
-                dropped = True
-                continue
-            attack = layer.attack
-            rate = ainfo.sample_rate
-            if attack.loop is not None:
-                loop_start, loop_end = attack.loop
-                attack_end = loop_end
-                ms = min(max(attack.loop_crossfade_ms or 0.0, 0.0), LOOP_XFADE_MAX_MS)
-                xfade = min(round(ms * rate / 1000), loop_start - attack.start,
-                            (loop_end - loop_start) // 2)
-                xfade = max(0, xfade)
-            else:
-                loop_start = loop_end = None
-                attack_end = attack.end
-                xfade = 0
-            release = release_of(layer.release, rate) if layer.release is not None else None
-            short = []
-            for entry in layer.releases_by_hold:
-                found = release_of(entry.release, rate)
-                if found is not None:
-                    short.append(replace(found, max_hold_ms=entry.max_hold_ms))
-            short.sort(key=lambda s: s.max_hold_ms)
-            if release is None and short:  # the longest one left takes its place
-                release = short.pop()
-            period = None
-            if layer.sounding_note is not None and layer.pitch_hz and layer.pitch_hz > 0:
-                period = rate / layer.pitch_hz
-            spec = SampleSpec(
-                str(attack_path), _format(ainfo), attack.start, attack_end,
-                loop_start, loop_end, xfade,
-                release.path if release else None, release.format if release else None,
-                release.start if release else 0, release.end if release else 0,
-                release.rate_mul if release else 1.0, release.xfade_ms if release else 0.0,
-                period, storage_bits, tuple(short))
+            tremmed = None
+            if layer.tremmed is not None:
+                tremmed = spec_of(layer.tremmed.attack, layer.tremmed.release, (), layer)
+                dropped = dropped or tremmed is None
+            noise = noise_role is not None
             plans.append(LayerPlan(
-                spec, rate, layer.sounding_note, layer.gain_db,
-                retune_cents(layer.sounding_note, layer.nominal_hz, layer.pitch_hz,
-                             voice.source_tuning)))
+                main[0], main[1], None if noise else layer.sounding_note, layer.gain_db,
+                0.0 if noise else retune_cents(
+                    layer.sounding_note, layer.nominal_hz, layer.pitch_hz, voice.source_tuning),
+                *(tremmed or (None, 0))))
         if plans:
             keys[key.key] = tuple(plans)
     problem = "missing-audio" if not keys else ("partial" if dropped else None)

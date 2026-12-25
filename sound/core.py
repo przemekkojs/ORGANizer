@@ -9,6 +9,7 @@ from __future__ import annotations
 import time
 from collections import deque
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from fractions import Fraction
 
 from sound.native_mixer import DEFAULT_GAIN, NativeMixer
@@ -30,6 +31,10 @@ DEFAULT_SAMPLE_RATE = 44100
 DEFAULT_MAX_POLYPHONY = 256
 # Notes whose pipes are built ahead of the first key press, in idle time.
 PREWARM_NOTES = range(36, 97)
+# The note of the blower's mixer key; it follows no key of the organ.
+BLOWER_NOTE = -1
+# Register changes closer together than this make one stop noise.
+STOP_NOISE_GAP_S = 0.150
 
 Key = tuple[str, int, int]
 
@@ -47,9 +52,14 @@ def parse_footage(text: str | None) -> Fraction | None:
         return None
 
 
-def _ref(sample: VoiceSample | None) -> tuple[str, str] | None:
-    """What identifies the library voice (the voicing does not)."""
-    return None if sample is None else (sample.library_voice_id, sample.rel_path)
+def _ref(sample: VoiceSample | None) -> tuple[str, str, str | None] | None:
+    """What identifies the loaded samples (the voicing does not)."""
+    return None if sample is None else (
+        sample.library_voice_id, sample.rel_path, sample.noise_role)
+
+
+def _sample_of(msg) -> VoiceSample | None:
+    return None if msg.sample is None else replace(msg.sample, noise_role=msg.noise_role)
 
 
 class SoundEngineCore:
@@ -93,6 +103,9 @@ class SoundEngineCore:
         self._keyboards: dict[str, tuple[int, tuple[int, ...]]] = {}
         self._channel_kb: dict[int, str] = {}
         self._drawn: frozenset[int] = frozenset()
+        self._noise: dict[int, str] = {}  # voice id -> role, for noise voices
+        self._stop_noise_at: dict[int, float] = {}
+        self._stop_noises = 0  # numbers the mixer keys of the one shots
         self._held: dict[int, set[int]] = {}
         self._sounding: dict[Key, object] = {}
         self.shut_down = False
@@ -105,7 +118,7 @@ class SoundEngineCore:
             NoteEvent: self._note_event,
             SettingsChanged: self._settings_changed,
             Shutdown: self._shutdown,
-            ReleaseAll: lambda _msg: self._release_all(),
+            ReleaseAll: self._release_all_message,
             FullSync: self._full_sync,
             TuningChanged: self._tuning_changed,
             ReverbChanged: self._reverb_changed,
@@ -134,7 +147,8 @@ class SoundEngineCore:
         if msg.voice_id in self._voices:
             self._voice_changed(msg)
             return
-        self._samples[msg.voice_id] = msg.sample
+        self._take_role(msg)
+        self._samples[msg.voice_id] = _sample_of(msg)
         self._width[msg.voice_id] = msg.width
         if self.mode == "sampler":
             self._voices[msg.voice_id] = SilentVoice(msg.voice_id, msg.name)
@@ -154,16 +168,23 @@ class SoundEngineCore:
         if voice is None:
             self._voice_added(VoiceAdded(msg.voice_id, msg.name, msg.voice_type,
                                          msg.footage, msg.sample, msg.synth, msg.width,
-                                         msg.correction))
+                                         msg.correction, msg.noise_role))
             return
         if msg.width != self._width.get(msg.voice_id, 0):
             self._width[msg.voice_id] = msg.width
             self._repan(lambda key: key[1] == msg.voice_id)
         old_sample = self._samples.get(msg.voice_id)
-        self._samples[msg.voice_id] = msg.sample
+        self._samples[msg.voice_id] = _sample_of(msg)
+        role_changed = self._take_role(msg)
+        if role_changed:
+            self._drop_voice_sound(msg.voice_id)
         if self.mode == "sampler":
             self._sampler_voice_changed(voice, msg, old_sample)
+            if role_changed:
+                self._sync()
             return
+        if role_changed:
+            self._sync()
         footage = parse_footage(msg.footage)
         synth = dict(msg.synth)
         correction = msg.correction or None
@@ -188,6 +209,13 @@ class SoundEngineCore:
         else:  # live: heard on held notes, nothing restarts
             self._send_block(voice, glide=True)
 
+    def _take_role(self, msg) -> bool:
+        """Remember the voice's noise role; whether it changed."""
+        old = self._noise.pop(msg.voice_id, None)
+        if msg.noise_role:
+            self._noise[msg.voice_id] = msg.noise_role
+        return old != msg.noise_role
+
     def _send_block(self, voice, glide: bool) -> None:
         if not hasattr(voice, "synth"):  # sampler voices have no live block
             return
@@ -196,7 +224,7 @@ class SoundEngineCore:
 
     def _sampler_voice_changed(self, voice, msg, old_sample) -> None:
         voice.name = msg.name
-        new = msg.sample
+        new = self._samples[msg.voice_id]
         if _ref(old_sample) != _ref(new):
             self._drop_voice_sound(msg.voice_id)
             self._voices[msg.voice_id] = SilentVoice(msg.voice_id, msg.name)
@@ -212,11 +240,12 @@ class SoundEngineCore:
                 voice.set_adjust(new)
                 for key in self._sounding:
                     if key[1] == msg.voice_id:
-                        self._sounding[key] = voice.pipe(key[2])
+                        self._sounding[key] = self._pipe(key)
                         self._mixer.set_release_limit(key, float(new.release_ms or 0))
 
     def _voice_removed(self, msg: VoiceRemoved) -> None:
         self._width.pop(msg.voice_id, None)
+        self._noise.pop(msg.voice_id, None)
         if self._voices.pop(msg.voice_id, None) is not None:
             if self._samples.pop(msg.voice_id, None) is not None and self.mode == "sampler":
                 self._pending_job = True
@@ -253,6 +282,14 @@ class SoundEngineCore:
         self._requeue_prewarm()
 
     def _drawn_state(self, msg: DrawnState) -> None:
+        old = self._drawn
+        self._set_drawn(msg)
+        changed = {vid for vid in old ^ self._drawn
+                   if vid in self._voices and vid not in self._noise}
+        if changed:
+            self._stop_noise(min(changed), released=not changed & self._drawn)
+
+    def _set_drawn(self, msg: DrawnState) -> None:
         self._drawn = frozenset(msg.drawn_voice_ids)
         self._sync()
         self._requeue_prewarm()
@@ -267,14 +304,17 @@ class SoundEngineCore:
                 return
             held.add(msg.note)
             for voice_id in self._keyboards[kb_id][1]:
-                if voice_id in self._drawn and voice_id in self._voices:
+                if (voice_id in self._drawn and voice_id in self._voices
+                        and voice_id not in self._noise):
                     self._start((kb_id, voice_id, msg.note))
+            self._key_noise(kb_id, msg.note, released=False)
         else:
             if msg.note not in held:
                 return
             held.discard(msg.note)
             for voice_id in self._keyboards[kb_id][1]:
                 self._stop((kb_id, voice_id, msg.note))
+            self._key_noise(kb_id, msg.note, released=True)
 
     def _settings_changed(self, msg: SettingsChanged) -> None:
         self._max_polyphony = int(msg.max_polyphony)
@@ -342,12 +382,25 @@ class SoundEngineCore:
 
     def _modulation_changed(self, msg: ModulationChanged) -> None:
         old = self._modulation
+        shaken = {kb_id for kb_id in self._keyboards if self._shaken(kb_id)}
         self._modulation = {m.keyboard_id: m for m in msg.keyboards}
+        flipped = {kb_id for kb_id in self._keyboards
+                   if self._shaken(kb_id) != (kb_id in shaken)}
         for kb_id in self._keyboards:
             entry = self._modulation.get(kb_id)
             if entry != old.get(kb_id):
                 self._apply_modulation(
                     entry or KeyboardModulation(kb_id, None, False))
+        if flipped:  # voices with a recorded tremulant change what they play
+            self._sync(restart=lambda key: key[0] in flipped and self._has_tremmed(key))
+
+    def _shaken(self, keyboard_id: str) -> bool:
+        entry = self._modulation.get(keyboard_id)
+        return entry is not None and entry.tremolo
+
+    def _has_tremmed(self, key: Key) -> bool:
+        voice = self._voices.get(key[1])
+        return isinstance(voice, SamplerVoice) and voice.has_tremmed(key[2])
 
     # -- placement ------------------------------------------------------
 
@@ -367,7 +420,8 @@ class SoundEngineCore:
         return NEUTRAL_CUES if placement is None else bus_cues(placement)
 
     def _pan(self, key: Key) -> float:
-        return pipe_pan(key[2], self._width.get(key[1], 0), self._cues(key[0]).pan_offset)
+        note = key[2] if key[2] >= 0 else 60  # the blower stands in the middle
+        return pipe_pan(note, self._width.get(key[1], 0), self._cues(key[0]).pan_offset)
 
     def _repan(self, matches: Callable[[Key], bool]) -> None:
         """Move the sounding keys that match; nothing restarts."""
@@ -391,6 +445,8 @@ class SoundEngineCore:
         self._keyboards = {}
         self._channel_kb = {}
         self._drawn = frozenset()
+        self._noise = {}
+        self._stop_noise_at = {}
         self._modulation = {}
         self._width = {}
         self._placement = {}
@@ -407,7 +463,7 @@ class SoundEngineCore:
         self._placement_changed(msg.placement)  # before any note starts
         self._keyboards_changed(msg.keyboards)
         self._modulation_changed(msg.modulation)
-        self._drawn_state(msg.drawn)
+        self._set_drawn(msg.drawn)  # not a register change: no stop noise
 
     # -- sampler --------------------------------------------------------
 
@@ -541,6 +597,7 @@ class SoundEngineCore:
             (voice_id, note)
             for voice_id in sorted(self._drawn)
             if hasattr(self._voices.get(voice_id), "synth")
+            and voice_id not in self._noise
             and self._on_a_keyboard(voice_id)
             for note in PREWARM_NOTES
             if (voice_id, note) not in self._prepared)
@@ -561,6 +618,10 @@ class SoundEngineCore:
                 break
         return bool(self._prewarm)
 
+    def _release_all_message(self, _msg: ReleaseAll) -> None:
+        self._release_all()
+        self._sync()  # the blower follows the registers, not the keys
+
     def _release_all(self) -> None:
         self._mixer.release_all()
         self._sounding.clear()
@@ -572,9 +633,55 @@ class SoundEngineCore:
             if kb_id is None:
                 continue
             for voice_id in self._keyboards[kb_id][1]:
-                if voice_id in self._drawn and voice_id in self._voices:
+                if (voice_id in self._drawn and voice_id in self._voices
+                        and voice_id not in self._noise):
                     for note in sorted(notes):
                         yield (kb_id, voice_id, note)
+        for voice_id, role in self._noise.items():
+            if role != "blower" or voice_id not in self._drawn:
+                continue
+            kb_id = self._keyboard_of(voice_id)
+            if kb_id is not None and isinstance(self._voices.get(voice_id), SamplerVoice):
+                yield (kb_id, voice_id, BLOWER_NOTE)
+
+    # -- noises -----------------------------------------------------------
+
+    def _keyboard_of(self, voice_id: int) -> str | None:
+        return next((kb_id for kb_id, (_ch, ids) in self._keyboards.items()
+                     if voice_id in ids), None)
+
+    def _one_shot(self, key: Key, note: int, released: bool) -> None:
+        """Start a noise that ends by itself; ``key`` only names it in the mixer."""
+        voice = self._voices.get(key[1])
+        if not isinstance(voice, SamplerVoice):
+            return
+        pipe = voice.noise(note, released)
+        if not pipe.audible:
+            return
+        pan = pipe_pan(note, self._width.get(key[1], 0), self._cues(key[0]).pan_offset)
+        self._mixer.note_on(key, pipe, pipe.mixer_gain, pan=pan)
+
+    def _key_noise(self, keyboard_id: str, note: int, released: bool) -> None:
+        for voice_id in self._keyboards[keyboard_id][1]:
+            if self._noise.get(voice_id) == "key" and voice_id in self._drawn:
+                # Its own key, so letting go does not cut the press short.
+                self._one_shot((keyboard_id, voice_id, note + 128 if released else note),
+                               note, released)
+
+    def _stop_noise(self, changed_voice: int, released: bool) -> None:
+        now = self._clock()
+        for voice_id, role in self._noise.items():
+            voice = self._voices.get(voice_id)
+            kb_id = self._keyboard_of(voice_id)
+            if (role != "stop" or voice_id not in self._drawn or kb_id is None
+                    or not isinstance(voice, SamplerVoice) or not voice.noise_keys
+                    or now - self._stop_noise_at.get(voice_id, -1e9) < STOP_NOISE_GAP_S):
+                continue
+            self._stop_noise_at[voice_id] = now
+            self._stop_noises += 1
+            keys = voice.noise_keys
+            self._one_shot((kb_id, voice_id, -(2 + self._stop_noises % 16)),
+                           keys[changed_voice % len(keys)], released)
 
     def _sync(self, restart: Callable[[Key], bool] | None = None) -> None:
         """Make what sounds match held notes x drawn voices; restart matches."""
@@ -587,8 +694,16 @@ class SoundEngineCore:
             if key not in self._sounding:
                 self._start(key)
 
+    def _pipe(self, key: Key):
+        voice = self._voices[key[1]]
+        if isinstance(voice, SamplerVoice):
+            if key[2] == BLOWER_NOTE:
+                return voice.noise(0, False)
+            return voice.pipe(key[2], self._shaken(key[0]))
+        return voice.pipe(key[2])
+
     def _start(self, key: Key) -> None:
-        pipe = self._voices[key[1]].pipe(key[2])
+        pipe = self._pipe(key)
         self._mixer.note_on(key, pipe, getattr(pipe, "mixer_gain", DEFAULT_GAIN),
                             pan=self._pan(key))
         self._sounding[key] = pipe

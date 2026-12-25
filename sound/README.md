@@ -172,6 +172,11 @@ cross-fades (50 ms plus one partition).
   the playback rate: a linear fade over its last half. 0 is the full release,
   and a limit the recorded release fits in changes nothing. Tables, synth pipes
   and samples without a recorded release ignore it.
+- Several loops and dry instances (`API_VERSION` 12): the `add_sample` dict may
+  list `loops` of `(start, end, crossfade)`; with two or more, the source picks
+  the next loop at random after each jump, and each loop keeps its own baked
+  crossfade. `Engine.start(..., lfo=False)` leaves an instance out of the bus
+  tremolo (recorded tremulants and noises).
 - Releases by key duration (`API_VERSION` 11): the `add_sample` dict has
   `short_releases` (`max_hold_ms`, file range, rate and crossfade), each with its
   own phase alignment. The source counts how long it was held and at key up takes

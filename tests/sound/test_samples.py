@@ -86,7 +86,7 @@ def test_to_native_has_every_key_the_engine_reads(mini_library):
         "attack_path", "attack_format", "attack_start", "attack_end", "loop_start", "loop_end",
         "loop_xfade", "release_path", "release_format", "release_start", "release_end",
         "release_rate_mul", "release_xfade_ms", "period", "storage_bits", "lock",
-        "short_releases"}
+        "short_releases", "loops"}
     assert spec.to_native(True)["lock"] is True
 
 
@@ -154,3 +154,26 @@ def test_without_the_long_release_the_short_one_takes_its_place(mini_library):
     _, _, again = _plan(mini_library)
     assert again.keys[36][0].spec.release_path == spec.short_releases[0].path
     assert again.keys[36][0].spec.short_releases == ()
+
+
+def test_a_voice_with_several_loops_lists_them_all(tmp_path):
+    from tests.voicelib.realism_set import make_realism_set
+    from voicelib.importer import ImportChoices, run_import
+    from voicelib.library import Library
+    from voicelib.preview import build_preview
+    from voicelib.source import SampleSetSource
+
+    definition = make_realism_set(tmp_path / "set")
+    library = Library(tmp_path / "library")
+    preview = build_preview(SampleSetSource.installed(tmp_path / "set"), definition)
+    run_import(preview, ImportChoices(frozenset(v.stop_id for v in preview.voices)), library)
+    ref = next(r for r in library.voices()[0] if r.name == "Principal 8")
+    spec = plan_voice(library.load_voice(ref.rel_path), ref.rel_path, library, 16).keys[36][0].spec
+    assert [(a, b) for a, b, _ in spec.loops] == [(1000, 4800), (1200, 2400), (2400, 4000)]
+    assert (spec.loop_start, spec.loop_end, spec.attack_end) == (1000, 4800, 4800)
+    assert spec.to_native(True)["loops"] == list(spec.loops)
+    without = dataclasses.replace(spec, loops=())
+    tails = sum(1 + max(n, 2) + 3 for _, _, n in spec.loops)
+    assert spec.estimated_bytes() == -(-((
+        1 + 4800 + 3 + 1 + spec.release_end + 3 + tails) * 2 + 8) // 4096) * 4096
+    assert spec.estimated_bytes() >= without.estimated_bytes()

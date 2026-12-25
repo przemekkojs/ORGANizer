@@ -140,6 +140,7 @@ class FakeNativeEngine:
         self.poisoned = False
         self.closed = False
         self._held: set[int] = set()
+        self.dry_handles: set[int] = set()  # started with lfo=False
         self._source_ids = itertools.count(0)
         self._sources: set[int] = set()
         self.lock_code: int | None = None
@@ -179,6 +180,7 @@ class FakeNativeEngine:
         channels = max(min(spec["attack_format"][1], 2),
                        min(spec["release_format"][1], 2) if spec["release_format"] else 0)
         short = sum(1 + s["end"] - s["start"] + 3 for s in spec.get("short_releases", ()))
+        short += sum(1 + max(n, 2) + 3 for _, _, n in spec.get("loops", ()))
         raw = (1 + attack + 3 + 1 + release + 3 + short) * channels * (spec["storage_bits"] // 8) + 8
         size = -(-raw // 4096) * 4096
         locked = bool(spec["lock"]) and self.lock_code is None
@@ -195,8 +197,11 @@ class FakeNativeEngine:
         self._pending_free.append(source_id)
 
     def start(self, handle: int, source_id: int, bus: int, rate: float,
-              gain: float, pan: float = 0.0, release_limit_ms: float = 0.0) -> None:
+              gain: float, pan: float = 0.0, release_limit_ms: float = 0.0,
+              lfo: bool = True) -> None:
         self._record("start", handle, source_id, bus, rate, gain, pan, release_limit_ms)
+        if not lfo:
+            self.dry_handles.add(handle)
         self._held.add(handle)
 
     def set_pan(self, handle: int, pan: float) -> None:

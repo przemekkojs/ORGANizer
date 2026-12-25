@@ -38,6 +38,8 @@ pub enum Command {
         source: SourceId,
         bus: u8,
         params: StartParams,
+        /// `false`: the bus tremolo leaves this instance alone.
+        lfo: bool,
     },
     Release(u64),
     /// Move a sounding instance to a new pan.

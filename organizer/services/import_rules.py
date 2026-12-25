@@ -71,7 +71,8 @@ def library_only_rows(summary: PreviewSummary,
 
 def choices(summary: PreviewSummary, edits: dict[int, RowEdit], *, mode: str,
             replace_folder: str | None,
-            multiple_releases: bool = True) -> tuple[ImportChoices, frozenset[int]]:
+            multiple_releases: bool = True,
+            tremmed: bool = True) -> tuple[ImportChoices, frozenset[int]]:
     selected = frozenset(row.stop_id for row in _selected_rows(summary, edits))
     overrides = {}
     for row in summary.voices:
@@ -89,7 +90,7 @@ def choices(summary: PreviewSummary, edits: dict[int, RowEdit], *, mode: str,
             overrides[row.stop_id] = override
     extend = extend_stops(summary, edits)
     return ImportChoices(selected, overrides, mode, replace_folder,
-                         multiple_releases=multiple_releases), extend
+                         multiple_releases=multiple_releases, tremmed=tremmed), extend
 
 
 def totals_text(disk: int, ram_16: int, ram_24: int, bits: int, ram_total: int,

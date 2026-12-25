@@ -6,6 +6,15 @@ from dataclasses import dataclass
 MIN_SAMPLE_VOLUME_DB = -40.0
 MAX_SAMPLE_VOLUME_DB = 12.0
 MAX_SAMPLE_CENTS = 100.0
+# What a noise voice reacts to: the engine running, a register change, a key.
+NOISE_ROLES = ("blower", "stop", "key")
+NOISE_ROLE_LABELS = {"blower": "Blower", "stop": "Stop noise", "key": "Key noise"}
+
+
+def read_noise_role(value) -> str | None:
+    return value if value in NOISE_ROLES else None
+
+
 MIN_RELEASE_MS = 50
 MAX_RELEASE_MS = 3000
 MIN_KEY_VOLUME_DB = -20.0

@@ -14,13 +14,14 @@ from pathlib import Path
 from voicelib.library import Library, VoiceRef, _parts
 from voicelib.names import VOICE_TYPES
 from voicelib.organ.model import PipeRef
-from voicelib.organ.structure import resolve_position
+from voicelib.organ.structure import kept_loops, longest_loop, resolve_position
 from voicelib.pitch import (PitchSample, SourceTuning, estimate_tuning, layer_recorded_pitch,
                             measure_pitch, nominal_hz, sounding_note)
 from voicelib.preview import ImportPreview, Problem, VoicePreview, _Issues
 from voicelib.progress import CancelToken, Progress, ProgressFn
 from voicelib.voicefile import (AttackData, HoldRelease, ImportManifest, KeyLayers, LayerData, ReleaseData,
-                                SourceInfo, VoiceFile, VoiceFormatError, dumps, load_manifest)
+                                SourceInfo, TremmedData, VoiceFile, VoiceFormatError, dumps,
+                                load_manifest)
 from voicelib.wav import UnsupportedAudio, WavInfo, read_wav_info
 
 _MANIFEST = "import.json"
@@ -55,6 +56,7 @@ class ImportChoices:
     replace_folder: str | None = None
     folder_name: str | None = None  # default "<organ>-<perspective>"; unused on replace
     multiple_releases: bool = True  # False: only the release of the longest hold
+    tremmed: bool = True  # False: no tremulant recordings
 
 
 def _single_release(keys):
@@ -322,15 +324,10 @@ def _attack(layer, copies: _Copies) -> AttackData:
     info = copies.info[key]
     start = resolve_position(choice.start, info, is_end=False)
     end = resolve_position(choice.end, info, is_end=True)
-    loops = [(loop.start, min(loop.end, info.frames)) for loop in info.loops
-             if loop.start < min(loop.end, info.frames)]
-    # a loop must lie in the attack; type 6 (end of file) sets no upper limit
-    loops = [(first, last) for first, last in loops
-             if first >= start and (choice.end.type == 6 or last <= end)]
+    loops = kept_loops(info, start, end, choice.end.type)
     return AttackData(
-        copies.paths[key], start, end,
-        max(loops, key=lambda loop: (loop[1] - loop[0], loop[1]), default=None),
-        choice.loop_crossfade_ms)
+        copies.paths[key], start, end, longest_loop(loops), choice.loop_crossfade_ms,
+        loops if len(loops) > 1 else ())
 
 
 def _release(choice, copies: _Copies, issues: _Issues) -> ReleaseData | None:
@@ -358,8 +355,19 @@ def _releases(layer, copies: _Copies,
     return release, tuple(HoldRelease(hold, data) for hold, data in short)
 
 
+def _tremmed(layer, copies: _Copies, issues: _Issues) -> TremmedData | None:
+    if layer is None or layer.attack is None:
+        return None
+    key = _key(layer.attack)
+    if key in copies.lost:
+        issues.add(*copies.lost[key], key[1])
+    if key not in copies.info:
+        return None
+    return TremmedData(_attack(layer, copies), _release(layer.release, copies, issues))
+
+
 def _layer(preview: ImportPreview, pipe: PipeRef, layer, copies: _Copies, pitch: _Pitch,
-           issues: _Issues) -> LayerData:
+           issues: _Issues, tremmed=None) -> LayerData:
     info = copies.info[_key(layer.attack)]
     release, by_hold = _releases(layer, copies, issues)
     return LayerData(
@@ -367,27 +375,32 @@ def _layer(preview: ImportPreview, pipe: PipeRef, layer, copies: _Copies, pitch:
         sounding_note(pipe.note, pipe.harmonic), pitch.nominal, pitch.hz, pitch.source,
         _deviation_cents(pipe), layer.gain_db, _attack(layer, copies),
         release, info.sample_rate, info.channels, info.bits,
-        info.format_tag == 3, releases_by_hold=by_hold)
+        info.format_tag == 3, releases_by_hold=by_hold,
+        tremmed=_tremmed(tremmed, copies, issues))
 
 
 def _voice(preview: ImportPreview, voice: VoicePreview, keys, override: VoiceOverride,
            voice_id: str, copies: _Copies, pitches: dict[int, _Pitch],
-           tuning: SourceTuning) -> tuple[VoiceFile | None, list[Problem]]:
+           tuning: SourceTuning,
+           tremmed: dict[int, PipeRef]) -> tuple[VoiceFile | None, list[Problem]]:
     """(the voice, or None when nothing of it is left; what was lost)."""
     issues = _Issues()
     result = []
     for key, pipes in keys.items():
         layers = []
         for pipe in pipes:
-            for layer in pipe.layers:
+            partner = tremmed.get(pipe.pipe_id)
+            for index, layer in enumerate(pipe.layers):
                 if layer.attack is None:
                     continue
                 file = _key(layer.attack)
                 if file in copies.lost:
                     issues.add(*copies.lost[file], file[1])
                 if file in copies.info:
+                    other = (partner.layers[index]
+                             if partner and index < len(partner.layers) else None)
                     layers.append(_layer(preview, pipe, layer, copies,
-                                         pitches[layer.layer_id], issues))
+                                         pitches[layer.layer_id], issues, other))
         if layers:
             result.append(KeyLayers(key, tuple(layers)))
     lost = issues.problems("warning", voice.stop_id)
@@ -412,7 +425,7 @@ def _voice(preview: ImportPreview, voice: VoicePreview, keys, override: VoiceOve
         override.voice_type or voice.voice_type,
         voice.anches if override.anches is None else override.anches,
         source, (result[0].key, result[-1].key), tuple(result), tuning,
-        voice.partial_compass, warnings), lost
+        voice.partial_compass, warnings, noise_role=voice.noise_role), lost
 
 
 def _old_voice_ids(library: Library, folder: str) -> dict[tuple, str]:
@@ -482,8 +495,9 @@ def run_import(preview: ImportPreview, choices: ImportChoices, library: Library,
               if v.stop_id in choices.selected_stop_ids and v.layer_count]
     if not chosen:
         raise ValueError("no voice to import")
-    files = sorted(frozenset().union(*(
-        v.files if choices.multiple_releases else v.single_files for v in chosen)))
+    files = sorted(frozenset().union(
+        *(v.files if choices.multiple_releases else v.single_files for v in chosen),
+        *(v.tremmed_files for v in chosen if choices.tremmed)))
     _check_space(library, sum(preview.wav_info[f].file_size for f in files))
 
     stops = {s.stop_id: s for s in preview.structure.stops}
@@ -491,6 +505,11 @@ def run_import(preview: ImportPreview, choices: ImportChoices, library: Library,
         stops[v.stop_id], preview.perspective, keep_noise=v.noise) for v in chosen}
     if not choices.multiple_releases:
         keys = {stop: _single_release(found) for stop, found in keys.items()}
+    tremmed = {}
+    if choices.tremmed:
+        tremmed = {v.stop_id: preview.structure.tremmed_partners(
+            stops[v.stop_id], keys[v.stop_id], preview.perspective)
+            for v in chosen if not v.noise}
     library.root.mkdir(parents=True, exist_ok=True)
     tmp = library.root / f".tmp-{uuid.uuid4().hex}"
     tmp.mkdir()
@@ -519,7 +538,8 @@ def run_import(preview: ImportPreview, choices: ImportChoices, library: Library,
             built, lost = _voice(
                 preview, voice, keys[voice.stop_id],
                 overrides.get(voice.stop_id, VoiceOverride()),
-                old_ids.pop(identity, None) or uuid.uuid4().hex, copies, pitches, tuning)
+                old_ids.pop(identity, None) or uuid.uuid4().hex, copies, pitches, tuning,
+                tremmed.get(voice.stop_id, {}))
             skipped += lost
             if built is not None:
                 base = slug = names.unique_folder_name(built.name)

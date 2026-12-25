@@ -29,6 +29,7 @@ def _spec(info, path, **over):
         "release_start": 0, "release_end": 0,
         "release_rate_mul": 1.0, "release_xfade_ms": 0.0,
         "period": None, "storage_bits": 16, "lock": False, "short_releases": [],
+        "loops": [],
     }
     spec.update(over)
     return spec
@@ -192,3 +193,17 @@ def test_locked_bytes_return_after_remove_and_flush(native, tmp_path):
     engine.flush()
     assert native.locked_bytes() == before
     engine.close()
+
+
+def test_several_loops_load_and_keep_playing(native, tmp_path):
+    path, info = _sine_wav(tmp_path)
+    engine = _engine(native)
+    sid, *_ = engine.add_sample(_spec(info, path, loop_start=4800, loop_end=43200,
+                                      loops=[(4800, 43200, 100), (9600, 33600, 100)]))
+    engine.start(1, sid, 0, 1.0, 0.5)
+    for _ in range(4):
+        engine.render(np.zeros((SR, 2), np.float32))
+        assert engine.stats().active == 1
+    engine.close()
+    with pytest.raises(ValueError):
+        _engine(native).add_sample(_spec(info, path, loops=[(0, 100, 0), (0, SR + 1, 0)]))

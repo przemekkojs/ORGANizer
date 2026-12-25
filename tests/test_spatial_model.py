@@ -102,7 +102,7 @@ def test_deferred_changes_reach_the_profile_with_the_current_version(tmp_path):
     reloaded = OrganService(tmp_path / "organizer.json")
     assert reloaded.state.voices[voice.voice_id].width == -40
     assert _keyboard(reloaded.state, great.object_id).position_depth == "near"
-    assert reloaded.profile_store.VERSION == 11
+    assert reloaded.profile_store.VERSION == 12
 
 
 def _with_profile(tmp_path):

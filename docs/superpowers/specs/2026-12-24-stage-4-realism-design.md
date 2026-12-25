@@ -1,41 +1,53 @@
 # Stage 4: sample realism — design
 
-Status: proposed, not yet reviewed by the owner.
+Status: approved by the owner on 2026-12-25, after checking the installed sample sets.
 
 ## Why
 
-The importer drops tremmed ranks, keeps one loop and one attack. The tremolo is a generic LFO, and
-long notes repeat audibly. Noises (blower, stop and key action) have no triggers.
+The importer drops tremmed ranks and noise ranks and keeps one loop. The tremolo is a generic LFO,
+long notes repeat audibly, and there is no blower, stop or key noise.
 
 ## Design
 
-**Recorded tremulant.** A tremmed rank matching a normal rank (same stop, same notes) is imported as
-`tremmed: {attack, release}` on the layer. With the keyboard's Tremolo on, such a voice plays the
-recordings and ignores the LFO; other voices keep the LFO. Toggling restarts the held notes of the
-voices that have recordings. The rate and depth sliders do not affect recordings.
+**Recorded tremulant.** A tremmed rank matching a normal rank (same stop, key, harmonic and
+perspective) is imported as `tremmed: {attack, release}` on the layer. With the keyboard's Tremolo
+on, such a voice plays the recordings and ignores the LFO (also its pitch and tone parts); other
+voices and keys without a recording keep the LFO. Toggling restarts the held notes of the voices that
+have recordings. The rate and depth sliders do not affect recordings. Import option "Import recorded
+tremulant" (default on).
 
-**Loops and attacks.** Layers gain `loops: [[start, end], ...]` (up to 8) and
-`attacks: [{attack, max_ms_since_release}]` for repeated notes. The engine picks the next loop at
-random at each loop end. Velocity-dependent attacks are not imported.
+**Loops.** An attack gains `loops: [[start, end], ...]` (the 8 longest, written when there is more
+than one; `loop` stays the longest). After each jump back the engine picks at random which loop end
+it plays to next; each loop has its own baked crossfade.
 
-**Import option.** The import preview gets "Import multiple attacks" beside stage 3's
-"Import multiple releases" (owner, 2026-12-24). Off imports one attack per layer, as today.
+**Noises.** No installed set has a noise *stop*: noises are ranks. The importer makes them **noise
+voices** (`noise_role` in `.voice`):
 
-**Noises.** A voice gets an optional **noise role**, set by the user in the Registers menu:
-`blower` (loops while the engine plays and the voice is drawn), `stop` (one shot when any register
-changes), `key` (one shot with each key press and release on its keyboard). Noise stops are already
-importable as ordinary voices.
+- `blower`: a blower, motor or wind rank, or the blower file of a mixed "Noises" rank. Loops while
+  the engine plays and the voice is drawn.
+- `stop`: the "stop action" / "drawstop" ranks. One shot when registers change while the voice is
+  drawn; the release rank's sound when registers were only switched off. Changes within 150 ms make
+  one noise.
+- `key`: the "key action" / "key on/off" / "tracker" ranks, one voice per keyboard, one pipe per
+  key. One shot at each key press and release of that keyboard while the voice is drawn.
 
-`.voice` stays version 1 (additive keys). Existing imports must be imported again.
+The keyboard is guessed from the rank name (P/Ped, roman or manual numbers, HW/SW/PO...), else the
+first keyboard. Other noises (ambient, shutters, tremulant mechanism, pistons) are not imported. The
+user can change the role in the Registers voice menu ("Noise role"). The preview has "Import noises"
+(default on). A voice with a role never sounds as a pipe.
 
-## Approaches
+**Left out** (no installed set has the data): repeat attacks, the "Import multiple attacks" checkbox
+(decided 2026-12-24, withdrawn 2026-12-25) and velocity attacks.
 
-- Noises: **roles chosen by the user (chosen)**; automatic mapping from the definition's switches is
-  much larger and differs per set.
-- Tremolo: **separate recordings (chosen)**; deriving an LFO from the recordings would be cheaper in
-  RAM but lose the timbre change.
+`.voice` stays version 1 (additive keys). Sets must be imported again.
 
-## Estimated time
+## Cost
 
-4–6 h with tests, without listening checks. It can be delivered as three parts (4a tremulant,
-4b loops and attacks, 4c noises).
+Measured on the installed sets (16 bit): tremulant only Erfurt, up to +1.6 GiB on 10.6; several
+loops Caen +0.36 GiB, St. Maximin about +0.2; noises 100–230 MiB per set, Erfurt up to 890 MiB (all
+perspectives).
+
+## Known limits
+
+Erfurt's mixed "Noises" rank has no file named after a blower, so no blower there. StAnnesMoseley's
+noises are `.hbw` files and stay unreadable. Coupled notes also make key noise.

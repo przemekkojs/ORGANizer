@@ -261,6 +261,7 @@ fn render_sample_sources_does_not_allocate_or_free() {
             attack: &attack,
             loop_range: if k == 3 { None } else { Some((1000, 6000)) },
             loop_xfade: 200,
+            loops: &[],
             release: if k == 2 { None } else { Some(&release) },
             short: &[],
             release_rate_mul: 1.0,

@@ -31,6 +31,7 @@ class InstrumentImporter:
                         organ.set_voice_sample(
                             created.voice_id,
                             SampleVoiceRef(voice.library_voice_id, voice.rel_path))
+                        organ.set_voice_noise_role(created.voice_id, voice.noise_role)
                 if planned.swell_name:
                     swell = organ.add_controller(
                         "Swell", planned.swell_name, UNASSIGNED_DEVICE, 11 + index)

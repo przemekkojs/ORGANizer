@@ -118,7 +118,8 @@ def test_stop_loading_cancels(win, monkeypatch):
 
 def test_voice_menu_actions_follow_the_mode(win):
     voice = win._voice
-    assert win._voice_menu_actions(voice) == ["Assign MIDI...", "Sample voice..."]
+    assert win._voice_menu_actions(voice) == ["Assign MIDI...", "Sample voice...",
+                                             "Noise role"]
     win.organ_service.set_engine_mode("synth")
     assert win._voice_menu_actions(voice) == ["Assign MIDI...", "Parameters..."]
     win.organ_service.set_engine_mode("off")

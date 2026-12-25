@@ -18,6 +18,10 @@ class LoadedLayer:
     sounding_note: int | None
     gain_db: float
     retune_cents: float = 0.0
+    tremmed_id: int | None = None  # the recording with the tremulant running
+    tremmed_rate: int = 0
+    off_id: int | None = None  # the noise of letting a key or a register go
+    off_rate: int = 0
 
 
 @dataclass(frozen=True)
@@ -47,24 +51,49 @@ class SamplerVoice:
         self.sample = sample
         self.sample_rate = sample_rate
         self.tuning = tuning
-        self._cache: dict[int, SampledPipe] = {}
+        self._cache: dict[tuple[int, bool], SampledPipe] = {}
 
-    def pipe(self, note: int) -> SampledPipe:
-        pipe = self._cache.get(note)
+    @property
+    def noise_keys(self) -> list[int]:
+        return sorted(self.loaded.keys)
+
+    def noise(self, note: int, released: bool) -> SampledPipe:
+        """The noise of the nearest key, as recorded: no tuning, no tremolo."""
+        layers = []
+        if self.loaded.keys:
+            note = min(self.loaded.keys, key=lambda key: abs(key - note))
+            for layer in self.loaded.keys[note]:
+                sid = layer.off_id if released else layer.source_id
+                if sid is None:
+                    continue
+                rate = layer.off_rate if released else layer.file_rate
+                layers.append(Layer(
+                    ("sample", sid), lambda sid=sid: SourceRef(sid), rate / self.sample_rate,
+                    layer_gain(layer.gain_db, self.sample.volume_db), 0.0, 0.0, False))
+        return SampledPipe(note, tuple(layers))
+
+    def has_tremmed(self, note: int) -> bool:
+        return any(layer.tremmed_id is not None for layer in self.loaded.keys.get(note, ()))
+
+    def pipe(self, note: int, tremmed: bool = False) -> SampledPipe:
+        """``tremmed``: the Tremolo is on; layers recorded with it play that."""
+        pipe = self._cache.get((note, tremmed))
         if pipe is None:
             volume_db, cents = next(((db, ct) for n, db, ct in self.sample.notes
                                      if n == note), (0.0, 0.0))
             layers = []
             for layer in self.loaded.keys.get(note, ()):
-                sid = layer.source_id
+                recorded = tremmed and layer.tremmed_id is not None
+                sid = layer.tremmed_id if recorded else layer.source_id
+                rate = layer.tremmed_rate if recorded else layer.file_rate
                 layers.append(Layer(
                     ("sample", sid), lambda sid=sid: SourceRef(sid),
-                    playback_rate(layer.sounding_note, layer.file_rate, self.sample_rate,
+                    playback_rate(layer.sounding_note, rate, self.sample_rate,
                                   self.loaded.source_tuning, self.tuning,
                                   self.sample.cents + cents + layer.retune_cents),
                     layer_gain(layer.gain_db, self.sample.volume_db + volume_db), 0.0,
-                    float(self.sample.release_ms or 0)))
-            pipe = self._cache[note] = SampledPipe(note, tuple(layers))
+                    float(self.sample.release_ms or 0), not recorded))
+            pipe = self._cache[(note, tremmed)] = SampledPipe(note, tuple(layers))
         return pipe
 
     def make_pipes(self, notes=range(0, 128)):

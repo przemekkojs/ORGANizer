@@ -110,6 +110,19 @@ class ImportPreviewDialog(BaseDialog):
             "Also import the releases of short notes, where the set has them. "
             "They need more disk space and RAM.")
         self.content_layout.addWidget(self.releases_check)
+        self.tremmed_check = QCheckBox("Import recorded tremulant", self.surface)
+        self.tremmed_check.setObjectName("import-tremmed")
+        self.tremmed_check.setChecked(True)
+        self.tremmed_check.setToolTip(
+            "Also import the pipes recorded with the tremulant running, where the set "
+            "has them. They need much more disk space and RAM.")
+        self.content_layout.addWidget(self.tremmed_check)
+        self.noises_check = QCheckBox("Import noises", self.surface)
+        self.noises_check.setObjectName("import-noises")
+        self.noises_check.setChecked(True)
+        self.noises_check.setToolTip(
+            "Blower, stop action and key action noises, where the set has them.")
+        self.content_layout.addWidget(self.noises_check)
 
         self.new_version_radio = QRadioButton("Add as a new version", self.surface)
         self.new_version_radio.setObjectName("import-new-version")
@@ -137,6 +150,8 @@ class ImportPreviewDialog(BaseDialog):
         self.new_version_radio.toggled.connect(lambda _c: self._update_state())
         self.table.itemChanged.connect(self._item_changed)
         self.releases_check.toggled.connect(self._releases_toggled)
+        self.tremmed_check.toggled.connect(lambda _c: self._recompute())
+        self.noises_check.toggled.connect(self._noises_toggled)
         session.preview_ready.connect(self._preview_ready)
         session.totals_ready.connect(self._totals_ready)
         for name in ("failed", "cancelled"):
@@ -194,6 +209,9 @@ class ImportPreviewDialog(BaseDialog):
         self.new_version_radio.setChecked(True)
         self._totals = (summary.disk_bytes, summary.ram_16, summary.ram_24, 0, 0)
         self._building = False
+        self.noises_check.setEnabled(any(row.noise_role for row in summary.voices))
+        if not self.noises_check.isChecked():  # a new perspective ticks them again
+            self._noises_toggled(False)
         self._apply_noise_filter(self.hide_noise_button.isChecked())
         if shown_before:  # new perspective: totals follow the merged selection
             self._recompute()
@@ -289,7 +307,7 @@ class ImportPreviewDialog(BaseDialog):
 
     def _recompute(self) -> None:
         self._session.recompute(self._selected_stops(), self._extend_stops(),
-                                self.releases_check.isChecked())
+                                self.releases_check.isChecked(), self.tremmed_check.isChecked())
 
     # -- editing -------------------------------------------------------
 
@@ -334,6 +352,19 @@ class ImportPreviewDialog(BaseDialog):
     def _select_all(self, value: bool) -> None:
         self._building = True
         for index, row in enumerate(self._summary.voices):
+            can = value and row.layer_count > 0
+            self._edits[row.stop_id].selected = can
+            self.table.item(index, _SEL).setCheckState(
+                Qt.CheckState.Checked if can else Qt.CheckState.Unchecked)
+        self._building = False
+        self._selection_changed()
+
+    def _noises_toggled(self, value: bool) -> None:
+        """Tick or untick the noise voices; other noise rows stay as they are."""
+        self._building = True
+        for index, row in enumerate(self._summary.voices):
+            if not row.noise_role:
+                continue
             can = value and row.layer_count > 0
             self._edits[row.stop_id].selected = can
             self.table.item(index, _SEL).setCheckState(
@@ -429,7 +460,8 @@ class ImportPreviewDialog(BaseDialog):
         return rules.choices(self._summary, self._edits,
                              mode="replace" if replace else "new",
                              replace_folder=self._latest if replace else None,
-                             multiple_releases=self.releases_check.isChecked())
+                             multiple_releases=self.releases_check.isChecked(),
+                             tremmed=self.tremmed_check.isChecked())
 
     def done(self, code) -> None:  # noqa: N802
         for signal, slot in ((self._session.preview_ready, self._preview_ready),

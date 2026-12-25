@@ -97,6 +97,8 @@ class StopInfo:
     keyboard_id: int | None
     keys: dict[int, tuple[PipeRef, ...]]  # all ranks, before rank filtering
     noise: bool
+    noise_role: str | None = None  # "blower" | "stop" | "key": a noise voice
+    perspective: str | None = None  # of a noise voice
 
 
 @dataclass(frozen=True)
@@ -121,6 +123,7 @@ class OrganStructure:
     required_packages: dict[int, str]
     unknown_fields: dict[str, set[str]]
     gain_db: float
+    noise_stops: tuple[StopInfo, ...] = ()  # voices made of noise ranks, per perspective
 
     def perspectives(self) -> tuple[str, ...]:
         return tuple(sorted({r.perspective for r in self.ranks.values()
@@ -141,3 +144,18 @@ class OrganStructure:
 
         kept = {key: tuple(filter(wanted, pipes)) for key, pipes in stop.keys.items()}
         return {key: pipes for key, pipes in kept.items() if pipes}
+
+    def tremmed_partners(self, stop: StopInfo, keys: dict[int, tuple[PipeRef, ...]],
+                         perspective: str | None) -> dict[int, PipeRef]:
+        """Pipe id -> the stop's tremmed recording of it: same key and harmonic."""
+        result: dict[int, PipeRef] = {}
+        for key, pipes in keys.items():
+            spare = [p for p in stop.keys.get(key, ())
+                     if self.ranks[p.rank_id].tremmed
+                     and self.ranks[p.rank_id].perspective in (None, perspective)]
+            for pipe in pipes:
+                found = next((p for p in spare if p.harmonic == pipe.harmonic), None)
+                if found is not None:
+                    spare.remove(found)
+                    result.setdefault(pipe.pipe_id, found)
+        return result

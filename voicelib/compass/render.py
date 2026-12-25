@@ -161,5 +161,5 @@ def render_layer(library: Library, import_folder: str, voice_id: str, source: La
         pitch_hz=pitch,
         attack=AttackData(attack_file, 0, len(shifted), new_loop, None),
         release=new_release, bits=24, float_samples=False, generated=True,
-        releases_by_hold=())
+        releases_by_hold=(), tremmed=None)
     return RenderedLayer(layer, tuple(files), tuple(notes))
