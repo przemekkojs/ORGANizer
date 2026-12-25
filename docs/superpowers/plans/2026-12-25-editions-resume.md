@@ -13,7 +13,7 @@ Wznowienie: przeczytać ten plik i plan, wziąć pierwsze niezrobione zadanie.
 - [x] 2. Limity głosów i polifonii w aplikacji
 - [x] 3. Cargo features i limity w silniku
 - [x] 4. Rozplątanie silnika dźwięku
-- [ ] 5. Dane i tryby silnika
+- [x] 5. Dane i tryby silnika
 - [ ] 6. Parametry głosów, Fit, głosy syntetyzowane
 - [ ] 7. Sampler, biblioteka, sam kontroler
 - [ ] 8. Budowanie z kopii roboczej
