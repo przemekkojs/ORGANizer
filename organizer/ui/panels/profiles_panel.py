@@ -8,9 +8,15 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QFileDialog,
 )
+from organizer.services import templates
 from organizer.ui.dialogs.busy_dialog import busy
 from organizer.ui.render_scope import Panel
-from organizer.ui.dialogs.messages import ask_text, confirm, show_warning
+from organizer.ui.dialogs.messages import (
+    ask_item,
+    ask_text,
+    confirm,
+    show_warning,
+)
 from organizer.ui.dialogs.midi_devices_dialog import MidiDevicesDialog
 
 
@@ -187,6 +193,56 @@ class ProfilesPanel:
         self._application_status_changed(
             f"Empty profile '{name.strip()}' created"
         )
+
+    def _create_from_template(self) -> None:
+        loaded = {item.summary: item for item in templates.load_templates()}
+        chosen, accepted = ask_item(
+            self, "Create from template", "Instrument:", list(loaded))
+        if accepted:
+            template = loaded[chosen]
+            self._create_from_plan(
+                template.name, template.plan(), "Create from template")
+
+    def _create_from_plan(self, name: str, plan, title: str) -> bool:
+        """A new profile from ``plan``, named ``name`` or the next free
+        ``name N``; asks first when it replaces a configuration."""
+        state = self.organ_service.state
+        if (self.organ_service.active_profile_id is not None
+                or state.keyboards or state.voices):
+            if not confirm(
+                    self, title,
+                    "This creates a new profile and replaces the current "
+                    "instrument configuration. Save the current setup as a "
+                    "profile first if you want to keep it. Continue?",
+                    confirm_text="Continue", default_cancel=True):
+                return False
+        name = templates.free_name(
+            name, (p["name"] for p in self.organ_service.list_profiles()))
+        with busy(self, "Creating profile..."):
+            created = self._create_profile_from_instrument(name, plan)
+        if created:
+            self._application_status_changed(f"Profile '{name}' created")
+        return created
+
+    def _create_profile_from_instrument(self, name: str, plan) -> bool:
+        """Create it and bring the window, devices and sound along."""
+        old_voice_states = {
+            voice_id: voice.is_enabled
+            for voice_id, voice in self.organ_service.state.voices.items()
+        }
+        created = self._perform(
+            lambda: self.organ_service.create_profile_from_plan(name, plan))
+        if created:
+            for voice_id, was_enabled in old_voice_states.items():
+                if was_enabled:
+                    self.midi_service.release_voice(voice_id)
+            self._active_combination = None
+            self._combination_set_mode = False
+        # On failure the importer put the previous profile back.
+        self.midi_service.reload_profile_devices()
+        self._render_all()
+        self.sound_service.sync_registry()
+        return created
 
     def _save_profile(self) -> None:
         if self._perform(self.organ_service.save_profile):

@@ -123,25 +123,8 @@ class ImportFlow:
                     "want to keep it. Continue?",
                     confirm_text="Continue", default_cancel=True):
                 return
-        old_voice_states = {voice_id: voice.is_enabled
-                            for voice_id, voice in state.voices.items()}
         with busy(self, "Creating profile..."):
-            created = self._perform(
-                lambda: self.organ_service.create_profile_from_plan(name.strip(), plan))
-            if created:
-                for voice_id, was_enabled in old_voice_states.items():
-                    if was_enabled:
-                        self.midi_service.release_voice(voice_id)
-                self._active_combination = None
-                self._combination_set_mode = False
-                self.midi_service.reload_profile_devices()
-                self._render_all()
-                self.sound_service.sync_registry()
-            else:
-                # the importer put the previous profile back: bring the UI and devices along
-                self.midi_service.reload_profile_devices()
-                self._render_all()
-                self.sound_service.sync_registry()
+            created = self._create_profile_from_instrument(name.strip(), plan)
         if not created:
             return
         ImportReportDialog(report, self, notes=plan.notes).exec()

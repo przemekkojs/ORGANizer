@@ -231,6 +231,13 @@ class MainWindow(
         )
         for button in (self.create_from_samples_button, self.import_library_button):
             sample_actions.addWidget(button)
+        self.create_from_template_button = QPushButton("Create from template")
+        self.create_from_template_button.setObjectName("profile-from-template")
+        self.create_from_template_button.setToolTip(
+            "A ready synthesizer instrument as a new profile.")
+        self.create_from_template_button.clicked.connect(
+            lambda _checked=False: self._create_from_template())
+        sample_actions.addWidget(self.create_from_template_button)
         sample_actions.addStretch(1)
         instrument_layout.addLayout(sample_actions)
         self.profile_error_label = QLabel()

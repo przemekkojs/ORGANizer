@@ -18,14 +18,15 @@ Tasks 4-5 wait for stage 6 and are not part of this run.
 ## Done
 
 - Task 1, optional host.
+- Task 2, ready instruments.
 
 ## Remaining
 
-- Task 2 (ready instruments), task 3 (wizard), final review, full `python -m pytest`.
+- Task 3 (wizard), final review, full `python -m pytest`.
 
 ## Next step
 
-Task 2.
+Task 3.
 
 ## Open decisions
 

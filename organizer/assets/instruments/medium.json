@@ -1,0 +1,33 @@
+{
+  "name": "Medium",
+  "keyboards": [
+    {"name": "Pedal", "type": "Pedal", "voices": [
+      ["Subbass", "flute", "16"],
+      ["Octavbass", "principal", "8"],
+      ["Gedackt", "flute", "8"],
+      ["Choralbass", "principal", "4"],
+      ["Fagott", "reed", "16"]
+    ]},
+    {"name": "Great", "type": "Manual", "voices": [
+      ["Bourdon", "flute", "16"],
+      ["Principal", "principal", "8"],
+      ["Gedackt", "flute", "8"],
+      ["Gamba", "string", "8"],
+      ["Octave", "principal", "4"],
+      ["Flöte", "flute", "4"],
+      ["Octave", "principal", "2"],
+      ["Mixtur IV", "mixture", "2"],
+      ["Trompette", "reed", "8"]
+    ]},
+    {"name": "Swell", "type": "Manual", "swell": "Swell", "tremolo_rate_hz": 6.0, "voices": [
+      ["Holzgedackt", "flute", "8"],
+      ["Salicional", "string", "8"],
+      ["Vox Celeste", "string", "8"],
+      ["Principal", "principal", "4"],
+      ["Flute harmonique", "flute", "4"],
+      ["Nazard", "flute", "2 2/3"],
+      ["Waldflöte", "flute", "2"],
+      ["Oboe", "reed", "8"]
+    ]}
+  ]
+}
