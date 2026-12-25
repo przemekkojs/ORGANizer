@@ -2,10 +2,12 @@
 
     python tools/build_app.py [--sign THUMBPRINT]
     python tools/build_app.py --edition lite [--no-fit ...]
+    python tools/build_app.py --edition lite --nuitka
 
 With `--edition` (packaging/editions.toml) or an override, the package is built
 from a staged copy of the sources without what the edition lacks (tools/stage.py),
-with its own engine build.
+with its own engine build. `--nuitka` compiles the sources to machine code
+(tools/nuitka_build.py) instead of freezing them with PyInstaller.
 
 With a certificate thumbprint (`--sign`, or the ORGANIZER_SIGN_THUMBPRINT
 environment variable) ORGANizer's own binaries are signed before the ZIP is
@@ -28,7 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.append(str(ROOT))
 
 from organizer import __version__  # noqa: E402
-from tools import build_engine, editions  # noqa: E402
+from tools import build_engine, editions, nuitka_build  # noqa: E402
 from tools import stage as staging  # noqa: E402
 
 DIST = ROOT / "dist"
@@ -121,6 +123,8 @@ def main(argv: list[str] | None = None) -> int:
                             help=f"leave {feature} out")
     parser.add_argument("--max-voices", type=int)
     parser.add_argument("--max-polyphony", type=int)
+    parser.add_argument("--nuitka", action="store_true",
+                        help="compile with Nuitka (experimental)")
     args = parser.parse_args(argv)
     thumbprint = args.sign
     try:
@@ -134,7 +138,8 @@ def main(argv: list[str] | None = None) -> int:
         return 3
     if edition is None and build_engine.check():
         return 1
-    app_dir = DIST / NAME
+    dist = DIST / "nuitka" if args.nuitka else DIST  # never over the other package
+    app_dir = dist / NAME
     try:
         clear_app_dir(app_dir)
     except PermissionError:
@@ -148,10 +153,14 @@ def main(argv: list[str] | None = None) -> int:
         code = build_staged_engine(edition, source)
         if code:
             return code
-    code = subprocess.call(
-        [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
-         "--distpath", str(DIST), "--workpath", str(ROOT / "build"), str(spec)],
-        cwd=source)
+    if args.nuitka:
+        code = nuitka_build.build(
+            source, ROOT / "build" / "nuitka" / (label or "plain"), app_dir)
+    else:
+        code = subprocess.call(
+            [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
+             "--distpath", str(DIST), "--workpath", str(ROOT / "build"), str(spec)],
+            cwd=source)
     if code:
         return code
     if thumbprint:
@@ -159,7 +168,7 @@ def main(argv: list[str] | None = None) -> int:
         if code:
             print("Signing failed; no ZIP was written.")
             return code
-    print(f"Package: {write_zip(app_dir, DIST, __version__, label)}")
+    print(f"Package: {write_zip(app_dir, dist, __version__, label)}")
     return 0
 
 

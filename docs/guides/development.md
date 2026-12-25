@@ -39,6 +39,11 @@ python tools/build_app.py --edition lite
 python tools/build_app.py --edition full --no-fit --max-voices 64
 ```
 
+`--nuitka` (experimental, `python -m pip install nuitka`, MSVC build tools)
+compiles the sources to machine code without docstrings instead of freezing them
+with PyInstaller. The result goes to `dist/nuitka/`; `release.ps1` does not use it.
+Names and interface texts stay readable in the binary.
+
 With `--edition` or an override, the package is built from a copy of the sources
 in `build/stage` that does not contain the excluded code (`tools/stage.py`), with
 its own engine build (compiled limits and Cargo features; no prior
