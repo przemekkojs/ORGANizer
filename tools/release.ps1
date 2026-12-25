@@ -1,11 +1,17 @@
 # Release ORGANizer: set the version, rebuild the manual, build the engine, run
-# the tests, build and check the Windows package, then commit, tag and push to
-# GitHub. The manual needs LuaLaTeX.
+# the tests, build and check a Windows package of every edition in
+# packaging/editions.toml, then commit, tag and push to GitHub. The manual needs
+# LuaLaTeX.
 #
 #   .\tools\release.ps1 -Version 0.2.0
 #   .\tools\release.ps1 -Version 0.2.0 -NoPush    # rehearsal: no commit, tag or push
 #   .\tools\release.ps1 -Version 0.2.0 --no-test   # skip the tests; nothing is published
 #   .\tools\release.ps1 -Version 0.2.0 --no-test --force-push    # publish untested
+#   .\tools\release.ps1 -Version 0.2.0 -Edition lite              # one edition only
+#   .\tools\release.ps1 -Version 0.2.0 -NoPush -Edition full -NoFit -MaxVoices 64
+#
+# -NoSynth, -NoSampler, -NoVoiceParams, -NoFit (or --no-*), -MaxVoices and
+# -MaxPolyphony build a "custom" package, which is never published.
 #
 # Stops at the first failure; until the release commit nothing is published and
 # the version file and the manual PDF are restored.
@@ -14,6 +20,13 @@ param(
     [switch]$NoPush,
     [switch]$NoTest,
     [switch]$ForcePush,    # publish although -NoTest; not "git push --force"
+    [string]$Edition,      # one of packaging/editions.toml; default: all of them
+    [switch]$NoSynth,
+    [switch]$NoSampler,
+    [switch]$NoVoiceParams,
+    [switch]$NoFit,
+    [int]$MaxVoices,
+    [int]$MaxPolyphony,
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest
 )
 
@@ -21,8 +34,21 @@ $unknown = @()
 foreach ($flag in $Rest) {
     if ($flag -eq "--no-test") { $NoTest = $true }
     elseif ($flag -eq "--force-push") { $ForcePush = $true }
+    elseif ($flag -eq "--no-synth") { $NoSynth = $true }
+    elseif ($flag -eq "--no-sampler") { $NoSampler = $true }
+    elseif ($flag -eq "--no-voice-params") { $NoVoiceParams = $true }
+    elseif ($flag -eq "--no-fit") { $NoFit = $true }
     else { $unknown += $flag }
 }
+
+# What build_app.py gets on top of the edition.
+$overrides = @()
+if ($NoSynth) { $overrides += "--no-synth" }
+if ($NoSampler) { $overrides += "--no-sampler" }
+if ($NoVoiceParams) { $overrides += "--no-voice-params" }
+if ($NoFit) { $overrides += "--no-fit" }
+if ($PSBoundParameters.ContainsKey("MaxVoices")) { $overrides += "--max-voices", "$MaxVoices" }
+if ($PSBoundParameters.ContainsKey("MaxPolyphony")) { $overrides += "--max-polyphony", "$MaxPolyphony" }
 
 # Native programs report failure through their exit code, checked in Invoke-Step
 # ("Stop" would also abort on ordinary git messages written to stderr).
@@ -67,7 +93,14 @@ try {
     if ($NoPush -and $ForcePush) { throw "-NoPush and --force-push contradict each other." }
     $publish = -not $NoPush -and (-not $NoTest -or $ForcePush)
     if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "The version must look like 1.2.3." }
-    if ((git branch --show-current) -ne "main") { throw "Release from the main branch." }
+    if ($overrides -and -not $NoPush) { throw "A custom package is never published; add -NoPush." }
+    $editions = @(Select-String -Path (Join-Path $Root "packaging\editions.toml") -Pattern '^\[([a-z0-9]+)\]' |
+        ForEach-Object { $_.Matches[0].Groups[1].Value })
+    if ($Edition) {
+        if ($editions -cnotcontains $Edition) { throw "Unknown edition $Edition; known: $($editions -join ', ')." }
+        $editions = @($Edition)
+    }
+    if ($publish -and (git branch --show-current) -ne "main") { throw "Release from the main branch." }
     if (git status --porcelain) { throw "There are uncommitted changes; commit or stash them first." }
     if (git tag -l $Tag) { throw "The tag $Tag already exists." }
     if ($publish) {
@@ -84,17 +117,23 @@ try {
     if (git status --porcelain -- $VersionFile) {
         Invoke-Step "Build the manual" { py -3.13 tools/build_docs.py }
     }
-    Invoke-Step "Build the sound engine" { py -3.13 tools/build_engine.py }
     if ($NoTest) {
         Write-Host "`nTests skipped." -ForegroundColor Yellow
     } else {
+        # For the tests; each package compiles the engine of its own edition.
+        Invoke-Step "Build the sound engine" { py -3.13 tools/build_engine.py }
         Invoke-Step "Run the tests" { py -3.13 -m pytest }
     }
-    Invoke-Step "Build the package" { py -3.13 tools/build_app.py }
-    Invoke-SelfTest
+    $packages = @()
+    foreach ($name in $editions) {
+        Invoke-Step "Build the $name package" { py -3.13 tools/build_app.py --edition $name @overrides }
+        Invoke-SelfTest
+        $label = if ($overrides) { "$name-custom" } else { $name }
+        $packages += "dist\ORGANizer-$Version-$label-win64.zip"
+    }
 
     if (-not $publish) {
-        Write-Host "`nPackage built and checked; nothing was committed, tagged or pushed." -ForegroundColor Green
+        Write-Host "`nBuilt and checked: $($packages -join ', '). Nothing was committed, tagged or pushed." -ForegroundColor Green
     } else {
         if (git status --porcelain -- $VersionFile $ManualPdf) {
             Invoke-Step "Commit the version" {
@@ -106,7 +145,7 @@ try {
         Invoke-Step "Push to GitHub (if this fails: git push --atomic origin main $Tag)" {
             git push --atomic origin main $Tag
         }
-        Write-Host "`nReleased $Tag. Package: dist\ORGANizer-$Version-win64.zip" -ForegroundColor Green
+        Write-Host "`nReleased $Tag. Packages: $($packages -join ', ')" -ForegroundColor Green
     }
 } catch {
     Write-Host "`nRELEASE STOPPED: $_" -ForegroundColor Red

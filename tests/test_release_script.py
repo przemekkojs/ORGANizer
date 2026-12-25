@@ -58,6 +58,8 @@ class Checkout:
         (self.root / "organizer").mkdir(parents=True)
         (self.root / "tools").mkdir()
         shutil.copy(ROOT / "tools" / "release.ps1", self.root / "tools")
+        (self.root / "packaging").mkdir()
+        shutil.copy(ROOT / "packaging" / "editions.toml", self.root / "packaging")
         (self.root / "organizer" / "__init__.py").write_bytes(b'__version__ = "0.1.0"\n')
         (self.root / "docs" / "manual").mkdir(parents=True)
         (self.root / "docs" / "manual" / "ORGANizer-Manual.pdf").write_bytes(b"old manual")
@@ -85,6 +87,11 @@ class Checkout:
     def calls(self) -> list[str]:
         return self.log.read_text().splitlines() if self.log.exists() else []
 
+    def builds(self) -> list[str]:
+        """The arguments of each build_app call."""
+        return [c.split("build_app.py", 1)[1].strip() for c in self.calls()
+                if "build_app.py" in c]
+
     def version(self) -> str:
         return (self.root / "organizer" / "__init__.py").read_text().split('"')[1]
 
@@ -109,7 +116,10 @@ def test_release_builds_tests_checks_and_pushes_commit_and_tag(checkout):
     calls = checkout.calls()
     assert all(call.startswith("-3.13 ") for call in calls)
     steps = ["build_docs", "build_engine", "-m pytest", "build_app", "make_mini_set"]
-    assert [next(s for s in steps if s in call) for call in calls] == steps
+    package = ["build_app", "make_mini_set"]  # each edition is checked
+    assert [next(s for s in steps if s in call) for call in calls] == [
+        "build_docs", "build_engine", "-m pytest", *package * 3]
+    assert checkout.builds() == ["--edition lite", "--edition standard", "--edition full"]
     assert checkout.version() == "0.2.0"
     assert checkout.origin_subject() == "release: 0.2.0"
     assert checkout.origin_tags() == "v0.2.0"
@@ -148,7 +158,7 @@ def test_an_existing_tag_is_refused_before_anything_runs(checkout):
 def test_no_push_rehearses_without_commit_or_tag(checkout):
     result = checkout.release("-Version", "0.2.0", "-NoPush")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert len(checkout.calls()) == 5  # manual, engine, tests, package, check
+    assert len(checkout.calls()) == 9  # manual, engine, tests, 3 x (package, check)
     assert checkout.version() == "0.1.0" and checkout.git("tag", "-l") == ""
     assert checkout.git("log", "-1", "--format=%s") == "start"
 
@@ -165,7 +175,8 @@ def test_no_test_skips_the_tests_and_publishes_nothing(checkout, flag):
     result = checkout.release("-Version", "0.2.0", flag)
     assert result.returncode == 0, result.stdout + result.stderr
     calls = checkout.calls()
-    assert len(calls) == 4 and not [c for c in calls if "pytest" in c]
+    assert len(calls) == 7 and not [c for c in calls if "pytest" in c]
+    assert not [c for c in calls if "build_engine" in c]  # each package builds its own
     assert checkout.version() == "0.1.0" and checkout.git("tag", "-l") == ""
     assert checkout.origin_subject() == "start" and checkout.origin_tags() == ""
 
@@ -191,3 +202,46 @@ def test_a_rehearsal_leaves_the_manual_as_it_was(checkout):
     assert result.returncode == 0, result.stdout + result.stderr
     assert checkout.manual() == b"old manual"
     assert checkout.git("status", "--porcelain") == ""
+
+
+def test_one_edition_can_be_built_alone(checkout):
+    result = checkout.release("-Version", "0.2.0", "-NoPush", "-NoTest", "-Edition", "lite")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert checkout.builds() == ["--edition lite"]
+    assert "ORGANizer-0.2.0-lite-win64.zip" in result.stdout
+
+
+@pytest.mark.parametrize("flags, expected", [
+    (("-NoFit",), "--no-fit"),
+    (("--no-fit",), "--no-fit"),
+    (("-NoSynth", "--no-sampler"), "--no-synth --no-sampler"),
+    (("--no-voice-params",), "--no-voice-params"),
+    (("-MaxVoices", "8", "-MaxPolyphony", "64"), "--max-voices 8 --max-polyphony 64"),
+])
+def test_overrides_build_a_custom_package(checkout, flags, expected):
+    result = checkout.release("-Version", "0.2.0", "-NoPush", "-NoTest",
+                              "-Edition", "full", *flags)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert checkout.builds() == [f"--edition full {expected}"]
+    assert "ORGANizer-0.2.0-full-custom-win64.zip" in result.stdout
+
+
+@pytest.mark.parametrize("flags", [("-NoFit",), ("--no-fit",), ("-MaxVoices", "8"),
+                                   ("-NoTest", "-ForcePush", "-NoSampler")])
+def test_an_override_is_never_published(checkout, flags):
+    result = checkout.release("-Version", "0.2.0", *flags)
+    assert result.returncode != 0 and checkout.calls() == []
+    assert "-NoPush" in result.stdout
+
+
+def test_an_unknown_edition_is_refused_before_anything_runs(checkout):
+    result = checkout.release("-Version", "0.2.0", "-NoPush", "-Edition", "nothing")
+    assert result.returncode != 0 and checkout.calls() == []
+
+
+def test_only_a_release_needs_the_main_branch(checkout):
+    checkout.git("switch", "-qc", "side")
+    result = checkout.release("-Version", "0.2.0")
+    assert result.returncode != 0 and checkout.calls() == []
+    result = checkout.release("-Version", "0.2.0", "-NoPush", "-NoTest")
+    assert result.returncode == 0, result.stdout + result.stderr
