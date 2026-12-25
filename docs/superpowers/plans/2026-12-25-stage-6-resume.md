@@ -13,7 +13,10 @@
 final review, full `python -m pytest`.
 
 ## Next step
-Final full suite running (first one: 3074 passed, 8 outdated tests, since fixed).
+STAGE 6 DONE: full `python -m pytest` 3083 passed, 8 skipped (2026-12-25). Not merged, not pushed.
+
+Not checked: real Hauptwerk (channel 13 mirroring), real audio device recording, the new
+buttons and coupler colours on screen (tests run offscreen), playback timing by ear.
 
 ## Open decisions
 None.
