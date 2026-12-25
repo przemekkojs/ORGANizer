@@ -5,6 +5,7 @@ import math
 import re
 from dataclasses import dataclass
 
+import edition
 from organizer.models import (
     MAX_ORGAN_KEYBOARDS,
     TREMOLO_RATE_RANGE,
@@ -14,7 +15,6 @@ from organizer.models.engine_options import MAX_TUNING_A4, MIN_TUNING_A4
 from voicelib.worker_protocol import PreviewSummary, ReportSummary
 
 PEDAL_NAME = re.compile(r"ped|p[ée]dal|peda[lł]|pedale", re.IGNORECASE)
-MAX_VOICES = 256
 _PEDAL_MAX_KEYS = 32
 _PEDAL_FIRST_NOTE = 36
 
@@ -89,10 +89,10 @@ def build_instrument_plan(summary: PreviewSummary, report: ReportSummary) -> Ins
              or next((k for k in present if _is_pedal(k)), None))
     ordered = ([pedal] if pedal is not None else []) + [k for k in present if k is not pedal]
     voice_count = sum(len(by_keyboard[k.keyboard_id]) for k in ordered)
-    if len(ordered) > MAX_ORGAN_KEYBOARDS or voice_count > MAX_VOICES:
+    if len(ordered) > MAX_ORGAN_KEYBOARDS or voice_count > edition.MAX_VOICES:
         raise ValueError(
             f"{voice_count} voices on {len(ordered)} keyboards; a profile holds at most "
-            f"{MAX_VOICES} voices on {MAX_ORGAN_KEYBOARDS} keyboards.")
+            f"{edition.MAX_VOICES} voices on {MAX_ORGAN_KEYBOARDS} keyboards.")
 
     enclosures = dict(summary.enclosures)
     keyboard_enclosure = dict(summary.keyboard_enclosure)

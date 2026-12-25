@@ -3,6 +3,7 @@
 Mixed into MainWindow; methods operate on the window's state and
 widgets so they stay callable as ``MainWindow.<method>``."""
 
+import edition
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -41,7 +42,7 @@ class VoicesPanel:
         if not self.organ_service.state.keyboards:
             self.voices_body.addWidget(QLabel("Add a keyboard to configure voices."))
             return
-        voice_limit_reached = len(self.organ_service.state.voices) >= 256
+        voice_limit_reached = len(self.organ_service.state.voices) >= edition.MAX_VOICES
         self.voices_body.addWidget(self._canceler_row("general", "General"))
         for keyboard in self.organ_service.state.keyboards:
             group = QGroupBox(keyboard.name)
@@ -52,7 +53,7 @@ class VoicesPanel:
             header.addWidget(
                 QLabel(
                     f"{len(voices)} assigned · "
-                    f"{len(self.organ_service.state.voices)} / 256 total"
+                    f"{len(self.organ_service.state.voices)} / {edition.MAX_VOICES} total"
                 )
             )
             header.addStretch(1)
@@ -355,8 +356,10 @@ class VoicesPanel:
         row = QWidget()
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
-        user_toggle = QCheckBox(voice_label(voice))
-        user_toggle.setChecked(voice.enabled)
+        label = voice_label(voice)
+        user_toggle = QCheckBox(f"{label} (Unavailable)" if voice.locked else label)
+        user_toggle.setChecked(voice.enabled and not voice.locked)
+        user_toggle.setEnabled(not voice.locked)
         user_toggle.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         user_toggle.customContextMenuRequested.connect(
             lambda position, voice_item=voice, widget=user_toggle:

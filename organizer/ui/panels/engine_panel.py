@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import edition
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QComboBox,
@@ -42,7 +43,6 @@ from sound.devices import device_for_driver, filter_devices, migrate_device_name
 from sound.settings import (
     DRIVER_SHARED,
     DRIVER_WASAPI_EXCLUSIVE,
-    MAX_POLYPHONY,
     MIN_POLYPHONY,
     SAMPLE_BITS,
     SAMPLE_RATES,
@@ -131,7 +131,8 @@ class EnginePanel:
 
         self.engine_polyphony = SafeSpinBox()
         self.engine_polyphony.setObjectName("engine-polyphony")
-        self.engine_polyphony.setRange(MIN_POLYPHONY, MAX_POLYPHONY)
+        self.engine_polyphony.setRange(
+            min(MIN_POLYPHONY, edition.MAX_POLYPHONY), edition.MAX_POLYPHONY)
         self.engine_polyphony.setSuffix(" pipes")
         self.engine_polyphony.setKeyboardTracking(False)
         form.addRow("Max polyphony:", self.engine_polyphony)

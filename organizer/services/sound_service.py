@@ -44,6 +44,7 @@ from voicelib.library import default_library_root
 from voicelib.reverbs import ReverbLibrary
 
 from organizer.models.engine_options import effective_engine_mode, read_temperament, read_tuning_a4
+import edition
 from sound.synth.presets import effective_params
 from sound.protocol import (
     STREAM_STOPPED,
@@ -195,6 +196,13 @@ class _Session:
         except (OSError, ValueError, AssertionError):
             pass
         handle.close()
+
+
+def _capped(settings: SoundSettings) -> SoundSettings:
+    """``settings`` as the engine gets them: polyphony within this edition. The
+    saved value is kept."""
+    return replace(settings, max_polyphony=min(settings.max_polyphony,
+                                               edition.MAX_POLYPHONY))
 
 
 def _voice_message(cls, voice):
@@ -369,7 +377,7 @@ class SoundService(QObject):
         factory = self._factory or _SpawnedProcess
         self._set_status(STARTING)
         try:
-            handle = factory(replace(self._settings))
+            handle = factory(_capped(self._settings))
         except Exception as exc:  # noqa: BLE001 - reported to the UI
             # LOG: logger.exception("Could not start the sound engine")
             reason = str(exc) or type(exc).__name__
@@ -425,7 +433,8 @@ class SoundService(QObject):
             self.sync_sampler_config()
         if ((new.sample_rate, new.max_polyphony, new.master_volume)
                 != (old.sample_rate, old.max_polyphony, old.master_volume)):
-            self._send(SettingsChanged(int(new.sample_rate), int(new.max_polyphony),
+            self._send(SettingsChanged(int(new.sample_rate),
+                                       int(_capped(new).max_polyphony),
                                        float(new.master_volume)))
 
     def _teardown(self, graceful: bool) -> None:
@@ -577,9 +586,11 @@ class SoundService(QObject):
         voices = {
             voice_id: _voice_message(VoiceAdded, voice)
             for voice_id, voice in state.voices.items()
+            if not voice.locked  # the engine refuses voices beyond the limit
         }
         keyboards = KeyboardsChanged(tuple(
-            (keyboard.object_id, int(keyboard.channel), tuple(keyboard.voice_ids or []))
+            (keyboard.object_id, int(keyboard.channel),
+             tuple(i for i in keyboard.voice_ids or [] if i in voices))
             for keyboard in state.keyboards
         ))
         return voices, keyboards

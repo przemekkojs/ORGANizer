@@ -230,7 +230,8 @@ class ChangeRequestManager:
             item = next((c for c in state.couplers if c.key == key), None)
         else:
             return
-        if item is None or item.is_enabled == enabled:
+        if (item is None or getattr(item, "locked", False)
+                or item.is_enabled == enabled):
             return
         if item.general_enabled is not None:
             item.general_enabled = enabled
@@ -249,7 +250,7 @@ class ChangeRequestManager:
         enabled = bool(value)
         if kind == "voice":
             voice = state.voices.get(parts[0])
-            if voice is None:
+            if voice is None or voice.locked:
                 return
             voice.enabled = enabled
             if origin == "recall" or (not enabled and origin != "restore"):

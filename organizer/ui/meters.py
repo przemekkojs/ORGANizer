@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+import edition
+
 FALLBACK_RAM_BYTES = 32 * 1024**3
 FALLBACK_CORES = 8
 WARN_AT = 0.60
@@ -173,7 +175,8 @@ class ResourceMeters(QWidget):
         return self.readings[_NAMES[index]].text
 
     def _max_polyphony(self) -> int:
-        return int(getattr(self._service.settings, "max_polyphony", 0))
+        return min(int(getattr(self._service.settings, "max_polyphony", 0)),
+                   edition.MAX_POLYPHONY)
 
     def set_sampling(self, active: bool) -> None:
         if active:

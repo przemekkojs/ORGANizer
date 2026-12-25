@@ -225,7 +225,8 @@ class CrescendoManager:
 
     def _apply_current_crescendo_value(self) -> None:
         for voice in self._ctx.state.voices.values():
-            voice.crescendo_enabled = False
+            if not voice.locked:
+                voice.crescendo_enabled = False
         for coupler in self._ctx.state.couplers:
             coupler.crescendo_enabled = False
         for tremolo in self._ctx.state.tremolos.values():
@@ -401,7 +402,7 @@ class CrescendoManager:
             stage = self._ctx.state.crescendo_stages[stage_index]
             for voice_id, action in stage.voice_actions.items():
                 voice = self._ctx.state.voices.get(voice_id)
-                if voice is not None:
+                if voice is not None and not voice.locked:
                     voice.crescendo_enabled = action
             for coupler in self._ctx.state.couplers:
                 coupler.crescendo_enabled = bool(

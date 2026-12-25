@@ -7,6 +7,7 @@ from typing import Any
 from midi.constants import COMBINATION_LOGICAL_CHANNEL, COUPLER_LOGICAL_CHANNEL
 from midi.switches import (DEFAULT_TYPE, NRPN_LSB_CC, NRPN_MSB_CC, SWITCH_TYPES,
                            SYSEX_END, SYSEX_START)
+import edition
 from organizer.models.engine_options import (
     DEFAULT_ENGINE_MODE,
     DEFAULT_REVERB_DRY,
@@ -238,6 +239,9 @@ class Voice:
     synth: dict[str, float] = field(default_factory=dict)
     # Runtime only: silenced by a Reed/Mixture canceler. Never persisted.
     cancelled: bool = field(default=False, repr=False, compare=False)
+    # Runtime only: beyond the voice limit of this edition. Never persisted; the
+    # stored state of a locked voice is never changed.
+    locked: bool = field(default=False, repr=False, compare=False)
     # Sampler mode: the library voice this register plays (optional, additive).
     sample: SampleVoiceRef | None = None
     # -100..100: how far the pipes stand apart (sound.spatial).
@@ -258,7 +262,7 @@ class Voice:
 
     @property
     def is_enabled(self) -> bool:
-        return self.drawn and not self.cancelled
+        return self.drawn and not self.cancelled and not self.locked
 
     @property
     def midi_channel(self) -> int:
@@ -445,6 +449,9 @@ class OrganState:
             del self.tremolos[keyboard_id]
 
     def refresh_cancellations(self) -> None:
+        """Recompute the runtime flags: cancelled and beyond the voice limit."""
+        for index, voice_id in enumerate(sorted(self.voices)):
+            self.voices[voice_id].locked = index >= edition.MAX_VOICES
         reed_kb = {k.object_id for k in self.keyboards if k.reed_off}
         mixture_kb = {k.object_id for k in self.keyboards if k.mixture_off}
         cancelled: set[int] = set()

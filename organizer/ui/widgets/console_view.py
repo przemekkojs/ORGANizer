@@ -630,11 +630,14 @@ class ConsoleView(QWidget):
                     continue
                 section_toggles: list[ConsoleToggle] = []
                 for voice in members:
+                    label = voice_label(voice)
                     toggle = ConsoleToggle(
-                        voice_label(voice), "voice", len(generals),
+                        f"{label} (Unavailable)" if voice.locked else label,
+                        "voice", len(generals),
                         variant=voice.voice_type.value,
                         size=self._window._console_size(),
                     )
+                    toggle.setEnabled(not voice.locked)
                     toggle.clicked_toggle.connect(
                         lambda item=voice: self._console_toggle_voice(item)
                     )
