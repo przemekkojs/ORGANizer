@@ -74,7 +74,8 @@ class MidiRecording(QObject):
             self._recorder.feed([command | (channel - 1), note, 127 if on else 0])
 
     def stop_recording(self, path: str | Path | None) -> None:
-        """Save the take to ``path``; None throws it away."""
+        """Save the take to ``path``; None throws it away. A take that cannot
+        be saved (OSError) stays for another try."""
         if self._recorder is None:
             return
         self.capture_registers()
@@ -82,9 +83,9 @@ class MidiRecording(QObject):
         if self._remove_listener is not None:
             self._remove_listener()
             self._remove_listener = None
-        recorder, self._recorder = self._recorder, None
         if path is not None:
-            recorder.save(path)
+            self._recorder.save(path)
+        self._recorder = None
 
     def _register_states(self) -> dict[tuple[int, int], bool]:
         state = self._organ.state

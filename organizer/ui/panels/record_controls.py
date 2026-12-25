@@ -77,12 +77,15 @@ class RecordControls:
         if not recording.recording:
             recording.start_recording()
         else:
-            path, _ = QFileDialog.getSaveFileName(
-                self, "Save MIDI recording", "", _MIDI_FILES)
-            if path and not Path(path).suffix:
-                path += ".mid"
-            # Cancelling the dialog throws the take away.
-            self._perform(lambda: recording.stop_recording(path or None))
+            # Asked again while saving fails; cancelling throws the take away.
+            saved = False
+            while not saved:
+                path, _ = QFileDialog.getSaveFileName(
+                    self, "Save MIDI recording", "", _MIDI_FILES)
+                if path and not Path(path).suffix:
+                    path += ".mid"
+                saved = self._perform(
+                    lambda: recording.stop_recording(path or None))
         self._sync_record_buttons()
 
     def _toggle_midi_playback(self) -> None:

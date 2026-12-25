@@ -247,3 +247,30 @@ def test_played_registers_show_on_the_window_without_a_host(tmp_path):
         assert window._console_voice_toggles[voice.voice_id][0].isChecked()
     finally:
         close(window, midi)
+
+
+def test_a_failed_save_asks_again_and_keeps_the_take(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog, QPushButton
+
+    from midi.recorder import load
+    from tests.test_console_tab import close
+
+    window, organ, midi = make(tmp_path)
+    try:
+        window.tab_widget.setCurrentWidget(window.console_page)
+        window._console_build()
+        button = window._console_scroll.findChild(QPushButton, "console-record-midi")
+        button.click()
+        midi.driver._send_keyboard_message([0x90, 60, 90])
+        paths = [str(tmp_path / "missing" / "take.mid"), str(tmp_path / "take.mid")]
+        monkeypatch.setattr(QFileDialog, "getSaveFileName",
+                            lambda *a, **k: (paths.pop(0), ""))
+        errors = []
+        monkeypatch.setattr(window, "_show_error", errors.append)
+        button.click()
+        assert errors and not paths
+        assert any(message[:2] == [0x90, 60]
+                   for _, message in load(tmp_path / "take.mid"))
+        assert not window.midi_recording.recording and not button.isChecked()
+    finally:
+        close(window, midi)

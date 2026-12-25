@@ -13,7 +13,7 @@
 final review, full `python -m pytest`.
 
 ## Next step
-Fix app-suite failures, then review and the full suite.
+Final full suite running (first one: 3074 passed, 8 outdated tests, since fixed).
 
 ## Open decisions
 None.
@@ -30,3 +30,5 @@ Build the engine with `python tools/build_engine.py`. Do not merge or push.
 - Recorder: registers come from a diff on the 30 ms poll (works without a host); tremolos are
   stored as channel 13 notes 72..77 inside the take only. Cancelling the save dialog drops the take.
 - Audio: recording stops with a message on a sample-rate change or past 4 GB; Panic does not stop it.
+- Crowded instruments: bass/melody add 2 couplers per keyboard pair, so the Console can scroll
+  (5 keyboards, narrow window). Self-review only (no fresh reviewer agent).
