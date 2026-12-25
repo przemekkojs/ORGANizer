@@ -282,7 +282,7 @@ def synth_pipe(note=60, voice_id=1):
 def test_synth_data_is_uploaded_with_add_synth():
     engine, mixer = make()
     mixer.note_on(KEY, synth_pipe(voice_id=7))
-    ((tables, statics, block, rate),) = engine.named("add_synth")
+    ((tables, statics, block, rate, _voice),) = engine.named("add_synth")
     assert tables.shape == (4, 2048) and statics.shape == (23,)
     assert (block, rate) == (7, SR)
     assert len(engine.named("start")) == 1

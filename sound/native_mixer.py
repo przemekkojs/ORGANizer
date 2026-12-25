@@ -48,7 +48,9 @@ def _upload_table(engine, data: TableData) -> int:
 
 
 def _upload_synth(engine, data: SynthData) -> int:
-    return engine.add_synth(data.tables, data.statics, data.block, data.sample_rate)
+    # The live parameter block is numbered by the voice.
+    return engine.add_synth(data.tables, data.statics, data.block, data.sample_rate,
+                            data.block)
 
 
 UPLOADERS: dict[type, Uploader] = {

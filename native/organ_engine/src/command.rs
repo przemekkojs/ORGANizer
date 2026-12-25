@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use rtrb::{Consumer, Producer, PushError, RingBuffer};
 
+use crate::voice_limit::VoiceLedger;
 use crate::bus::BusParam;
 use crate::params::PARAM_BLOCK_LEN;
 use crate::reverb::Convolver;
@@ -91,6 +92,7 @@ pub struct Controller {
     reverb_garbage: Option<Consumer<Box<Convolver>>>,
     free_ids: Vec<u32>,
     next_id: u32,
+    pub voices: VoiceLedger,
 }
 
 /// The ring on which the audio side returns replaced convolvers.
@@ -109,6 +111,7 @@ pub fn channels() -> (Controller, Consumer<Command>, Producer<Garbage>) {
         reverb_garbage: None,
         free_ids: Vec::new(),
         next_id: 0,
+        voices: VoiceLedger::default(),
     };
     (controller, commands, garbage_tx)
 }

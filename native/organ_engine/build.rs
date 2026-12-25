@@ -45,6 +45,9 @@ fn main() {
     }
 
     println!("cargo:rustc-env=ORGAN_ENGINE_SOURCE_HASH={hash:016x}");
+    for limit in ["ORGAN_MAX_VOICES", "ORGAN_MAX_POLYPHONY"] {
+        println!("cargo:rerun-if-env-changed={limit}");
+    }
     for input in ["src", "Cargo.toml", "build.rs"] {
         println!("cargo:rerun-if-changed={input}");
     }

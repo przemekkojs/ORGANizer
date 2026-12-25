@@ -1,5 +1,6 @@
 //! SampleSource behaviour: storage, interpolation, loop, aligned release.
 //! Most tests drive the source directly (no envelope, no limiter).
+#![cfg(feature = "sampler")]
 
 use std::sync::Arc;
 

@@ -30,9 +30,9 @@ class SlowAdd:
         self._engine = engine
         self._delay = delay
 
-    def add_sample(self, spec):
+    def add_sample(self, *args):
         time.sleep(self._delay)
-        return self._engine.add_sample(spec)
+        return self._engine.add_sample(*args)
 
     def __getattr__(self, name):
         return getattr(self._engine, name)

@@ -21,15 +21,27 @@ use crate::engine::{Engine, EngineConfig, EngineError};
 use crate::params::{MAX_PARAM_BLOCKS, PARAM_BLOCK_LEN};
 use crate::source::{SourceId, StartParams};
 use crate::stats::StatsSnapshot;
+#[cfg(feature = "synth")]
 use crate::synth::{SynthSource, STATIC_LEN, LIVE_LEN, SYNTH_BANDS, SYNTH_TABLE_LEN};
+#[cfg(feature = "sampler")]
 use crate::sample::{build_sample, to_channels, SampleParts, ShortPart, Storage};
+#[cfg(feature = "sampler")]
 use crate::sample_load::{read_interleaved, PcmFormat, SampleError};
+#[cfg(feature = "sampler")]
 use crate::sample_mem::{force_lock_failure, locked_bytes, LockOutcome};
 use crate::table::TableSource;
-use crate::{MAX_BUSES, MAX_POLYPHONY, MAX_SOURCES, SLOT_CAPACITY};
+use crate::{MAX_BUSES, MAX_POLYPHONY, MAX_SOURCES, MAX_VOICES, SLOT_CAPACITY};
+
+fn added_id(added: Result<SourceId, EngineError>) -> PyResult<u32> {
+    match added {
+        Ok(SourceId(id)) => Ok(id),
+        Err(e @ EngineError::TooManySources) => Err(PyRuntimeError::new_err(e.to_string())),
+        Err(e @ EngineError::TooManyVoices) => Err(PyValueError::new_err(e.to_string())),
+    }
+}
 
 /// Bumped on every incompatible change; `sound/native.py` checks it.
-const API_VERSION: u32 = 12;
+const API_VERSION: u32 = 13;
 
 fn check_release_limit(ms: f32) -> PyResult<()> {
     if ms.is_finite() && ms >= 0.0 {
@@ -39,8 +51,10 @@ fn check_release_limit(ms: f32) -> PyResult<()> {
     }
 }
 
+#[cfg(feature = "sampler")]
 type Format = (u64, u16, u16, bool, u16, u64);
 
+#[cfg(feature = "sampler")]
 /// The dict `Engine.add_sample` takes (see `sound/samples.py`).
 #[derive(FromPyObject)]
 #[pyo3(from_item_all)]
@@ -66,6 +80,7 @@ struct SampleSpecIn {
     short_releases: Vec<ShortReleaseIn>,
 }
 
+#[cfg(feature = "sampler")]
 /// One entry of `short_releases`: the release of a key held at most `max_hold_ms`.
 #[derive(FromPyObject)]
 #[pyo3(from_item_all)]
@@ -79,10 +94,12 @@ struct ShortReleaseIn {
     xfade_ms: f32,
 }
 
+#[cfg(feature = "sampler")]
 fn pcm(f: Format) -> PcmFormat {
     PcmFormat { data_offset: f.0, channels: f.1, bits: f.2, float: f.3, block_align: f.4, frames: f.5 }
 }
 
+#[cfg(feature = "sampler")]
 fn sample_err(e: SampleError) -> PyErr {
     match e {
         SampleError::Io(m) => PyOSError::new_err(m),
@@ -247,15 +264,14 @@ impl PyEngine {
             self.with(|engine| engine.add_source(Arc::new(table)))
         })?;
         drop(buf);
-        match added {
-            Ok(SourceId(id)) => Ok(id),
-            Err(EngineError::TooManySources) => Err(PyRuntimeError::new_err("too many sources")),
-        }
+        added_id(added)
     }
 
     /// Add a synth pipe: `tables` float32 `(4, 2048)` C-contiguous, `statics`
     /// float32 `(23,)`, `block` the voice's live parameter block. The copy is
     /// made with the GIL released.
+    #[cfg(feature = "synth")]
+    #[pyo3(signature = (tables, statics, block, sample_rate, voice = None))]
     fn add_synth(
         &self,
         py: Python<'_>,
@@ -263,6 +279,7 @@ impl PyEngine {
         statics: &Bound<'_, PyAny>,
         block: usize,
         sample_rate: u32,
+        voice: Option<u32>,
     ) -> PyResult<u32> {
         if self.closed.load(Ordering::Acquire) {
             return Err(closed_error());
@@ -301,20 +318,22 @@ impl PyEngine {
             fixed.copy_from_slice(st);
             let src = SynthSource::new(t.into(), fixed, block as u16, sample_rate as f32)
                 .map_err(PyValueError::new_err)?;
-            self.with(|engine| engine.add_source(Arc::new(src)))
+            // Without a voice number the parameter block names the voice.
+            let voice = voice.unwrap_or(block as u32);
+            self.with(|engine| engine.add_voice_source(voice, Arc::new(src)))
         })?;
         drop(tb);
         drop(sb);
-        match added {
-            Ok(SourceId(id)) => Ok(id),
-            Err(EngineError::TooManySources) => Err(PyRuntimeError::new_err("too many sources")),
-        }
+        added_id(added)
     }
 
     /// Load a sample source from file ranges (reading, conversion and the
     /// registration run with the GIL released). Returns
     /// `(source_id, bytes, locked, lock_error_code)`.
-    fn add_sample(&self, py: Python<'_>, spec: SampleSpecIn) -> PyResult<(u32, usize, bool, u32)> {
+    #[cfg(feature = "sampler")]
+    #[pyo3(signature = (spec, voice = 0))]
+    fn add_sample(&self, py: Python<'_>, spec: SampleSpecIn, voice: u32)
+        -> PyResult<(u32, usize, bool, u32)> {
         if self.closed.load(Ordering::Acquire) {
             return Err(closed_error());
         }
@@ -436,12 +455,17 @@ impl PyEngine {
                 LockOutcome::NotLocked(c) => (false, c),
                 LockOutcome::NotRequested => (false, 0),
             };
-            let added = self.with(|e| e.add_source(Arc::new(src)))?;
-            match added {
-                Ok(SourceId(id)) => Ok((id, bytes, locked, code)),
-                Err(EngineError::TooManySources) => Err(PyRuntimeError::new_err("too many sources")),
-            }
+            let added = self.with(|e| e.add_voice_source(voice, Arc::new(src)))?;
+            Ok((added_id(added)?, bytes, locked, code))
         })
+    }
+
+    /// Count sources shared by several voices for others of them:
+    /// `[(source_id, voice), ...]`, all at once.
+    fn set_source_voices(&self, moves: Vec<(u32, u32)>) -> PyResult<()> {
+        let moves: Vec<_> = moves.into_iter().map(|(id, voice)| (SourceId(id), voice)).collect();
+        self.with(|e| e.set_source_voices(&moves))?
+            .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
     /// Fade out every instance of the source; the id may be reused afterwards.
@@ -660,12 +684,14 @@ impl PyEngine {
     }
 }
 
+#[cfg(feature = "sampler")]
 /// Bytes of sample memory currently locked in RAM.
 #[pyfunction(name = "locked_bytes")]
 fn py_locked_bytes() -> u64 {
     locked_bytes()
 }
 
+#[cfg(feature = "sampler")]
 /// Test hook: make every lock request fail with `code` (None = off).
 #[pyfunction(name = "_force_lock_failure")]
 fn py_force_lock_failure(code: Option<u32>) {
@@ -674,9 +700,15 @@ fn py_force_lock_failure(code: Option<u32>) {
 
 #[pymodule]
 fn organ_engine(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add("SAMPLE_STORAGE_BITS", (16u32, 24u32))?;
-    module.add_function(wrap_pyfunction!(py_locked_bytes, module)?)?;
-    module.add_function(wrap_pyfunction!(py_force_lock_failure, module)?)?;
+    #[cfg(feature = "sampler")]
+    {
+        module.add("SAMPLE_STORAGE_BITS", (16u32, 24u32))?;
+        module.add_function(wrap_pyfunction!(py_locked_bytes, module)?)?;
+        module.add_function(wrap_pyfunction!(py_force_lock_failure, module)?)?;
+    }
+    module.add("MAX_VOICES", MAX_VOICES)?;
+    module.add("HAS_SYNTH", cfg!(feature = "synth"))?;
+    module.add("HAS_SAMPLER", cfg!(feature = "sampler"))?;
     module.add("API_VERSION", API_VERSION)?;
     module.add("SOURCE_HASH", env!("ORGAN_ENGINE_SOURCE_HASH"))?;
     module.add("MAX_POLYPHONY", MAX_POLYPHONY)?;
@@ -684,10 +716,13 @@ fn organ_engine(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("MAX_SOURCES", MAX_SOURCES)?;
     module.add("MAX_BUSES", MAX_BUSES)?;
     module.add("PARAM_BLOCK_LEN", PARAM_BLOCK_LEN)?;
-    module.add("SYNTH_BANDS", SYNTH_BANDS)?;
-    module.add("SYNTH_TABLE_LEN", SYNTH_TABLE_LEN)?;
-    module.add("SYNTH_STATIC_LEN", STATIC_LEN)?;
-    module.add("SYNTH_LIVE_LEN", LIVE_LEN)?;
+    #[cfg(feature = "synth")]
+    {
+        module.add("SYNTH_BANDS", SYNTH_BANDS)?;
+        module.add("SYNTH_TABLE_LEN", SYNTH_TABLE_LEN)?;
+        module.add("SYNTH_STATIC_LEN", STATIC_LEN)?;
+        module.add("SYNTH_LIVE_LEN", LIVE_LEN)?;
+    }
     module.add("MAX_PARAM_BLOCKS", MAX_PARAM_BLOCKS)?;
     module.add("BUS_GAIN", BusParam::Gain as u32)?;
     module.add("BUS_SWELL_GAIN", BusParam::SwellGain as u32)?;

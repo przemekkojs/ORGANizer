@@ -175,6 +175,7 @@ fn render_does_not_allocate_with_param_changes() {
     assert_eq!(DEALLOCS.load(Ordering::SeqCst), 0);
 }
 
+#[cfg(feature = "synth")]
 #[test]
 fn render_does_not_allocate_with_synth_sources() {
     use organ_engine::synth::*;
@@ -237,6 +238,7 @@ fn render_does_not_allocate_with_synth_sources() {
     assert_eq!(DEALLOCS.load(Ordering::SeqCst), 0);
 }
 
+#[cfg(feature = "sampler")]
 #[test]
 fn render_sample_sources_does_not_allocate_or_free() {
     use organ_engine::sample::{build_sample, SampleParts, Storage};

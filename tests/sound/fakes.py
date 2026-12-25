@@ -162,8 +162,9 @@ class FakeNativeEngine:
         self._sources.add(source_id)
         return source_id
 
-    def add_synth(self, tables, statics, block: int, sample_rate: int) -> int:
-        self._record("add_synth", tables, statics, block, sample_rate)
+    def add_synth(self, tables, statics, block: int, sample_rate: int,
+                  voice: int | None = None) -> int:
+        self._record("add_synth", tables, statics, block, sample_rate, voice)
         source_id = next(self._source_ids)
         self._sources.add(source_id)
         return source_id
@@ -171,8 +172,11 @@ class FakeNativeEngine:
     def set_param_block(self, block: int, values, glide: bool = True) -> None:
         self._record("set_param_block", block, tuple(float(v) for v in values), glide)
 
-    def add_sample(self, spec: dict) -> tuple[int, int, bool, int]:
-        self._record("add_sample", spec)
+    def set_source_voices(self, moves) -> None:
+        self._record("set_source_voices", list(moves))
+
+    def add_sample(self, spec: dict, voice: int = 0) -> tuple[int, int, bool, int]:
+        self._record("add_sample", spec, voice)
         if spec["attack_path"] in self.fail_paths:
             raise OSError(f"cannot read {spec['attack_path']}")
         attack = spec["attack_end"] - spec["attack_start"]

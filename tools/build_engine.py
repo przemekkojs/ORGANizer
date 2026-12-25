@@ -7,10 +7,12 @@
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parent.parent))
@@ -33,14 +35,20 @@ def check() -> int:
     return 0
 
 
-def build(debug: bool) -> int:
+def build(debug: bool, features: Sequence[str] | None = None,
+          env: Mapping[str, str] | None = None) -> int:
+    """`features`: the Cargo features of an edition (None = all of them); `env`:
+    compile-time variables such as `ORGAN_MAX_VOICES`."""
     with tempfile.TemporaryDirectory() as wheels:
         command = [sys.executable, "-m", "maturin", "build",
                    "--manifest-path", str(native.NATIVE_DIR / "Cargo.toml"),
                    "--interpreter", sys.executable, "--out", wheels]
         if not debug:
             command.append("--release")
-        code = subprocess.call(command)
+        if features is not None:
+            command += ["--no-default-features", "--features",
+                        ",".join([*features, "python", "pyo3/extension-module"])]
+        code = subprocess.call(command, env={**os.environ, **(env or {})})
         if code:
             return code
         wheel = next(Path(wheels).glob("*.whl"))
