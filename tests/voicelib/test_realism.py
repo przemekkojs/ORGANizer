@@ -2,6 +2,9 @@
 import pytest
 
 from tests.voicelib.realism_set import make_realism_set
+from voicelib.archives.source import needed_files
+from voicelib.organ.structure import build_structure
+from voicelib.odf.reader import read_definition
 from voicelib.importer import ImportChoices, run_import
 from voicelib.library import Library
 from voicelib.names import noise_keyboard, noise_kind, noise_pair_name
@@ -171,3 +174,18 @@ def test_voice_file_round_trip_keeps_the_new_fields(real, tmp_path):
 def test_noise_voices_get_no_compass_extension(real, tmp_path):
     voices, _, _ = _import(real, tmp_path)
     assert not plan_extension(voices["Key noise Pedal"]).keys
+
+
+def test_an_archive_extracts_the_recordings_and_the_noises(tmp_path):
+    definition = make_realism_set(tmp_path / "zipped")
+    structure = build_structure(read_definition(definition))
+    preview = build_preview(SampleSetSource.installed(tmp_path / "zipped"), definition)
+    assert needed_files(structure, preview.perspective) == set(preview.wav_info)
+
+
+def test_a_lost_tremulant_recording_is_reported_missing(real, tmp_path):
+    voices, library, report = _import(real, tmp_path)
+    ref = next(r for r in library.voices()[0] if r.name == "Principal 8")
+    lost = voices["Principal 8"].keys[0].layers[0].tremmed.attack.file
+    library.audio_path(ref.rel_path, lost).unlink()
+    assert library.missing_audio(ref.rel_path) == [lost]

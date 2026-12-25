@@ -25,14 +25,17 @@ _TEMPERAMENTS = "temperaments"
 def needed_files(structure: OrganStructure, perspective: str | None) -> set[tuple[int, str]]:
     """(package id, path) of every attack and release sample the preview reads."""
     found: set[tuple[int, str]] = set()
-    for stop in structure.stops:
+    noises = tuple(s for s in structure.noise_stops if s.perspective in (None, perspective))
+    for stop in structure.stops + noises:
         keys = structure.filtered_keys(stop, perspective, keep_noise=stop.noise)
-        for pipes in keys.values():
-            for pipe in pipes:
-                for layer in pipe.layers:
-                    for choice in (layer.attack, layer.release, *layer.short_releases):
-                        if choice is not None:
-                            found.add((choice.sample.package_id, choice.sample.path))
+        pipes = [pipe for group in keys.values() for pipe in group]
+        if not stop.noise:  # the recordings with the tremulant running
+            pipes += structure.tremmed_partners(stop, keys, perspective).values()
+        for pipe in pipes:
+            for layer in pipe.layers:
+                for choice in (layer.attack, layer.release, *layer.short_releases):
+                    if choice is not None:
+                        found.add((choice.sample.package_id, choice.sample.path))
     return found
 
 
