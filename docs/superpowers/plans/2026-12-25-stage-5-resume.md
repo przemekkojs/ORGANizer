@@ -62,3 +62,39 @@ Code-signing certificate (design, not part of the tasks).
 ## How to resume
 
 Read this file and the plan, `git log main..HEAD`; build the engine with `python tools/build_engine.py`.
+
+## Tasks 4-5 (second run)
+
+Branch: `claude/clever-ishizaka-780fe2` (from main de39279; not merged, not pushed).
+
+Owner decisions (2026-12-25): the second window is the other half of the console; see the spec,
+"Second console window". A screen-configuration screen is a later idea, not to be implemented.
+
+- [x] Spec and plan updated.
+- [x] Task 4, `ConsoleView` (435 console-related tests pass without edits).
+- [x] Task 5, second window (View menu is last, so menu indexes stay; one menu-title test updated).
+- [x] Full `python -m pytest`, `CLAUDE.md`.
+
+How to resume: read the spec section and tasks 4-5 of the plan, `git log main..HEAD`,
+`python tools/build_engine.py`.
+
+Design notes for task 5 (decided while reading the code, not yet written):
+
+- Split: left = `order[:n // 2]`, right = `order[n // 2:]`; odd n: all couplers left.
+- The second window is a parentless top-level (so `window.findChild` does not see it); close it
+  in `MainWindow.closeEvent`, keeping `open` saved.
+- Registers toggles do not call `_console_refresh` (`_sync_voice_toggles`, `_sync_coupler_toggles`,
+  `_sync_tremolo_toggles`, `_sync_controller_values`, `_refresh_non_ui`): schedule one coalesced
+  refresh of the second view from these.
+- `_render_all` must rebuild the second view (it replaces the `OrganState` its widgets hold).
+- `_sync_combination_set_widgets` must cover the Set button of both views.
+
+## Result of tasks 4-5
+
+- Full `python -m pytest`: 3209 passed, 8 skipped (engine built in this worktree). `CLAUDE.md` updated.
+- Self-review only (no reviewer subagent). Not merged, not pushed; nothing remains in the tasks.
+- Not checked: a real second monitor (and another DPI scaling), the started application (offscreen
+  renders only), F11/Esc by hand, reopening at start through `organizer.main`, MIDI hardware, a
+  running sound engine, concert mode with the second window open, the other themes, the refresh cost
+  of two consoles under heavy MIDI traffic, the Windows package.
+- With the Large instrument at 1600x960 each half still scrolls (many couplers).

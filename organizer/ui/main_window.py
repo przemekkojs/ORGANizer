@@ -46,6 +46,7 @@ from organizer.ui.dialogs.tremolo_params_dialog import TremoloParamsDialog
 from organizer.ui.panels.import_flow import ImportFlow
 from organizer.ui.panels.voices_panel import VoicesPanel
 from organizer.ui.panels.console_panel import ConsolePanel
+from organizer.ui.panels.second_console import SecondConsole
 from organizer.ui.panels.generals_panel import GeneralsPanel
 from organizer.ui.panels.keyboards_panel import KeyboardsPanel
 from organizer.ui.panels.controllers_panel import ControllersPanel
@@ -69,6 +70,7 @@ class MainWindow(
     GeneralsPanel,
     VoicesPanel,
     ConsolePanel,
+    SecondConsole,
     RecordControls,
     QMainWindow,
 ):
@@ -346,6 +348,11 @@ class MainWindow(
         library_action = QAction("Sample library...", self)
         library_action.triggered.connect(self._open_library)
         settings_menu.addAction(library_action)
+        view_menu = self.menuBar().addMenu("&View")
+        self.second_console_action = QAction("Second console window", self)
+        self.second_console_action.setCheckable(True)
+        self.second_console_action.toggled.connect(self._set_second_console)
+        view_menu.addAction(self.second_console_action)
         self._chrome = WindowChrome(
             self, self.sound_service,
             on_panic_registers=self._panic_registers,
@@ -540,6 +547,7 @@ class MainWindow(
         # Incremental structure + drawn state; the sound service's own poll
         # tick catches applied changes that bypass ``_refresh``.
         self.sound_service.sync()
+        self._schedule_console_refresh()
 
     def _current_tab_key(self) -> str:
         return self.tab_widget.tabText(self.tab_widget.currentIndex())
@@ -585,6 +593,9 @@ class MainWindow(
             self._reset_playing_aids()
         self._dirty.mark_all()
         self._refresh_non_ui()
+        if self.second_console is not None:
+            # The widgets hold objects of the previous OrganState.
+            self.second_console.view.rebuild()
         if self._console_active():
             self._widgets_stale = True
             self._console_refresh()
@@ -865,6 +876,7 @@ class MainWindow(
     def closeEvent(self, event) -> None:
         self._message_timer.stop()
         self._shutdown_import()
+        self._shutdown_second_console()
         self._shutdown_playing_aids()
         self.midi_service.shutdown()
         self.sound_service.shutdown()

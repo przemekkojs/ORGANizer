@@ -22,7 +22,7 @@
 2. Wizard cancelled midway: no profile, previous one still active, scan stopped. (Task 3)
 3. A key pressed in the wizard sounds nothing and reaches no host. (Task 3)
 4. A saved window position on a disconnected monitor opens on the primary one. (Task 5)
-5. A register pressed in one window updates the other. (Task 5)
+5. A register pressed in one window (or on another tab) updates the other. (Task 5)
 
 ---
 
@@ -55,18 +55,31 @@
 
 ### Task 4: Extract `ConsoleView`
 
-**Files:** Create `organizer/ui/widgets/console_view.py`; modify `ui/panels/console_panel.py`, `ui/main_window.py`.
+**Files:** Create `organizer/ui/widgets/console_view.py`; modify `ui/panels/console_panel.py`.
 
-**Produces:** `ConsoleView(window, keyboard_ids: list[str] | None = None)` with `rebuild()`, `refresh_states()`. `MainWindow` keeps the private names tests use.
+**Produces:** `ConsoleView(window, side: int = 0)` (QWidget: scroll area, build, sizing, actions) with
+`rebuild()`, `refresh_states()`. `MainWindow._console_view` is the main one; the private `_console_*`
+and `console_comb_*` names tests use forward to it. Stage 6 additions: divisionals belong to the
+view; the transposer/recording row is built by the window and only in side 0.
 
-- [ ] **Step 1:** Run `python -m pytest -q -k console` (baseline PASS).
+- [ ] **Step 1:** `python -m pytest -q -k "console or divisional or recorder or transposer or concert or couplers"` (baseline PASS).
 - [ ] **Step 2:** Move the logic without behaviour changes. **Step 3:** Same command → PASS without editing tests. Commit `refactor: console as a widget`.
 
-### Task 5: Second window
+### Task 5: Second window (the other half of the console)
 
-**Files:** Create `organizer/ui/console_window.py`; modify `ui/main_window.py`, `ui/theming/settings.py`; test `tests/test_console_window.py`.
+**Files:** Create `organizer/ui/console_split.py` (Qt-free), `organizer/ui/console_window.py`; modify
+`ui/panels/console_panel.py`, `ui/widgets/console_view.py`, `ui/main_window.py`,
+`ui/theming/settings.py`, `organizer/main.py`; test `tests/test_console_split.py`,
+`tests/test_console_window.py`.
 
-**Produces:** menu "View > Second console window..." (keyboard checkboxes); `UiSettings.second_console` (keyboards, geometry).
+**Produces:** `split_console(keyboard_order, couplers) -> ((ids, couplers), (ids, couplers))`;
+menu View > "Second console window" (`MainWindow.second_console_action`);
+`UiSettings.second_console: dict` (`open`, `geometry`, `maximized`, `fullscreen`),
+`save_second_console(state)`; `MainWindow.restore_second_console()`.
 
-- [ ] **Step 1:** Failing tests: shows only chosen keyboards; a toggle updates both; removed keyboard disappears; closing the main window closes it; off-screen geometry is reset.
+- [ ] **Step 1:** Failing tests: the split table of the spec for 1-6 keyboards; shared panels in both;
+  aids and Concert only in the main one; a press in one window updates the other, also from the
+  Registers tab; a removed/renamed keyboard rebuilds both; a profile load rebuilds the second;
+  closing it restores the full console; closing the main window closes it and keeps `open`;
+  off-screen geometry is reset; F11/Esc.
 - [ ] **Step 2:** Run → FAIL. **Step 3:** Implement. **Step 4:** `python -m pytest -q` → PASS. Commit.

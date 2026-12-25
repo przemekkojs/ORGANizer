@@ -456,6 +456,7 @@ class ControllersPanel:
                 self._controller_value_text(self._controller_kind(item), item)
             )
         self.sound_service.sync_modulation()  # swells drive the engine
+        self._schedule_console_refresh()
 
     def _controller_value_text(
         self, kind: str, controller: ControllerObject
