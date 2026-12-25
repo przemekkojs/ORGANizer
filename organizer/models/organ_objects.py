@@ -22,7 +22,7 @@ from organizer.models.engine_options import (
 from organizer.models.keyboard_inputs import (
     KeyboardInput, input_to_dict, read_inputs,
 )
-from organizer.models.sample_ref import SampleVoiceRef, read_sample_ref
+from organizer.models.sample_ref import SampleVoiceRef, read_sample_ref, read_noise_role
 from organizer.models.synth_fit import VoiceFit, read_voice_fit
 from organizer.models.voice_types import VoiceType
 from sound.spatial import (DEPTHS, HEIGHTS, LEFT_RIGHT, MAX_WIDTH, Placement,
@@ -242,6 +242,8 @@ class Voice:
     width: int = 0
     # Synth mode: the voice fitted to a recording (optional, additive).
     fit: VoiceFit | None = None
+    # Sampler mode: a noise instead of a pipe (sample_ref.NOISE_ROLES).
+    noise_role: str | None = None
 
     @property
     def drawn(self) -> bool:
@@ -471,6 +473,7 @@ class OrganState:
                     "legacy_midi_message": voice.legacy_midi_message,
                     **({"sample": voice.sample.to_dict()} if voice.sample else {}),
                     **({"fit": voice.fit.to_dict()} if voice.fit else {}),
+                    **({"noise_role": voice.noise_role} if voice.noise_role else {}),
                 }
                 for voice in self.voices.values()
             ],
@@ -633,6 +636,7 @@ class OrganState:
                     ),
                     sample=read_sample_ref(item.get("sample")),
                     fit=read_voice_fit(item.get("fit")),
+                    noise_role=read_noise_role(item.get("noise_role")),
                 )
 
         used_legacy_ids: set[str] = set()

@@ -23,6 +23,7 @@ class PlannedVoice:
     anches: bool
     library_voice_id: str
     rel_path: str
+    noise_role: str | None = None
 
 
 @dataclass(frozen=True)
@@ -71,7 +72,7 @@ def build_instrument_plan(summary: PreviewSummary, report: ReportSummary) -> Ins
             continue
         by_keyboard.setdefault(row.keyboard_id, []).append(PlannedVoice(
             voice.name, voice.voice_type, voice.footage, voice.anches,
-            voice.library_voice_id, voice.rel_path))
+            voice.library_voice_id, voice.rel_path, row.noise_role))
     notes: list[str] = []
     if library_only:
         notes.append(f"{library_only} voices are in the library only: "

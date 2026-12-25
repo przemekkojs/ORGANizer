@@ -30,6 +30,7 @@ from organizer.ui.dialogs.synth_params_dialog import SynthParamsDialog
 from organizer.ui.dialogs.tremolo_params_dialog import TremoloParamsDialog
 from organizer.ui.dialogs.voice_dialog import VoiceDialog
 from organizer.ui.widgets.console_toggle import SWITCHES, GroupSwitchTile
+from organizer.models.sample_ref import NOISE_ROLE_LABELS, NOISE_ROLES
 from organizer.ui.widgets.safe_inputs import SafeSlider
 
 _WIDTH_SLIDER_PX = 140
@@ -231,6 +232,7 @@ class VoicesPanel:
         actions = ["Assign MIDI..."]
         if self.sound_service.engine_mode == "sampler":
             actions.append("Sample voice...")
+            actions.append("Noise role")
         elif self.sound_service.engine_mode == "synth":
             actions.append("Parameters...")
         return actions
@@ -238,10 +240,22 @@ class VoicesPanel:
     def _voice_menu(self, voice: Voice, position) -> None:
         menu = QMenu(self)
         menu.setObjectName("voice-menu")
+        roles: dict = {}
         for text in self._voice_menu_actions(voice):
-            menu.addAction(text)
+            if text != "Noise role":
+                menu.addAction(text)
+                continue
+            submenu = menu.addMenu(text)
+            for role in (None, *NOISE_ROLES):
+                action = submenu.addAction(NOISE_ROLE_LABELS.get(role, "None"))
+                action.setCheckable(True)
+                action.setChecked(voice.noise_role == role)
+                roles[action] = role
         chosen = menu.exec(position)
         if chosen is None:
+            return
+        if chosen in roles:
+            self._set_noise_role(voice, roles[chosen])
             return
         if chosen.text() == "Assign MIDI...":
             self._open_midi_assignment(
@@ -260,13 +274,27 @@ class VoicesPanel:
         try:
             accepted = dialog.exec() == QDialog.DialogCode.Accepted
             ref = dialog.result_ref() if accepted else None
+            role = dialog.result_noise_role() if accepted else None
         finally:
             dialog.stop_listening()
             dialog.deleteLater()
-        if not accepted:
-            return
+        if accepted:
+            self._apply_sample_choice(voice, ref, role)
+
+    def _apply_sample_choice(self, voice: Voice, ref, role: str | None) -> None:
+        """Another library voice brings its noise role; re-voicing keeps the hand choice."""
+        def apply() -> None:
+            before = voice.sample.library_voice_id if voice.sample else None
+            self.organ_service.set_voice_sample(voice.voice_id, ref)
+            if (ref.library_voice_id if ref else None) != before:
+                self.organ_service.set_voice_noise_role(voice.voice_id, role)
+
+        if self._perform(apply):
+            self._refresh(Panel.VOICES)
+
+    def _set_noise_role(self, voice: Voice, role: str | None) -> None:
         if self._perform(
-                lambda: self.organ_service.set_voice_sample(voice.voice_id, ref)):
+                lambda: self.organ_service.set_voice_noise_role(voice.voice_id, role)):
             self._refresh(Panel.VOICES)
 
     def _open_fit(self, voice: Voice, parent) -> None:

@@ -27,6 +27,7 @@ class VoiceAdded:
     synth: tuple[tuple[str, float], ...] = ()
     width: int = 0  # -100..100: how far the pipes stand apart (sound.spatial)
     correction: tuple = ()  # sound.synth.fit_data.Correction; () = not fitted
+    noise_role: str | None = None  # "blower" | "stop" | "key": a noise, not a pipe
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,7 @@ class VoiceChanged:
     synth: tuple[tuple[str, float], ...] = ()
     width: int = 0  # -100..100: how far the pipes stand apart (sound.spatial)
     correction: tuple = ()  # sound.synth.fit_data.Correction; () = not fitted
+    noise_role: str | None = None  # "blower" | "stop" | "key": a noise, not a pipe
 
 
 @dataclass(frozen=True)

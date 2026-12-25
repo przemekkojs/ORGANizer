@@ -22,8 +22,9 @@ class FakeSession(QObject):
         self.recomputed = []
         self.previews = []
 
-    def recompute(self, selected, extend=frozenset(), multiple_releases=True):
+    def recompute(self, selected, extend=frozenset(), multiple_releases=True, tremmed=True):
         self.multiple = multiple_releases
+        self.tremmed = tremmed
         self.recomputed.append(selected)
         self.extended = extend
         return len(self.recomputed)

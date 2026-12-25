@@ -28,6 +28,7 @@ class VoiceRef:
     voice_type: str
     anches: bool
     import_name: str
+    noise_role: str | None = None  # "blower" | "stop" | "key"
 
 
 @dataclass(frozen=True)
@@ -97,7 +98,8 @@ class Library:
                     broken.append((rel_path, str(error)))
                     continue
                 refs.append(VoiceRef(voice.voice_id, rel_path, voice.name, voice.footage,
-                                     voice.voice_type, voice.anches, info.manifest.name))
+                                     voice.voice_type, voice.anches, info.manifest.name,
+                                     voice.noise_role))
         return refs, sorted(broken)
 
     def find_voice(self, voice_id: str) -> VoiceRef | None:
