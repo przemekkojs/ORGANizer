@@ -1,22 +1,20 @@
 # Stage 6: resume file
 
-## Done
+## Done: stage 6 is finished
 - Owner approved the design (2026-12-25): no LCD; bass/melody couplers for every keyboard pair,
   in their own colours; audio recording streams to disk. Spec and plan updated.
-
-- Task 5 audio recording (tests/sound/test_recording.py, tests/test_recorder.py).
 - Task 1 divisionals (tests/test_divisionals.py).
-- Task 2 bass/melody couplers, Task 3 transposer, Task 4 MIDI recorder (own tests pass;
-  failures of the whole app suite still to be fixed).
+- Task 2 bass/melody couplers, Task 3 transposer, Task 4 MIDI recorder
+  (tests/test_bass_melody_couplers.py, test_transposer.py, test_recorder.py).
+- Task 5 audio recording (tests/sound/test_recording.py, tests/test_recorder.py).
+- Self-review and full `python -m pytest`: 3083 passed, 8 skipped (2026-12-25).
 
-## Remaining
-final review, full `python -m pytest`.
+## Not checked
+Real Hauptwerk (channel 13 mirroring), recording from a real audio device, the new buttons and
+coupler colours on screen (tests run offscreen), playback timing by ear.
 
-## Next step
-STAGE 6 DONE: full `python -m pytest` 3083 passed, 8 skipped (2026-12-25). Not merged, not pushed.
-
-Not checked: real Hauptwerk (channel 13 mirroring), real audio device recording, the new
-buttons and coupler colours on screen (tests run offscreen), playback timing by ear.
+## Remaining / next step
+Nothing in this branch. Merging is the owner's call (not merged, not pushed).
 
 ## Open decisions
 None.
