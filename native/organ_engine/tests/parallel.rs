@@ -436,6 +436,7 @@ fn perf_2000_sample_instances_with_mass_release() {
             attack: &a,
             loop_range: Some((24000, 96000)),
             loop_xfade: 0,
+            loops: &[],
             release: Some(&r),
             short: &[],
             release_rate_mul: 1.0,

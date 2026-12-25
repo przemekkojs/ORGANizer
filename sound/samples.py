@@ -13,7 +13,7 @@ from pathlib import Path
 from sound.sample_pitch import retune_cents
 from voicelib.library import Library
 from voicelib.pitch import SourceTuning
-from voicelib.voicefile import ReleaseData, VoiceFile
+from voicelib.voicefile import AttackData, ReleaseData, VoiceFile
 from voicelib.wav import UnsupportedAudio, WavInfo, read_wav_info
 
 LOOP_XFADE_MAX_MS = 100.0
@@ -52,6 +52,7 @@ class SampleSpec:
     period: float | None
     storage_bits: int
     short_releases: tuple[ShortRelease, ...] = ()  # ascending max_hold_ms
+    loops: tuple[tuple[int, int, int], ...] = ()  # (start, end, xfade) when more than one
 
     def channels(self) -> int:
         formats = [self.attack_format, self.release_format,
@@ -63,6 +64,8 @@ class SampleSpec:
         release = max(0, self.release_end - self.release_start) if self.release_path else 0
         frames = 1 + attack + 3 + 1 + release + 3
         frames += sum(1 + max(0, s.end - s.start) + 3 for s in self.short_releases)
+        # each of several loops keeps its crossfaded end apart
+        frames += sum(1 + max(n, 2) + 3 for _, _, n in self.loops)
         raw = frames * self.channels() * (self.storage_bits // 8) + 8
         return -(-raw // _PAGE) * _PAGE
 
@@ -78,6 +81,7 @@ class SampleSpec:
             "release_xfade_ms": self.release_xfade_ms,
             "period": self.period, "storage_bits": self.storage_bits, "lock": lock,
             "short_releases": [asdict(s) for s in self.short_releases],
+            "loops": list(self.loops),
         }
 
 
@@ -106,6 +110,12 @@ class VoicePlan:
 def _format(info: WavInfo) -> Format:
     return (info.data_offset, info.channels, info.bits, info.format_tag == 3,
             info.block_align, info.frames)
+
+
+def _loop_xfade(attack: AttackData, rate: int, loop: tuple[int, int]) -> int:
+    start, end = loop
+    ms = min(max(attack.loop_crossfade_ms or 0.0, 0.0), LOOP_XFADE_MAX_MS)
+    return max(0, min(round(ms * rate / 1000), start - attack.start, (end - start) // 2))
 
 
 def plan_voice(voice: VoiceFile, rel_path: str, library: Library, storage_bits: int,
@@ -150,15 +160,14 @@ def plan_voice(voice: VoiceFile, rel_path: str, library: Library, storage_bits: 
             rate = ainfo.sample_rate
             if attack.loop is not None:
                 loop_start, loop_end = attack.loop
-                attack_end = loop_end
-                ms = min(max(attack.loop_crossfade_ms or 0.0, 0.0), LOOP_XFADE_MAX_MS)
-                xfade = min(round(ms * rate / 1000), loop_start - attack.start,
-                            (loop_end - loop_start) // 2)
-                xfade = max(0, xfade)
+                attack_end = max([loop_end, *(end for _, end in attack.loops)])
+                xfade = _loop_xfade(attack, rate, attack.loop)
             else:
                 loop_start = loop_end = None
                 attack_end = attack.end
                 xfade = 0
+            loops = tuple((start, end, _loop_xfade(attack, rate, (start, end)))
+                          for start, end in attack.loops) if attack.loop is not None else ()
             release = release_of(layer.release, rate) if layer.release is not None else None
             short = []
             for entry in layer.releases_by_hold:
@@ -177,7 +186,7 @@ def plan_voice(voice: VoiceFile, rel_path: str, library: Library, storage_bits: 
                 release.path if release else None, release.format if release else None,
                 release.start if release else 0, release.end if release else 0,
                 release.rate_mul if release else 1.0, release.xfade_ms if release else 0.0,
-                period, storage_bits, tuple(short))
+                period, storage_bits, tuple(short), loops)
             plans.append(LayerPlan(
                 spec, rate, layer.sounding_note, layer.gain_db,
                 retune_cents(layer.sounding_note, layer.nominal_hz, layer.pitch_hz,

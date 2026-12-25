@@ -29,7 +29,7 @@ use crate::table::TableSource;
 use crate::{MAX_BUSES, MAX_POLYPHONY, MAX_SOURCES, SLOT_CAPACITY};
 
 /// Bumped on every incompatible change; `sound/native.py` checks it.
-const API_VERSION: u32 = 11;
+const API_VERSION: u32 = 12;
 
 fn check_release_limit(ms: f32) -> PyResult<()> {
     if ms.is_finite() && ms >= 0.0 {
@@ -52,6 +52,8 @@ struct SampleSpecIn {
     loop_start: Option<u64>,
     loop_end: Option<u64>,
     loop_xfade: usize,
+    /// (start, end, crossfade) in file frames; empty or all the loops.
+    loops: Vec<(u64, u64, usize)>,
     release_path: Option<String>,
     release_format: Option<Format>,
     release_start: u64,
@@ -400,11 +402,20 @@ impl PyEngine {
                     return Err(PyValueError::new_err("loop beyond the end of the file"));
                 }
             }
+            let end = spec.attack_start + (attack.len() / channels) as u64;
+            let mut loops = Vec::with_capacity(spec.loops.len());
+            for &(ls, le, xfade) in &spec.loops {
+                if le <= ls || ls < spec.attack_start || le > end {
+                    return Err(PyValueError::new_err("loop outside the attack range"));
+                }
+                loops.push(((ls - spec.attack_start) as usize, (le - spec.attack_start) as usize, xfade));
+            }
             let (src, outcome) = build_sample(&SampleParts {
                 channels,
                 attack: &attack,
                 loop_range,
                 loop_xfade: spec.loop_xfade,
+                loops: &loops,
                 release: release.as_deref(),
                 short: &short_parts,
                 release_rate_mul: spec.release_rate_mul,

@@ -179,6 +179,7 @@ class FakeNativeEngine:
         channels = max(min(spec["attack_format"][1], 2),
                        min(spec["release_format"][1], 2) if spec["release_format"] else 0)
         short = sum(1 + s["end"] - s["start"] + 3 for s in spec.get("short_releases", ()))
+        short += sum(1 + max(n, 2) + 3 for _, _, n in spec.get("loops", ()))
         raw = (1 + attack + 3 + 1 + release + 3 + short) * channels * (spec["storage_bits"] // 8) + 8
         size = -(-raw // 4096) * 4096
         locked = bool(spec["lock"]) and self.lock_code is None
