@@ -12,7 +12,7 @@ Wznowienie: przeczytać ten plik i plan, wziąć pierwsze niezrobione zadanie.
 - [x] 1. Definicje edycji (`edition/`, `packaging/editions.toml`, `tools/editions.py`)
 - [x] 2. Limity głosów i polifonii w aplikacji
 - [x] 3. Cargo features i limity w silniku
-- [ ] 4. Rozplątanie silnika dźwięku
+- [x] 4. Rozplątanie silnika dźwięku
 - [ ] 5. Dane i tryby silnika
 - [ ] 6. Parametry głosów, Fit, głosy syntetyzowane
 - [ ] 7. Sampler, biblioteka, sam kontroler
