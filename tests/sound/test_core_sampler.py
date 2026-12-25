@@ -2,6 +2,7 @@
 import pytest
 
 from sound.core import SoundEngineCore
+from sound.native_mixer import DEFAULT_GAIN
 from sound.protocol import (
     DrawnState, FullSync, KeyboardsChanged, LoadCancel, NoteEvent, SamplerConfig,
     SamplerStatus, SettingsChanged, TuningChanged, VoiceAdded, VoiceChanged,
@@ -11,6 +12,7 @@ from sound.sample_loader import SamplesLoaded
 from sound.sampler_voice import LoadedLayer, LoadedVoice, SampledPipe
 from sound.samples import SourceRef
 from sound.spatial import pipe_pan
+from sound.synth.pipe import SynthPipe
 from voicelib.pitch import SourceTuning
 from tests.sound.fakes import MixerFactory, RecordingLoader
 
@@ -288,3 +290,103 @@ def test_offsets_outside_the_compass_are_ignored(rig):
     after = layer_of(ons(rig)[-1])
     assert (after.gain, after.rate) == (before.gain, before.rate)
     assert {c[1][2] for c in ons(rig)} == {60}
+
+
+# -- synthesized voices inside a sampled instrument (stage 7) -------------
+
+
+def synthesized(vid=2, sample=None, cls=VoiceAdded, **kwargs):
+    return cls(vid, f"V{vid}", "string", "8", sample, synthesized=True, **kwargs)
+
+
+def hybrid(sample=None, **kwargs):
+    voices = (VoiceAdded(1, "V1", "principal", "8", A), synthesized(sample=sample, **kwargs))
+    return FullSync(voices, KeyboardsChanged((("GO", 1, (1, 2)),)),
+                    DrawnState(frozenset((1, 2))), mode="sampler")
+
+
+def pipe_of(rig, voice_id, note=60):
+    return [c for c in rig.mixer.calls if c[0] == "on" and c[1] == ("GO", voice_id, note)][-1][2]
+
+
+def test_a_synthesized_voice_plays_the_synth_and_loads_nothing(rig):
+    correction = tuple((3.0,) * 32 for _ in range(6))
+    rig.handle(hybrid(sample=A, correction=correction))
+    rig.core.flush_pending()
+    assert set(rig.loader.jobs[-1].voices) == {1}
+    assert dict(rig.statuses()[-1].voices) == {1: "loading"}
+    rig.handle(NoteEvent(1, 60, True))
+    assert isinstance(pipe_of(rig, 2), SynthPipe)
+    assert rig.mixer.gains[("GO", 2, 60)] == DEFAULT_GAIN
+    assert rig.core._voices[2].correction == correction
+    assert [c for c in rig.mixer.calls if c[0] == "set_param_block" and c[1] == 2]
+
+
+def test_loaded_samples_leave_the_synthesized_voice_alone(rig):
+    rig.handle(hybrid(), NoteEvent(1, 60, True))
+    rig.core.flush_pending()
+    synth = pipe_of(rig, 2)
+    rig.mixer.calls.clear()
+    rig.result()
+    assert isinstance(pipe_of(rig, 1), SampledPipe)
+    assert not [c for c in rig.mixer.calls if c[1:2] == (("GO", 2, 60),)]
+    assert isinstance(rig.core._voices[2].pipe(60), type(synth))
+    assert dict(rig.statuses()[-1].voices) == {}
+
+
+def test_a_synthesized_voice_follows_the_tuning_and_the_sample_rate(rig):
+    rig.handle(hybrid(), NoteEvent(1, 69, True))
+    before = pipe_of(rig, 2, 69).ranks[0][1]
+    rig.handle(TuningChanged(415.0, "equal"))
+    assert pipe_of(rig, 2, 69).ranks[0][1] == pytest.approx(before * 415.0 / 440.0)
+    rig.handle(SettingsChanged(48000, 256, 1.0))
+    assert pipe_of(rig, 2, 69).sample_rate == 48000
+
+
+def test_a_changed_type_rebuilds_the_synthesized_voice(rig):
+    rig.handle(hybrid(), NoteEvent(1, 60, True))
+    rig.handle(VoiceChanged(2, "V2", "flute", "4", synthesized=True))
+    assert rig.core._voices[2].voice_type == "flute"
+    assert isinstance(pipe_of(rig, 2), SynthPipe)
+
+
+def test_setting_the_flag_swaps_the_voice_and_restarts_its_key(rig):
+    rig.handle(full_sync(), NoteEvent(1, 60, True))
+    rig.core.flush_pending()
+    rig.result()
+    rig.mixer.calls.clear()
+    rig.handle(synthesized(1, A, cls=VoiceChanged))
+    assert ("off", ("GO", 1, 60)) in rig.mixer.calls
+    assert isinstance(pipe_of(rig, 1), SynthPipe)
+    rig.core.flush_pending()
+    assert rig.loader.jobs[-1].voices == {}  # its samples are freed
+
+
+def test_clearing_the_flag_loads_the_samples_again(rig):
+    rig.handle(hybrid(sample=A), NoteEvent(1, 60, True))
+    rig.core.flush_pending()
+    rig.mixer.calls.clear()
+    rig.handle(VoiceChanged(2, "V2", "string", "8", A))
+    assert ("off", ("GO", 2, 60)) in rig.mixer.calls
+    rig.core.flush_pending()
+    assert set(rig.loader.jobs[-1].voices) == {1, 2}
+    rig.result(voices={1: loaded_voice(), 2: loaded_voice(8)})
+    assert isinstance(pipe_of(rig, 2), SampledPipe)
+
+
+def test_a_late_result_does_not_replace_a_voice_marked_meanwhile(rig):
+    rig.handle(full_sync(), NoteEvent(1, 60, True))
+    rig.core.flush_pending()
+    rig.handle(synthesized(1, A, cls=VoiceChanged))
+    rig.result()
+    assert isinstance(rig.core._voices[1].pipe(60), SynthPipe)
+
+
+def test_the_flag_changes_nothing_in_synth_mode_and_full_sync_forgets_it(rig):
+    rig.handle(full_sync(mode="synth"), NoteEvent(1, 60, True))
+    rig.mixer.calls.clear()
+    rig.handle(VoiceChanged(1, "V1", "principal", "8", A, synthesized=True))
+    assert not [c for c in rig.mixer.calls if c[0] in ("on", "off")]
+    rig.handle(hybrid(), full_sync(samples={2: A}))
+    rig.core.flush_pending()
+    assert set(rig.loader.jobs[-1].voices) == {2}

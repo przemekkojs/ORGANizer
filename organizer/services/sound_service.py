@@ -207,7 +207,8 @@ def _voice_message(cls, voice):
                synth=tuple(sorted(synth.items())), sample=sample,
                width=voice.width,
                correction=voice.fit.correction if voice.fit else (),
-               noise_role=voice.noise_role)
+               noise_role=voice.noise_role,
+               synthesized=voice.synthesized)
 
 
 def _default_sampler_preferences() -> tuple[Path, int]:
@@ -675,7 +676,8 @@ class SoundService(QObject):
                                         added.voice_type, added.footage,
                                         synth=added.synth, sample=added.sample,
                                         width=added.width, correction=added.correction,
-                                        noise_role=added.noise_role))
+                                        noise_role=added.noise_role,
+                                        synthesized=added.synthesized))
         self._sent_voices = voices
         if keyboards != self._sent_keyboards:
             self._send(keyboards)
@@ -713,6 +715,8 @@ class SoundService(QObject):
         if self.engine_mode != "sampler":
             return None
         voice = self._organ.state.voices.get(voice_id)
+        if voice is not None and voice.synthesized:
+            return None
         if voice is not None and voice.sample is None:
             return "no-sample"
         return self._silence.get(voice_id)

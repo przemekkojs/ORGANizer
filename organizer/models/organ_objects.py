@@ -246,6 +246,8 @@ class Voice:
     fit: VoiceFit | None = None
     # Sampler mode: a noise instead of a pipe (sample_ref.NOISE_ROLES).
     noise_role: str | None = None
+    # Sampler mode: the synth plays this voice instead of samples.
+    synthesized: bool = False
 
     @property
     def drawn(self) -> bool:
@@ -513,6 +515,7 @@ class OrganState:
                     **({"sample": voice.sample.to_dict()} if voice.sample else {}),
                     **({"fit": voice.fit.to_dict()} if voice.fit else {}),
                     **({"noise_role": voice.noise_role} if voice.noise_role else {}),
+                    **({"synthesized": True} if voice.synthesized else {}),
                 }
                 for voice in self.voices.values()
             ],
@@ -672,6 +675,7 @@ class OrganState:
                     sample=read_sample_ref(item.get("sample")),
                     fit=read_voice_fit(item.get("fit")),
                     noise_role=read_noise_role(item.get("noise_role")),
+                    synthesized=item.get("synthesized") is True,
                 )
 
         used_legacy_ids: set[str] = set()

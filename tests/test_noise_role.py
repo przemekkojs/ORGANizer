@@ -29,7 +29,7 @@ def test_the_role_is_kept_in_the_profile(tmp_path):
     service.save_profile()
     service.load_profile(profile_id)
     assert service.state.voices[voice.voice_id].noise_role == "blower"
-    assert service.profile_store.VERSION == 12
+    assert service.profile_store.VERSION == 13
 
 
 def test_an_unknown_role_is_refused_and_loads_as_none(tmp_path):
@@ -83,8 +83,8 @@ def test_without_noise_voices_the_box_is_disabled(tmp_path):
 
 def test_the_voice_menu_sets_the_role(win):  # noqa: F811
     voice = win._voice
-    assert win._voice_menu_actions(voice) == ["Assign MIDI...", "Sample voice...",
-                                             "Noise role"]
+    assert win._voice_menu_actions(voice) == ["Assign MIDI...", "Synthesized",
+                                             "Sample voice...", "Noise role"]
     win._set_noise_role(voice, "stop")
     assert win.organ_service.state.voices[voice.voice_id].noise_role == "stop"
 

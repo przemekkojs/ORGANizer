@@ -574,6 +574,9 @@ class OrganService:
     def set_voice_noise_role(self, voice_id: int, role: str | None) -> None:
         return self._voices.set_voice_noise_role(voice_id, role)
 
+    def set_voice_synthesized(self, voice_id: int, synthesized: bool) -> None:
+        return self._voices.set_voice_synthesized(voice_id, synthesized)
+
     def set_voice_enabled(self, voice_id: int, enabled: bool) -> bool:
         return self._voices.set_voice_enabled(voice_id, enabled)
 

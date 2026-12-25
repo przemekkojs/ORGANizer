@@ -85,6 +85,7 @@ class SoundEngineCore:
         self._loading = False
         self._bank_used = False
         self._reasons: dict[int, str] = {}
+        self._synthesized: set[int] = set()  # played by the synth in sampler mode too
         self._sample_rate = DEFAULT_SAMPLE_RATE
         self._max_polyphony = DEFAULT_MAX_POLYPHONY
         self._master = 1.0
@@ -150,7 +151,11 @@ class SoundEngineCore:
         self._take_role(msg)
         self._samples[msg.voice_id] = _sample_of(msg)
         self._width[msg.voice_id] = msg.width
-        if self.mode == "sampler":
+        if msg.synthesized:
+            self._synthesized.add(msg.voice_id)
+        else:
+            self._synthesized.discard(msg.voice_id)
+        if self._sampled(msg.voice_id):
             self._voices[msg.voice_id] = SilentVoice(msg.voice_id, msg.name)
             if msg.sample is not None:
                 self._pending_job = True
@@ -168,8 +173,19 @@ class SoundEngineCore:
         if voice is None:
             self._voice_added(VoiceAdded(msg.voice_id, msg.name, msg.voice_type,
                                          msg.footage, msg.sample, msg.synth, msg.width,
-                                         msg.correction, msg.noise_role))
+                                         msg.correction, msg.noise_role, msg.synthesized))
             return
+        if msg.synthesized != (msg.voice_id in self._synthesized):
+            if self.mode == "sampler":  # another kind of voice: build it anew
+                self._drop_voice_sound(msg.voice_id)
+                del self._voices[msg.voice_id]
+                if msg.sample is not None:
+                    self._pending_job = True  # its samples are freed or loaded
+                self._voice_added(VoiceAdded(
+                    msg.voice_id, msg.name, msg.voice_type, msg.footage, msg.sample,
+                    msg.synth, msg.width, msg.correction, msg.noise_role, msg.synthesized))
+                return
+            self._synthesized ^= {msg.voice_id}
         if msg.width != self._width.get(msg.voice_id, 0):
             self._width[msg.voice_id] = msg.width
             self._repan(lambda key: key[1] == msg.voice_id)
@@ -178,7 +194,7 @@ class SoundEngineCore:
         role_changed = self._take_role(msg)
         if role_changed:
             self._drop_voice_sound(msg.voice_id)
-        if self.mode == "sampler":
+        if self._sampled(msg.voice_id):
             self._sampler_voice_changed(voice, msg, old_sample)
             if role_changed:
                 self._sync()
@@ -208,6 +224,10 @@ class SoundEngineCore:
             self._requeue_prewarm()
         else:  # live: heard on held notes, nothing restarts
             self._send_block(voice, glide=True)
+
+    def _sampled(self, voice_id: int) -> bool:
+        """Whether the voice plays samples (not the synth)."""
+        return self.mode == "sampler" and voice_id not in self._synthesized
 
     def _take_role(self, msg) -> bool:
         """Remember the voice's noise role; whether it changed."""
@@ -246,6 +266,7 @@ class SoundEngineCore:
     def _voice_removed(self, msg: VoiceRemoved) -> None:
         self._width.pop(msg.voice_id, None)
         self._noise.pop(msg.voice_id, None)
+        self._synthesized.discard(msg.voice_id)
         if self._voices.pop(msg.voice_id, None) is not None:
             if self._samples.pop(msg.voice_id, None) is not None and self.mode == "sampler":
                 self._pending_job = True
@@ -438,6 +459,7 @@ class SoundEngineCore:
         self._voices.clear()
         self._samples.clear()
         self._reasons = {}
+        self._synthesized = set()
         self._job_refs = {}
         self._job_id = 0  # a result of an earlier job belongs to another profile
         self._loading = False
@@ -493,7 +515,7 @@ class SoundEngineCore:
             return
         self._job_id = self._job_counter
         wanted = {vid: sample for vid, sample in self._samples.items()
-                  if sample is not None and vid in self._voices}
+                  if sample is not None and vid in self._voices and self._sampled(vid)}
         self._job_refs = {vid: _ref(sample) for vid, sample in wanted.items()}
         self._loading = True
         self._bank_used = True
@@ -504,6 +526,8 @@ class SoundEngineCore:
         voices = []
         for vid in sorted(self._voices):
             voice = self._voices[vid]
+            if vid in self._synthesized:
+                continue
             if self._samples.get(vid) is None:
                 voices.append((vid, "no-sample"))
             elif isinstance(voice, SamplerVoice):
@@ -526,6 +550,8 @@ class SoundEngineCore:
             return
         self._reasons = dict(msg.reasons)
         for vid, voice in list(self._voices.items()):
+            if vid in self._synthesized:
+                continue
             sample = self._samples.get(vid)
             loaded = msg.voices.get(vid)
             if (sample is not None and loaded is not None

@@ -231,8 +231,12 @@ class VoicesPanel:
     def _voice_menu_actions(self, voice: Voice) -> list[str]:
         actions = ["Assign MIDI..."]
         if self.sound_service.engine_mode == "sampler":
-            actions.append("Sample voice...")
-            actions.append("Noise role")
+            if voice.synthesized:
+                actions.extend(("Synthesized", "Parameters...", "Match to sample set..."))
+                return actions
+            if voice.noise_role is None:
+                actions.append("Synthesized")
+            actions.extend(("Sample voice...", "Noise role"))
         elif self.sound_service.engine_mode == "synth":
             actions.append("Parameters...")
         return actions
@@ -243,7 +247,10 @@ class VoicesPanel:
         roles: dict = {}
         for text in self._voice_menu_actions(voice):
             if text != "Noise role":
-                menu.addAction(text)
+                action = menu.addAction(text)
+                if text == "Synthesized":
+                    action.setCheckable(True)
+                    action.setChecked(voice.synthesized)
                 continue
             submenu = menu.addMenu(text)
             for role in (None, *NOISE_ROLES):
@@ -260,6 +267,10 @@ class VoicesPanel:
         if chosen.text() == "Assign MIDI...":
             self._open_midi_assignment(
                 midi_control_id("voice", voice.voice_id), voice_label(voice))
+        elif chosen.text() == "Synthesized":
+            self._set_synthesized(voice, not voice.synthesized)
+        elif chosen.text() == "Match to sample set...":
+            self._open_match(voice)
         elif chosen.text() == "Parameters...":
             self._open_synth_params(voice)
         else:
@@ -292,6 +303,11 @@ class VoicesPanel:
         if self._perform(apply):
             self._refresh(Panel.VOICES)
 
+    def _set_synthesized(self, voice: Voice, synthesized: bool) -> None:
+        if self._perform(lambda: self.organ_service.set_voice_synthesized(
+                voice.voice_id, synthesized)):
+            self._refresh(Panel.VOICES)
+
     def _set_noise_role(self, voice: Voice, role: str | None) -> None:
         if self._perform(
                 lambda: self.organ_service.set_voice_noise_role(voice.voice_id, role)):
@@ -301,6 +317,14 @@ class VoicesPanel:
         from organizer.ui.dialogs.fit_dialog import FitDialog
         root, _limit = self._sampler_preferences()
         FitDialog(voice, self.organ_service, self.sound_service, root, parent).exec()
+        parameters = self._synth_dialogs.get(voice.voice_id)
+        if parameters is not None:
+            parameters.reload()
+
+    def _open_match(self, voice: Voice) -> None:
+        from organizer.ui.dialogs.match_character_dialog import MatchCharacterDialog
+        root, _limit = self._sampler_preferences()
+        MatchCharacterDialog(voice, self.organ_service, self.sound_service, root, self).exec()
         parameters = self._synth_dialogs.get(voice.voice_id)
         if parameters is not None:
             parameters.reload()
