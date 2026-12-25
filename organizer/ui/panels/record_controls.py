@@ -21,7 +21,13 @@ class RecordControls:
         self.midi_recording = MidiRecording(
             self.organ_service, self.midi_service, self)
         self.midi_recording.playback_ended.connect(self._sync_record_buttons)
+        self.midi_recording.register_played.connect(self._register_played)
         self._record_buttons: dict[str, QPushButton] = {}
+
+    def _register_played(self, control_id: str, enabled: bool) -> None:
+        """A recorded register acts like its MIDI button."""
+        self._assignment_message_received("", [], enabled, [control_id])
+        self._console_refresh()
 
     def _console_build_aids(self) -> QWidget:
         row = QWidget()

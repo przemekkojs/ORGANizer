@@ -185,3 +185,20 @@ def test_themes_give_distinct_colours():
     for name in ("graphite", "light", "midnight"):
         colors = load_theme(THEMES, name).colors
         assert len({colors[role].lower() for role in roles}) == len(roles)
+
+
+def test_an_older_profile_gets_them_on_load(organ):
+    bass = find(organ, "II", "I", "bass")
+    organ.create_general("G")
+    organ.add_crescendo_stage()
+    data = organ.state.to_dict()
+    data["couplers"] = [c for c in data["couplers"] if "mode" not in c]
+    for record in (*data["generals"], *data["crescendo_stages"]):
+        for field in ("coupler_states", "coupler_actions"):
+            if field in record:
+                record[field] = [c for c in record[field] if "mode" not in c]
+
+    restored = OrganState.from_dict(data)
+
+    assert sum(c.mode != "all" for c in restored.couplers) == 12
+    assert restored.generals[0].coupler_states[bass.key] is False

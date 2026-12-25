@@ -231,3 +231,19 @@ def test_audio_button(tmp_path, monkeypatch):
         assert calls[-1] == "stop"
     finally:
         close(window, midi)
+
+
+def test_played_registers_show_on_the_window_without_a_host(tmp_path):
+    from tests.test_console_tab import close
+
+    window, organ, midi = make(tmp_path)
+    try:
+        organ._request_change = lambda *args: False
+        window.tab_widget.setCurrentWidget(window.console_page)
+        window._console_build()
+        voice = next(iter(organ.state.voices.values()))
+        window.midi_recording.play_message(
+            [0x90 | (voice.midi_channel - 1), voice.midi_note, 127])
+        assert window._console_voice_toggles[voice.voice_id][0].isChecked()
+    finally:
+        close(window, midi)

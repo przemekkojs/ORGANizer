@@ -828,6 +828,7 @@ class OrganState:
                     destination_slot=keyboard_slots[destination_id],
                 )
             )
+        _add_edge_couplers(keyboards, couplers)
         crescendo_stages = _read_crescendo_stages(
             data.get("crescendo_stages", [])
         )
@@ -887,6 +888,26 @@ class OrganState:
         state.refresh_cancellations()
         return state
 
+
+
+def _add_edge_couplers(
+    keyboards: list[OrganKeyboard], couplers: list[Coupler]
+) -> None:
+    """Profiles saved before bass and melody couplers get them, all off."""
+    present = {coupler.key for coupler in couplers}
+    for destination in keyboards:
+        for source in keyboards:
+            if source.object_id == destination.object_id:
+                continue
+            for mode in EDGE_COUPLER_MODES:
+                key = (source.object_id, destination.object_id, 0, mode)
+                if key not in present:
+                    couplers.append(Coupler(
+                        source.object_id, destination.object_id, 0,
+                        source_slot=source.coupler_slot,
+                        destination_slot=destination.coupler_slot,
+                        mode=mode,
+                    ))
 
 
 def coupler_midi_note(

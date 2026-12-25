@@ -31,6 +31,7 @@ class MidiRecording(QObject):
     """Owned by the window; ``capture_registers`` runs on its poll timer."""
 
     playback_ended = Signal()
+    register_played = Signal(str, bool)  # control id, on: the window applies it
     _register_message = Signal(object)
 
     def __init__(self, organ: Any, midi: Any, parent: QObject | None = None) -> None:
@@ -158,12 +159,8 @@ class MidiRecording(QObject):
         note = message[1]
         on = message[0] & STATUS_COMMAND_MASK == NOTE_ON and message[2] > 0
         control_id = self._control_of(channel, note)
-        if control_id is None:
-            return  # this instrument has no such register
-        try:
-            self._organ.set_midi_control_state(control_id, on)
-        except (ValueError, OSError):
-            pass  # LOG: placeholder
+        if control_id is not None:  # else: no such register here
+            self.register_played.emit(control_id, on)
 
     def _control_of(self, channel: int, note: int) -> str | None:
         state = self._organ.state
