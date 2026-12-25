@@ -451,7 +451,7 @@ impl PyEngine {
 
     /// Start an instance under `handle` (non-zero; use a fresh one per start).
     /// `release_limit_ms` ends a recorded release early (0 = full).
-    #[pyo3(signature = (handle, source_id, bus, rate, gain, pan = 0.0, release_limit_ms = 0.0))]
+    #[pyo3(signature = (handle, source_id, bus, rate, gain, pan = 0.0, release_limit_ms = 0.0, lfo = true))]
     #[allow(clippy::too_many_arguments)]
     fn start(
         &self,
@@ -462,6 +462,7 @@ impl PyEngine {
         gain: f32,
         pan: f32,
         release_limit_ms: f32,
+        lfo: bool,
     ) -> PyResult<()> {
         if handle == 0 {
             return Err(PyValueError::new_err("handle 0 is reserved"));
@@ -471,13 +472,13 @@ impl PyEngine {
         }
         check_release_limit(release_limit_ms)?;
         let bus = bus_index(bus)?;
+        let params = StartParams { rate, gain, pan, release_limit_ms };
         self.with(|e| {
-            e.start(
-                handle,
-                SourceId(source_id),
-                bus,
-                StartParams { rate, gain, pan, release_limit_ms },
-            )
+            if lfo {
+                e.start(handle, SourceId(source_id), bus, params)
+            } else {
+                e.start_without_lfo(handle, SourceId(source_id), bus, params)
+            }
         })
     }
 

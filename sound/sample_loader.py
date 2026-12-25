@@ -156,6 +156,8 @@ class SampleLoader:
             for layers in plan.keys.values():
                 for layer in layers:
                     needed.setdefault(layer.spec)
+                    if layer.tremmed is not None:
+                        needed.setdefault(layer.tremmed)
 
         # 2. Free what no plan needs, then wait for the memory to come back.
         progress.send("free", 0, 0, 0, 0, force=True)
@@ -331,9 +333,14 @@ class SampleLoader:
                     elif layer.spec not in self._bank:
                         unmet = True
                     else:
+                        tremmed = self._bank.get(layer.tremmed) if layer.tremmed else None
+                        if layer.tremmed is not None and tremmed is None:
+                            dropped = True  # the pipe plays, its recording does not
                         kept.append(LoadedLayer(self._bank[layer.spec].source_id, layer.file_rate,
                                                 layer.sounding_note, layer.gain_db,
-                                                layer.retune_cents))
+                                                layer.retune_cents,
+                                                tremmed.source_id if tremmed else None,
+                                                layer.tremmed_rate))
                 if kept:
                     keys[key] = tuple(kept)
             if unmet:

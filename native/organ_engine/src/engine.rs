@@ -13,7 +13,7 @@
 use std::cell::UnsafeCell;
 use std::fmt;
 use std::ops::{Deref, DerefMut};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
@@ -218,6 +218,16 @@ impl Engine {
     /// output) and (on the audio side) an empty or removed source are counted as rejected.
     /// Restarting a live handle steal-fades its old instance.
     pub fn start(&self, handle: u64, source: SourceId, bus: u8, params: StartParams) {
+        self.send_start(handle, source, bus, params, true);
+    }
+
+    /// `start` for an instance the bus tremolo leaves alone (a recording that
+    /// has its own, or a noise).
+    pub fn start_without_lfo(&self, handle: u64, source: SourceId, bus: u8, params: StartParams) {
+        self.send_start(handle, source, bus, params, false);
+    }
+
+    fn send_start(&self, handle: u64, source: SourceId, bus: u8, params: StartParams, lfo: bool) {
         if handle == 0
             || bus as usize >= MAX_BUSES
             || !params.rate.is_finite()
@@ -233,6 +243,7 @@ impl Engine {
             source,
             bus,
             params,
+            lfo,
         });
     }
 
@@ -403,12 +414,15 @@ fn worker_count(threads: usize, cpus: usize) -> usize {
     }
 }
 
-/// Floats of one participant's bus accumulators: per bus `BLOCK` left
-/// samples, then `BLOCK` right samples.
-const ACC_LEN: usize = MAX_BUSES * 2 * BLOCK;
+/// Accumulators per participant: two per bus, the second for voices that
+/// skip the tremolo.
+const LANES: usize = MAX_BUSES * 2;
+/// Floats of one participant's accumulators: per lane `BLOCK` left samples,
+/// then `BLOCK` right samples.
+const ACC_LEN: usize = LANES * 2 * BLOCK;
 /// Floats per participant: its accumulators, then its scratch (left, right).
 const STRIDE: usize = ACC_LEN + 2 * BLOCK;
-// One bit per bus in a participant's `used` mask.
+// One bit per lane in a participant's `used` mask.
 const _: () = assert!(MAX_BUSES <= 8);
 
 /// Per-participant buffers of the parallel step 4, all allocated in `new`.
@@ -417,7 +431,7 @@ struct RenderWork {
     buf: Box<[f32]>,
     /// Per participant: bit b set = bus b of its accumulators holds this
     /// block's sum (buses it never touched are not even zeroed).
-    used: Box<[AtomicU8]>,
+    used: Box<[AtomicU16]>,
     /// Next chunk of `RENDER_CHUNK` dense entries to hand out.
     next_chunk: AtomicUsize,
 }
@@ -426,7 +440,7 @@ impl RenderWork {
     fn new(participants: usize) -> RenderWork {
         RenderWork {
             buf: vec![0.0; participants * STRIDE].into_boxed_slice(),
-            used: (0..participants).map(|_| AtomicU8::new(0)).collect(),
+            used: (0..participants).map(|_| AtomicU16::new(0)).collect(),
             next_chunk: AtomicUsize::new(0),
         }
     }
@@ -436,9 +450,9 @@ impl RenderWork {
     /// thread finished first.
     fn gather(&mut self, participants: usize, frames: usize) {
         let (first, rest) = self.buf.split_at_mut(STRIDE);
-        for bus in 0..MAX_BUSES {
-            let bit = 1u8 << bus;
-            let at = bus * 2 * BLOCK;
+        for lane in 0..LANES {
+            let bit = 1u16 << lane;
+            let at = lane * 2 * BLOCK;
             let (dl, dr) = first[at..at + 2 * BLOCK].split_at_mut(BLOCK);
             let (dl, dr) = (&mut dl[..frames], &mut dr[..frames]);
             if self.used[0].load(Ordering::Relaxed) & bit == 0 {
@@ -727,11 +741,13 @@ impl Renderer {
         for (bus, chunk) in self
             .buses
             .iter_mut()
-            .zip(self.work.buf[..ACC_LEN].chunks_exact_mut(2 * BLOCK))
+            .zip(self.work.buf[..ACC_LEN].chunks_exact_mut(4 * BLOCK))
         {
-            let (al, ar) = chunk.split_at_mut(BLOCK);
+            let (shaken, dry) = chunk.split_at_mut(2 * BLOCK);
+            let (al, ar) = shaken.split_at_mut(BLOCK);
             let (al, ar) = (&mut al[..frames], &mut ar[..frames]);
-            bus.process(al, ar);
+            let (dl, dr) = dry.split_at(BLOCK);
+            bus.process_with_dry(al, ar, Some((&dl[..frames], &dr[..frames])));
             bus.add_send(al, ar, send_l, send_r);
             for ((ml, mr), (&l, &r)) in mix_l
                 .iter_mut()
@@ -826,7 +842,7 @@ impl Renderer {
             let mine = unsafe { std::slice::from_raw_parts_mut(buf.get().add(p * STRIDE), STRIDE) };
             let (acc, scratch) = mine.split_at_mut(ACC_LEN);
             let (scratch_l, scratch_r) = scratch.split_at_mut(BLOCK);
-            let mut mask = 0u8;
+            let mut mask = 0u16;
             loop {
                 // Relaxed is enough: the read-modify-writes of one atomic are
                 // totally ordered, so each chunk index goes to one participant.
@@ -848,16 +864,17 @@ impl Renderer {
                         continue;
                     };
                     let bus = slot.bus as usize;
+                    let lane = bus * 2 + usize::from(!slot.lfo);
                     let ctx = BlockCtx {
                         sample_rate,
                         frames,
-                        pitch: pitches[bus],
+                        pitch: if slot.lfo { pitches[bus] } else { None },
                         params,
                     };
-                    let (al, ar) = acc[bus * 2 * BLOCK..(bus + 1) * 2 * BLOCK].split_at_mut(BLOCK);
+                    let (al, ar) = acc[lane * 2 * BLOCK..(lane + 1) * 2 * BLOCK].split_at_mut(BLOCK);
                     let (al, ar) = (&mut al[..frames], &mut ar[..frames]);
-                    if mask & (1 << bus) == 0 {
-                        mask |= 1 << bus;
+                    if mask & (1 << lane) == 0 {
+                        mask |= 1 << lane;
                         al.fill(0.0);
                         ar.fill(0.0);
                     }
@@ -899,7 +916,8 @@ impl Renderer {
                     source,
                     bus,
                     params,
-                } => self.start(handle, source, bus, &params),
+                    lfo,
+                } => self.start(handle, source, bus, &params, lfo),
                 Command::SetPan { handle, pan } => self.set_slot_pan(handle, pan),
                 Command::SetReleaseLimit { handle, ms } => {
                     if let Some(s) = self.handles.get(handle) {
@@ -1057,7 +1075,7 @@ impl Renderer {
         }
     }
 
-    fn start(&mut self, handle: u64, source: SourceId, bus: u8, params: &StartParams) {
+    fn start(&mut self, handle: u64, source: SourceId, bus: u8, params: &StartParams, lfo: bool) {
         let i = source.0 as usize;
         let usable = i < MAX_SOURCES && self.sources[i].is_some() && !self.retiring[i];
         if !usable || handle == 0 || bus as usize >= MAX_BUSES {
@@ -1098,6 +1116,7 @@ impl Renderer {
         };
         let slot = pool.slot_mut(s);
         slot.source = source;
+        slot.lfo = lfo;
         slot.bus = bus;
         slot.handle = handle;
         slot.gain = params.gain;

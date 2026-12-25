@@ -242,3 +242,69 @@ fn non_finite_and_unknown_params_are_ignored() {
     assert_eq!(BusParam::from_index(13), None);
     assert_eq!(BusParam::from_index(12), Some(BusParam::Send));
 }
+
+#[test]
+fn a_voice_without_the_lfo_ignores_the_tremolo_but_not_the_swell() {
+    let dry_engine = |tremolo: bool, closed: bool| {
+        let e = engine(440.0, SR);
+        e.release_all();
+        render(&e, SR, 0.2);
+        if tremolo {
+            set(&e, BusParam::TremoloPitch, 30.0);
+            set(&e, BusParam::TremoloAmp, 0.5);
+            set(&e, BusParam::TremoloTone, 0.5);
+            set(&e, BusParam::TremoloOn, 1.0);
+        }
+        if closed {
+            close_swell(&e);
+        }
+        let data: Box<[f32]> = (0..2048)
+            .map(|i| 0.9 * (std::f64::consts::TAU * i as f64 / 2048.0).sin() as f32)
+            .collect();
+        let s = e
+            .add_source(Arc::new(TableSource::new(data, 8.0, 60.0).unwrap()))
+            .unwrap();
+        let params = organ_engine::source::StartParams {
+            rate: 440.0 / SR as f64,
+            gain: 0.05,
+            pan: 0.0,
+            release_limit_ms: 0.0,
+        };
+        e.start_without_lfo(2, s, 0, params);
+        render(&e, SR, 0.5);
+        render(&e, SR, 1.0)
+    };
+    let steady = dry_engine(false, false);
+    let shaken = dry_engine(true, false);
+    for (a, b) in steady.iter().zip(&shaken) {
+        assert!((a - b).abs() < 1e-3 * 0.05, "{a} vs {b}");
+    }
+    let level = 20.0 * (rms(&dry_engine(true, true)) / rms(&steady)).log10();
+    assert!(level < -12.0, "the swell still closes it: {level} dB");
+}
+
+#[test]
+fn voices_with_and_without_the_lfo_share_a_bus() {
+    let e = engine(440.0, SR);
+    set(&e, BusParam::TremoloAmp, 0.5);
+    set(&e, BusParam::TremoloOn, 1.0);
+    render(&e, SR, 0.6);
+    let alone = rms(&render(&e, SR, 1.0));
+    let data: Box<[f32]> = vec![0.9f32; 2048].into_boxed_slice();
+    let s = e
+        .add_source(Arc::new(TableSource::new(data, 8.0, 60.0).unwrap()))
+        .unwrap();
+    let params = organ_engine::source::StartParams {
+        rate: 440.0 / SR as f64,
+        gain: 0.05,
+        pan: 0.0,
+        release_limit_ms: 0.0,
+    };
+    e.start_without_lfo(2, s, 0, params);
+    render(&e, SR, 0.2);
+    let both = render(&e, SR, 1.0);
+    let mean = both.iter().map(|&x| x as f64).sum::<f64>() / both.len() as f64;
+    assert!(mean > 0.03, "the steady voice is there: {mean}");
+    let rest: Vec<f32> = both.iter().map(|&x| x - mean as f32).collect();
+    assert!((rms(&rest) / alone - 1.0).abs() < 0.05);
+}

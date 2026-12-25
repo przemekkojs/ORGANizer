@@ -212,7 +212,7 @@ class SoundEngineCore:
                 voice.set_adjust(new)
                 for key in self._sounding:
                     if key[1] == msg.voice_id:
-                        self._sounding[key] = voice.pipe(key[2])
+                        self._sounding[key] = self._pipe(key)
                         self._mixer.set_release_limit(key, float(new.release_ms or 0))
 
     def _voice_removed(self, msg: VoiceRemoved) -> None:
@@ -342,12 +342,25 @@ class SoundEngineCore:
 
     def _modulation_changed(self, msg: ModulationChanged) -> None:
         old = self._modulation
+        shaken = {kb_id for kb_id in self._keyboards if self._shaken(kb_id)}
         self._modulation = {m.keyboard_id: m for m in msg.keyboards}
+        flipped = {kb_id for kb_id in self._keyboards
+                   if self._shaken(kb_id) != (kb_id in shaken)}
         for kb_id in self._keyboards:
             entry = self._modulation.get(kb_id)
             if entry != old.get(kb_id):
                 self._apply_modulation(
                     entry or KeyboardModulation(kb_id, None, False))
+        if flipped:  # voices with a recorded tremulant change what they play
+            self._sync(restart=lambda key: key[0] in flipped and self._has_tremmed(key))
+
+    def _shaken(self, keyboard_id: str) -> bool:
+        entry = self._modulation.get(keyboard_id)
+        return entry is not None and entry.tremolo
+
+    def _has_tremmed(self, key: Key) -> bool:
+        voice = self._voices.get(key[1])
+        return isinstance(voice, SamplerVoice) and voice.has_tremmed(key[2])
 
     # -- placement ------------------------------------------------------
 
@@ -587,8 +600,14 @@ class SoundEngineCore:
             if key not in self._sounding:
                 self._start(key)
 
+    def _pipe(self, key: Key):
+        voice = self._voices[key[1]]
+        if isinstance(voice, SamplerVoice):
+            return voice.pipe(key[2], self._shaken(key[0]))
+        return voice.pipe(key[2])
+
     def _start(self, key: Key) -> None:
-        pipe = self._voices[key[1]].pipe(key[2])
+        pipe = self._pipe(key)
         self._mixer.note_on(key, pipe, getattr(pipe, "mixer_gain", DEFAULT_GAIN),
                             pan=self._pan(key))
         self._sounding[key] = pipe

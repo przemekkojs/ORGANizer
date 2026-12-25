@@ -97,7 +97,8 @@ class NativeMixer:
             handle = next(self._handles)
             self._engine.start(handle, source_id, bus, layer.rate,
                                gain * layer.gain, _clamp_pan(layer.pan + pan),
-                               layer.release_limit_ms)
+                               layer.release_limit_ms,
+                               **({} if layer.lfo else {"lfo": False}))
             handles.append(handle)
         self._held[key] = tuple(handles)
         self._layer_pans[key] = tuple(layer.pan for layer, _source_id in layers)

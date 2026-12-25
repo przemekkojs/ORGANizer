@@ -380,6 +380,12 @@ impl Bus {
     /// Apply tremolo, swell, shelves, gain and delay to the bus sum in place. While the
     /// tremolo runs, `l`/`r` are the frames of the last `prepare`.
     pub fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
+        self.process_with_dry(l, r, None);
+    }
+
+    /// `process`, with `dry` joining after the tremolo: voices that must not
+    /// be shaken still go through the swell, the gain and the placement.
+    pub fn process_with_dry(&mut self, l: &mut [f32], r: &mut [f32], dry: Option<(&[f32], &[f32])>) {
         let t = &mut self.tremolo;
         if self.pitch_active {
             let frames = t.wave.iter().zip(t.depths.iter());
@@ -399,6 +405,14 @@ impl Bus {
         } else {
             (t.lp_l, t.lp_r) = (0.0, 0.0);
             (t.amp, t.tone) = (t.amp_target, t.tone_target);
+        }
+        if let Some((dl, dr)) = dry {
+            for (a, &b) in l.iter_mut().zip(dl) {
+                *a += b;
+            }
+            for (a, &b) in r.iter_mut().zip(dr) {
+                *a += b;
+            }
         }
         self.swell.process(l, r, self.sample_rate);
         self.low_shelf.process(l, r, self.sample_rate);

@@ -28,6 +28,7 @@ pub struct Slot {
     pub state: SlotState,
     pub source: SourceId,
     pub bus: u8,
+    pub lfo: bool,
     pub handle: u64,
     pub env: f32,
     /// Envelope change per frame: > 0 attack, < 0 fade (release or steal), 0 steady.
@@ -55,6 +56,7 @@ impl Slot {
         state: SlotState::Free,
         source: SourceId(0),
         bus: 0,
+        lfo: true,
         handle: 0,
         env: 0.0,
         env_step: 0.0,
