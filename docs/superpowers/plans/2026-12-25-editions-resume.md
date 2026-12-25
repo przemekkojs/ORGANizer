@@ -11,7 +11,7 @@ Wznowienie: przeczytać ten plik i plan, wziąć pierwsze niezrobione zadanie.
 
 - [x] 1. Definicje edycji (`edition/`, `packaging/editions.toml`, `tools/editions.py`)
 - [x] 2. Limity głosów i polifonii w aplikacji
-- [ ] 3. Cargo features i limity w silniku
+- [x] 3. Cargo features i limity w silniku
 - [ ] 4. Rozplątanie silnika dźwięku
 - [ ] 5. Dane i tryby silnika
 - [ ] 6. Parametry głosów, Fit, głosy syntetyzowane
@@ -27,3 +27,6 @@ Wznowienie: przeczytać ten plik i plan, wziąć pierwsze niezrobione zadanie.
   zadziała; gałąź będzie wymagana tylko przy publikowaniu.
 - Zadanie 2: głosy ponad limit nie są też wysyłane do silnika dźwięku (silnik odmówiłby ich), a Set
   kombinacji/divisionalu zachowuje ich wcześniej zapisany stan.
+- Zadanie 3: próbka współdzielona przez kilka głosów liczy się dla jednego z nich; po jego
+  usunięciu loader przepisuje ją na inny (`Engine.set_source_voices`), inaczej silnik mógłby
+  fałszywie odmówić. Silnik trzeba po zmianach zbudować: `python tools/build_engine.py`.
