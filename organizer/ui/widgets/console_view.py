@@ -7,7 +7,7 @@ window. Logic that can be Qt-free lives in ``organizer.ui.console_layout`` and
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -31,6 +31,7 @@ from organizer.models import (
     midi_control_id,
     voice_label,
 )
+from organizer.ui.console_split import split_console
 from organizer.ui.render_scope import Panel
 from organizer.ui.console_layout import (
     HEADER_MIN_WIDTH,
@@ -104,9 +105,12 @@ def _centered(layout: QVBoxLayout, widget: QWidget) -> None:
 
 
 class ConsoleView(QWidget):
-    def __init__(self, window) -> None:
+    def __init__(self, window, side: int = 0) -> None:
+        """``side`` 0 is the main window's Console, 1 the second window."""
         super().__init__()
         self._window = window
+        self._side = side
+        self.console_concert_button = None
         self._console_voice_toggles: dict[int, list[ConsoleToggle]] = {}
         self._console_coupler_toggles: dict[tuple, list[ConsoleToggle]] = {}
         self._console_canceler_toggles: dict[tuple[str, str], GroupSwitchTile] = {}
@@ -139,6 +143,23 @@ class ConsoleView(QWidget):
     @property
     def midi_service(self):
         return self._window.midi_service
+
+    def _console_content(self) -> tuple[list[str], list]:
+        """This window's keyboards (Console order) and couplers."""
+        organ = self.organ_service
+        state = organ.state
+        order = list(organ.console_keyboard_order())
+        known = {k.object_id for k in state.keyboards}
+        couplers = [c for c in state.couplers
+                    if c.source_id in known and c.destination_id in known]
+        if self._window.second_console is None and self._side == 0:
+            return order, couplers
+        return split_console(order, couplers)[self._side]
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        if self._side:  # the main window scales its own view
+            QTimer.singleShot(0, self, self._console_apply_scale)
 
     def rebuild(self) -> None:
         self._console_build()
@@ -173,6 +194,7 @@ class ConsoleView(QWidget):
             len(state.swells),
             len(state.general_swells),
             len(state.crescendo_stages),
+            self._window.second_console is not None,
         )
 
     # ------------------------------------------------------------------ build
@@ -202,28 +224,33 @@ class ConsoleView(QWidget):
         title_font = QFont(self.console_profile_label.font())
         title_font.setCapitalization(QFont.Capitalization.AllUppercase)
         self.console_profile_label.setFont(title_font)
-        self.console_concert_button = QPushButton("Concert mode")
-        self.console_concert_button.setObjectName("concert-mode")
-        self.console_concert_button.setCheckable(True)
-        self.console_concert_button.setChecked(self._window.concert_mode)
-        self.console_concert_button.setToolTip(
-            "Full screen with only the Console (Esc leaves)")
-        self.console_concert_button.toggled.connect(self._window._set_concert_mode)
         title_row = QWidget()
         title_layout = QHBoxLayout(title_row)
         title_layout.setContentsMargins(0, 0, 0, 0)
-        # An equal-width spacer keeps the name centred on the whole page.
-        spacer = QWidget()
-        spacer.setFixedWidth(self.console_concert_button.sizeHint().width())
-        title_layout.addWidget(spacer)
-        title_layout.addWidget(self.console_profile_label, 1)
-        title_layout.addWidget(self.console_concert_button)
+        if self._side:
+            title_layout.addWidget(self.console_profile_label, 1)
+        else:
+            self.console_concert_button = QPushButton("Concert mode")
+            self.console_concert_button.setObjectName("concert-mode")
+            self.console_concert_button.setCheckable(True)
+            self.console_concert_button.setChecked(self._window.concert_mode)
+            self.console_concert_button.setToolTip(
+                "Full screen with only the Console (Esc leaves)")
+            self.console_concert_button.toggled.connect(
+                self._window._set_concert_mode)
+            # An equal-width spacer keeps the name centred on the whole page.
+            spacer = QWidget()
+            spacer.setFixedWidth(self.console_concert_button.sizeHint().width())
+            title_layout.addWidget(spacer)
+            title_layout.addWidget(self.console_profile_label, 1)
+            title_layout.addWidget(self.console_concert_button)
         root.addWidget(title_row)
 
         fixed = [title_row]
-        aids = self._window._console_build_aids()
-        root.addWidget(aids)
-        fixed.append(aids)
+        if not self._side:
+            aids = self._window._console_build_aids()
+            root.addWidget(aids)
+            fixed.append(aids)
         combos = self._console_build_combinations()
         root.addWidget(combos)
         fixed.append(combos)
@@ -231,9 +258,16 @@ class ConsoleView(QWidget):
         root.addWidget(generals_panel)
         fixed.append(generals_panel)
 
-        root.addWidget(self._console_build_couplers(generals), 0)
+        keyboard_ids, couplers = self._console_content()
+        # A split half with no couplers has no Couplers panel.
+        couplers_panel = self._window.second_console is None or bool(couplers)
+        if couplers_panel:
+            root.addWidget(self._console_build_couplers(generals, couplers), 0)
+        else:
+            self._console_coupler_counts = []
+            self._console_coupler_blocks = []
         root.addWidget(self._console_build_general_cancelers(generals), 0)
-        root.addWidget(self._console_build_voices(generals), 0)
+        root.addWidget(self._console_build_voices(generals, keyboard_ids), 0)
         # The R/M/A/F rows are fixed 30 px (not grid-sized): they count in the
         # fixed height, the General row plus one per-keyboard row when any.
         self._console_extra_rows = 0
@@ -252,7 +286,7 @@ class ConsoleView(QWidget):
             + GAP * 2 * 7
             + 16
             # titled panels (Couplers, Voice cancellers) and Voices padding
-            + 2 * PANEL_EXTRA_HEIGHT
+            + (1 + couplers_panel) * PANEL_EXTRA_HEIGHT
             + 2 * VOICES_PADDING
             + switch_rows_height
         )
@@ -449,7 +483,7 @@ class ConsoleView(QWidget):
         _centered(layout, _spread(buttons))
         return box
 
-    def _console_build_couplers(self, generals) -> QWidget:
+    def _console_build_couplers(self, generals, couplers) -> QWidget:
         """One block per destination keyboard (Console order), each on its
         own rows: unison, super, sub; separated by a gap only."""
         organ = self.organ_service
@@ -459,10 +493,6 @@ class ConsoleView(QWidget):
         stack.setSpacing(GAP)
         stack.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         keyboards = {k.object_id: k for k in state.keyboards}
-        couplers = [
-            c for c in state.couplers
-            if c.source_id in keyboards and c.destination_id in keyboards
-        ]
         blocks = ordered_coupler_groups(couplers, organ.console_keyboard_order())
         self._console_coupler_counts = [len(block) for block in blocks]
         self._console_coupler_blocks: list[
@@ -531,7 +561,7 @@ class ConsoleView(QWidget):
         )
         return panel
 
-    def _console_build_voices(self, generals) -> QWidget:
+    def _console_build_voices(self, generals, keyboard_ids) -> QWidget:
         organ = self.organ_service
         panel = QWidget()
         panel.setObjectName("console-voices")
@@ -541,7 +571,8 @@ class ConsoleView(QWidget):
         by_id = {k.object_id: k for k in organ.state.keyboards}
         order = organ.console_keyboard_order()
         self._console_group_counts = []
-        for position, keyboard_id in enumerate(order):
+        for keyboard_id in keyboard_ids:
+            position = order.index(keyboard_id)  # arrows use the whole order
             keyboard = by_id[keyboard_id]
             voices = console_voice_order(organ.voices_for_keyboard(keyboard_id))
             group = QWidget()
@@ -943,7 +974,7 @@ class ConsoleView(QWidget):
         if self._window._perform(
             lambda: self.organ_service.move_console_keyboard(keyboard_id, delta)
         ):
-            self._console_build()
+            self._window._console_rebuild_all()
             # Registers couplers are ordered by the Console keyboard order.
             self._window._refresh(Panel.VOICES)
 

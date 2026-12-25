@@ -308,7 +308,7 @@ def test_main_window_is_frameless_and_has_settings_menu(themed, app, tmp_path):
     try:
         assert window.windowFlags() & Qt.WindowType.FramelessWindowHint
         titles = [action.text().replace("&", "") for action in window.menuBar().actions()]
-        assert titles == ["File", "MIDI", "Settings"]
+        assert titles == ["File", "MIDI", "Settings", "View"]
         menu = window.menuBar().actions()[2].menu()
         assert [a.text() for a in menu.actions()] == ["Preferences...", "Sample library..."]
         assert window._chrome.close_button.isVisible()

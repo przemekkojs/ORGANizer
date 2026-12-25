@@ -21,6 +21,20 @@ def default_settings_path() -> Path:
     return Path.home() / ".organizer" / "ui-settings.json"
 
 
+def _second_console(data) -> dict:
+    """The valid keys of a saved second-window record."""
+    if not isinstance(data, dict):
+        return {}
+    result = {key: data[key] is True
+              for key in ("open", "maximized", "fullscreen") if key in data}
+    rect = data.get("geometry")
+    if (isinstance(rect, list) and len(rect) == 4
+            and all(type(v) is int and abs(v) < 100_000 for v in rect)
+            and rect[2] > 0 and rect[3] > 0):
+        result["geometry"] = list(rect)
+    return result
+
+
 class UiSettings:
     def __init__(self, path: Path | None = None) -> None:
         self.path = Path(path) if path is not None else default_settings_path()
@@ -33,6 +47,8 @@ class UiSettings:
         # Hauptwerk/GrandOrgue ports; None until decided at the first start.
         self.use_external_host: bool | None = None
         self.wizard_offered = False
+        # The second Console window: open, geometry, maximized, fullscreen.
+        self.second_console: dict = {}
         self._load()
 
     def _load(self) -> None:
@@ -64,6 +80,7 @@ class UiSettings:
         if isinstance(external, bool):
             self.use_external_host = external
         self.wizard_offered = data.get("wizard_offered") is True
+        self.second_console = _second_console(data.get("second_console"))
         try:
             self.register_button_size = ButtonSize(data.get("register_button_size"))
         except ValueError:
@@ -79,6 +96,7 @@ class UiSettings:
             "import_archive_dir": self.import_archive_dir,
             "use_external_host": self.use_external_host,
             "wizard_offered": self.wizard_offered,
+            "second_console": self.second_console,
         }
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -97,6 +115,10 @@ class UiSettings:
 
     def save_external_host(self, enabled: bool) -> None:
         self.use_external_host = bool(enabled)
+        self._save()
+
+    def save_second_console(self, state: dict) -> None:
+        self.second_console = _second_console(state)
         self._save()
 
     def save_wizard_offered(self) -> None:

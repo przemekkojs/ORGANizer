@@ -92,6 +92,12 @@ class ConsolePanel:
     # --------------------------------------------------------------- refresh
     def _console_refresh(self, *_args) -> None:
         """Incremental update; structural changes rebuild the layout."""
-        if not self._console_active() or not getattr(self, "_console_built", False):
-            return
-        self._console_view.refresh_states()
+        if self._console_active() and getattr(self, "_console_built", False):
+            self._console_view.refresh_states()
+        if self.second_console is not None:
+            self.second_console.view.refresh_states()
+
+    def _console_rebuild_all(self) -> None:
+        self._console_view.rebuild()
+        if self.second_console is not None:
+            self.second_console.view.rebuild()

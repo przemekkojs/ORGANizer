@@ -47,6 +47,7 @@ def main() -> int:
     started = time.monotonic()
     window = MainWindow(ui_settings=settings)
     window.show()
+    window.restore_second_console()
     dismiss_splash_on_engine_start(window.sound_service, splash)
     remaining_ms = max(0, int((SPLASH_MIN_SECONDS - (time.monotonic() - started)) * 1000))
     QTimer.singleShot(remaining_ms, splash.dismiss)

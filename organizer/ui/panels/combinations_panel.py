@@ -276,8 +276,10 @@ class CombinationsPanel:
 
     def _sync_combination_set_widgets(self) -> None:
         """Show the Set mode on the tab's checkbox and the Console's button."""
+        second = self.second_console
         for widget in (getattr(self, "combination_set_checkbox", None),
-                       getattr(self, "console_comb_set", None)):
+                       getattr(self, "console_comb_set", None),
+                       second.view.console_comb_set if second else None):
             if widget is None or not shiboken6.isValid(widget):
                 continue
             if widget.isChecked() != self._combination_set_mode:

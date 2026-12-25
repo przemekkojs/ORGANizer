@@ -72,7 +72,7 @@ Owner decisions (2026-12-25): the second window is the other half of the console
 
 - [x] Spec and plan updated.
 - [x] Task 4, `ConsoleView` (435 console-related tests pass without edits).
-- [ ] Task 5, second window.
+- [x] Task 5, second window (View menu is last, so menu indexes stay; one menu-title test updated).
 - [ ] Full `python -m pytest`, `CLAUDE.md`.
 
 How to resume: read the spec section and tasks 4-5 of the plan, `git log main..HEAD`,
