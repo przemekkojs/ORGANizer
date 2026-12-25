@@ -1,13 +1,14 @@
 """What importing a definition would bring in, from the file headers only."""
 import math
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from voicelib.names import format_footage, guess_voice_type
 from voicelib.odf.reader import read_definition
 from voicelib.organ.model import KeyboardInfo, OrganStructure, PipeRef, StopInfo, TremulantInfo
-from voicelib.organ.structure import build_structure, resolve_position, stop_footage
+from voicelib.organ.structure import (build_structure, kept_loops, longest_loop,
+                                      resolve_position, stop_footage)
 from voicelib.pitch import (PitchSample, SourceTuning, estimate_tuning, layer_recorded_pitch,
                             nominal_hz, sounding_note, tuning_from_temperament)
 from voicelib.progress import CancelToken, Progress, ProgressFn
@@ -61,6 +62,10 @@ class VoicePreview:
     single_ranges: frozenset[RangeKey] = field(default=frozenset(), repr=False)
     single_bytes_16: int = 0
     single_bytes_24: int = 0
+    # the recorded tremulant, on top ("Import recorded tremulant")
+    tremmed_files: frozenset[FileKey] = frozenset()
+    tremmed_ranges: frozenset[RangeKey] = field(default=frozenset(), repr=False)
+    noise_role: str | None = None
 
 
 @dataclass
@@ -88,13 +93,15 @@ class ImportPreview:
     wav_info: dict[FileKey, WavInfo | None] = field(default_factory=dict, repr=False)
     range_frames: dict[RangeKey, int] = field(default_factory=dict, repr=False)
 
-    def recompute_totals(self, multiple_releases: bool = True) -> None:
+    def recompute_totals(self, multiple_releases: bool = True, tremmed: bool = True) -> None:
         """RAM and disk of the selected voices; shared ranges and files count once."""
         chosen = [v for v in self.voices if v.selected]
-        ranges = frozenset().union(*(
-            v.ranges if multiple_releases else v.single_ranges for v in chosen))
-        files = frozenset().union(*(
-            v.files if multiple_releases else v.single_files for v in chosen))
+        ranges = frozenset().union(
+            *(v.ranges if multiple_releases else v.single_ranges for v in chosen),
+            *(v.tremmed_ranges for v in chosen if tremmed))
+        files = frozenset().union(
+            *(v.files if multiple_releases else v.single_files for v in chosen),
+            *(v.tremmed_files for v in chosen if tremmed))
         self.ram_16_selected, self.ram_24_selected = _ram(ranges, self.range_frames,
                                                           self.wav_info)
         self.disk_bytes_selected = sum(self.wav_info[f].file_size for f in files)
@@ -181,11 +188,11 @@ def _sample_range(headers: _Headers, choice, frames: dict[RangeKey, int],
     info = headers.info[key]
     start = resolve_position(choice.start, info, is_end=False)
     end = resolve_position(choice.end, info, is_end=True)
-    if looped:  # loops are not validated against the data
-        loops = [(min(loop.end, info.frames) - loop.start, min(loop.end, info.frames))
-                 for loop in info.loops if loop.start < min(loop.end, info.frames)]
+    if looped:  # what the importer keeps
+        loops = kept_loops(info, start, end, choice.end.type)
         if loops:
-            end = max(loops)[1]
+            end = (max(last for _, last in loops) if len(loops) > 1
+                   else longest_loop(loops)[1])
     result = (*key, start, end)
     frames[result] = max(end - start, 0)
     return result
@@ -200,12 +207,13 @@ def _partial(keys, keyboard: KeyboardInfo | None) -> bool:
                  or max(notes) - max(keys) > _PARTIAL_MARGIN))
 
 
-def _voice(structure: OrganStructure, stop: StopInfo, keys, headers: _Headers,
-           frames: dict[RangeKey, int]) -> VoicePreview:
+def _voice(structure: OrganStructure, stop: StopInfo, keys, tremmed: dict[int, PipeRef],
+           headers: _Headers, frames: dict[RangeKey, int]) -> VoicePreview:
     issues = _Issues()
     files, ranges = set(), set()
     short_files, short_ranges = set(), set()
     layer_count = 0
+    tremmed_files, tremmed_ranges = set(), set()
 
     def usable(sample) -> bool:
         error = headers.errors.get((sample.package_id, sample.path))
@@ -236,6 +244,13 @@ def _voice(structure: OrganStructure, stop: StopInfo, keys, headers: _Headers,
                 into[0].add((release.package_id, release.path))
                 into[1].add(_sample_range(headers, choice, frames, looped=False))
 
+    for partner in tremmed.values():
+        for layer in partner.layers:
+            for choice, looped in ((layer.attack, True), (layer.release, False)):
+                if choice is not None and usable(choice.sample):
+                    tremmed_files.add((choice.sample.package_id, choice.sample.path))
+                    tremmed_ranges.add(_sample_range(headers, choice, frames, looped=looped))
+
     if not layer_count:
         issues.add("no-attack", "no pipe of this stop can be played")
     problems = issues.problems("warning" if layer_count else "error", stop.stop_id)
@@ -251,21 +266,24 @@ def _voice(structure: OrganStructure, stop: StopInfo, keys, headers: _Headers,
         anches = division is not None and division.anches
     else:
         anches = voice_type == "reed"
-    footage = stop_footage(stop, keys)
+    footage = None if stop.noise_role else stop_footage(stop, keys)
     single_files, single_ranges = frozenset(files), frozenset(ranges)
     files, ranges = single_files | short_files, single_ranges | short_ranges
-    bytes_16, bytes_24 = _ram(ranges, frames, headers.info)
-    single_16, single_24 = _ram(single_ranges, frames, headers.info)
+    bytes_16, bytes_24 = _ram(ranges | tremmed_ranges, frames, headers.info)
+    single_16, single_24 = _ram(single_ranges | tremmed_ranges, frames, headers.info)
     return VoicePreview(
         stop.stop_id, stop.name, stop.raw_name, voice_type,
         None if footage is None else format_footage(footage), anches,
-        selected=not stop.noise and layer_count > 0, noise=stop.noise,
+        selected=(bool(stop.noise_role) or not stop.noise) and layer_count > 0,
+        noise=stop.noise,
         keyboard_id=stop.keyboard_id, division=division.name if division else "",
         enclosure_id=structure.stop_enclosure.get(stop.stop_id), keys=tuple(sorted(keys)),
         partial_compass=_partial(keys, keyboard), layer_count=layer_count,
         files=frozenset(files), bytes_16=bytes_16, bytes_24=bytes_24, problems=problems,
         ranges=ranges, single_files=single_files, single_ranges=single_ranges,
-        single_bytes_16=single_16, single_bytes_24=single_24)
+        single_bytes_16=single_16, single_bytes_24=single_24,
+        tremmed_files=frozenset(tremmed_files), tremmed_ranges=frozenset(tremmed_ranges),
+        noise_role=stop.noise_role)
 
 
 def _pitch_estimate(structure: OrganStructure, pipes_keys, headers: _Headers) -> SourceTuning:
@@ -353,6 +371,9 @@ def build_preview(source: SampleSetSource, definition: Path, *,
     elif perspective not in perspectives:
         raise ValueError(f"unknown perspective: {perspective!r}")
 
+    noises = tuple(s for s in structure.noise_stops if s.perspective in (None, perspective))
+    structure = replace(structure, stops=structure.stops + noises)
+
     problems = []
     candidates = []  # (stop, keys)
     if not document.compacted:
@@ -365,9 +386,14 @@ def build_preview(source: SampleSetSource, definition: Path, *,
             if keys:
                 candidates.append((stop, keys))
 
+    tremmed = {stop.stop_id: structure.tremmed_partners(stop, keys, perspective)
+               for stop, keys in candidates if not stop.noise}
     needed = dict.fromkeys(
         (choice.sample.package_id, choice.sample.path)
-        for _, keys in candidates for _, layer in _layers(keys)
+        for stop, keys in candidates
+        for _, layer in (*_layers(keys), *((None, layer)
+                         for partner in tremmed.get(stop.stop_id, {}).values()
+                         for layer in partner.layers))
         for choice in (layer.attack, layer.release, *layer.short_releases)
         if choice is not None)
     headers = _Headers(source)
@@ -386,7 +412,8 @@ def build_preview(source: SampleSetSource, definition: Path, *,
             f"Package {package_id:06d} {name}".rstrip() + " is not installed."))
 
     frames: dict[RangeKey, int] = {}
-    voices = [_voice(structure, stop, keys, headers, frames) for stop, keys in candidates]
+    voices = [_voice(structure, stop, keys, tremmed.get(stop.stop_id, {}), headers, frames)
+              for stop, keys in candidates]
     tuning = SourceTuning(440.0, (0.0,) * 12, "unknown", None, 0)
     if document.compacted:
         tuning, found = _tuning(source, structure,

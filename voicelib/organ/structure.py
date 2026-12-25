@@ -10,6 +10,7 @@ from fractions import Fraction
 from voicelib.names import (clean_stop_name, footage_from_harmonic, guess_voice_type,
                             is_anches_division, is_noise, parse_footage, rank_perspective)
 from voicelib.odf.reader import OdfDocument, Record
+from voicelib.organ.noises import noise_stops
 from voicelib.organ.model import (AttackChoice, DivisionInfo, KeyboardInfo, LayerChoice,
                                   OrganStructure, PipeRef, Position, RankInfo, ReleaseChoice,
                                   SampleRef, StopInfo, TremulantInfo)
@@ -308,6 +309,7 @@ def build_structure(doc: OdfDocument, *,
     pipes = _Pipes(doc, set(ranks), gain_db)
     walked = switch_walker(doc) if switch_walker else {}
     stops = _stops(doc, keyboards, divisions, ranks, pipes, walked)
+    noises = noise_stops(ranks, pipes, keyboards, stops)
     enclosures = {i: r.get("name", "")
                   for i, r in _by_id(doc, "Enclosure", "enclosure_id").items()}
     packages = {i: r.get("name", "") for i, r
@@ -315,7 +317,7 @@ def build_structure(doc: OdfDocument, *,
     return OrganStructure(
         dict(doc.general), doc.version, keyboards, divisions, ranks, stops, enclosures,
         _stop_enclosures(doc, enclosures, stops), _tremulants(doc, stops), packages,
-        doc.unknown_fields(), gain_db)
+        doc.unknown_fields(), gain_db, noises)
 
 
 def stop_footage(stop: StopInfo,
@@ -332,6 +334,25 @@ def stop_footage(stop: StopInfo,
         return footage_from_harmonic(min(harmonics)) if harmonics else None
     except ValueError:
         return None
+
+
+MAX_LOOPS = 8
+
+
+def kept_loops(info: WavInfo, start: int, end: int,
+               end_type: int) -> tuple[tuple[int, int], ...]:
+    """The loops to keep, at most `MAX_LOOPS` of the longest, by position."""
+    loops = [(loop.start, min(loop.end, info.frames)) for loop in info.loops
+             if loop.start < min(loop.end, info.frames)]
+    # a loop must lie in the attack; type 6 (end of file) sets no upper limit
+    loops = [(first, last) for first, last in loops
+             if first >= start and (end_type == 6 or last <= end)]
+    loops.sort(key=lambda loop: (loop[0] - loop[1], -loop[1]))
+    return tuple(sorted(loops[:MAX_LOOPS]))
+
+
+def longest_loop(loops) -> tuple[int, int] | None:
+    return max(loops, key=lambda loop: (loop[1] - loop[0], loop[1]), default=None)
 
 
 def resolve_position(pos: Position, info: WavInfo, *, is_end: bool) -> int:

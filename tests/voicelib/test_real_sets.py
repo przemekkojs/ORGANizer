@@ -30,9 +30,9 @@ def _preview(name):
 # RAM: attacks trimmed at the loop end (measured), not whole attack files.
 # (all releases, only the release of the longest hold)
 @pytest.mark.parametrize("name,stops,ram16_gib,single_gib", [
-    ("Caen", 55, 13.23, 7.49), ("Erfurt", 57, 10.62, 5.03),
-    ("St. Maximin, Surround Extended", 51, 6.94, 4.11),
-    ("St. Maximin, Surround Original", 43, 6.49, 3.83), ("Cracov", 40, 8.92, 5.20),
+    ("Caen", 55, 13.23, 7.49), ("Erfurt", 57, 12.41, 6.82),
+    ("St. Maximin, Surround Extended", 51, 7.30, 4.46),
+    ("St. Maximin, Surround Original", 43, 6.82, 4.17), ("Cracov", 40, 8.92, 5.20),
     ("Lipiny", 25, 4.71, 2.57), ("Szczecinek", 35, 4.45, 2.79)])
 def test_real_set_preview(name, stops, ram16_gib, single_gib):
     preview = _preview(name)

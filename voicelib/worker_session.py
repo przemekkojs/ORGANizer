@@ -41,7 +41,8 @@ def _extension_ram(preview: ImportPreview, extend: frozenset) -> tuple[int, int]
 
     total16 = total24 = 0
     for voice in preview.voices:
-        if not voice.selected or voice.stop_id not in extend or not voice.keys:
+        if (not voice.selected or voice.stop_id not in extend or not voice.keys
+                or voice.noise_role):
             continue
         missing = len(missing_top_keys(voice.keys, (voice.keys[0], voice.keys[-1])))
         total16 += voice.bytes_16 * missing // len(voice.keys)
@@ -194,7 +195,7 @@ class WorkerSession:
                 return Failed(rid, "error", "No preview")
             for voice in self._preview.voices:
                 voice.selected = voice.stop_id in request.selected
-            self._preview.recompute_totals(request.multiple_releases)
+            self._preview.recompute_totals(request.multiple_releases, request.tremmed)
             p = self._preview
             ext16, ext24 = _extension_ram(p, request.extend)
             return TotalsReady(rid, p.disk_bytes_selected, p.ram_16_selected,

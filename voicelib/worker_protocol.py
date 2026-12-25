@@ -38,6 +38,7 @@ class Recompute:
     selected: frozenset[int]
     extend: frozenset[int] = frozenset()
     multiple_releases: bool = True
+    tremmed: bool = True
 
 
 @dataclass(frozen=True)
@@ -141,6 +142,7 @@ class VoiceRow:
     compass: tuple[int, int] = (0, 0)  # as the importer stores it: first and last key
     single_bytes_16: int = 0  # without the releases of short holds
     single_bytes_24: int = 0
+    noise_role: str | None = None
 
 
 @dataclass(frozen=True)
@@ -196,7 +198,7 @@ def summarize(preview: ImportPreview, existing: list[ImportInfo]) -> PreviewSumm
                  v.selected, v.noise, v.keyboard_id, v.division, tuple(v.keys),
                  v.partial_compass, v.layer_count, v.bytes_16, v.bytes_24,
                  tuple(v.problems), (v.keys[0], v.keys[-1]) if v.keys else (0, 0),
-                 v.single_bytes_16, v.single_bytes_24)
+                 v.single_bytes_16, v.single_bytes_24, v.noise_role)
         for v in preview.voices)
     return PreviewSummary(
         str(preview.definition), preview.organ, preview.organ_id, preview.builder,

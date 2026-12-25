@@ -109,6 +109,61 @@ def rank_perspective(name: str) -> tuple[str | None, bool]:
     return match[1].lower() if match else None, "tremmed" in name.casefold()
 
 
+_NUMBER_PREFIX = re.compile(r"^\s*\d+\s*\.?\s+")
+_BLOWER = re.compile(r"blower|\bmotor\b|wind\s*(noise|supply)", re.IGNORECASE)
+_STOP_ACTION = re.compile(r"stop\s*action|draw\s*stop", re.IGNORECASE)
+_KEY_ACTION = re.compile(r"key\s*action|key[\s-]*o(n|ff)|tracker", re.IGNORECASE)
+_MIXED = re.compile(r"\bnoises\b", re.IGNORECASE)
+_RELEASED = re.compile(r"\brelease\b|(key|stop)[\s-]*off", re.IGNORECASE)
+_PRESS_OR_RELEASE = re.compile(r"\b(attack|release)\b|(?<=key)[\s-]*(on|off)\b"
+                               r"|(?<=stop)[\s-]*(on|off)\b", re.IGNORECASE)
+_ROMAN = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5}
+_MANUAL_NUMBER = re.compile(r"man(?:ual)?[\s_]*(\d)|(\d)\s*\.\s*man|"
+                            r"(?<![\w.])(iv|v|i{1,3})(?![\w.])", re.IGNORECASE)
+# abbreviation in a rank name -> what the keyboard's name holds
+_DIVISION_WORDS = (("hw", ("haupt",)), ("sw", ("schwell", "swell")), ("po", ("positiv",)),
+                   ("go", ("grand", "great", "go")), ("gt", ("great",)),
+                   ("rec", ("recit", "récit")), ("pos", ("positi",)))
+
+
+def noise_kind(name: str) -> tuple[str | None, bool]:
+    """("blower" | "stop" | "key" | "mixed" | None, True for the release rank)."""
+    released = _RELEASED.search(name) is not None
+    for kind, pattern in (("blower", _BLOWER), ("stop", _STOP_ACTION), ("key", _KEY_ACTION),
+                          ("mixed", _MIXED)):
+        if pattern.search(name):
+            return kind, released and kind in ("stop", "key")
+    return None, False
+
+
+def noise_pair_name(name: str) -> str:
+    """The same for the press rank and the release rank of one noise."""
+    text = _PRESS_OR_RELEASE.sub("", _SUFFIX.sub("", _NUMBER_PREFIX.sub("", name)))
+    return " ".join(text.casefold().split())
+
+
+def noise_keyboard(name: str, keyboards: tuple[tuple[int, str], ...]) -> int | None:
+    """The keyboard (id, name) a noise rank's name points at, or None."""
+    text = _SUFFIX.sub("", _NUMBER_PREFIX.sub("", name)).casefold()
+    pedals = [i for i, board in keyboards if "ped" in board.casefold()]
+    manuals = [i for i, board in keyboards if i not in pedals]
+    if "ped" in text or re.search(r"(?<![\w])p(?=\s)", text):
+        return pedals[0] if pedals else None
+    for word, parts in _DIVISION_WORDS:
+        if re.search(rf"(?<![\w]){word}(?![\w])", text):
+            found = next((i for i, board in keyboards
+                          if any(part in board.casefold() for part in parts)), None)
+            if found is not None:
+                return found
+    match = _MANUAL_NUMBER.search(text)
+    if match:
+        roman = match[3]
+        number = _ROMAN[roman] if roman else int(match[1] or match[2])
+        if 1 <= number <= len(manuals):
+            return manuals[number - 1]
+    return None
+
+
 def is_anches_division(name: str) -> bool:
     return _ANCHES.search(name) is not None
 

@@ -344,7 +344,7 @@ def test_shared_release_file_with_different_ends(switch_set, tmp_library):
     shared = f"audio/{switch_set.package:06d}/{switch_set.shared_release}"
     assert [r.file for r in releases] == [shared, shared]
     assert [r.end for r in releases] == [3000, 3100]
-    files = {f for v in pv.voices if v.selected for f in v.files}
+    files = {f for v in pv.voices if v.selected for f in v.files | v.tremmed_files}
     assert rep.copied_files == len(files) == len(manifest(tmp_library, rep.folder).files)
 
 

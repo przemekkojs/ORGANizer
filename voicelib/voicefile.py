@@ -100,6 +100,7 @@ class AttackData(_Record):
     end: int  # resolved; with a loop the kept frames are start .. loop[1]
     loop: tuple[int, int] | None  # (start, end exclusive)
     loop_crossfade_ms: float | None
+    loops: tuple[tuple[int, int], ...] = ()  # all of them when more than one
     extra: dict = _extra()
 
 
@@ -122,6 +123,14 @@ class HoldRelease(_Record):
 
 
 @dataclass(frozen=True)
+class TremmedData(_Record):
+    """The pipe recorded with the tremulant running."""
+    attack: AttackData
+    release: ReleaseData | None
+    extra: dict = _extra()
+
+
+@dataclass(frozen=True)
 class LayerData(_Record):
     rank: str
     pipe_id: int
@@ -140,6 +149,7 @@ class LayerData(_Record):
     float_samples: bool
     generated: bool = False
     releases_by_hold: tuple[HoldRelease, ...] = ()  # ascending; else `release`
+    tremmed: TremmedData | None = None
     extra: dict = _extra()
 
 
@@ -180,6 +190,7 @@ class VoiceFile(_Record):
     source_tuning: SourceTuning
     partial_compass: bool
     warnings: tuple[str, ...]
+    noise_role: str | None = None  # "blower" | "stop" | "key"
     extra: dict = _extra()
 
 

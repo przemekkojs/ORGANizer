@@ -57,6 +57,8 @@ def _layer_plan(index: int, layer, octaves: int) -> LayerPlan:
 
 
 def plan_extension(voice: VoiceFile) -> ExtensionPlan:
+    if voice.noise_role:
+        return ExtensionPlan((), ())
     real = {k.key: k for k in voice.keys if any(not l.generated for l in k.layers)}
     plans, skipped = [], []
     present = [k.key for k in voice.keys]  # generated keys count as present
