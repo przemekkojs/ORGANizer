@@ -3,9 +3,8 @@
 Mixed into MainWindow; methods operate on the window's state and
 widgets so they stay callable as ``MainWindow.<method>``."""
 
-from collections.abc import Callable
-
 import json
+from collections.abc import Callable
 
 import shiboken6
 from PySide6.QtWidgets import (

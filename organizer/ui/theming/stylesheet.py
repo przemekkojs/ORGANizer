@@ -38,6 +38,9 @@ def theme_mapping(theme: Theme, *, arrow_down_url: str = "") -> dict[str, str]:
     so the manager supplies it (empty keeps this function file-free).
     """
     mapping: dict[str, str] = dict(theme.colors)
+    # Optional roles the stylesheet names: a theme without them uses the accent.
+    for role in ("toggle_on_coupler_bass", "toggle_on_coupler_melody"):
+        mapping.setdefault(role, theme.colors["accent"])
     mapping["arrow_down_url"] = arrow_down_url
     families = [theme.typography["family"], *theme.typography.get("fallback_families", [])]
     mapping["font_family"] = ", ".join(

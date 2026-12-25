@@ -323,7 +323,7 @@ class CrescendoManager:
         elif route_kind == "coupler":
             if (
                 not isinstance(route_id, tuple)
-                or len(route_id) != 3
+                or len(route_id) not in (3, 4)
                 or not isinstance(route_id[0], str)
                 or not isinstance(route_id[1], str)
                 or not isinstance(route_id[2], int)

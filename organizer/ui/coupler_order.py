@@ -11,7 +11,7 @@ def ordered_coupler_groups(
     """One group per destination keyboard, in ``keyboard_order``.
 
     Within a group: all unison couplers, then super (+12), then sub (-12), each
-    by source in ``keyboard_order``. Keyboards missing from the order follow in
+    by source in ``keyboard_order``; then each source's melody and bass couplers. Keyboards missing from the order follow in
     the order they first appear in ``couplers``."""
     order = list(keyboard_order)
     for coupler in couplers:
@@ -26,10 +26,15 @@ def ordered_coupler_groups(
             continue
         group.sort(
             key=lambda c: (
-                _SHIFT_ORDER.index(c.octave_shift)
-                if c.octave_shift in _SHIFT_ORDER
-                else len(_SHIFT_ORDER),
-                rank[c.source_id],
+                (
+                    _SHIFT_ORDER.index(c.octave_shift)
+                    if c.octave_shift in _SHIFT_ORDER
+                    else len(_SHIFT_ORDER),
+                    rank[c.source_id],
+                )
+                if c.mode == "all"
+                # After the plain couplers, per source: melody, then bass.
+                else (len(_SHIFT_ORDER) + 1, rank[c.source_id], c.mode == "bass")
             )
         )
         groups.append(group)

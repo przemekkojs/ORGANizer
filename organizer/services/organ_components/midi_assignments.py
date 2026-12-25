@@ -153,7 +153,7 @@ class MidiAssignmentManager:
             if control_id == midi_control_id("coupler", *coupler.key):
                 previous = coupler.enabled
                 if previous != enabled:
-                    self._ctx.host.set_coupler(*coupler.key, enabled)
+                    self._ctx.host.set_coupler(*coupler.route, enabled, coupler.mode)
                 return previous != enabled
 
         for general in self._ctx.state.generals:

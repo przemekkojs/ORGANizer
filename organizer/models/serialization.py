@@ -30,6 +30,7 @@ from organizer.models.organ_objects import (
     Voice,
     is_default_on_coupler,
     DIVISIONALS_PER_KEYBOARD,
+    EDGE_COUPLER_MODES,
     Divisional,
 )
 
@@ -115,11 +116,7 @@ def _read_crescendo_stages(value: Any) -> list[CrescendoStage]:
         for action in _list_of_dicts(
             item.get("coupler_actions", []), "coupler_actions"
         ):
-            key = (
-                _required_string(action, "source_id"),
-                _required_string(action, "destination_id"),
-                _integer(action, "octave_shift", minimum=-127, maximum=127),
-            )
+            key = _read_coupler_key(action)
             if key in coupler_actions:
                 raise ValueError("Duplicate Crescendo coupler route")
             coupler_actions[key] = _action_state(action.get("state"))
@@ -167,11 +164,7 @@ def _read_combination_presets(
         for action in _list_of_dicts(
             item.get("coupler_states", []), "combination coupler states"
         ):
-            key = (
-                _required_string(action, "source_id"),
-                _required_string(action, "destination_id"),
-                _integer(action, "octave_shift", minimum=-127, maximum=127),
-            )
+            key = _read_coupler_key(action)
             if key in coupler_states:
                 raise ValueError("Duplicate combination coupler route")
             coupler_states[key] = _boolean(action, "state", False)
@@ -185,6 +178,31 @@ def _read_combination_presets(
             _read_divisionals(item.get("divisionals", [])),
         )
     return presets
+
+
+def _read_coupler_mode(record: dict[str, Any]) -> str:
+    """Optional "mode" of a coupler record: missing = a plain coupler."""
+    mode = record.get("mode", "all")
+    if mode not in ("all", *EDGE_COUPLER_MODES):
+        raise ValueError(f"Unsupported coupler mode: {mode}")
+    return mode
+
+
+def _read_coupler_key(record: dict[str, Any]) -> tuple:
+    key = (
+        _required_string(record, "source_id"),
+        _required_string(record, "destination_id"),
+        _integer(record, "octave_shift", minimum=-127, maximum=127),
+    )
+    mode = _read_coupler_mode(record)
+    return key if mode == "all" else (*key, mode)
+
+
+def _coupler_key_record(key: tuple) -> dict[str, Any]:
+    record = {"source_id": key[0], "destination_id": key[1], "octave_shift": key[2]}
+    if len(key) > 3:
+        record["mode"] = key[3]
+    return record
 
 
 def _divisional_records(
@@ -257,11 +275,7 @@ def _read_generals(
         for action in _list_of_dicts(
             item.get("coupler_states", []), "General coupler states"
         ):
-            key = (
-                _required_string(action, "source_id"),
-                _required_string(action, "destination_id"),
-                _integer(action, "octave_shift", minimum=-127, maximum=127),
-            )
+            key = _read_coupler_key(action)
             if key in coupler_states:
                 raise ValueError("Duplicate General coupler route")
             if key not in coupler_keys:

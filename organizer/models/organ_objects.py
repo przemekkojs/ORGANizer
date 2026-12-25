@@ -4,6 +4,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from midi.constants import COMBINATION_LOGICAL_CHANNEL, COUPLER_LOGICAL_CHANNEL
 from midi.switches import (DEFAULT_TYPE, NRPN_LSB_CC, NRPN_MSB_CC, SWITCH_TYPES,
                            SYSEX_END, SYSEX_START)
 from organizer.models.engine_options import (
@@ -42,6 +43,7 @@ def is_assigned(device_id: str) -> bool:
     return bool(device_id) and device_id != UNASSIGNED_DEVICE
 MAX_COMBINATIONS = 10000
 COUPLER_NOTES_PER_DESTINATION = 21
+EDGE_COUPLER_LOGICAL_CHANNEL = COMBINATION_LOGICAL_CHANNEL
 _COUPLER_SHIFT_NOTE_OFFSETS = {0: 0, 12: 1, -12: 2}
 
 
@@ -263,11 +265,16 @@ class Voice:
         return self.voice_id % 128
 
 
-def is_default_on_coupler(key: tuple[str, str, int]) -> bool:
+EDGE_COUPLER_MODES = ("bass", "melody")
+
+
+def is_default_on_coupler(key: tuple) -> bool:
     """Same-keyboard unison couplers (I/I, II/II, P/P) are ON by default:
     without one no channel-coupler route targets that keyboard, so it is
     silent. Used wherever a coupler state is seeded (new coupler, General,
     empty combination slot, Cancel)."""
+    if len(key) != 3:  # bass and melody couplers
+        return False
     source_id, destination_id, octave_shift = key
     return source_id == destination_id and octave_shift == 0
 
@@ -282,10 +289,23 @@ class Coupler:
     source_slot: int = 0
     destination_slot: int = 0
     general_enabled: bool | None = field(default=None, repr=False, compare=False)
+    mode: str = "all"  # or "bass" / "melody": the lowest / highest held key
 
     @property
-    def key(self) -> tuple[str, str, int]:
+    def route(self) -> tuple[str, str, int]:
         return self.source_id, self.destination_id, self.octave_shift
+
+    @property
+    def key(self) -> tuple:
+        """(source, destination, shift), plus the mode for bass and melody."""
+        return self.route if self.mode == "all" else (*self.route, self.mode)
+
+    @property
+    def midi_channel(self) -> int:
+        return (
+            COUPLER_LOGICAL_CHANNEL if self.mode == "all"
+            else EDGE_COUPLER_LOGICAL_CHANNEL
+        )
 
     @property
     def is_enabled(self) -> bool:
@@ -295,6 +315,12 @@ class Coupler:
 
     @property
     def midi_note(self) -> int:
+        if self.mode != "all":
+            return (
+                self.destination_slot * 2 * MAX_ORGAN_KEYBOARDS
+                + self.source_slot * 2
+                + EDGE_COUPLER_MODES.index(self.mode)
+            )
         return coupler_midi_note(
             self.source_slot, self.destination_slot, self.octave_shift
         )
@@ -504,6 +530,7 @@ class OrganState:
                     "source_id": item.source_id,
                     "destination_id": item.destination_id,
                     "octave_shift": item.octave_shift,
+                    **({"mode": item.mode} if item.mode != "all" else {}),
                     "enabled": item.enabled,
                     "crescendo_enabled": item.crescendo_enabled,
                 }
@@ -518,9 +545,7 @@ class OrganState:
                     ],
                     "coupler_actions": [
                         {
-                            "source_id": key[0],
-                            "destination_id": key[1],
-                            "octave_shift": key[2],
+                            **_coupler_key_record(key),
                             "state": state,
                         }
                         for key, state in stage.coupler_actions.items()
@@ -538,9 +563,7 @@ class OrganState:
                     ],
                     "coupler_states": [
                         {
-                            "source_id": key[0],
-                            "destination_id": key[1],
-                            "octave_shift": key[2],
+                            **_coupler_key_record(key),
                             "state": state,
                         }
                         for key, state in preset.coupler_states.items()
@@ -561,9 +584,7 @@ class OrganState:
                     ],
                     "coupler_states": [
                         {
-                            "source_id": key[0],
-                            "destination_id": key[1],
-                            "octave_shift": key[2],
+                            **_coupler_key_record(key),
                             "state": state,
                         }
                         for key, state in general.coupler_states.items()
@@ -798,6 +819,7 @@ class OrganState:
                     octave_shift=_integer(
                         item, "octave_shift", minimum=-127, maximum=127
                     ),
+                    mode=_read_coupler_mode(item),
                     enabled=_boolean(item, "enabled", False),
                     crescendo_enabled=_boolean(
                         item, "crescendo_enabled", False
@@ -963,6 +985,9 @@ from organizer.models.serialization import (  # noqa: E402
     _preserve_legacy_midi_message,
     _read_combination_presets,
     _divisional_records,
+    _coupler_key_record,
+    _read_coupler_key,
+    _read_coupler_mode,
     _read_controller,
     _device_string,
     _read_crescendo_stages,

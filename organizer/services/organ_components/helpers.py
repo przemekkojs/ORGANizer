@@ -2,7 +2,6 @@
 import uuid
 from typing import Any
 
-from midi.constants import COUPLER_LOGICAL_CHANNEL
 from organizer.models import MAX_COMBINATIONS, voice_label
 
 
@@ -59,8 +58,7 @@ def protocol_key_owner(state: Any, channel: int, note: int) -> str | None:
     for voice in state.voices.values():
         if (voice.midi_channel, voice.midi_note) == (channel, note):
             return f"voice {voice_label(voice)}"
-    if channel == COUPLER_LOGICAL_CHANNEL:
-        for coupler in state.couplers:
-            if coupler.midi_note == note:
-                return f"coupler {coupler.midi_note}"
+    for coupler in state.couplers:
+        if (coupler.midi_channel, coupler.midi_note) == (channel, note):
+            return f"coupler {coupler.midi_note}"
     return None

@@ -5,13 +5,14 @@
   in their own colours; audio recording streams to disk. Spec and plan updated.
 
 - Task 1 divisionals (tests/test_divisionals.py).
+- Task 2 bass/melody couplers, Task 3 transposer, Task 4 MIDI recorder (own tests pass;
+  failures of the whole app suite still to be fixed).
 
 ## Remaining
-Task 2 bass/melody couplers, Task 3 transposer, Task 4 MIDI recorder,
 Task 5 audio recording, final review, full `python -m pytest`.
 
 ## Next step
-Task 2.
+Fix app-suite failures, then Task 5.
 
 ## Open decisions
 None.
@@ -23,3 +24,7 @@ Build the engine with `python tools/build_engine.py`. Do not merge or push.
 
 ## Rulings
 - Task 1: profile VERSION 11; divisional buttons also follow "Set" (shared with Combinations).
+- Bass/melody couplers: channel 13 notes 0..71 (Hauptwerk would have to mirror them).
+- Transposer: poly aftertouch is not transposed; cleared by Panic and another profile.
+- Recorder: registers come from a diff on the 30 ms poll (works without a host); tremolos are
+  stored as channel 13 notes 72..77 inside the take only. Cancelling the save dialog drops the take.

@@ -13,6 +13,9 @@ from midi.device import MidiDevice
 from midi.zones import InputZone, targets as zone_targets
 
 
+MAX_TRANSPOSE = 11
+
+
 def set_couple_up(driver: Any, device: MidiDevice | str, enabled: bool) -> None:
     driver._set_coupling(device, "up", enabled)
 
@@ -43,23 +46,32 @@ def set_channel_couplers(
             normalized.append((output_id, input_id, octave_shift))
         driver._channel_couplers = list(dict.fromkeys(normalized))
         driver._keyboard_couplers = None
+        driver._edge_couplers = []
         pending = retarget_held_notes(driver)
     for message in pending:
         driver._send_keyboard_message(message)
 
 
-def set_keyboard_couplers(
-    driver: Any, routes: Iterable[tuple[int, int, int]]
-) -> None:
-    """Set virtual routes as (output channel, input channel, semitone shift)."""
+def set_keyboard_couplers(driver: Any, routes: Iterable[tuple]) -> None:
+    """Set virtual routes as (output channel, input channel, semitone shift),
+    with "bass" or "melody" appended for a route that takes only the lowest or
+    highest key held on the input channel."""
     normalized: list[tuple[int, int, int]] = []
+    edges: list[tuple[int, int, int, str]] = []
     with driver._lock:
-        for output_channel, input_channel, octave_shift in routes:
+        for output_channel, input_channel, octave_shift, *mode in routes:
             driver._validate_channel(output_channel)
             driver._validate_channel(input_channel)
             _valid_shift(octave_shift)
-            normalized.append((output_channel, input_channel, octave_shift))
+            route = (output_channel, input_channel, octave_shift)
+            if not mode:
+                normalized.append(route)
+            elif mode in (["bass"], ["melody"]):
+                edges.append((*route, mode[0]))
+            else:
+                raise ValueError("Coupler mode must be bass or melody")
         driver._keyboard_couplers = list(dict.fromkeys(normalized))
+        driver._edge_couplers = list(dict.fromkeys(edges))
         driver._channel_couplers = None
         pending = retarget_held_notes(driver)
     for message in pending:
@@ -75,6 +87,22 @@ def set_input_zones(driver: Any, zones: Iterable[InputZone]) -> None:
         if grouped == driver._input_zones:
             return
         driver._input_zones = grouped
+        pending = retarget_held_notes(driver)
+    for message in pending:
+        driver._send_keyboard_message(message)
+
+
+def set_transpose(driver: Any, semitones: int) -> None:
+    if (
+        not isinstance(semitones, int)
+        or isinstance(semitones, bool)
+        or not -MAX_TRANSPOSE <= semitones <= MAX_TRANSPOSE
+    ):
+        raise ValueError("Transposition must be between -11 and 11 semitones")
+    with driver._lock:
+        if driver._transpose == semitones:
+            return
+        driver._transpose = semitones
         pending = retarget_held_notes(driver)
     for message in pending:
         driver._send_keyboard_message(message)
@@ -102,7 +130,19 @@ def _channel_routes(driver: Any) -> list[tuple[int, int, int]]:
 def _source_notes(
     driver: Any, key: tuple[str, int, int]
 ) -> list[tuple[int, int]]:
-    """The (keyboard channel, note) pairs a physical key plays by itself."""
+    """The (keyboard channel, note) pairs a physical key plays by itself,
+    transposed; notes outside 0..127 are dropped."""
+    shift = driver._transpose
+    return [
+        (channel, note + shift)
+        for channel, note in _key_notes(driver, key)
+        if MIN_MIDI_NOTE <= note + shift <= MAX_MIDI_NOTE
+    ]
+
+
+def _key_notes(
+    driver: Any, key: tuple[str, int, int]
+) -> list[tuple[int, int]]:
     device_id, physical_channel, note = key
     zones = driver._input_zones.get(device_id)
     if zones is not None:
@@ -131,7 +171,30 @@ def _held_outputs(driver: Any, key: tuple[str, int, int]) -> list[tuple[int, int
         ]
         if routes:
             outputs.extend(driver._channel_coupler_outputs(channel, note, routes))
+        outputs.extend(_edge_outputs(driver, key, channel, note))
     return list(dict.fromkeys(outputs))
+
+
+def _edge_outputs(
+    driver: Any, key: tuple[str, int, int], channel: int, note: int
+) -> list[tuple[int, int]]:
+    """Bass / melody outputs of ``note`` when it is the lowest / highest key
+    held on ``channel`` (``key`` counts even before it is recorded)."""
+    routes = [r for r in driver._edge_couplers if r[1] == channel]
+    if not routes:
+        return []
+    held = [
+        other_note
+        for other in {key, *driver._note_holds.held_keys()}
+        for other_channel, other_note in _source_notes(driver, other)
+        if other_channel == channel
+    ]
+    return [
+        (output, note + shift)
+        for output, _, shift, mode in routes
+        if note == (min(held) if mode == "bass" else max(held))
+        and MIN_MIDI_NOTE <= note + shift <= MAX_MIDI_NOTE
+    ]
 
 
 def _note_message(
@@ -159,14 +222,17 @@ def couple_message(driver: Any, device_id: str, message: list[int]) -> list[list
         started = driver._note_holds.press(
             key, velocity, _held_outputs(driver, key)
         )
-        return [_note_message(output, NOTE_ON, velocity) for output in started]
-
-    released = driver._note_holds.release(key)
-    if released is not None:
-        _, stopped = released
-    else:  # Note Off for a key we never saw pressed
-        stopped = _held_outputs(driver, key)
-    return [_note_message(output, command, velocity) for output in stopped]
+        messages = [_note_message(o, NOTE_ON, velocity) for o in started]
+    else:
+        released = driver._note_holds.release(key)
+        if released is not None:
+            _, stopped = released
+        else:  # Note Off for a key we never saw pressed
+            stopped = _held_outputs(driver, key)
+        messages = [_note_message(o, command, velocity) for o in stopped]
+    if driver._edge_couplers:  # another key may now be the lowest / highest
+        messages.extend(retarget_held_notes(driver))
+    return messages
 
 
 def _plain_messages(

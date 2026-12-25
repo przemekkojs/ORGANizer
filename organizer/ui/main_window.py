@@ -52,6 +52,7 @@ from organizer.ui.panels.controllers_panel import ControllersPanel
 from organizer.ui.panels.crescendo_panel import CrescendoPanel
 from organizer.ui.panels.combinations_panel import CombinationsPanel
 from organizer.ui.panels.profiles_panel import ProfilesPanel
+from organizer.ui.panels.record_controls import RecordControls
 from organizer.ui.panels.engine_panel import EnginePanel
 from sound.devices import list_output_devices
 from organizer.ui.widgets.safe_inputs import SafeComboBox
@@ -68,6 +69,7 @@ class MainWindow(
     GeneralsPanel,
     VoicesPanel,
     ConsolePanel,
+    RecordControls,
     QMainWindow,
 ):
     def __init__(
@@ -273,6 +275,7 @@ class MainWindow(
         self.console_page = QWidget()
         self.tab_widget.addTab(self.console_page, "Console")
         self.tab_widget.addTab(AboutPage(), "About")
+        self._playing_aids_prepare()
         self._console_prepare()
         self.tab_widget.currentChanged.connect(self._on_tab_changed)
 
@@ -391,12 +394,14 @@ class MainWindow(
     def _panic_registers(self) -> None:
         """Panic: Off on the wire at once, every register OFF in the model."""
         self.midi_service.panic_registers()
+        self._reset_playing_aids()
         self._refresh(Panel.VOICES, Panel.KEYBOARDS, Panel.GENERALS,
                       Panel.CRESCENDO, Panel.CONTROLLERS)
 
     def _panic_keyboards(self) -> None:
         """Panic: Note Off on every keyboard channel and note."""
         self.midi_service.panic_keyboards()
+        self._reset_playing_aids()
 
     def _sampler_preferences(self):
         """(library folder, RAM limit percent) for the sound service."""
@@ -558,6 +563,10 @@ class MainWindow(
         """Render every panel now (profile load/create/delete/import).
 
         With the Console current the widget work waits until it is left."""
+        profile_id = self.organ_service.active_profile_id
+        if profile_id != self._aids_profile_id:
+            self._aids_profile_id = profile_id
+            self._reset_playing_aids()
         self._dirty.mark_all()
         self._refresh_non_ui()
         if self._console_active():
@@ -661,6 +670,7 @@ class MainWindow(
                 self._sync_crescendo_outputs(crescendo_before)
 
     def _poll_midi(self) -> None:
+        self.midi_recording.capture_registers()
         # Device feedback is the engine's job now; this only drains input.
         self.midi_service.poll_messages()
         # Coalesces the writes deferred by applied engine changes.
@@ -839,6 +849,7 @@ class MainWindow(
     def closeEvent(self, event) -> None:
         self._message_timer.stop()
         self._shutdown_import()
+        self._shutdown_playing_aids()
         self.midi_service.shutdown()
         self.sound_service.shutdown()
         # Persist a debounced Engine edit; after shutdown it cannot spawn.

@@ -87,6 +87,9 @@ class MidiDriver:
         self._channel_couplers: list[tuple[str, str, int]] | None = None
         # The same by logical channel (the app); one of the two is in use.
         self._keyboard_couplers: list[tuple[int, int, int]] | None = None
+        self._edge_couplers: list[tuple[int, int, int, str]] = []  # bass, melody
+        self._transpose = 0  # semitones, every keyboard
+        self._keyboard_message_listeners: tuple[Callable[[list[int]], None], ...] = ()
         # device id -> its input zones; a device without any plays its channel.
         self._input_zones: dict[str, list[InputZone]] = {}
         # App hook: True consumes a device message (no host, no coupling, no
@@ -457,8 +460,16 @@ class MidiDriver:
     ) -> None:
         return coupler_ops.set_channel_couplers(self, couplers)
 
+    @property
+    def transpose(self) -> int:
+        return self._transpose
+
+    def set_transpose(self, semitones: int) -> None:
+        """Shift every keyboard by -11..+11 semitones; held keys move."""
+        return coupler_ops.set_transpose(self, semitones)
+
     def set_keyboard_couplers(
-        self, routes: Iterable[tuple[int, int, int]]
+        self, routes: Iterable[tuple]
     ) -> None:
         return coupler_ops.set_keyboard_couplers(self, routes)
 
@@ -817,12 +828,41 @@ class MidiDriver:
                 # LOG: logger.exception("Virtual note listener failed")
                 pass  # LOG: placeholder
 
+    def add_keyboard_message_listener(
+        self, listener: Callable[[list[int]], None]
+    ) -> Callable[[], None]:
+        """Call ``listener(message)`` for every keyboard-originated virtual
+        message, velocity and controllers included (the recorder). Same rules
+        as :meth:`add_virtual_note_listener`; returns an idempotent remover."""
+        with self._virtual_note_listener_lock:
+            self._keyboard_message_listeners += (listener,)
+
+        def remove() -> None:
+            with self._virtual_note_listener_lock:
+                self._keyboard_message_listeners = tuple(
+                    item for item in self._keyboard_message_listeners
+                    if item is not listener)
+
+        return remove
+
+    def play_keyboard_message(self, message: Iterable[int]) -> None:
+        """Send a recorded keyboard message as it is: no couplers, no
+        transposer."""
+        packet = self._normalize_message(message)
+        if packet:
+            self._send_keyboard_message(packet)
+
     def _send_keyboard_message(self, message: list[int]) -> None:
         """Send a keyboard-originated virtual message (device input after
         couplers, or a coupler retarget) and report it to the note tap.
         Control traffic uses ``_send_virtual_message`` directly and is not
         reported."""
         self._notify_virtual_note(message)
+        for listener in self._keyboard_message_listeners:
+            try:
+                listener(list(message))
+            except Exception:
+                pass  # LOG: placeholder
         self._send_virtual_message(message)
 
     def _send_virtual_message(self, message: list[int]) -> None:

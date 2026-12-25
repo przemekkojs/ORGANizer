@@ -41,6 +41,8 @@ OPTIONAL_COLOR_ROLES = (
     "toggle_on_coupler_super",
     "toggle_on_coupler",
     "toggle_on_coupler_sub",
+    "toggle_on_coupler_bass",
+    "toggle_on_coupler_melody",
     "indicator_reed",
     "indicator_mixture",
     "indicator_crescendo",

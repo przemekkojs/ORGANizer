@@ -213,6 +213,9 @@ class ConsolePanel:
         root.addWidget(title_row)
 
         fixed = [title_row]
+        aids = self._console_build_aids()
+        root.addWidget(aids)
+        fixed.append(aids)
         combos = self._console_build_combinations()
         root.addWidget(combos)
         fixed.append(combos)
@@ -238,7 +241,7 @@ class ConsolePanel:
         self._console_fixed_height = (
             sum(widget.sizeHint().height() for widget in fixed)
             + HEADER_HEIGHT
-            + GAP * 2 * 6
+            + GAP * 2 * 7
             + 16
             # titled panels (Couplers, Voice cancellers) and Voices padding
             + 2 * PANEL_EXTRA_HEIGHT
@@ -471,10 +474,11 @@ class ConsolePanel:
                         keyboards[coupler.source_id],
                         keyboards[coupler.destination_id],
                         coupler.octave_shift,
+                        coupler.mode,
                     ),
                     "coupler",
                     len(generals),
-                    variant=coupler_variant(coupler.octave_shift),
+                    variant=coupler_variant(coupler.octave_shift, coupler.mode),
                     size=self._console_size(),
                 )
                 toggle.clicked_toggle.connect(

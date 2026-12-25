@@ -12,7 +12,12 @@ from organizer.models import (
     is_default_on_coupler,
     midi_control_id,
 )
-from organizer.models.serialization import _divisional_records, _read_divisionals
+from organizer.models.serialization import (
+    _coupler_key_record,
+    _divisional_records,
+    _read_coupler_key,
+    _read_divisionals,
+)
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import validate_combination_number, required_name
 
@@ -340,11 +345,7 @@ class CombinationManager:
                 for item in slot["voice_states"]
             }
             coupler_states = {
-                (
-                    item["source_id"],
-                    item["destination_id"],
-                    item["octave_shift"],
-                ): item["state"]
+                _read_coupler_key(item): item["state"]
                 for item in slot["coupler_states"]
             }
             # Optional (additive): missing = every tremolo off.
@@ -404,9 +405,7 @@ class CombinationManager:
                     "coupler_states": (
                         [
                             {
-                                "source_id": key[0],
-                                "destination_id": key[1],
-                                "octave_shift": key[2],
+                                **_coupler_key_record(key),
                                 "state": state,
                             }
                             for key, state in sorted(preset.coupler_states.items())

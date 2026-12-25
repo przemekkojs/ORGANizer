@@ -105,6 +105,7 @@ class CrescendoPanel:
                     keyboards[coupler.source_id],
                     keyboards[coupler.destination_id],
                     coupler.octave_shift,
+                    coupler.mode,
                 ),
             )
             for coupler in self.organ_service.state.couplers

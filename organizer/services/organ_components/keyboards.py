@@ -4,6 +4,7 @@ from dataclasses import replace
 from midi.constants import DEVICE_LOGICAL_CHANNELS, RESERVED_LOGICAL_CHANNELS
 from organizer.models import (
     Coupler,
+    EDGE_COUPLER_MODES,
     KeyboardInput,
     MAX_ORGAN_KEYBOARDS,
     OrganKeyboard,
@@ -271,13 +272,15 @@ class KeyboardManager:
         return available
 
     def set_coupler(
-        self, source_id: str, destination_id: str, octave_shift: int, enabled: bool
+        self, source_id: str, destination_id: str, octave_shift: int, enabled: bool,
+        mode: str = "all",
     ) -> None:
         coupler = next(
             (
                 item
                 for item in self._ctx.state.couplers
-                if item.key == (source_id, destination_id, octave_shift)
+                if item.route == (source_id, destination_id, octave_shift)
+                and item.mode == mode
             ),
             None,
         )
@@ -315,7 +318,8 @@ class KeyboardManager:
         ):
             raise ValueError("Coupler MIDI note must be between 0 and 127")
         coupler = next(
-            (item for item in self._ctx.state.couplers if item.midi_note == note),
+            (item for item in self._ctx.state.couplers
+             if item.midi_note == note and item.mode == "all"),
             None,
         )
         if coupler is None:
@@ -387,8 +391,13 @@ class KeyboardManager:
         couplers = []
         for destination in self._ctx.state.keyboards:
             for source in self._ctx.state.keyboards:
-                for shift in (0, 12, -12):
+                variants = [(0, "all"), (12, "all"), (-12, "all")]
+                if source.object_id != destination.object_id:
+                    variants += [(0, mode) for mode in EDGE_COUPLER_MODES]
+                for shift, mode in variants:
                     key = (source.object_id, destination.object_id, shift)
+                    if mode != "all":
+                        key = (*key, mode)
                     enabled, crescendo_enabled, general_enabled = existing.get(
                         key, (is_default_on_coupler(key), False, None)
                     )
@@ -402,6 +411,7 @@ class KeyboardManager:
                             source_slot=source.coupler_slot,
                             destination_slot=destination.coupler_slot,
                             general_enabled=general_enabled,
+                            mode=mode,
                         )
                     )
         self._ctx.state.couplers = couplers

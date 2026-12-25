@@ -236,9 +236,11 @@ class OrganService:
         return self._keyboards.suggested_channel(device_id, excluding_keyboard_id)
 
     def set_coupler(
-        self, source_id: str, destination_id: str, octave_shift: int, enabled: bool
+        self, source_id: str, destination_id: str, octave_shift: int, enabled: bool,
+        mode: str = "all",
     ) -> None:
-        return self._keyboards.set_coupler(source_id, destination_id, octave_shift, enabled)
+        return self._keyboards.set_coupler(
+            source_id, destination_id, octave_shift, enabled, mode)
 
     def set_coupler_by_midi_note(self, note: int, enabled: bool) -> Coupler:
         return self._keyboards.set_coupler_by_midi_note(note, enabled)

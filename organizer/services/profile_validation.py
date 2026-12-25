@@ -56,6 +56,7 @@ def validate_slots(store: Any, slots: Any) -> None:
                 or not isinstance(coupler.get("destination_id"), str)
                 or type(coupler.get("octave_shift")) is not int
                 or not -127 <= coupler["octave_shift"] <= 127
+                or coupler.get("mode", "all") not in ("all", "bass", "melody")
                 or not isinstance(coupler.get("state"), bool)
             ):
                 raise ProfileStorageError(

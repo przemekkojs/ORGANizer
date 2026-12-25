@@ -615,6 +615,13 @@ class MidiService(QObject):
                 tremolo.announced = tremolo.is_enabled
                 self._feedback.send_state_feedback(control_id)
 
+    @property
+    def transpose(self) -> int:
+        return self.driver.transpose
+
+    def set_transpose(self, semitones: int) -> None:
+        self.driver.set_transpose(semitones)
+
     def panic_registers(self) -> None:
         """Panic: Off to the host and devices at once (no confirmation), then
         every register OFF in the model, then device lamps follow."""

@@ -170,12 +170,15 @@ class KeyboardsPanel:
                 source = by_id[coupler.source_id]
                 shift = coupler.octave_shift
                 row = QHBoxLayout()
-                user_toggle = QCheckBox(_coupler_label(source, destination, shift))
+                label = _coupler_label(source, destination, shift, coupler.mode)
+                user_toggle = QCheckBox(label)
+                if coupler.mode != "all":
+                    user_toggle.setProperty("couplerMode", coupler.mode)
                 user_toggle.setChecked(coupler.enabled)
                 self._make_midi_assignable(
                     user_toggle,
                     midi_control_id("coupler", *coupler.key),
-                    _coupler_label(source, destination, shift),
+                    label,
                 )
                 self._coupler_toggles.setdefault(coupler.key, []).append(user_toggle)
                 user_toggle.toggled.connect(
@@ -424,6 +427,7 @@ class KeyboardsPanel:
                 coupler.destination_id,
                 coupler.octave_shift,
                 enabled,
+                coupler.mode,
             )
         ):
             # The engine confirms the request; the model changes on apply.

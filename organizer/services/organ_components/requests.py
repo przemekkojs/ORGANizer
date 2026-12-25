@@ -226,7 +226,7 @@ class ChangeRequestManager:
         if kind == "voice":
             item = state.voices.get(parts[0])
         elif kind == "coupler":
-            key = (parts[0], parts[1], parts[2])
+            key = tuple(parts)
             item = next((c for c in state.couplers if c.key == key), None)
         else:
             return
@@ -262,7 +262,7 @@ class ChangeRequestManager:
                 if send_host is not None:
                     send_host(control_id, 0)
         elif kind == "coupler":
-            key = (parts[0], parts[1], parts[2])
+            key = tuple(parts)
             coupler = next((c for c in state.couplers if c.key == key), None)
             if coupler is None:
                 return

@@ -266,7 +266,9 @@ def test_coupler_toggles_get_octave_variants(tmp_path):
         seen = set()
         for coupler in organ.state.couplers:
             for toggle in window._console_coupler_toggles[coupler.key]:
-                assert toggle._variant == expected[coupler.octave_shift]
+                assert toggle._variant == (
+                    expected[coupler.octave_shift] if coupler.mode == "all"
+                    else f"coupler-{coupler.mode}")
                 seen.add(toggle._variant)
         assert seen == set(expected.values())
     finally:
