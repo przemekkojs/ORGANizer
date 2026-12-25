@@ -41,7 +41,12 @@ from midi.constants import (
     VOICE_LOGICAL_CHANNELS,
 )
 from midi.messages import ControlKey
-from organizer.models import combination_controls, midi_control_id, voice_label
+from organizer.models import (
+    combination_controls,
+    divisional_controls,
+    midi_control_id,
+    voice_label,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -199,6 +204,7 @@ def build_routes(
         if controller is not None
     )
     assigned.extend(combination_controls().items())
+    assigned.extend(divisional_controls(state).items())
     # Cancelers silence voices toward the host: their routes never include it.
     canceler_ids = set()
     for scope, scope_label in [("general", "General")] + [

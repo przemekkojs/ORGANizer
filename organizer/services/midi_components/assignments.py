@@ -37,6 +37,7 @@ from organizer.models import (
     COMBINATION_SET_CONTROL_ID,
     MidiControlAssignment,
     combination_controls,
+    is_button_control,
     midi_control_id,
 )
 from organizer.services.midi_components.context import MidiContext
@@ -428,7 +429,7 @@ class AssignmentFeedback:
                     not self.combination_set_state()
                     if action == "toggle" else action == "on"
                 )
-            elif control_id in combination_controls():
+            elif is_button_control(control_id):
                 if action == "off" and not assignment.is_plain:
                     continue
                 enabled = action != "off"

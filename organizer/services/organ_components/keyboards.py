@@ -103,6 +103,8 @@ class KeyboardManager:
             # Stages and Generals lose its tremolo in their route syncs.
             for preset in self._ctx.state.combination_presets.values():
                 preset.tremolo_states.pop(object_id, None)
+                for key in [k for k in preset.divisionals if k[0] == object_id]:
+                    del preset.divisionals[key]
             self._ctx.host._remove_unreferenced_voices(keyboard.voice_ids or [])
 
         self._ctx.host._cancelers.transition(detach)

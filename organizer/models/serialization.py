@@ -29,6 +29,8 @@ from organizer.models.organ_objects import (
     Tremolo,
     Voice,
     is_default_on_coupler,
+    DIVISIONALS_PER_KEYBOARD,
+    Divisional,
 )
 
 # Keep the original logger name so log records are unchanged.
@@ -180,8 +182,46 @@ def _read_combination_presets(
             _read_tremolo_states(
                 item.get("tremolo_states", []), "combination tremolo"
             ),
+            _read_divisionals(item.get("divisionals", [])),
         )
     return presets
+
+
+def _divisional_records(
+    divisionals: dict[tuple[str, int], Divisional],
+) -> dict[str, list]:
+    """The optional "divisionals" entry of a preset or slot record."""
+    if not divisionals:
+        return {}
+    return {"divisionals": [
+        {
+            "keyboard_id": keyboard_id,
+            "index": index,
+            "voice_states": [
+                {"voice_id": voice_id, "state": state}
+                for voice_id, state in sorted(item.voice_states.items())
+            ],
+            "tremolo": item.tremolo,
+        }
+        for (keyboard_id, index), item in sorted(divisionals.items())
+    ]}
+
+
+def _read_divisionals(value: Any) -> dict[tuple[str, int], Divisional]:
+    result: dict[tuple[str, int], Divisional] = {}
+    for item in _list_of_dicts(value, "divisionals"):
+        key = (
+            _required_string(item, "keyboard_id"),
+            _integer(item, "index", minimum=0, maximum=DIVISIONALS_PER_KEYBOARD - 1),
+        )
+        if key in result:
+            raise ValueError("Duplicate divisional")
+        voice_states: dict[int, bool] = {}
+        for action in _list_of_dicts(item.get("voice_states", []), "divisional voice states"):
+            voice_id = _integer(action, "voice_id", minimum=0, maximum=255)
+            voice_states[voice_id] = _boolean(action, "state", False)
+        result[key] = Divisional(voice_states, _boolean(item, "tremolo", False))
+    return result
 
 
 def _read_generals(

@@ -340,11 +340,24 @@ class CrescendoStage:
     tremolo_actions: dict[str, bool] = field(default_factory=dict)
 
 
+DIVISIONALS_PER_KEYBOARD = 8
+
+
+@dataclass
+class Divisional:
+    """One keyboard's voices and tremolo, stored in a combination number."""
+
+    voice_states: dict[int, bool] = field(default_factory=dict)
+    tremolo: bool = False
+
+
 @dataclass
 class CombinationPreset:
     voice_states: dict[int, bool] = field(default_factory=dict)
     coupler_states: dict[tuple[str, str, int], bool] = field(default_factory=dict)
     tremolo_states: dict[str, bool] = field(default_factory=dict)
+    # (keyboard_id, 0..7) -> Divisional
+    divisionals: dict[tuple[str, int], Divisional] = field(default_factory=dict)
 
 
 @dataclass
@@ -533,6 +546,7 @@ class OrganState:
                         for key, state in preset.coupler_states.items()
                     ],
                     **_tremolo_records("tremolo_states", preset.tremolo_states),
+                    **_divisional_records(preset.divisionals),
                 }
                 for number, preset in sorted(self.combination_presets.items())
             ],
@@ -888,6 +902,21 @@ _COMBINATION_TRUNCATIONS = (
 )
 
 
+def divisional_controls(state: "OrganState") -> dict[str, str]:
+    """{control_id: display name} of every divisional piston."""
+    return {
+        midi_control_id("divisional", keyboard.object_id, index):
+            f"{keyboard.name}: Divisional {index + 1}"
+        for keyboard in state.keyboards
+        for index in range(DIVISIONALS_PER_KEYBOARD)
+    }
+
+
+def is_button_control(control_id: str) -> bool:
+    """A one-shot button: a Combinations panel control or a divisional."""
+    return control_id.startswith("divisional:") or control_id in combination_controls()
+
+
 def combination_controls() -> dict[str, str]:
     """Ordered {control_id: display name} of every Combinations panel control."""
     controls: dict[str, str] = {}
@@ -933,6 +962,7 @@ from organizer.models.serialization import (  # noqa: E402
     _lowest_available_voice_id,
     _preserve_legacy_midi_message,
     _read_combination_presets,
+    _divisional_records,
     _read_controller,
     _device_string,
     _read_crescendo_stages,

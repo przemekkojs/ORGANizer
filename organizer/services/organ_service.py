@@ -371,6 +371,14 @@ class OrganService:
     ) -> None:
         return self._combinations._persist_combination_config_data(configurations, active_id)
 
+    def save_divisional(self, number: int, keyboard_id: str, index: int) -> None:
+        self._combinations.save_divisional(number, keyboard_id, index)
+
+    def recall_divisional(
+        self, number: int, keyboard_id: str, index: int
+    ) -> tuple[dict[int, bool], dict[str, bool]] | None:
+        return self._combinations.recall_divisional(number, keyboard_id, index)
+
     def _combination_presets_from_slots(
         self, slots: list[dict[str, Any]]
     ) -> dict[int, CombinationPreset]:

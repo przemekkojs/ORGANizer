@@ -287,7 +287,7 @@ def test_voice_group_flows_row_by_row_in_console_order(tmp_path):
         group = window.console_page.findChild(QWidget, f"console-group-{kb_id}")
         voice_toggles = group.findChildren(QWidget, "console-voice")
         assert len(voice_toggles) == 30
-        grid = group.layout().itemAt(2).layout()  # header, canceler row, grid
+        grid = group.layout().itemAt(3).layout()  # header, cancelers, divisionals, grid
         _, columns = window._console_voice_grids[0][0], window._console_plan.columns[0]
         assert columns >= 1
         placed = []
@@ -649,7 +649,7 @@ def test_console_group_canceler_row_is_above_voice_grid(canceler_env):
         if layout.itemAt(i).layout() is not None
         and layout.itemAt(i).layout().indexOf(voice) >= 0
     )
-    assert row_index == 1 and grid_index == 2  # header, cancelers, grid
+    assert row_index == 1 and grid_index == 3  # header, cancelers, divisionals, grid
 
 
 def test_console_canceler_toggle_engages_and_lights_reed_indicator(canceler_env):
