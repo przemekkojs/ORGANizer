@@ -1,48 +1,38 @@
 # Stage 7: resume file
 
-Resumed 2026-12-25; tasks 1 and 2 of 4 are done.
-
-## Done
-- Design approved by the owner (2026-12-25), see "Approved decisions".
-- Task 1, the `synthesized` flag: `Voice.synthesized` (profile VERSION 13, saved only when true),
-  `OrganService.set_voice_synthesized`, `synthesized` on `VoiceAdded` / `VoiceChanged`, the checkable
-  "Synthesized" item in the voice menu (Sampler mode), no "Voice silent" mark for such a voice.
-  Tests: `tests/test_synthesized_voice.py`.
-- Tests run for task 1: the profile, sampler UI, voices panel, noise role and fit model files plus
-  `tests/sound` (831 passed, 5 skipped, 3 outdated expectations failed); after updating those three
-  (menu list, version tuple, golden profile hashes) their files passed (40 passed).
-
-- Task 2, hybrid core (`sound/core.py`, `_sampled`): a synthesized voice is a synth `Voice`, stays
-  out of the load job and the status. Tests at the end of `tests/sound/test_core_sampler.py`;
-  `tests/sound` 665 passed, 5 skipped.
+## Done: all 4 tasks of stage 7 (2026-12-25)
+- Design approved by the owner, see "Approved decisions".
+- Task 1: `Voice.synthesized` (profile VERSION 13), menu item "Synthesized".
+- Task 2: the sound core plays such a voice with the synth in Sampler mode.
+- Task 3: `organizer/services/character_match.py`.
+- Task 4: `MatchCharacterDialog`, menu item "Match to sample set...". `CLAUDE.md` updated.
+- Self-review (no subagent). Full `python -m pytest`: 3222 passed, 8 skipped. `cargo test`: passed
+  (6 tests are marked ignored). Smoke run: the real fit process on a synthetic test library, then the
+  real engine playing the matched voice in Sampler mode (-38.6 dBFS RMS).
 
 ## Not checked
-- Full `python -m pytest` and `cargo test`.
-- Nothing looked at on screen or listened to (tests run offscreen).
+Listening (the success criterion), a match on a real sample set, the menu and dialog on screen
+(tests run offscreen), loudness of an unmatched synthesized stop against samples.
 
 ## Remaining
-2. **Task 3**, `organizer/services/character_match.py` + `tests/test_character_match.py`.
-3. **Task 4**, `ui/dialogs/match_character_dialog.py`, menu item "Match to sample set..." for
-   synthesized voices (the expected menu list in `tests/test_synthesized_voice.py` grows), then
-   `CLAUDE.md`, full `python -m pytest`, `cargo test`, self-review.
+Nothing in this branch. Merging is the owner's call (not merged, not pushed).
+If the matched stop is not clearly better by ear than the unmatched one, remove tasks 3-4
+(commits "stage 7, task 3" and "task 4") and keep the synthesized voice.
+
+## Rulings
+- The voice edit dialog (Synth mode) shows such a fit as "Fitted to character" (the plan's source).
+- A measured value equal to the parameter default is not stored, so the name preset applies to it
+  (same as the existing Fit).
 
 ## Approved decisions
-- **Level (differs from the plan):** no `SAMPLER_GAIN_DB` on the synthesized voice. Fit's
-  `volume_db` is already relative to the synth's `DEFAULT_GAIN`, so the extra -12 dB would break it.
+- **Level (differs from the plan):** no `SAMPLER_GAIN_DB` on the synthesized voice: Fit's
+  `volume_db` is already relative to the synth's `DEFAULT_GAIN`.
 - **Menu:** synthesized: Assign MIDI, Synthesized, Parameters..., Match to sample set...; "Sample
-  voice..." and "Noise role" hidden. The sample reference stays stored but is not loaded. A voice
-  with a noise role cannot be synthesized.
-- **References:** 1-3 sampled voices of the profile (no synthesized, no noise voices), each fitted
-  with its own type and footage, then averaged; one failed fit means nothing is applied.
-- **Reference voicing (added to the plan):** add the reference's `sample.volume_db` to the measured
-  volume; per-key offsets are ignored.
-- **Strength 0-100 %, default 100:** scales the correction and volume/noise/attack from the parameter
-  defaults; the timbre sliders go neutral at any strength; "Remove fit" (in the dialog) restores.
-- **Stale results** (target or reference changed, profile switched) are dropped. "Fit..." in the voice
-  edit dialog stays Synth mode only.
-- **Success by ear:** if the matched stop does not fit clearly better, keep only tasks 1-2.
-
-## How to resume
-Branch `claude/nice-colden-2521d4`, worktree `.claude/worktrees/nice-colden-2521d4`. Read
-`2026-12-24-stage-7-missing-voice.md`, its spec and this file. The engine is built in this worktree
-(`python tools/build_engine.py --check`). Do not merge or push; do not update the user manual.
+  voice..." and "Noise role" hidden; the sample reference stays stored but is not loaded. A voice with
+  a noise role cannot be synthesized.
+- **References:** 1-3 sampled voices of the profile, each fitted with its own type and footage, then
+  averaged; one failed fit means nothing is applied. The reference's `sample.volume_db` is added to
+  the measured volume; per-key offsets are ignored.
+- **Strength 0-100 %:** scales from the parameter defaults; timbre sliders go neutral at any strength;
+  "Remove fit" restores.
+- Stale results are dropped. "Fit..." stays Synth mode only.
