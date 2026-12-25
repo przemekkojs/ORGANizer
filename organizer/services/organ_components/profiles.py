@@ -8,6 +8,7 @@ from typing import Any
 from midi.config import ConfigStore
 from midi.device import MidiDeviceInfo
 from organizer.models import MAX_COMBINATIONS, OrganState
+from organizer.models.engine_options import default_new_mode
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import stable_endpoint_id, required_name, string, optional_string
 
@@ -122,7 +123,7 @@ class ProfileManager:
         name = required_name(name)
         profile_id = uuid.uuid4().hex
         config_id = uuid.uuid4().hex
-        empty_state = OrganState()
+        empty_state = OrganState(engine_mode=default_new_mode())
         empty_state.ensure_crescendo()
         configs = [
             {
@@ -362,7 +363,9 @@ class ProfileManager:
         organizer = data.get("organizer", {})
         if not isinstance(organizer, dict):
             raise ValueError("Organizer configuration must be a JSON object")
-        self._ctx.state = OrganState.from_dict(organizer) if organizer else OrganState()
+        self._ctx.state = (
+            OrganState.from_dict(organizer) if organizer
+            else OrganState(engine_mode=default_new_mode()))
         self._ctx.state.ensure_crescendo()
         self._ctx.active_general_id = None
         self._ctx.device_infos = self._read_device_infos(data.get("midi_devices", []))

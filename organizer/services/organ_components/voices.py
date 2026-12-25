@@ -6,9 +6,8 @@ from organizer.models.voice_types import UNSET, normalize_footage
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import required_name
 from sound.spatial import MAX_WIDTH
+from organizer.models.synth_data import clean_correction, clean_overrides
 from organizer.models.synth_fit import NEUTRAL_PARAMS, VoiceFit
-from sound.synth.fit_data import clean_correction
-from sound.synth.params import clean_overrides
 
 
 class VoiceManager:

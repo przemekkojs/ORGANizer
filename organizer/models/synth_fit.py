@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
-from sound.synth.fit_data import Correction, clean_correction
-from sound.synth.params import clean_overrides
+from organizer.models.synth_data import clean_correction, clean_overrides
+
+if TYPE_CHECKING:
+    from sound.synth.fit_data import Correction
 
 # The correction carries the spectrum, so the sliders that shape it go to neutral.
 NEUTRAL_PARAMS = {"brightness": 0.5, "aggression": 0.5, "quint": 0.0, "nasal": 0.0,

@@ -34,6 +34,7 @@ from organizer.services.organ_components.requests import ChangeRequestManager
 from organizer.services.organ_components.tremolos import TremoloManager
 from organizer.services.organ_components.panic import PanicManager
 from organizer.services.organ_components.sound_options import SoundOptionsManager
+from organizer.models.engine_options import default_new_mode
 from organizer.services.engine_mode_migration import migrate_legacy_engine_switch
 from organizer.services.profile_store import ProfileStorageError, ProfileStore
 
@@ -76,7 +77,8 @@ class OrganService:
         state = data.get("organizer", {})
         if not isinstance(state, dict):
             raise ValueError("Organizer configuration must be a JSON object")
-        self.state = OrganState.from_dict(state) if state else OrganState()
+        self.state = (OrganState.from_dict(state) if state
+                      else OrganState(engine_mode=default_new_mode()))
         self.state.ensure_crescendo()
         self.active_general_id: str | None = None
         self._voice_lock = threading.RLock()

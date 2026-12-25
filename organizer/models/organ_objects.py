@@ -25,11 +25,11 @@ from organizer.models.keyboard_inputs import (
     KeyboardInput, input_to_dict, read_inputs,
 )
 from organizer.models.sample_ref import SampleVoiceRef, read_sample_ref, read_noise_role
+from organizer.models.synth_data import clean_overrides
 from organizer.models.synth_fit import VoiceFit, read_voice_fit
 from organizer.models.voice_types import VoiceType
 from sound.spatial import (DEPTHS, HEIGHTS, LEFT_RIGHT, MAX_WIDTH, Placement,
                            default_height)
-from sound.synth.params import clean_overrides
 
 logger = logging.getLogger(__name__)
 

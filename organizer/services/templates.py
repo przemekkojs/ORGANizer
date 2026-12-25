@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from organizer.models.engine_options import default_new_mode
 from organizer.models import KeyboardInput
 from organizer.services.instrument_builder import (
     InstrumentPlan,
@@ -38,7 +39,7 @@ class Template:
         keyboards = tuple(
             replace(keyboard, keyboard_input=inputs.get(keyboard.name))
             for keyboard in self.keyboards)
-        return InstrumentPlan(keyboards, 440.0, "equal", (), engine_mode="synth")
+        return InstrumentPlan(keyboards, 440.0, "equal", (), engine_mode=default_new_mode())
 
 
 def _template(data: dict) -> Template:

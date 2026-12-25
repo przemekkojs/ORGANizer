@@ -2,6 +2,7 @@
 
 See docs/archive/specs/2026-12-15-organ-engine-design.md. The engine does
 not use them yet."""
+import edition
 
 ENGINE_MODES = ("synth", "sampler", "off")
 TEMPERAMENTS = (
@@ -29,9 +30,21 @@ def read_engine_mode(value) -> str:
     return value if value in ENGINE_MODES else DEFAULT_ENGINE_MODE
 
 
+def selectable_modes() -> tuple[str, ...]:
+    """The modes this edition can run."""
+    present = {"synth": edition.SYNTH, "sampler": edition.SAMPLER}
+    return tuple(mode for mode in SELECTABLE_ENGINE_MODES if present.get(mode, True))
+
+
+def default_new_mode() -> str:
+    """The mode a new profile stores (`DEFAULT_ENGINE_MODE` is what a missing
+    field means on disk)."""
+    return selectable_modes()[0]
+
+
 def effective_engine_mode(mode: str) -> str:
     """The mode that can actually run: an unavailable one is silent."""
-    return mode if mode in SELECTABLE_ENGINE_MODES else "off"
+    return mode if mode in selectable_modes() else "off"
 
 
 def read_temperament(value) -> str:
