@@ -6,14 +6,15 @@ Branch: `claude/sad-maxwell-c96545` (worktree `sad-maxwell-c96545`). Do not merg
 
 - Owner approved the recommendations (2026-12-25); design and plan rewritten to them.
 - Task 1 (import): loops, `tremmed`, noise voices; `tests/voicelib` 575 passed (real sets included).
+- Task 2 (several loops in the engine, `API_VERSION` 12): cargo tests and `tests/sound` 630 passed.
 
 ## Remaining
 
-Tasks 2-5 of the plan, a self-review, `cargo test`, full `python -m pytest`.
+Tasks 3-5 of the plan, a self-review, `cargo test`, full `python -m pytest`.
 
 ## Next step
 
-Task 2: several loops in the engine.
+Task 3: tremulant recordings in the core.
 
 ## Findings (installed sets, 2026-12-25)
 
