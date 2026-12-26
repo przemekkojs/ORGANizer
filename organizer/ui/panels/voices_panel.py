@@ -30,7 +30,7 @@ from organizer.models import (
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
 from organizer.ui.dialogs.tremolo_params_dialog import TremoloParamsDialog
 from organizer.ui.dialogs.voice_dialog import VoiceDialog
-from organizer.ui.widgets.console_toggle import SWITCHES, GroupSwitchTile
+from organizer.ui.widgets.console_toggle import SWITCHES
 from organizer.models.sample_ref import NOISE_ROLE_LABELS, NOISE_ROLES
 from organizer.ui.widgets.safe_inputs import SafeSlider
 
@@ -433,16 +433,15 @@ class VoicesPanel:
         self.sound_service.sync()
 
     def _canceler_row(self, scope: str, scope_label: str) -> QWidget:
-        """R, M, A, F tiles: R/M checked = engaged (silencing), A/F checked =
-        the group sounds."""
+        """Named switches: "... off" checked = engaged (silencing), the others
+        checked = the group sounds."""
         row = QWidget()
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
         prefix = "canceler-general-" if scope == "general" else "canceler-"
-        for kind, letter, text in SWITCHES:
-            tile = GroupSwitchTile(letter)
+        for kind, _letter, text in SWITCHES:
+            tile = QCheckBox(text)
             tile.setObjectName(prefix + kind)
-            tile.setToolTip(text)
             tile.setChecked(self._switch_state(kind, scope))
             self._make_midi_assignable(
                 tile,

@@ -4,7 +4,6 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QCheckBox, QLabel, QPushButton, QSlider, QWidget
 
 from organizer.models import VoiceType
-from organizer.ui.widgets.console_toggle import GroupSwitchTile
 from tests.test_cancelers_ui import _build, _close
 
 
@@ -71,19 +70,6 @@ def test_registers_group_voices_into_fonds_and_anches_sections(tmp_path):
         assert any("Flöte" in t for t in fonds_texts)
         assert any("Trompete" in t for t in fonds_texts)
         assert len(anches_texts) == 1 and "Oboe" in next(iter(anches_texts))
-    finally:
-        _close(window, midi)
-
-
-def test_switch_tiles_are_30x30_letters_and_six_fit_a_keyboard_group(tmp_path):
-    _app, organ, midi, window, great, *_ = _build(tmp_path)
-    try:
-        row = window._canceler_row(great.object_id, "Great")
-        tiles = row.findChildren(GroupSwitchTile)
-        assert [t.text() for t in tiles] == ["R", "M", "A", "F", "C", "O"]
-        assert all(t.width() == 30 and t.height() == 30 for t in tiles)
-        assert all(t.minimumSize() == t.maximumSize() for t in tiles)
-        assert row.sizeHint().width() <= 200  # the narrowest keyboard group
     finally:
         _close(window, midi)
 
