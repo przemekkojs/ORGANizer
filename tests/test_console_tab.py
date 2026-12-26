@@ -13,7 +13,7 @@ from tests.fakes import FakeRtMidi  # noqa: E402
 from tests.qt_support import dispose_window  # noqa: E402
 
 
-from organizer.models import VoiceType  # noqa: E402
+from organizer.models import VoiceType, midi_control_id  # noqa: E402
 from organizer.ui.console_layout import coupler_cells  # noqa: E402
 from organizer.ui.console_sizes import ButtonSize  # noqa: E402
 
@@ -1082,6 +1082,32 @@ def test_console_c_tile_silences_couplers_and_resyncs_routes(tmp_path):
         assert tile.isChecked() is False
         assert coupler.enabled and coupler.cancelled
         assert synced
+    finally:
+        close(window, midi)
+
+
+@pytest.mark.parametrize("kind,resyncs", [
+    ("couplers", True), ("octaves", True), ("anches", False),
+    ("fonds", False), ("reed", False), ("mixture", False)])
+def test_only_coupler_switches_resync_routes(tmp_path, kind, resyncs):
+    def populate(organ):
+        organ.add_keyboard("Great", "Manual", "great")
+        organ.add_keyboard("Swell", "Manual", "swell")
+
+    window, organ, midi = make_window(tmp_path, populate)
+    try:
+        show_console(window)
+        synced = []
+        midi.sync_couplers = lambda state=None: synced.append(True)
+        toggles(window, f"canceler-general-{kind}")[0].click()
+        assert bool(synced) is resyncs
+        # the same switch pressed on a MIDI button
+        synced.clear()
+        control_id = midi_control_id("canceler", kind, "general")
+        window._assignment_message_received(
+            "pad", [0x90, 1, 127],
+            not organ.midi_control_states()[control_id], [control_id])
+        assert bool(synced) is resyncs
     finally:
         close(window, midi)
 

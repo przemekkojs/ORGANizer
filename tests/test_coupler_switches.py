@@ -260,3 +260,44 @@ def test_replacing_the_instrument_turns_silenced_couplers_back_on(tmp_path, repl
         organ.import_configuration(exported)
     assert _find(organ, "II/I").sounds
     assert (_key(_find(organ, "II/I")), 1, {"host"}) in engine.unconfirmed[sent:]
+
+
+@pytest.mark.parametrize("kind,name,shift", [
+    ("couplers", "II/I", 0), ("octaves", "I-Sub", -12)])
+def test_switching_releases_and_restores_held_keys(tmp_path, kind, name, shift):
+    organ = _organ(tmp_path)
+    for other in _COUPLERS:
+        _find(organ, other).enabled = other in (name, "I/I")
+    rtmidi = FakeRtMidi(["one", "two", "ORGANizer-Input", "ORGANizer-Output"])
+    midi = MidiService(organ, rtmidi_module=rtmidi)
+    ids = {k.name: k for k in organ.state.keyboards}
+    played = ids["I"]
+    sounding_on = ids[_COUPLERS[name][0]].channel
+    coupled = (sounding_on, 60 + shift)
+    events = []
+    midi.driver.add_virtual_note_listener(
+        lambda channel, note, on: events.append((channel, note, on)))
+
+    def sounding():
+        held = set()
+        for channel, note, on in events:
+            (held.add if on else held.discard)((channel, note))
+        return held
+
+    try:
+        for keyboard in ids.values():
+            midi.driver.register_device(
+                _device(rtmidi, keyboard.device_id), channel=keyboard.channel)
+        midi.sync_couplers_and_wait()
+        midi.driver.process_device_message(played.device_id, [0x90, 60, 100])
+        assert sounding() == {(played.channel, 60), coupled}
+        organ.set_group(kind, "general", False)
+        midi.sync_couplers_and_wait()
+        assert sounding() == {(played.channel, 60)}
+        organ.set_group(kind, "general", True)
+        midi.sync_couplers_and_wait()
+        assert sounding() == {(played.channel, 60), coupled}
+        midi.driver.process_device_message(played.device_id, [0x80, 60, 0])
+        assert sounding() == set()
+    finally:
+        midi.shutdown()

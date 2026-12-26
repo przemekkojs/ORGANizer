@@ -185,7 +185,6 @@ class CrescendoManager:
                 old = switches.get(keyboard.object_id)
                 setattr(keyboard, f"{kind}_on",
                         True if old is None else getattr(old, f"{kind}_on"))
-        state.refresh_cancellations()
         received = {
             item.object_id
             for item in (*current.swells, *current.general_swells,

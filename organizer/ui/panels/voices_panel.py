@@ -479,13 +479,16 @@ class VoicesPanel:
         """Group switch: runtime only; Registers and Console follow."""
         if self.organ_service.group_state(kind, scope) != on:
             self._perform(lambda: self.organ_service.set_group(kind, scope, on))
-            self.midi_service.sync_couplers()
+            self._sync_switch_routes(kind)
         self._refresh(Panel.VOICES)
+
+    def _sync_switch_routes(self, kind: str) -> None:
+        """Only Couplers and Octaves change the internal routes."""
+        if kind in ("couplers", "octaves"):
+            self.midi_service.sync_couplers()
 
     def _sync_cancelers(self) -> None:
         """Show the model's canceler flags and every voice's cancelled state."""
-        # A MIDI-switched Couplers or Octaves changes the internal routes.
-        self.midi_service.sync_couplers()
         for (kind, scope), boxes in self._canceler_toggles.items():
             try:
                 engaged = self._switch_state(kind, scope)

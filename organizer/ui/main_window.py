@@ -76,6 +76,11 @@ def _list_output_devices() -> list[str]:
     return list_output_devices()
 
 
+def _switch_kind(control_id: str) -> str:
+    """The kind of a ``canceler`` control: reed, anches, couplers, ..."""
+    return json.loads(control_id.partition(":")[2])[0]
+
+
 class MainWindow(
     ImportFlow,
     EnginePanel,
@@ -786,6 +791,7 @@ class MainWindow(
         elif kind in {"general", "controller-active"}:
             self._refresh(*self._control_panels(control_id))
         elif kind == "canceler":
+            self._sync_switch_routes(_switch_kind(control_id))
             self._sync_cancelers()
         # combination buttons: one-shot feedback, nothing to refresh
 
@@ -819,6 +825,7 @@ class MainWindow(
                 # voice differences must not be flushed to devices as derived.
                 if control_id.startswith("canceler:"):
                     if result[0]:
+                        self._sync_switch_routes(_switch_kind(control_id))
                         self._sync_cancelers()
                 elif result[0]:
                     changed = True
