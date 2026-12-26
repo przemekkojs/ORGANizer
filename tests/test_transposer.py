@@ -56,8 +56,8 @@ def test_range(rig, value):
         rig[0].set_transpose(value)
 
 
-def test_console_box_and_panic(tmp_path):
-    from PySide6.QtWidgets import QSpinBox
+def test_console_buttons_and_panic(tmp_path):
+    from PySide6.QtWidgets import QLabel, QPushButton
 
     from tests.test_console_tab import close, make_window
 
@@ -68,13 +68,23 @@ def test_console_box_and_panic(tmp_path):
     try:
         window.tab_widget.setCurrentWidget(window.console_page)
         window._console_build()
-        box = window._console_scroll.findChild(QSpinBox, "console-transpose")
-        box.setValue(-2)
-        assert midi.transpose == -2
+
+        def find(kind, name):
+            return window._console_scroll.findChild(kind, f"console-transpose-{name}")
+
+        value = find(QLabel, "value")
+        up, down = find(QPushButton, "up"), find(QPushButton, "down")
+        assert value.text() == "0"
+        up.click()
+        assert value.text() == "+1" and midi.transpose == 1
+        find(QPushButton, "reset").click()
+        assert value.text() == "0" and midi.transpose == 0
+        for _ in range(12):
+            down.click()
+        assert value.text() == "-11" and midi.transpose == -11
+        assert not down.isEnabled() and up.isEnabled()
         window._panic_keyboards()
-        assert midi.transpose == 0 and box.value() == 0
-        box.setValue(5)
-        window._reset_playing_aids()
-        assert midi.transpose == 0
+        assert midi.transpose == 0 and value.text() == "0"
+        assert down.isEnabled()
     finally:
         close(window, midi)

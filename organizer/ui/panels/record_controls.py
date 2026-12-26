@@ -6,18 +6,21 @@ from pathlib import Path
 
 import edition
 import shiboken6
-from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QPushButton, QWidget
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QPushButton,
+                               QWidget)
 
 from midi.couplers import MAX_TRANSPOSE
 from organizer.services.midi_recording import MidiRecording
-from organizer.ui.widgets.safe_inputs import SafeSpinBox
+from organizer.ui.widgets.console_toggle import ArrowButton
 
 _MIDI_FILES = "MIDI files (*.mid *.midi)"
+_BUTTON_SIDE = 30
 
 
 class RecordControls:
     def _playing_aids_prepare(self) -> None:
-        self.console_transpose: SafeSpinBox | None = None
+        self.console_transpose: QWidget | None = None
         self._aids_profile_id: str | None = None
         self.midi_recording = MidiRecording(
             self.organ_service, self.midi_service, self)
@@ -36,14 +39,7 @@ class RecordControls:
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addStretch(1)
-        box = SafeSpinBox()
-        box.setObjectName("console-transpose")
-        box.setRange(-MAX_TRANSPOSE, MAX_TRANSPOSE)
-        box.setPrefix("Transpose ")
-        box.setValue(self.midi_service.transpose)
-        box.valueChanged.connect(self.midi_service.set_transpose)
-        self.console_transpose = box
-        layout.addWidget(box)
+        layout.addWidget(self._build_transposer())
         self._record_buttons = {}
         actions = [
             ("console-record-midi", "Record MIDI", self._toggle_midi_recording),
@@ -62,6 +58,45 @@ class RecordControls:
         layout.addStretch(1)
         self._sync_record_buttons()
         return row
+
+    def _build_transposer(self) -> QWidget:
+        """``Transposer [<] 0 [>] [0]``."""
+        box = QWidget()
+        box.setObjectName("console-transpose")
+        row = QHBoxLayout(box)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(QLabel("Transposer"))
+        down = ArrowButton("arrow-left", "Transpose down")
+        down.setObjectName("console-transpose-down")
+        value = QLabel()
+        value.setObjectName("console-transpose-value")
+        value.setMinimumWidth(value.fontMetrics().horizontalAdvance("+00") + 8)
+        value.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        up = ArrowButton("arrow-right", "Transpose up")
+        up.setObjectName("console-transpose-up")
+        reset = QPushButton("0")
+        reset.setObjectName("console-transpose-reset")
+        reset.setToolTip("No transposition")
+        reset.setProperty("compact", True)  # no side padding (console.qss)
+        for button in (down, up, reset):
+            button.setFixedSize(_BUTTON_SIDE, _BUTTON_SIDE)
+        down.clicked.connect(lambda checked=False: self._transpose_by(-1))
+        up.clicked.connect(lambda checked=False: self._transpose_by(1))
+        reset.clicked.connect(lambda checked=False: self._set_transpose(0))
+        for widget in (down, value, up, reset):
+            row.addWidget(widget)
+        self.console_transpose = box
+        self._transpose_parts = (down, value, up)
+        self._sync_transpose_box()
+        return box
+
+    def _transpose_by(self, step: int) -> None:
+        self._set_transpose(self.midi_service.transpose + step)
+
+    def _set_transpose(self, semitones: int) -> None:
+        self.midi_service.set_transpose(
+            max(-MAX_TRANSPOSE, min(MAX_TRANSPOSE, semitones)))
+        self._sync_transpose_box()
 
     def _recording_states(self) -> dict[str, bool]:
         return {
@@ -105,10 +140,13 @@ class RecordControls:
 
     def _sync_transpose_box(self) -> None:
         box = self.console_transpose
-        if box is not None and shiboken6.isValid(box):
-            box.blockSignals(True)
-            box.setValue(self.midi_service.transpose)
-            box.blockSignals(False)
+        if box is None or not shiboken6.isValid(box):
+            return
+        down, value, up = self._transpose_parts
+        semitones = self.midi_service.transpose
+        value.setText(f"{semitones:+d}" if semitones else "0")
+        down.setEnabled(semitones > -MAX_TRANSPOSE)
+        up.setEnabled(semitones < MAX_TRANSPOSE)
 
     def _toggle_audio_recording(self) -> None:
         sound = self.sound_service
