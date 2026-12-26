@@ -412,9 +412,11 @@ class EngineAdapter(QObject):
         kind, _, rest = route.control_id.partition(":")
         if kind not in {"voice", "coupler"}:
             return False
-        if self._organ.active_general_id is None and not (
-            kind == "voice" and self._organ.is_voice_cancelled(json.loads(rest)[0])
-        ):
+        cancelled = (
+            self._organ.is_voice_cancelled(json.loads(rest)[0]) if kind == "voice"
+            else self._organ.is_coupler_cancelled(route.control_id)
+        )
+        if self._organ.active_general_id is None and not cancelled:
             return False
         self._hand_press.emit(route.control_id, int(value), device_id)
         return True

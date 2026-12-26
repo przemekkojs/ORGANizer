@@ -486,11 +486,21 @@ class OrganService:
         voice = self.state.voices.get(voice_id)
         return voice is not None and voice.cancelled
 
+    def is_coupler_cancelled(self, control_id: str) -> bool:
+        return any(
+            coupler.cancelled
+            and control_id == midi_control_id("coupler", *coupler.key)
+            for coupler in self.state.couplers
+        )
+
     def cancelled_hand_state(self, control_id: str) -> bool | None:
-        """Hand-register state of a cancelled voice control, else ``None``."""
+        """Hand-register state of a cancelled voice or coupler, else ``None``."""
         for voice_id, voice in self.state.voices.items():
             if control_id == midi_control_id("voice", voice_id):
                 return voice.enabled if voice.cancelled else None
+        for coupler in self.state.couplers:
+            if control_id == midi_control_id("coupler", *coupler.key):
+                return coupler.enabled if coupler.cancelled else None
         return None
 
     def canceler_state(self, kind: str, scope: str) -> bool:

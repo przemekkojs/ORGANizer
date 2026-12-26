@@ -7,7 +7,7 @@ from typing import Any
 
 from midi.config import ConfigStore
 from midi.device import MidiDeviceInfo
-from organizer.models import MAX_COMBINATIONS, OrganState
+from organizer.models import MAX_COMBINATIONS, OrganState, midi_control_id
 from organizer.models.engine_options import default_new_mode
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import stable_endpoint_id, required_name, string, optional_string
@@ -241,10 +241,12 @@ class ProfileManager:
         loaded_device_infos = self._read_device_infos(data["midi_devices"])
         self._ctx.profile_store.set_last_used_profile(profile_id)
 
+        silenced = self._silenced_on_couplers()
         self._ctx.state = loaded_state
         self._ctx.active_general_id = None
         self._ctx.device_infos = loaded_device_infos
         self._ctx.host._regenerate_couplers()
+        self._resound_couplers(silenced)
         self._ctx.host._sync_crescendo_routes()
         self._ctx.host._combination_configs = data["combination_configs"]
         self._ctx.active_combination_id = data["active_combination_id"]
@@ -357,12 +359,28 @@ class ProfileManager:
             }
         )
 
+    def _silenced_on_couplers(self) -> set[tuple]:
+        """Couplers that are on but held Off at the host by C or O."""
+        return {c.key for c in self._ctx.state.couplers
+                if c.cancelled and c.is_enabled}
+
+    def _resound_couplers(self, silenced: set[tuple]) -> None:
+        """Another state starts with C and O on: where it keeps a silenced
+        coupler on, no state difference would tell the host."""
+        send_host = getattr(self._ctx.host._requests.requester, "send_host", None)
+        if send_host is None:
+            return
+        for coupler in self._ctx.state.couplers:
+            if coupler.key in silenced and coupler.sounds:
+                send_host(midi_control_id("coupler", *coupler.key), 1)
+
     def import_configuration(self, path: str | Path) -> None:
         self._ctx.host.flush()
         data = ConfigStore(path).load()
         organizer = data.get("organizer", {})
         if not isinstance(organizer, dict):
             raise ValueError("Organizer configuration must be a JSON object")
+        silenced = self._silenced_on_couplers()
         self._ctx.state = (
             OrganState.from_dict(organizer) if organizer
             else OrganState(engine_mode=default_new_mode()))
@@ -370,6 +388,7 @@ class ProfileManager:
         self._ctx.active_general_id = None
         self._ctx.device_infos = self._read_device_infos(data.get("midi_devices", []))
         self._ctx.host._regenerate_couplers()
+        self._resound_couplers(silenced)
         self._ctx.host.save()
 
     @staticmethod

@@ -222,3 +222,41 @@ def _device(rtmidi, name):
     from midi import MidiDevice
 
     return MidiDevice(name, name, rtmidi_module=rtmidi)
+
+
+def test_device_press_on_cancelled_coupler_edits_hand_state_only(tmp_path):
+    from PySide6.QtCore import QCoreApplication
+
+    organ, engine = _setup(tmp_path)
+    coupler = _find(organ, "II/I")
+    coupler.enabled = False
+    organ.set_group("couplers", "general", False)
+    sent = len(engine.unconfirmed)  # the switch itself sends the host Offs
+    assert engine.press_interceptor(_key(coupler), 1, "pad") is True
+    QCoreApplication.processEvents()
+    assert coupler.enabled is True
+    assert (_key(coupler), 1, {"pad"}) in engine.unconfirmed
+    assert all(item[2] != {"host"} for item in engine.unconfirmed[sent:])
+    assert engine.requests == []
+
+
+@pytest.mark.parametrize("replace", ["load", "import"])
+def test_replacing_the_instrument_turns_silenced_couplers_back_on(tmp_path, replace):
+    organ, engine = _setup(tmp_path)
+    organ.create_empty_profile("A")
+    organ.add_keyboard("I", "Manual", "one")
+    organ.add_keyboard("II", "Manual", "two")
+    coupler = _find(organ, "II/I")
+    organ.set_coupler(*coupler.route, True)
+    coupler.enabled = True
+    second = organ.create_profile("B")
+    exported = tmp_path / "exported.json"
+    organ.export_configuration(exported)
+    organ.set_group("couplers", "general", False)
+    sent = len(engine.unconfirmed)
+    if replace == "load":
+        organ.load_profile(second)
+    else:
+        organ.import_configuration(exported)
+    assert _find(organ, "II/I").sounds
+    assert (_key(_find(organ, "II/I")), 1, {"host"}) in engine.unconfirmed[sent:]
