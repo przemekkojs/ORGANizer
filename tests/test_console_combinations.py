@@ -4,6 +4,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QGroupBox, QPushButton  # noqa: E402
 
 from organizer.models import midi_control_id  # noqa: E402
@@ -31,9 +32,14 @@ def env(tmp_path):
     window.tab_widget.setCurrentWidget(window.console_page)
     window._console_build()
     window.show()
-    QApplication.processEvents()
+    _settle()
     yield window, organ, midi
     close(window, midi)
+
+
+def _settle() -> None:
+    """The digit sizes follow the viewport over a few event-loop turns."""
+    QTest.qWait(50)
 
 
 def _button(window, name) -> QPushButton:
@@ -188,3 +194,18 @@ def test_number_field_is_centred(env):
     number = window.console_comb_number
     number_centre = number.mapTo(box, number.rect().center()).x()
     assert abs(number_centre - box.rect().center().x()) <= 1
+
+
+@pytest.mark.parametrize("width,low,high", [(1010, 26, 34), (1600, 35, 35)])
+def test_digits_shrink_so_the_console_fits(env, width, low, high):
+    window = env[0]
+    window.resize(width, 800)
+    window.show()
+    _settle()
+    side = _button(window, "console-comb-digit-0").width()
+    assert low <= side <= high
+    scroll = window._console_scroll
+    assert scroll.widget().width() <= scroll.viewport().width()
+    button = window.console_page.findChild(QPushButton, "concert-mode")
+    right = button.mapTo(window.console_page, button.rect().topRight()).x()
+    assert right < window.console_page.width()

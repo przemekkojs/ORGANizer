@@ -414,6 +414,9 @@ class MainWindow(
         self.tab_widget.tabBar().setVisible(not enabled)
         self.statusBar().setVisible(not enabled)
         self._chrome.set_concert(enabled)
+        self._console_view.set_concert(enabled)
+        if self.second_console is not None:
+            self.second_console.view.set_concert(enabled)
         if enabled:
             self.showFullScreen()
         else:

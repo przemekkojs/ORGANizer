@@ -142,3 +142,36 @@ def test_concert_mode_is_not_persisted_and_button_follows_rebuilds(win):
     win._console_refresh()  # may rebuild the page
     QApplication.processEvents()
     assert _button(win).isChecked()
+
+
+def _name(window):
+    from PySide6.QtWidgets import QLabel
+
+    return window.console_page.findChild(QLabel, "console-profile-name")
+
+
+def test_concert_mode_hides_the_instrument_name(win):
+    assert _name(win).isVisible()
+    win._set_concert_mode(True)
+    QApplication.processEvents()
+    assert not _name(win).isVisible() and _button(win).isVisible()
+    win._console_build()
+    QApplication.processEvents()
+    assert not _name(win).isVisible()
+    win._set_concert_mode(False)
+    QApplication.processEvents()
+    assert _name(win).isVisible()
+
+
+def test_concert_mode_hides_the_name_in_the_second_window(win):
+    from PySide6.QtWidgets import QLabel
+
+    win._set_concert_mode(True)
+    win._set_second_console(True)
+    QApplication.processEvents()
+    name = win.second_console.view.findChild(QLabel, "console-profile-name")
+    assert not name.isVisible()
+    win._set_concert_mode(False)
+    QApplication.processEvents()
+    assert name.isVisible()
+    win._set_second_console(False)

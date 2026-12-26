@@ -7,8 +7,8 @@ window. Logic that can be Qt-free lives in ``organizer.ui.console_layout`` and
 
 from __future__ import annotations
 
-from itertools import groupby
-
+from itertools import groupby
+
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
@@ -120,6 +120,7 @@ class ConsoleView(QWidget):
         self._window = window
         self._side = side
         self.console_concert_button = None
+        self.console_profile_label: QLabel | None = None
         self._console_voice_toggles: dict[int, list[ConsoleToggle]] = {}
         self._console_coupler_toggles: dict[tuple, list[ConsoleToggle]] = {}
         self._console_canceler_toggles: dict[tuple[str, str], GroupSwitchTile] = {}
@@ -167,8 +168,8 @@ class ConsoleView(QWidget):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
-        if self._side:  # the main window scales its own view
-            QTimer.singleShot(0, self, self._console_apply_scale)
+        # After the layout has sized the scroll area under the title row.
+        QTimer.singleShot(0, self, self._console_apply_scale)
 
     def rebuild(self) -> None:
         self._console_build()
@@ -227,35 +228,9 @@ class ConsoleView(QWidget):
         root = QVBoxLayout(content)
         root.setSpacing(GAP * 2)
 
-        self.console_profile_label = QLabel(organ.active_profile_name or "")
-        self.console_profile_label.setObjectName("console-profile-name")
-        self.console_profile_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title_font = QFont(self.console_profile_label.font())
-        title_font.setCapitalization(QFont.Capitalization.AllUppercase)
-        self.console_profile_label.setFont(title_font)
-        title_row = QWidget()
-        title_layout = QHBoxLayout(title_row)
-        title_layout.setContentsMargins(0, 0, 0, 0)
-        if self._side:
-            title_layout.addWidget(self.console_profile_label, 1)
-        else:
-            self.console_concert_button = QPushButton("Concert mode")
-            self.console_concert_button.setObjectName("concert-mode")
-            self.console_concert_button.setCheckable(True)
-            self.console_concert_button.setChecked(self._window.concert_mode)
-            self.console_concert_button.setToolTip(
-                "Full screen with only the Console (Esc leaves)")
-            self.console_concert_button.toggled.connect(
-                self._window._set_concert_mode)
-            # An equal-width spacer keeps the name centred on the whole page.
-            spacer = QWidget()
-            spacer.setFixedWidth(self.console_concert_button.sizeHint().width())
-            title_layout.addWidget(spacer)
-            title_layout.addWidget(self.console_profile_label, 1)
-            title_layout.addWidget(self.console_concert_button)
-        root.addWidget(title_row)
-
-        fixed = [title_row]
+        # Above the scroll area, so it stays at the window's edges.
+        self._console_build_title(organ.active_profile_name or "")
+        fixed = []
         if not self._side:
             aids = self._window._console_build_aids()
             root.addWidget(aids)
@@ -292,7 +267,7 @@ class ConsoleView(QWidget):
         self._console_fixed_height = (
             sum(widget.sizeHint().height() for widget in fixed)
             + HEADER_HEIGHT
-            + GAP * 2 * 7
+            + GAP * 2 * 6
             + 16
             # titled panels (Couplers, Voice cancellers) and Voices padding
             + (1 + couplers_panel) * PANEL_EXTRA_HEIGHT
@@ -307,6 +282,48 @@ class ConsoleView(QWidget):
         self._console_built = True
         self._console_update_states()
         self._console_apply_scale()
+
+    def _console_build_title(self, name: str) -> None:
+        """The instrument name and the Concert button; built once."""
+        if self.console_profile_label is not None:
+            self.console_profile_label.setText(name)
+            return
+        label = QLabel(name)
+        label.setObjectName("console-profile-name")
+        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        font = QFont(label.font())
+        font.setCapitalization(QFont.Capitalization.AllUppercase)
+        label.setFont(font)
+        policy = label.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)  # the button stays put
+        label.setSizePolicy(policy)
+        self.console_profile_label = label
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        if self._side:
+            layout.addWidget(label, 1)
+        else:
+            button = QPushButton("Concert mode")
+            button.setObjectName("concert-mode")
+            button.setCheckable(True)
+            button.setChecked(self._window.concert_mode)
+            button.setToolTip("Full screen with only the Console (Esc leaves)")
+            button.toggled.connect(self._window._set_concert_mode)
+            self.console_concert_button = button
+            # An equal-width spacer keeps the name centred on the whole page.
+            spacer = QWidget()
+            spacer.setFixedWidth(button.sizeHint().width())
+            layout.addWidget(spacer)
+            layout.addWidget(label, 1)
+            layout.addWidget(button)
+        self.layout().insertWidget(0, row)
+        self.set_concert(self._window.concert_mode)
+
+    def set_concert(self, enabled: bool) -> None:
+        """Concert mode shows no instrument name."""
+        if self.console_profile_label is not None:
+            self.console_profile_label.setVisible(not enabled)
 
     def _console_build_combinations(self) -> QWidget:
         """Digit squares | number, active and actions | step and truncate grid."""
@@ -362,19 +379,25 @@ class ConsoleView(QWidget):
         self.console_comb_active.setFixedSize(bar_width, COMB_ROW_HEIGHT)
 
         side = digit_square_side(block_height, SPREAD_MAX_WIDTH // 2, GAP)
+        self._console_digit_buttons: list[QPushButton] = []
         digits = QGridLayout()
         digits.setSpacing(GAP)
         for digit in range(10):
-            digits.addWidget(button(
-                str(digit), f"console-comb-digit-{digit}",
-                lambda value=digit: self._window._select_combination_digit(value),
-                "digit", digit, width=side, height=side,
-            ), 0, digit)
-            digits.addWidget(button(
-                f"T{digit}", f"console-comb-tdigit-{digit}",
-                lambda value=digit: controller.trigger_digit(value),
-                "trigger-digit", digit, width=side, height=side,
-            ), 1, digit)
+            squares = (
+                button(
+                    str(digit), f"console-comb-digit-{digit}",
+                    lambda value=digit: self._window._select_combination_digit(value),
+                    "digit", digit, width=side, height=side,
+                ),
+                button(
+                    f"T{digit}", f"console-comb-tdigit-{digit}",
+                    lambda value=digit: controller.trigger_digit(value),
+                    "trigger-digit", digit, width=side, height=side,
+                ),
+            )
+            for row_index, square in enumerate(squares):
+                digits.addWidget(square, row_index, digit)
+                self._console_digit_buttons.append(square)
 
         middle = QGridLayout()
         middle.setSpacing(GAP)
@@ -435,6 +458,9 @@ class ConsoleView(QWidget):
         # left-aligned), so the number field is centred on the whole row.
         side = side_block_width(inner[0].sizeHint().width(),
                                 inner[2].sizeHint().width())
+        self._console_comb_sizes = (block_height, bar_width,
+                                    inner[2].sizeHint().width())
+        self._console_side_holders: list[QWidget] = []
         for content, alignment in ((inner[0], Qt.AlignmentFlag.AlignRight),
                                    (inner[1], None),
                                    (inner[2], Qt.AlignmentFlag.AlignLeft)):
@@ -443,6 +469,7 @@ class ConsoleView(QWidget):
                 continue
             holder = QWidget()
             holder.setFixedWidth(side)
+            self._console_side_holders.append(holder)
             holder_layout = QHBoxLayout(holder)
             holder_layout.setContentsMargins(0, 0, 0, 0)
             holder_layout.addWidget(
@@ -840,10 +867,24 @@ class ConsoleView(QWidget):
         return f"{controller.name}: {stage}"
 
     # ----------------------------------------------------------------- sizing
+    def _console_scale_digits(self, width: int) -> None:
+        """Shrink the Combinations digit squares to the width of the page."""
+        block_height, bar_width, steps_width = self._console_comb_sizes
+        # What one side holder may take: the row has two gaps of 3 * GAP.
+        available = (width - CONSOLE_MARGIN - bar_width - 6 * GAP) // 2
+        side = digit_square_side(
+            block_height, min(available, SPREAD_MAX_WIDTH // 2), GAP)
+        for square in self._console_digit_buttons:
+            square.setFixedSize(side, side)
+        holder_width = side_block_width(10 * side + 9 * GAP, steps_width)
+        for holder in self._console_side_holders:
+            holder.setFixedWidth(holder_width)
+
     def _console_apply_scale(self) -> None:
         if not getattr(self, "_console_built", False):
             return
         viewport = self._console_scroll.viewport().size()
+        self._console_scale_digits(viewport.width())
         plan = fit(
             viewport.width() - CONSOLE_MARGIN,
             viewport.height(),
