@@ -423,17 +423,19 @@ class ConsoleToggle(QWidget):
             QRectF(0.5, 0.5, self.width() - 1, self.height() - 1), radius, radius
         )
 
-# (kind, letter, tooltip): the four switch tiles in display order.
+# (kind, letter, tooltip): the six switch tiles in display order.
 SWITCHES = (
     ("reed", "R", "Reeds off"),
     ("mixture", "M", "Mixtures off"),
     ("anches", "A", "Anches"),
     ("fonds", "F", "Fonds"),
+    ("couplers", "C", "Couplers"),
+    ("octaves", "O", "Octaves"),
 )
 
 
 class GroupSwitchTile(QAbstractButton):
-    """R/M/A/F switch: a fixed 30x30 square with one letter and no lamps.
+    """R/M/A/F/C/O switch: a fixed 30x30 square with one letter and no lamps.
 
     Checked fills with the ``toggle_on`` role (R/M: engaged, A/F: the group
     sounds), unchecked with ``surface_elevated``; the letter takes whichever

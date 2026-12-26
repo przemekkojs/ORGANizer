@@ -31,10 +31,11 @@ from organizer.models import (
     midi_control_id,
     voice_label,
 )
+from organizer.services.organ_components.cancelers import GROUP_KINDS
 from organizer.ui.console_split import split_console
 from organizer.ui.render_scope import Panel
 from organizer.ui.console_layout import (
-    HEADER_MIN_WIDTH,
+    GROUP_MIN_WIDTH,
     digit_square_side,
     side_block_width,
     group_reserve_columns,
@@ -578,7 +579,7 @@ class ConsoleView(QWidget):
             group = QWidget()
             group.setObjectName(f"console-group-{keyboard_id}")
             # Room for [<] name SLIDER [>] (fit() reserves the same columns).
-            group.setMinimumWidth(HEADER_MIN_WIDTH)
+            group.setMinimumWidth(GROUP_MIN_WIDTH)
             column = QVBoxLayout(group)
             column.setContentsMargins(0, 0, 0, 0)
             column.setSpacing(GAP)
@@ -845,6 +846,7 @@ class ConsoleView(QWidget):
             min_group_columns=group_reserve_columns(self._window._console_size(), GAP),
             section_gap=SECTION_GAP,
             size=self._window._console_size(),
+            min_group_width=GROUP_MIN_WIDTH,
         )
         for keyboard_grids, columns in zip(
             self._console_voice_grids, plan.columns
@@ -997,7 +999,7 @@ class ConsoleView(QWidget):
 
     def _console_toggle_canceler(self, kind: str, scope: str) -> None:
         engaged = not self._window._switch_state(kind, scope)
-        if kind in ("anches", "fonds"):
+        if kind in GROUP_KINDS:
             self._window._group_toggled(kind, scope, engaged)
         else:
             self._window._canceler_toggled(kind, scope, engaged)

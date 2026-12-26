@@ -17,14 +17,17 @@ MAX_TOGGLE_W = 150
 MIN_INDICATOR = 12
 INDICATOR_SPACING = 3
 TOGGLE_MARGIN = 3
-# R, M, A, F switch tiles: fixed 30x30 squares with one letter, no lamps. Their
-# row (4 * 30 + 3 gaps = 132 px at the 4 px gap) fits two minimum-width tiles
-# (2 * 90 + gap = 184 px), so every keyboard group reserves that many columns.
+# R M A F C O switch tiles: fixed 30x30 squares with one letter, no lamps.
+# Their row is wider than two minimum-width tiles: see ``GROUP_MIN_WIDTH``.
 SWITCH_SIZE = 30
-SWITCH_COUNT = 4
+SWITCH_COUNT = 6
 SWITCH_RESERVE_COLUMNS = 2
 # A keyboard group's header ([<] name SLIDER [>]) needs at least this width.
 HEADER_MIN_WIDTH = 182
+# The R M A F C O row (at the Console's 4 px gap) is wider than the header:
+# no keyboard group is narrower than either.
+GROUP_MIN_WIDTH = max(HEADER_MIN_WIDTH,
+                      SWITCH_COUNT * SWITCH_SIZE + (SWITCH_COUNT - 1) * 4)
 
 
 def group_reserve_columns(size: ButtonSize, gap: int) -> int:
@@ -175,7 +178,8 @@ def fit(width: int, height: int, group_voice_counts: list[Sizes],
         general_count: int = 0, group_gap: int | None = None,
         extra_rows: int = 0, min_group_columns: int = 0,
         section_gap: int | None = None,
-        size: ButtonSize = ButtonSize.MEDIUM) -> LayoutPlan:
+        size: ButtonSize = ButtonSize.MEDIUM,
+        min_group_width: int = 0) -> LayoutPlan:
     """Largest 3:2 toggle whose wrapped layout fits.
 
     Keyboards sit side by side; each fills the columns it is given before it
@@ -216,7 +220,19 @@ def fit(width: int, height: int, group_voice_counts: list[Sizes],
         if not groups:
             return [0] * len(counts), True
         budget = (width - (groups - 1) * group_gap + groups * gap) // (w + gap)
-        columns = distribute_columns(counts, budget, min_group_columns)
+        while True:
+            columns = distribute_columns(counts, budget, min_group_columns)
+            used = [max(c, min_group_columns) for c in columns]
+            pixels = sum(
+                max(c * (w + gap) - gap, min_group_width) for c in used if c
+            ) + (groups - 1) * group_gap
+            # A group widened to its minimum may take another's spare column.
+            if not min_group_width or pixels <= width or budget <= 0:
+                break
+            if budget <= group_slots([1 if n else 0 for n in counts],
+                                     min_group_columns):
+                return columns, False
+            budget -= 1
         return columns, budget >= group_slots(columns, min_group_columns)
 
     def height_fits(h: int, coup_cols: int, columns: list[int]) -> bool:

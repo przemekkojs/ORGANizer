@@ -75,16 +75,15 @@ def test_registers_group_voices_into_fonds_and_anches_sections(tmp_path):
         _close(window, midi)
 
 
-def test_switch_tiles_are_30x30_letters_and_four_fit_two_voice_columns(tmp_path):
+def test_switch_tiles_are_30x30_letters_and_six_fit_a_keyboard_group(tmp_path):
     _app, organ, midi, window, great, *_ = _build(tmp_path)
     try:
         row = window._canceler_row(great.object_id, "Great")
         tiles = row.findChildren(GroupSwitchTile)
-        assert [t.text() for t in tiles] == ["R", "M", "A", "F"]
+        assert [t.text() for t in tiles] == ["R", "M", "A", "F", "C", "O"]
         assert all(t.width() == 30 and t.height() == 30 for t in tiles)
         assert all(t.minimumSize() == t.maximumSize() for t in tiles)
-        two_columns = 2 * 90 + 4  # two minimum voice tiles and the Console gap
-        assert row.sizeHint().width() <= two_columns
+        assert row.sizeHint().width() <= 200  # the narrowest keyboard group
     finally:
         _close(window, midi)
 

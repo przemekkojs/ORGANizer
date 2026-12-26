@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from organizer.services.organ_components.cancelers import GROUP_KINDS
 from organizer.ui.render_scope import Panel
 from sound.spatial import MAX_WIDTH
 from organizer.ui.dialogs.messages import ask_item, show_warning
@@ -464,7 +465,7 @@ class VoicesPanel:
         return row
 
     def _switch_state(self, kind: str, scope: str) -> bool:
-        if kind in ("anches", "fonds"):
+        if kind in GROUP_KINDS:
             return self.organ_service.group_state(kind, scope)
         return self.organ_service.canceler_state(kind, scope)
 
@@ -476,13 +477,16 @@ class VoicesPanel:
         self._sync_cancelers()
 
     def _group_toggled(self, kind: str, scope: str, on: bool) -> None:
-        """Anches/Fonds switch: runtime only; Registers and Console follow."""
+        """Group switch: runtime only; Registers and Console follow."""
         if self.organ_service.group_state(kind, scope) != on:
             self._perform(lambda: self.organ_service.set_group(kind, scope, on))
+            self.midi_service.sync_couplers()
         self._refresh(Panel.VOICES)
 
     def _sync_cancelers(self) -> None:
         """Show the model's canceler flags and every voice's cancelled state."""
+        # A MIDI-switched Couplers or Octaves changes the internal routes.
+        self.midi_service.sync_couplers()
         for (kind, scope), boxes in self._canceler_toggles.items():
             try:
                 engaged = self._switch_state(kind, scope)
