@@ -1,11 +1,24 @@
 \manualchapter{Console}{The playing view: everything you need during a performance, made for mouse or touch.}
 \begin{manualfigure}{console.png}{The Console tab}{fig:console}{}
 \end{manualfigure}
-From top to bottom: combination controls, Generals, couplers, voice cancelers, one group of stops per keyboard and, below them, the Crescendo and swell indicators. The small lamps on a tile show which Generals contain it, whether the Crescendo holds it and whether a canceler silences it. Couplers are shaded by octave: Super lightest, Sub darkest.
+From top to bottom: transposer and recording, combination controls, Generals, couplers, voice cancellers, one column of stops per keyboard and, below them, the Crescendo and swell indicators. The small lamps on a tile show which Generals contain it, whether the Crescendo holds it and whether a canceller silences it. Couplers are shaded by octave: Super lightest, Sub darkest; bass and melody couplers have colours of their own.
 
-\ui{<} and \ui{>} in a keyboard header change the display order of the keyboards. The slider between them, if present, is that keyboard's swell.
+A keyboard's column holds its group switches, its divisionals and its stops. \ui{<} and \ui{>} in the header change the display order of the keyboards. The slider between them, if present, is that keyboard's swell.
+
+\section{Transposer}
+The arrows move all keyboards by up to 11 semitones down or up; \ui{0} returns. It applies to the built-in engine and to the external program, and is not saved.
+
+\section{Recording}
+\ui{Record MIDI} records the keys you play and the registration changes; press it again to choose the \file{.mid} file. \ui{Play MIDI} plays such a file on the organ, stops included. \ui{Record audio} writes the output of the built-in engine to a 24-bit WAV file while you play.
 
 \section{Concert mode}
 \ui{Concert mode} makes the window full screen and shows only the console, the meters, \ui{Rescan MIDI} and the Panic buttons. Press \key{Esc} to leave it.
 \begin{manualfigure}{concert.png}{Concert mode}{fig:concert}{}
+\end{manualfigure}
+
+\section{Second console window}
+\menupath{View}{Second console window} splits the console between two windows, for two monitors. The main window keeps the first half of the keyboards, rounded down, and the second shows the rest. Couplers follow their destination keyboard when the number of keyboards is even; when it is odd they all stay in the main window. Combinations, Generals and general switches appear in both. Transposer, recording and \ui{Concert mode} are only in the main window.
+
+In the second window \key{F11} toggles full screen and \key{Esc} leaves it. Its position is remembered, and a window left open opens again at the next start. Closing it brings the whole console back.
+\begin{manualfigure}{second-console.png}{The second console window}{fig:second-console}{}
 \end{manualfigure}

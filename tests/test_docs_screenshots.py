@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TABS = ("instrument", "keyboards", "registers", "swells", "crescendo", "generals",
         "combinations", "engine", "console", "about", "concert",
-        "registers-voices", "voice-parameters")
+        "registers-voices", "voice-parameters", "second-console")
 
 
 def test_screenshots_cover_every_tab_and_stay_in_their_own_home(tmp_path):

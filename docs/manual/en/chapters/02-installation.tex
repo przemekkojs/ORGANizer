@@ -1,7 +1,7 @@
 \manualchapter{Installation}{ORGANizer is distributed as a ZIP archive. There is no installer, and Python or Rust are not needed.}
 \section{Installing ORGANizer}
 \begin{steps}
-\item Open \url{https://github.com/przemekkojs/ORGANizer/releases} and download \file{ORGANizer-\manualversion-win64.zip}.
+\item Open \url{https://github.com/przemekkojs/ORGANizer/releases} and download \file{ORGANizer-\manualversion-full-win64.zip}.
 \item Unpack it into a folder of your choice.
 \item Run \file{ORGANizer.exe}.
 \end{steps}
@@ -14,6 +14,8 @@ Your settings, profiles and sample library are kept outside the program folder, 
 
 \section{Virtual MIDI ports}
 \label{sec:loopmidi}
+An external program is optional. \menupath{Settings}{Preferences...} has the box \ui{Use an external organ program (Hauptwerk, GrandOrgue)}. On the first start it is on if ORGANizer finds an earlier configuration or one of the two ports below, and off otherwise. While it is off, the ports are not opened and nothing warns about them.
+
 To use ORGANizer with Hauptwerk, GrandOrgue or another program on the same computer, a virtual MIDI cable is needed. You can use loopMIDI by Tobias Erichsen, which is installed separately:
 
 \url{https://www.tobias-erichsen.de/software/loopmidi.html}
@@ -25,4 +27,4 @@ Create these two ports, with exactly these names, before starting ORGANizer:
 \file{ORGANizer-Input} & ORGANizer reads it. Set it as a MIDI output of the other program.\\
 \end{manualtable}
 
-If you only use the built-in engine, the ports are not needed. ORGANizer then reports in the status bar that they are missing and works without them, provided the Simulation on the \apptab{Engine} tab is not \ui{Off}.
+If you only use the built-in engine, the ports are not needed: leave the box unticked. If the box is ticked and the ports are missing, ORGANizer reports it in the status bar and works without them, provided the Simulation on the \apptab{Engine} tab is not \ui{Off}.

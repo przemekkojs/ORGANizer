@@ -1,6 +1,27 @@
-\manualchapter{Quick start}{From an empty application to the first sound, using one MIDI keyboard and the built-in synthesizer.}
+\manualchapter{Quick start}{From an empty application to the first sound, with your MIDI keyboards and the built-in synthesizer.}
+\section{With the setup wizard}
+At its first start without a profile ORGANizer offers the wizard (\ui{Set up}). Later it is available as \menupath{MIDI}{Setup wizard...}.
 \begin{steps}
-\item Connect your MIDI keyboard, then start ORGANizer.
+\item Connect your MIDI keyboards, then start ORGANizer.
+\item Choose a ready instrument: \ui{Small}, \ui{Medium} or \ui{Large}.
+\item For each keyboard press its lowest and then its highest key. The pedalboard comes last; \ui{Skip keyboard} leaves one out.
+\item Move the swell pedal when asked, or click \ui{Skip pedal}.
+\item Check the summary and click \ui{Create}.
+\item Draw a stop on the \apptab{Console} and play.
+\end{steps}
+While the wizard is open, your devices operate and sound nothing.
+
+\section{From a ready instrument}
+\ui{Create from template} on the \apptab{Instrument} tab builds the same three instruments without the wizard. Assign their keyboards on the \apptab{Keyboards} tab.
+
+\begin{manualtable}{Ready instruments}{KY}{Instrument & Contents}
+Small & Two manuals and pedal, 12 stops\\\rowrule
+Medium & Two manuals and pedal, 22 stops\\\rowrule
+Large & Three manuals and pedal, 36 stops\\
+\end{manualtable}
+
+\section{By hand}
+\begin{steps}
 \item On the \apptab{Instrument} tab click \ui{Create Empty Profile} and give it a name.
 \item On the \apptab{Keyboards} tab click \ui{Add Organ Keyboard}. Choose the type \ui{Manual} and your device, or click \ui{Scan Automatically} and press a key. Confirm with \ui{Add Keyboard}.
 \item On the \apptab{Registers} tab click \ui{Add Voice}. Enter a name such as \emph{Principal}, footage 8, and confirm.

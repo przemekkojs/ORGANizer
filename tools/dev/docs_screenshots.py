@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 SIZE = (1280, 860)
-CONSOLE_SIZE = (1280, 1150)  # the voice groups fit below the couplers
+CONSOLE_SIZE = (1600, 1180)  # wide: the coupler blocks share rows, the stops show
 
 
 def isolate_home(folder: Path) -> None:
@@ -110,6 +110,10 @@ def capture(app, window, out: Path) -> list[Path]:
     window._set_concert_mode(True)
     shot("concert")
     window._set_concert_mode(False)
+    window.second_console_action.setChecked(True)
+    window.second_console.resize(1280, 1040)
+    shot("second-console", window.second_console)
+    window.second_console_action.setChecked(False)
     return saved
 
 

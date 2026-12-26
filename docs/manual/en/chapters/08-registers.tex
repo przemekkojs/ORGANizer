@@ -1,7 +1,7 @@
 \manualchapter{Registers}{Couplers at the top, then the voices of every keyboard.}
 \section{Voices}
-\begin{manualfigure}{registers-voices.png}{The voices of a keyboard}{fig:registers}{\figmark{.16}{.171}{1}\figmark{.172}{.297}{2}\figmark{.035}{.364}{3}\figmark{.64}{.364}{4}\figmark{.747}{.255}{5}}
-\item Group switches for all keyboards.
+\begin{manualfigure}{registers-voices.png}{The voices of a keyboard}{fig:registers}{\figmark{.48}{.166}{1}\figmark{.48}{.277}{2}\figmark{.035}{.364}{3}\figmark{.64}{.364}{4}\figmark{.747}{.255}{5}}
+\item Group switches for all keyboards. Couplers are listed above the voices.
 \item Group switches of this keyboard.
 \item The toggle of a voice. A tick means the stop is drawn.
 \item \ui{Width}: how far apart the pipes of the voice stand in the stereo image. Double-click to return to 0.
@@ -11,22 +11,24 @@
 A voice has a name, a type (Flue -- Flute, Flue -- String, Flue -- Principal, Mixture or Reed), an optional footage such as \file{8} or \file{2 2/3}, and may be marked \ui{Anches}. \ui{Edit} changes these, \ui{Remove} takes the voice off the keyboard. An instrument holds up to 256 voices, and one voice may be carried by several keyboards.
 
 \section{Group switches}
-\begin{manualtable}{Group switches}{SNY}{Switch & Name & Effect}
-R & Reeds off & When engaged, reed voices are silent.\\\rowrule
-M & Mixtures off & When engaged, mixture voices are silent.\\\rowrule
-A & Anches & When switched off, voices marked Anches are silent.\\\rowrule
-F & Fonds & When switched off, all other voices are silent.\\
+\begin{manualtable}{Group switches}{SNY}{Tile & Name & Effect}
+R & Reeds off & When ticked, reed voices are silent.\\\rowrule
+M & Mixtures off & When ticked, mixture voices are silent.\\\rowrule
+A & Anches & When unticked, voices marked Anches are silent.\\\rowrule
+F & Fonds & When unticked, all other voices are silent.\\\rowrule
+C & Couplers & When unticked, unison couplers between keyboards and bass and melody couplers are silent.\\\rowrule
+O & Octaves & When unticked, super and sub couplers are silent.\\
 \end{manualtable}
-The switches silence voices without changing which stops are drawn. R and M take priority over A and F. A and F start switched on each time.
+There is one set for the whole organ and one for every keyboard. The \apptab{Registers} tab shows them by name, the \apptab{Console} as lettered tiles. They silence voices and couplers without changing which are drawn. R and M take priority over A and F. A keyboard's C and O act on the couplers heard when you play it, and its own unison coupler is affected by neither. A, F, C and O start switched on each time a profile is loaded.
 
 \section{Tremolo}
-Under \emph{Accessoires} every keyboard has a \ui{Tremolo}. It can be assigned to a MIDI note and is stored in Generals, combinations and Crescendo stages like a voice.
+Under \emph{Accessoires} every keyboard has a \ui{Tremolo}. It can be assigned to a MIDI control and is stored in Generals, combinations and Crescendo stages like a voice. Right-click its box to set the \ui{Rate} and \ui{Depth} for that keyboard.
 
 \section{Couplers}
-Couplers are grouped by destination keyboard. \emph{Swell/Great} couples the Swell to the Great; \emph{Super} and \emph{Sub} add the octave above or below. The unison coupler of a keyboard with itself (for example \emph{Great/Great}) is on by default: without it the keyboard's own keys do not sound.
+Couplers are grouped by destination keyboard. \emph{Swell/Great} couples the Swell to the Great; \emph{Super} and \emph{Sub} add the octave above or below. \emph{Pedal/Great B} is a bass coupler: the lowest key held on the Great also plays the Pedal. \emph{Swell/Great M} is a melody coupler: the highest key held on the Great also plays the Swell. The unison coupler of a keyboard with itself (for example \emph{Great/Great}) is on by default: without it the keyboard's own keys do not sound.
 
 \section{Right-click menu of a voice}
-\ui{Assign MIDI...} connects a physical control, section~\ref{sec:assign}. Depending on the Simulation mode there is also \ui{Parameters...} or \ui{Sample voice...}.
+\ui{Assign MIDI...} connects a physical control, section~\ref{sec:assign}. The other items depend on the Simulation mode: \ui{Parameters...} for a synthesized voice; \ui{Sample voice...}, \ui{Noise role} and \ui{Synthesized} in Sampler mode.
 
 \subsection{Parameters of a synthesized voice}
 \begin{minipage}{.4\linewidth}
@@ -36,20 +38,42 @@ The sliders set \ui{Aggression} (attack, chiff, sharpness), \ui{Brightness}, \ui
 
 Common stop names, such as \emph{Montre}, \emph{Vox Celeste} or \emph{Krummhorn}, bring their own settings; the dialog shows which family was recognised. A slider you move overrides the name. \ui{Reset to suggestion} removes your changes, \ui{Revert} restores the values the dialog opened with.
 
+\subsection{Fitting to a recording}
+In Synthesizer mode, \ui{Edit} has the button \ui{Fit...}. Choose one voice of the sample library: ORGANizer compares its recordings with the synthesizer and adjusts the timbre, volume, noise and attack of your voice to it. \ui{Remove fit} returns to your earlier settings. The reverberation of the recording becomes part of the timbre; release and chiff are not fitted.
+
 \subsection{Sample voice}
-In Sampler mode this chooses a voice from the sample library, with its own volume in dB and tuning in cents. A voice without one is marked as having no samples and stays silent.
+In Sampler mode this chooses a voice from the sample library, with its own \ui{Volume} in dB and \ui{Tuning} in cents. A voice without one is marked as having no samples and stays silent.
+\begin{itemize}
+\item \ui{Limit release} shortens the recorded release, to dry out a reverberant sample set.
+\item The \ui{Keys} page adds a volume and tuning correction to single keys; press a key to select its row.
+\end{itemize}
+
+\subsection{Noise voices}
+A voice with a \ui{Noise role} plays no pipes; draw it to hear the noise. \ui{Blower} runs while the voice is drawn, \ui{Stop noise} sounds when registers change and \ui{Key noise} at each key press and release of its keyboard. Imported noises have their role already.
+
+\subsection{A stop the sample set does not have}
+Tick \ui{Synthesized} to let one voice of a sampled instrument be produced by the synthesizer. \ui{Match to sample set...} then takes one to three sampled voices of the instrument as references and moves the new voice towards their sound; \ui{Strength} sets how far. This is experimental: judge the result by ear.
 
 \section{Assigning a physical control}
 \label{sec:assign}
-The same dialog serves voices, couplers, Generals, tremolos, combination buttons and the \ui{Send OUT} box of swells and Crescendo.
+The same dialog serves voices, couplers, Generals, tremolos, combination buttons, divisionals, group switches and the \ui{Send OUT} box of swells and Crescendo.
 \begin{steps}
 \item Right-click the control.
 \item Click \ui{Scan} and press the button or stop on your device.
 \item For lamp feedback, untick \ui{Allow all connected MIDI input devices} and tick your device under \ui{Authorized devices}.
 \item Save. \ui{Clear assignment} removes it.
 \end{steps}
-Note On switches the control on, Note Off switches it off. A listed device with an output also receives the state, so lamps follow the application; with all devices allowed, nothing is sent back. The R, M, A and F switches can be assigned in the same way.
+With the default type, Note On switches the control on and Note Off switches it off. A listed device with an output also receives the state, so lamps follow the application; with all devices allowed, nothing is sent back.
+
+\subsection{Message types}
+Consoles differ in what their stops and pistons send. \ui{Message type} is set by \ui{Scan} and can be changed by hand. \ui{Output} chooses what is sent back to the device, if that differs from the input.
+\begin{manualtable}{Message types}{KY}{Type & Behaviour}
+Note, CC or NRPN on/off & The message says on or off.\\\rowrule
+Momentary & Every press toggles. Note, CC, NRPN, program change or a constant SysEx message.\\\rowrule
+Alternating note or CC & The device sends on and off in turn.\\\rowrule
+Toggling program change & For tabs that toggle on each program change, as on Johannus, Makin and Wyvern consoles.\\
+\end{manualtable}
 
 \begin{warning}
-A device with a configured MIDI output may have to return each message exactly, within one second, or the change is cancelled. For voices and couplers this applies when it is assigned on the channel and note the control itself uses. For Generals, \ui{Send OUT}, combination buttons and R, M, A, F it applies to every listed device with an output. The device chosen for a swell or the Crescendo must also return its values if it has an output. A device without an output is never waited for.
+A device with a configured MIDI output may have to return each message exactly, within one second, or the change is cancelled. For voices and couplers this applies when it is assigned on the channel and note the control itself uses. For Generals, \ui{Send OUT}, combination buttons and group switches it applies to every listed device with an output. The device chosen for a swell or the Crescendo must also return its values if it has an output. A device without an output is never waited for.
 \end{warning}

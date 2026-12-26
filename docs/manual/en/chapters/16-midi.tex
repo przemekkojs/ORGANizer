@@ -3,8 +3,8 @@
 Channels are numbered 1 to 16.
 \begin{manualtable}{Channels}{KY}{Channel & Use}
 1--11, 16 & Keyboards and other devices\\\rowrule
-12 & Couplers\\\rowrule
-13 & Combinations device\\\rowrule
+12 & Unison, super and sub couplers\\\rowrule
+13 & Combinations device; bass and melody couplers\\\rowrule
 14, 15 & Voices\\
 \end{manualtable}
 
@@ -14,6 +14,8 @@ Note On means on, Note Off means off; velocity is ignored. From the host and fro
 Each voice has a fixed number from 0 to 255, the lowest free one when it is created, and unchanged by renaming. Voices 0--127 use channel 14 and voices 128--255 channel 15; the note is the voice number modulo 128.
 
 On channel 12 the coupler note is $21 \times d + 3 \times s + k$, where $d$ is the slot of the destination keyboard, $s$ the slot of the source keyboard (both counted from 0, kept for the life of a keyboard) and $k$ is 0 for unison, 1 for super and 2 for sub.
+
+On channel 13 the note of a bass or melody coupler is $12 \times d + 2 \times s + m$, with $d$ and $s$ as above and $m$ equal to 0 for bass and 1 for melody.
 
 \section{Continuous controllers}
 Swells, General Swells and the Crescendo send Control Change messages with the number set on the controller, on the channel of the controller's device. Without a device, nothing is sent to the host.
