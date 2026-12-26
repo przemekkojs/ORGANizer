@@ -7,6 +7,8 @@ window. Logic that can be Qt-free lives in ``organizer.ui.console_layout`` and
 
 from __future__ import annotations
 
+from itertools import groupby
+
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
@@ -36,6 +38,7 @@ from organizer.ui.console_split import split_console
 from organizer.ui.render_scope import Panel
 from organizer.ui.console_layout import (
     GROUP_MIN_WIDTH,
+    coupler_cells,
     digit_square_side,
     side_block_width,
     group_reserve_columns,
@@ -75,6 +78,11 @@ SECTION_GAP = SECTION_SPACING + 2 * GAP
 CANCELER_TILES = SWITCH_RESERVE_COLUMNS
 GROUP_BUTTON_WIDTH = 28  # "<" / ">" in a group header
 MINUS = "\u2212"
+
+
+def _coupler_group(coupler) -> object:
+    """Unison, super, sub, or (bass and melody together) the edge couplers."""
+    return coupler.octave_shift if coupler.mode == "all" else "edge"
 
 
 def _panel(title: str, name: str) -> QGroupBox:
@@ -495,7 +503,10 @@ class ConsoleView(QWidget):
         stack.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         keyboards = {k.object_id: k for k in state.keyboards}
         blocks = ordered_coupler_groups(couplers, organ.console_keyboard_order())
-        self._console_coupler_counts = [len(block) for block in blocks]
+        self._console_coupler_counts = [
+            [len(list(group)) for _kind, group in groupby(block, _coupler_group)]
+            for block in blocks
+        ]
         self._console_coupler_blocks: list[
             tuple[QGridLayout, list[ConsoleToggle]]
         ] = []
@@ -853,8 +864,11 @@ class ConsoleView(QWidget):
         ):
             for grid, section_toggles in keyboard_grids:
                 self._console_reflow(grid, section_toggles, columns)
-        for grid, block_toggles in self._console_coupler_blocks:
-            self._console_reflow(grid, block_toggles, plan.coupler_columns)
+        for (grid, block_toggles), groups in zip(
+            self._console_coupler_blocks, self._console_coupler_counts
+        ):
+            self._console_reflow_couplers(
+                grid, block_toggles, groups, plan.coupler_columns)
         for toggles in (
             *self._console_voice_toggles.values(),
             *self._console_coupler_toggles.values(),
@@ -870,6 +884,26 @@ class ConsoleView(QWidget):
         self._console_scroll.setVerticalScrollBarPolicy(policy)
         self._console_scroll.setHorizontalScrollBarPolicy(policy)
         self._console_plan = plan
+
+    @staticmethod
+    def _console_reflow_couplers(grid: QGridLayout, toggles, groups,
+                                 columns: int) -> None:
+        """Like ``_console_reflow``, with the block's groups set apart."""
+        for toggle in toggles:
+            grid.removeWidget(toggle)
+        for column in range(grid.columnCount()):
+            grid.setColumnMinimumWidth(column, 0)
+        for row in range(grid.rowCount()):
+            grid.setRowMinimumHeight(row, 0)
+        cells = coupler_cells(groups, columns)
+        for toggle, (row, column) in zip(toggles, cells):
+            grid.addWidget(toggle, row, column)
+        # Qt puts no spacing around an empty line, so the skipped row or
+        # column carries the extra gap itself.
+        for column in set(range(max(c for _r, c in cells))) - {c for _r, c in cells}:
+            grid.setColumnMinimumWidth(column, GAP)
+        for row in set(range(max(r for r, _c in cells))) - {r for r, _c in cells}:
+            grid.setRowMinimumHeight(row, GAP)
 
     @staticmethod
     def _console_reflow(grid: QGridLayout, toggles, columns: int) -> None:

@@ -14,6 +14,7 @@ from tests.qt_support import dispose_window  # noqa: E402
 
 
 from organizer.models import VoiceType  # noqa: E402
+from organizer.ui.console_layout import coupler_cells  # noqa: E402
 from organizer.ui.console_sizes import ButtonSize  # noqa: E402
 
 
@@ -1018,11 +1019,12 @@ def test_each_coupler_block_starts_a_new_row(coupler_env):
     columns = plan.coupler_columns
     assert columns >= 1
     previous_bottom = None
-    for kid in organ.console_keyboard_order():
+    for kid, groups in zip(organ.console_keyboard_order(),
+                           window._console_coupler_counts):
         grid = _grid(window, f"console-coupler-block-{kid}")
         tiles = _grid_toggles(grid)
         positions = [grid.getItemPosition(grid.indexOf(t))[:2] for t in tiles]
-        assert positions == [(i // columns, i % columns) for i in range(len(tiles))]
+        assert positions == coupler_cells(groups, columns)
         tops = [t.mapTo(page, QPoint(0, 0)).y() for t in tiles]
         if previous_bottom is not None:
             assert min(tops) > previous_bottom
@@ -1104,5 +1106,37 @@ def test_console_six_tiles_stay_inside_a_one_register_group(tmp_path, size):
         for tile in tiles:
             right = tile.mapTo(group, tile.rect().topRight()).x()
             assert right < group.width()
+    finally:
+        close(window, midi)
+
+
+def test_coupler_groups_are_set_apart(tmp_path):
+    def populate(organ):
+        organ.add_keyboard("Great", "Manual", "great")
+        organ.add_keyboard("Swell", "Manual", "swell")
+
+    window, organ, midi = make_window(tmp_path, populate)
+    try:
+        window.resize(1900, 1000)
+        window.show()
+        show_console(window)
+        QApplication.processEvents()
+        window._console_apply_scale()
+        QApplication.processEvents()
+        great = organ.state.keyboards[0]
+        couplers = [c for c in organ.state.couplers
+                    if c.destination_id == great.object_id]
+        def left(shift, source_is_great):
+            coupler = next(
+                c for c in couplers
+                if c.mode == "all" and c.octave_shift == shift
+                and (c.source_id == great.object_id) is source_is_great)
+            toggle = window._console_coupler_toggles[coupler.key][0]
+            return toggle.x(), toggle.x() + toggle.width()
+
+        first_unison, second_unison = left(0, True), left(0, False)
+        first_super = left(12, True)
+        assert second_unison[0] - first_unison[1] == 4
+        assert first_super[0] - second_unison[1] == 8
     finally:
         close(window, midi)

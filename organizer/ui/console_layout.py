@@ -136,6 +136,48 @@ def stack_height(sizes: Sizes, columns: int, h: int, gap: int,
     return rows * h + (rows - parts) * gap + (parts - 1) * section_gap
 
 
+def coupler_cells(groups: Sequence[int], columns: int) -> list[tuple[int, int]]:
+    """Grid cell of every toggle of one coupler block (unison, super, sub,
+    bass/melody). All on one row: a column is skipped between two groups.
+    Wrapped: each group starts a row and a row is skipped between groups."""
+    columns = max(columns, 1)
+    cells: list[tuple[int, int]] = []
+    row = column = 0
+    one_row = sum(groups) <= columns
+    for size in (n for n in groups if n > 0):
+        if cells:
+            if one_row:
+                column += 1
+            else:
+                row, column = cells[-1][0] + 2, 0
+        for index in range(size):
+            if one_row:
+                cells.append((0, column))
+                column += 1
+            else:
+                cells.append((row + index // columns, index % columns))
+    return cells
+
+
+def coupler_height(blocks: Sequence[Sizes], columns: int, h: int, gap: int,
+                   section_gap: int) -> int:
+    """Pixel height of the coupler blocks, stacked with ``section_gap``; a
+    skipped row inside a wrapped block adds one more ``gap``."""
+    heights = []
+    for block in blocks:
+        groups = sub_group_sizes(block)
+        if not groups or columns <= 0:
+            continue
+        if sum(groups) <= columns:
+            heights.append(h)
+            continue
+        rows = sum(-(-n // columns) for n in groups)
+        heights.append(rows * h + (rows - 1) * gap + (len(groups) - 1) * gap)
+    if not heights:
+        return 0
+    return sum(heights) + (len(heights) - 1) * section_gap
+
+
 def distribute_columns(counts: list[Sizes], total: int,
                        minimum: int = 0) -> list[int]:
     """Split ``total`` columns across groups so the tallest group is shortest.
@@ -200,7 +242,13 @@ def fit(width: int, height: int, group_voice_counts: list[Sizes],
     group_gap = gap * 3 if group_gap is None else group_gap
     section_gap = gap if section_gap is None else section_gap
     counts = [sub_group_sizes(n) for n in group_voice_counts]
-    blocks = sub_group_sizes(coupler_count)
+    # A block is its size, or the sizes of its groups.
+    if isinstance(coupler_count, int):
+        coupler_count = [coupler_count]
+    groups_of = [g for g in (sub_group_sizes(n) for n in coupler_count) if g]
+    blocks = tuple(sum(g) for g in groups_of)
+    # Room for the columns skipped between a block's groups.
+    skipped = (max((len(g) for g in groups_of), default=1) - 1) * gap
     if min_group_columns > 0:
         groups = len(counts)
     else:
@@ -214,7 +262,7 @@ def fit(width: int, height: int, group_voice_counts: list[Sizes],
     def coupler_columns(w: int) -> int:
         if not blocks:
             return 0
-        return max(1, min(max(blocks), per_row(w)))
+        return max(1, min(max(blocks), (width - skipped + gap) // (w + gap)))
 
     def arrange(w: int) -> tuple[list[int], bool]:
         if not groups:
@@ -236,7 +284,7 @@ def fit(width: int, height: int, group_voice_counts: list[Sizes],
         return columns, budget >= group_slots(columns, min_group_columns)
 
     def height_fits(h: int, coup_cols: int, columns: list[int]) -> bool:
-        coup_h = stack_height(blocks, coup_cols, h, gap, section_gap)
+        coup_h = coupler_height(groups_of, coup_cols, h, gap, section_gap)
         voices_h = max(
             (stack_height(n, c, h, gap, section_gap)
              for n, c in zip(counts, columns)),

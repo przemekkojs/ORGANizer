@@ -333,3 +333,19 @@ def test_fit_respects_min_group_width():
                min_group_columns=2, min_group_width=GROUP_MIN_WIDTH)
     assert not plan.scroll
     assert 4 * max(2 * plan.toggle_w + 4, GROUP_MIN_WIDTH) + 36 <= wide
+
+
+def test_coupler_cells():
+    from organizer.ui.console_layout import coupler_cells
+
+    assert coupler_cells([2, 1], 5) == [(0, 0), (0, 1), (0, 3)]
+    assert coupler_cells([3, 1], 2) == [(0, 0), (0, 1), (1, 0), (3, 0)]
+
+
+def test_coupler_height_counts_group_gaps():
+    from organizer.ui.console_layout import coupler_height
+
+    # One row: groups side by side. Wrapped: a skipped row between groups.
+    assert coupler_height([[2, 1]], 3, 60, 4, 12) == 60
+    assert coupler_height([[2, 1]], 2, 60, 4, 12) == 2 * 60 + 2 * 4
+    assert coupler_height([[2], [1]], 2, 60, 4, 12) == 2 * 60 + 12
