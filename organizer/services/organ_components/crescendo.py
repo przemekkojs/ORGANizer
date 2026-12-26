@@ -3,6 +3,7 @@ import uuid
 from typing import Any
 
 from organizer.models import CrescendoStage, MAX_CRESCENDO_STAGES, OrganState
+from organizer.services.organ_components.cancelers import GROUP_KINDS
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import new_id, required_name
 
@@ -171,22 +172,20 @@ class CrescendoManager:
 
     def _state_with_stages(self, stages: Any) -> OrganState:
         """A rebuilt state with other Crescendo stages that keeps the
-        runtime-only Anches/Fonds switches and received pedal positions
+        runtime-only group switches and received pedal positions
         (reset only on app start and profile load). The caller re-applies the active General."""
         current = self._ctx.state
         data = current.to_dict()
         data["crescendo_stages"] = stages
         state = OrganState.from_dict(data)
-        switches = {
-            keyboard.object_id: (keyboard.anches_on, keyboard.fonds_on)
-            for keyboard in current.keyboards
-        }
-        for keyboard in state.keyboards:
-            keyboard.anches_on, keyboard.fonds_on = switches.get(
-                keyboard.object_id, (True, True)
-            )
-        state.general_anches_on = current.general_anches_on
-        state.general_fonds_on = current.general_fonds_on
+        switches = {keyboard.object_id: keyboard for keyboard in current.keyboards}
+        for kind in GROUP_KINDS:
+            setattr(state, f"general_{kind}_on", getattr(current, f"general_{kind}_on"))
+            for keyboard in state.keyboards:
+                old = switches.get(keyboard.object_id)
+                setattr(keyboard, f"{kind}_on",
+                        True if old is None else getattr(old, f"{kind}_on"))
+        state.refresh_cancellations()
         received = {
             item.object_id
             for item in (*current.swells, *current.general_swells,

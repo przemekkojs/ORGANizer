@@ -81,7 +81,7 @@ class CombinationManager:
             voice.crescendo_enabled = False
         for key, enabled in coupler_states.items():
             coupler = couplers[key]
-            if coupler.is_enabled != bool(enabled) and request(
+            if not coupler.cancelled and coupler.is_enabled != bool(enabled) and request(
                 midi_control_id("coupler", *key),
                 int(bool(enabled)),
                 int(coupler.is_enabled),

@@ -88,7 +88,7 @@ class OrganOutput:
                 legacy_routes.add(
                     (source.device_id, destination.device_id, coupler.octave_shift)
                 )
-            if coupler.is_enabled:
+            if coupler.sounds:
                 route = (source.channel, destination.channel, coupler.octave_shift)
                 keyboard_couplers.append(
                     route if coupler.mode == "all" else (*route, coupler.mode)

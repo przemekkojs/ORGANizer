@@ -610,11 +610,11 @@ class MidiService(QObject):
         for coupler in self.organ_service.state.couplers:
             self._engine_adapter.send_state(
                 midi_control_id("coupler", *coupler.key),
-                int(coupler.is_enabled),
+                int(coupler.sounds),
             )
         # Fonds/Anches switches (default ON, runtime only) reach only devices
         # assigned to them; an unassigned switch has no route and is skipped.
-        for kind in ("anches", "fonds"):
+        for kind in ("anches", "fonds", "couplers", "octaves"):
             for scope in (
                 GENERAL_SCOPE,
                 *(keyboard.object_id for keyboard in self.organ_service.state.keyboards),

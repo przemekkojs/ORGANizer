@@ -298,6 +298,7 @@ class KeyboardManager:
             )
         elif (
             coupler.enabled != enabled
+            and not coupler.cancelled  # silenced: the hand state is model-only
             and coupler.general_enabled is None
             and coupler.is_enabled != enabled
             and self._ctx.host._request_change(
@@ -415,4 +416,5 @@ class KeyboardManager:
                         )
                     )
         self._ctx.state.couplers = couplers
+        self._ctx.state.refresh_cancellations()
         self._ctx.host._sync_general_routes()

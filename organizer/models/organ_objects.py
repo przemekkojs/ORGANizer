@@ -81,6 +81,9 @@ class OrganKeyboard:
     # Runtime only (never persisted): group switches, ON = group sounds.
     anches_on: bool = field(default=True, compare=False)
     fonds_on: bool = field(default=True, compare=False)
+    # Runtime only: OFF silences the couplers heard when playing this keyboard.
+    couplers_on: bool = field(default=True, compare=False)
+    octaves_on: bool = field(default=True, compare=False)
 
     def placement(self) -> Placement:
         pedal = self.keyboard_type == "Pedal"
@@ -298,6 +301,20 @@ class Coupler:
     destination_slot: int = 0
     general_enabled: bool | None = field(default=None, repr=False, compare=False)
     mode: str = "all"  # or "bass" / "melody": the lowest / highest held key
+    # Runtime only: silenced by a Couplers or Octaves switch.
+    cancelled: bool = field(default=False, repr=False, compare=False)
+
+    @property
+    def switch_kind(self) -> str | None:
+        """The switch that silences it; a keyboard's own unison has none."""
+        if self.octave_shift:
+            return "octaves"
+        return None if self.source_id == self.destination_id else "couplers"
+
+    @property
+    def sounds(self) -> bool:
+        """What reaches the host and the routing; ``is_enabled`` is its state."""
+        return self.is_enabled and not self.cancelled
 
     @property
     def route(self) -> tuple[str, str, int]:
@@ -428,6 +445,8 @@ class OrganState:
     general_mixture_off: bool = False
     general_anches_on: bool = field(default=True, compare=False)
     general_fonds_on: bool = field(default=True, compare=False)
+    general_couplers_on: bool = field(default=True, compare=False)
+    general_octaves_on: bool = field(default=True, compare=False)
     # One per keyboard, keyed by keyboard id (see ensure_tremolos).
     tremolos: dict[str, Tremolo] = field(default_factory=dict)
 
@@ -477,6 +496,14 @@ class OrganState:
                     cancelled.add(voice_id)
         for voice_id, voice in self.voices.items():
             voice.cancelled = voice_id in cancelled
+        keyboards = {k.object_id: k for k in self.keyboards}
+        for coupler in self.couplers:
+            kind = coupler.switch_kind
+            played = keyboards.get(coupler.destination_id)
+            coupler.cancelled = kind is not None and not (
+                getattr(self, f"general_{kind}_on")
+                and (played is None or getattr(played, f"{kind}_on"))
+            )
 
     def to_dict(self) -> dict[str, Any]:
         result = {

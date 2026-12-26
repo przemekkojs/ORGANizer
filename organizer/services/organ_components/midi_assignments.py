@@ -237,7 +237,7 @@ class MidiAssignmentManager:
         return [
             midi_control_id("canceler", kind, scope)
             for scope in scopes
-            for kind in ("reed", "mixture", "anches", "fonds")
+            for kind in ("reed", "mixture", "anches", "fonds", "couplers", "octaves")
         ]
 
     def midi_control_states(self) -> dict[str, bool]:

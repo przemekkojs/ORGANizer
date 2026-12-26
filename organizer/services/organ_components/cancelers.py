@@ -14,7 +14,7 @@ from organizer.services.organ_components.context import OrganContext
 
 CANCELER_KINDS = ("reed", "mixture")
 GENERAL_SCOPE = "general"
-GROUP_KINDS = ("anches", "fonds")
+GROUP_KINDS = ("anches", "fonds", "couplers", "octaves")
 
 
 class CancelerManager:
@@ -117,6 +117,10 @@ class CancelerManager:
             voice_id: (voice.is_enabled, (voice.cancelled, voice.locked))
             for voice_id, voice in self._ctx.state.voices.items()
         }
+        couplers = {
+            coupler.key: (coupler.sounds, coupler.cancelled)
+            for coupler in self._ctx.state.couplers
+        }
         mutate()
         state = self._ctx.state
         state.refresh_cancellations()
@@ -128,4 +132,10 @@ class CancelerManager:
                     continue
                 if voice.is_enabled != old[0] and (voice.cancelled, voice.locked) != old[1]:
                     send_host(midi_control_id("voice", voice_id), int(voice.is_enabled))
+            for coupler in state.couplers:
+                old = couplers.get(coupler.key)
+                if old is None:
+                    continue
+                if coupler.sounds != old[0] and coupler.cancelled != old[1]:
+                    send_host(midi_control_id("coupler", *coupler.key), int(coupler.sounds))
         self._ctx.host.save()

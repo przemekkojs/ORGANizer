@@ -216,6 +216,8 @@ def build_routes(
             ("mixture", "Mixtures off"),
             ("anches", "Anches"),
             ("fonds", "Fonds"),
+            ("couplers", "Couplers"),
+            ("octaves", "Octaves"),
         ):
             control_id = midi_control_id("canceler", kind, scope)
             canceler_ids.add(control_id)
