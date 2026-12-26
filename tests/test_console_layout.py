@@ -342,6 +342,23 @@ def test_coupler_cells():
     assert coupler_cells([3, 1], 2) == [(0, 0), (0, 1), (1, 0), (3, 0)]
 
 
+def test_coupler_cells_wrap_whole_groups_into_aligned_group_columns():
+    from organizer.ui.console_layout import coupler_cells
+
+    # 12 columns: unison|super over sub|bass-melody, one skipped column.
+    cells = coupler_cells([3, 3, 3, 4], 12)
+    assert [r for r, _c in cells] == [0] * 6 + [2] * 7
+    assert [c for _r, c in cells] == [0, 1, 2, 4, 5, 6, 0, 1, 2, 4, 5, 6, 7]
+    # Too narrow for two group columns: one group per line.
+    assert {r for r, _c in coupler_cells([3, 3, 3, 4], 6)} == {0, 2, 4, 6}
+
+
+def test_coupler_height_of_two_group_columns():
+    from organizer.ui.console_layout import coupler_height
+
+    assert coupler_height([[3, 3, 3, 4]], 12, 60, 4, 12) == 2 * 60 + 2 * 4
+
+
 def test_coupler_height_counts_group_gaps():
     from organizer.ui.console_layout import coupler_height
 

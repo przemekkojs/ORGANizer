@@ -136,43 +136,58 @@ def stack_height(sizes: Sizes, columns: int, h: int, gap: int,
     return rows * h + (rows - parts) * gap + (parts - 1) * section_gap
 
 
+def coupler_lines(groups: Sequence[int],
+                  columns: int) -> tuple[list[list[int]], list[int]]:
+    """Lines of whole groups of one coupler block, and the tile width of each
+    group column.
+
+    As many groups side by side as fit ``columns`` tiles, with every group
+    column except the last holding groups of one size, so the lines align
+    (four groups make two columns before they make one).
+    """
+    sizes = [n for n in groups if n > 0]
+    for per_line in range(len(sizes), 1, -1):
+        lines = [sizes[i:i + per_line] for i in range(0, len(sizes), per_line)]
+        slots = [max(line[j] for line in lines if j < len(line))
+                 for j in range(per_line)]
+        aligned = all(line[j] == slots[j]
+                      for line in lines for j in range(min(len(line), per_line - 1)))
+        if aligned and sum(slots) <= columns:
+            return lines, slots
+    return [[n] for n in sizes], [min(max(sizes), columns)] if sizes else []
+
+
 def coupler_cells(groups: Sequence[int], columns: int) -> list[tuple[int, int]]:
     """Grid cell of every toggle of one coupler block (unison, super, sub,
-    bass/melody). All on one row: a column is skipped between two groups.
-    Wrapped: each group starts a row and a row is skipped between groups."""
+    bass/melody), laid out by ``coupler_lines``: a column is skipped between
+    two group columns and a row between two lines. A group wider than
+    ``columns`` wraps within its line."""
     columns = max(columns, 1)
+    lines, slots = coupler_lines(groups, columns)
     cells: list[tuple[int, int]] = []
-    row = column = 0
-    one_row = sum(groups) <= columns
-    for size in (n for n in groups if n > 0):
-        if cells:
-            if one_row:
-                column += 1
-            else:
-                row, column = cells[-1][0] + 2, 0
-        for index in range(size):
-            if one_row:
-                cells.append((0, column))
-                column += 1
-            else:
-                cells.append((row + index // columns, index % columns))
+    row = 0
+    for line in lines:
+        for slot, size in enumerate(line):
+            offset = sum(slots[:slot]) + slot
+            cells.extend((row + index // columns, offset + index % columns)
+                         for index in range(size))
+        row = cells[-1][0] + 2
     return cells
 
 
 def coupler_height(blocks: Sequence[Sizes], columns: int, h: int, gap: int,
                    section_gap: int) -> int:
     """Pixel height of the coupler blocks, stacked with ``section_gap``; a
-    skipped row inside a wrapped block adds one more ``gap``."""
+    skipped row between two lines of a block adds one more ``gap``."""
     heights = []
     for block in blocks:
         groups = sub_group_sizes(block)
         if not groups or columns <= 0:
             continue
-        if sum(groups) <= columns:
-            heights.append(h)
-            continue
-        rows = sum(-(-n // columns) for n in groups)
-        heights.append(rows * h + (rows - 1) * gap + (len(groups) - 1) * gap)
+        lines, _slots = coupler_lines(groups, columns)
+        # A line of several groups always fits one row.
+        rows = sum(-(-max(line) // columns) for line in lines)
+        heights.append(rows * h + (rows - 1) * gap + (len(lines) - 1) * gap)
     if not heights:
         return 0
     return sum(heights) + (len(heights) - 1) * section_gap
