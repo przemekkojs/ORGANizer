@@ -92,7 +92,9 @@ class ChangeRequestManager:
         if kind == "coupler":
             key = tuple(parts)
             coupler = next((c for c in state.couplers if c.key == key), None)
-            return None if coupler is None else int(coupler.is_enabled)
+            if coupler is None or coupler.cancelled:  # held Off by C or O
+                return None
+            return int(coupler.is_enabled)
         if kind == "controller-value":
             try:
                 return self._ctx.host._controller(parts[0], parts[1]).value

@@ -301,3 +301,14 @@ def test_switching_releases_and_restores_held_keys(tmp_path, kind, name, shift):
         assert sounding() == set()
     finally:
         midi.shutdown()
+
+
+def test_flushing_suppressed_couplers_sends_nothing_for_silenced_ones(tmp_path):
+    organ, engine = _setup(tmp_path)
+    coupler = _find(organ, "II/I")
+    coupler.enabled = False
+    organ.suppress("couplers")
+    organ.set_coupler_silently(*coupler.route, True)
+    organ.set_group("couplers", "general", False)
+    assert organ.flush_suppressed("couplers") == []
+    assert engine.requests == []
