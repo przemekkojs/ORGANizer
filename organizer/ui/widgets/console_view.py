@@ -39,6 +39,7 @@ from organizer.ui.render_scope import Panel
 from organizer.ui.console_layout import (
     GROUP_MIN_WIDTH,
     coupler_cells,
+    MIN_DIGIT_SIDE,
     digit_square_side,
     side_block_width,
     group_reserve_columns,
@@ -443,7 +444,7 @@ class ConsoleView(QWidget):
             ), 2, column)
 
         row = QWidget()
-        row_layout = QHBoxLayout(row)
+        row_layout = QGridLayout(row)
         row_layout.setContentsMargins(0, 0, 0, 0)
         row_layout.setSpacing(GAP * 3)
         inner = []
@@ -465,7 +466,7 @@ class ConsoleView(QWidget):
                                    (inner[1], None),
                                    (inner[2], Qt.AlignmentFlag.AlignLeft)):
             if alignment is None:
-                row_layout.addWidget(content, 0, Qt.AlignmentFlag.AlignTop)
+                self._console_comb_middle = content
                 continue
             holder = QWidget()
             holder.setFixedWidth(side)
@@ -474,10 +475,33 @@ class ConsoleView(QWidget):
             holder_layout.setContentsMargins(0, 0, 0, 0)
             holder_layout.addWidget(
                 content, 0, alignment | Qt.AlignmentFlag.AlignTop)
-            row_layout.addWidget(holder, 0, Qt.AlignmentFlag.AlignTop)
+        self._console_comb_row = row_layout
+        self._console_comb_stacked: bool | None = None
+        self._console_place_combinations(stacked=False)
         _centered(layout, row)
         self._console_update_combination_display()
         return box
+
+    def _console_place_combinations(self, stacked: bool) -> None:
+        """One row: digits | number | steps. When that does not fit, the
+        number and its buttons go above the digits and the steps."""
+        if stacked == self._console_comb_stacked:
+            return
+        self._console_comb_stacked = stacked
+        grid = self._console_comb_row
+        digits, steps = self._console_side_holders
+        middle = self._console_comb_middle
+        for widget in (digits, middle, steps):
+            grid.removeWidget(widget)
+        top = Qt.AlignmentFlag.AlignTop
+        if stacked:
+            grid.addWidget(middle, 0, 0, 1, 2,
+                           top | Qt.AlignmentFlag.AlignHCenter)
+            grid.addWidget(digits, 1, 0, top)
+            grid.addWidget(steps, 1, 1, top)
+        else:
+            for column, widget in enumerate((digits, middle, steps)):
+                grid.addWidget(widget, 0, column, top)
 
     def _console_update_combination_display(self) -> None:
         if getattr(self, "console_comb_number", None) is None:
@@ -868,16 +892,29 @@ class ConsoleView(QWidget):
 
     # ----------------------------------------------------------------- sizing
     def _console_scale_digits(self, width: int) -> None:
-        """Shrink the Combinations digit squares to the width of the page."""
+        """Shrink the Combinations digit squares to the width of the page,
+        and stack the panel when even the smallest do not fit in one row."""
         block_height, bar_width, steps_width = self._console_comb_sizes
-        # What one side holder may take: the row has two gaps of 3 * GAP.
-        available = (width - CONSOLE_MARGIN - bar_width - 6 * GAP) // 2
+        smallest = side_block_width(
+            10 * MIN_DIGIT_SIDE + 9 * GAP, steps_width)
+        stacked = width - CONSOLE_MARGIN < 2 * smallest + bar_width + 6 * GAP
+        self._console_place_combinations(stacked)
+        # What one side holder may take: the row has two gaps of 3 * GAP;
+        # stacked, the digits share their row with the steps only.
+        available = (
+            width - CONSOLE_MARGIN - steps_width - 3 * GAP if stacked
+            else (width - CONSOLE_MARGIN - bar_width - 6 * GAP) // 2
+        )
         side = digit_square_side(
             block_height, min(available, SPREAD_MAX_WIDTH // 2), GAP)
         for square in self._console_digit_buttons:
             square.setFixedSize(side, side)
-        holder_width = side_block_width(10 * side + 9 * GAP, steps_width)
-        for holder in self._console_side_holders:
+        digits_width = 10 * side + 9 * GAP
+        widths = (
+            (digits_width, steps_width) if stacked
+            else (side_block_width(digits_width, steps_width),) * 2
+        )
+        for holder, holder_width in zip(self._console_side_holders, widths):
             holder.setFixedWidth(holder_width)
 
     def _console_apply_scale(self) -> None:
@@ -890,7 +927,10 @@ class ConsoleView(QWidget):
             viewport.height(),
             self._console_group_counts,
             self._console_coupler_counts,
-            self._console_fixed_height,
+            # Stacked, the Combinations panel has a second row of its height.
+            self._console_fixed_height + (
+                self._console_comb_sizes[0] + GAP * 3
+                if self._console_comb_stacked else 0),
             GAP,
             self._console_general_count,
             GROUP_GAP,

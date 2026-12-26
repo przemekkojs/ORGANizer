@@ -5,7 +5,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QGroupBox, QPushButton  # noqa: E402
+from PySide6.QtWidgets import QApplication, QGroupBox, QPushButton, QWidget  # noqa: E402
 
 from organizer.models import midi_control_id  # noqa: E402
 from organizer.ui.console_layout import digit_square_side  # noqa: E402
@@ -209,3 +209,45 @@ def test_digits_shrink_so_the_console_fits(env, width, low, high):
     button = window.console_page.findChild(QPushButton, "concert-mode")
     right = button.mapTo(window.console_page, button.rect().topRight()).x()
     assert right < window.console_page.width()
+
+
+@pytest.mark.parametrize("width", [640, 800, 960, 1600])
+def test_narrow_second_window_keeps_the_whole_panel_visible(env, width):
+    window = env[0]
+    window._set_second_console(True)
+    second = window.second_console
+    view = second.view
+    second.resize(width, 800)
+    _settle()
+    scroll = view._console_scroll
+    assert scroll.widget().width() <= scroll.viewport().width()
+    box = view.findChildren(QGroupBox, "console-combinations")[-1]
+
+    def place(widget):
+        point = widget.mapTo(box, widget.rect().topLeft())
+        return point.x(), point.y()
+
+    number = view.findChildren(QWidget, "console-comb-number")[-1]
+    digit = view.findChildren(QPushButton, "console-comb-digit-0")[-1]
+    plus = view.findChildren(QPushButton, "console-comb-next")[-1]
+    for widget in (number, digit, plus,
+                   view.findChildren(QPushButton, "console-comb-truncate-0")[-1]):
+        assert 0 <= place(widget)[0]
+        assert place(widget)[0] + widget.width() <= box.width()
+    if width < 960 + 1:  # too narrow for one row: the number goes on top
+        assert place(number)[1] + number.height() <= place(digit)[1]
+        assert place(number)[1] + number.height() <= place(plus)[1]
+    else:
+        assert place(digit)[0] < place(number)[0] < place(plus)[0]
+
+
+def test_panel_returns_to_one_row_when_widened(env):
+    window = env[0]
+    window.resize(800, 800)
+    _settle()
+    window.resize(1500, 900)
+    _settle()
+    number = window.console_comb_number
+    digit = _button(window, "console-comb-digit-0")
+    assert _x(window, digit) < _x(window, number)
+    assert _y(window, digit) < _y(window, number) + number.height()
