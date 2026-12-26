@@ -250,9 +250,9 @@ def test_coupler_grid_uses_plan_columns(tmp_path):
         blocks = window._console_coupler_blocks
         # No per-row cap in a wide window: the largest block fits one row.
         assert columns == max(len(items) for _, items in blocks)
-        for grid, items in blocks:
+        for (grid, items), groups in zip(blocks, window._console_coupler_counts):
             positions = [grid.getItemPosition(grid.indexOf(t))[:2] for t in items]
-            assert positions == [(i // columns, i % columns) for i in range(len(items))]
+            assert positions == coupler_cells(groups, columns)
         for toggle in couplers:
             assert toggle.height() == round(toggle.width() * 2 / 3)
     finally:
