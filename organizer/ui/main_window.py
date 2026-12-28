@@ -788,6 +788,10 @@ class MainWindow(
                 == control_id
             ]
             self._sync_controller_values(changed)
+        elif kind in {"piston", "general-coupler"}:
+            # GC changes only what sounds: the internal routes follow it.
+            self.midi_service.sync_couplers()
+            self._refresh(*self._control_panels(control_id))
         elif kind in {"general", "controller-active"}:
             self._refresh(*self._control_panels(control_id))
         elif kind == "canceler":
@@ -829,6 +833,8 @@ class MainWindow(
                         self._sync_cancelers()
                 elif result[0]:
                     changed = True
+                    if control_id.startswith("general-coupler:"):
+                        self.midi_service.sync_couplers()
                     panels.update(self._control_panels(control_id))
         if changed:
             self._sync_crescendo_outputs(before)
@@ -842,7 +848,10 @@ class MainWindow(
             # Registers voice rows / coupler grid (coupler 'Crescendo'/
             # 'General' boxes).
             return (Panel.VOICES,)
-        if kind == "general":
+        if kind == "general-coupler":
+            # The Pistons card; register switches show no GC state.
+            return (Panel.GENERALS,)
+        if kind in {"general", "piston"}:
             # Active General in the matrix; Registers coupler 'General' boxes.
             return (Panel.GENERALS, Panel.VOICES)
         if kind == "controller-active":

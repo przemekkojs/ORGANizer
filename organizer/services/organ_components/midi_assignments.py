@@ -10,6 +10,8 @@ from midi.switches import (
     NRPN_MSB_CC,
 )
 from organizer.models import (
+    PISTONS,
+    playing_aid_controls,
     MidiControlAssignment,
     combination_controls,
     divisional_controls,
@@ -160,6 +162,15 @@ class MidiAssignmentManager:
             if control_id == midi_control_id("general", general.general_id):
                 return self._ctx.host.set_general_active(general.general_id, enabled)
 
+        for name in PISTONS:
+            if control_id == midi_control_id("piston", name):
+                return self._ctx.host.set_piston(name, enabled)
+        if control_id == midi_control_id("general-coupler"):
+            previous = self._ctx.host.general_coupler_on
+            if previous != enabled:
+                self._ctx.host.set_general_coupler(enabled)
+            return previous != enabled
+
         controllers = [
             ("Crescendo", self._ctx.state.crescendo),
             *(("Swell", item) for item in self._ctx.state.swells),
@@ -223,6 +234,7 @@ class MidiAssignmentManager:
         control_ids.update(self._canceler_ids())
         control_ids.update(self._tremolo_ids())
         control_ids.update(combination_controls())
+        control_ids.update(playing_aid_controls())
         control_ids.update(divisional_controls(self._ctx.state))
         return control_ids
 
@@ -268,6 +280,11 @@ class MidiAssignmentManager:
             )
             if controller is not None
         )
+        states.update(
+            (midi_control_id("piston", name), self._ctx.host.active_piston == name)
+            for name in PISTONS
+        )
+        states[midi_control_id("general-coupler")] = self._ctx.host.general_coupler_on
         for control_id in self._canceler_ids():
             _, _, rest = control_id.partition(":")
             kind, scope = json.loads(rest)

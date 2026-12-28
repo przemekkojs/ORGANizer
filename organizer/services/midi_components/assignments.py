@@ -59,6 +59,8 @@ ENGINE_APPLIED_KINDS = frozenset(
         "controller-active",
         "controller-value",
         "canceler",
+        "piston",
+        "general-coupler",
     }
 )
 

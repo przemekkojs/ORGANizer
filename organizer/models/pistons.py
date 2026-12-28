@@ -6,7 +6,13 @@ Couplers: the pyramid and every keyboard's own unison; TT adds the octaves.
 Tremolos are not part of a piston.
 """
 from organizer.models.manual_order import pyramid_keys
-from organizer.models.organ_objects import OrganState, RegisterGeneral, Voice
+from organizer.models.organ_objects import (
+    OrganState,
+    RegisterGeneral,
+    Voice,
+    midi_control_id,
+    random_control_id,
+)
 from organizer.models.voice_types import VoiceType, footage_value
 
 PISTONS = ("mp", "mf", "f", "ff", "tt", "rt")
@@ -25,6 +31,18 @@ def piston_name(general_id: str | None) -> str | None:
     if general_id is None or not general_id.startswith(_PREFIX):
         return None
     return general_id[len(_PREFIX):]
+
+
+def playing_aid_controls() -> dict[str, str]:
+    """Ordered {control_id: display name} of the pistons, the General Coupler
+    and Random Voices."""
+    controls = {
+        midi_control_id("piston", name): f"Piston: {name.upper()}"
+        for name in PISTONS
+    }
+    controls[midi_control_id("general-coupler")] = "General Coupler"
+    controls[random_control_id()] = "Random voices"
+    return controls
 
 
 def _draws(name: str, voice: Voice, pedal: bool) -> bool:

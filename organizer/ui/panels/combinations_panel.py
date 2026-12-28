@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 from organizer.ui.render_scope import Panel
 from organizer.ui.dialogs.messages import ask_text
 from organizer.models import (
+    random_control_id,
     COMBINATION_SET_CONTROL_ID,
     combination_controls,
     midi_control_id,
@@ -374,6 +375,21 @@ class CombinationsPanel:
         # One-shot feedback through the engine (request On, then Off).
         self.midi_service.pulse_control_output(control_id)
 
+    def _random_voices(self) -> None:
+        """RV: a random hand registration (the recall path)."""
+        organ = self.organ_service
+        if self._perform(organ.random_registration):
+            state = organ.state
+            self._mark_combination_modified()
+            self._sync_combination_toggles(
+                {voice_id: voice.enabled
+                 for voice_id, voice in state.voices.items()},
+                {coupler.key: coupler.enabled for coupler in state.couplers},
+            )
+            # Couplers went off and GC with them.
+            self.midi_service.sync_couplers()
+            self._refresh(Panel.GENERALS, Panel.VOICES)
+
     def _press_divisional(self, keyboard_id: str, index: int) -> None:
         """Set + piston stores into the selected number; else recall."""
         organ = self.organ_service
@@ -405,6 +421,10 @@ class CombinationsPanel:
             return True
         if control_id == COMBINATION_SET_CONTROL_ID:
             self.combination_set_checkbox.setChecked(enabled)
+            return True
+        if control_id == random_control_id():
+            if enabled:
+                self._random_voices()
             return True
         action = self._combination_actions.get(control_id)
         if action is None:

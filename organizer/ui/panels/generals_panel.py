@@ -3,9 +3,16 @@
 Mixed into MainWindow; methods operate on the window's state and
 widgets so they stay callable as ``MainWindow.<method>``."""
 
+import json
+
 from PySide6.QtWidgets import (
+    QGroupBox,
+    QHBoxLayout,
     QLabel,
+    QPushButton,
 )
+
+from organizer.models import piston_id, playing_aid_controls
 
 from organizer.ui.render_scope import Panel
 from organizer.ui.dialogs.messages import ask_text
@@ -55,6 +62,7 @@ class GeneralsPanel:
         )
         guidance.setWordWrap(True)
         self.generals_body.addWidget(guidance)
+        self.generals_body.addWidget(self._pistons_card())
         # The built-in sound engine makes registers available without the
         # host port (``registers_available``); older services only know the host.
         registers_available = getattr(
@@ -85,6 +93,52 @@ class GeneralsPanel:
         )
         self.generals_matrix = matrix
         self.generals_body.addWidget(matrix)
+
+    def _pistons_card(self) -> QGroupBox:
+        """The fixed pistons, GC and RV: press them and assign MIDI to them."""
+        organ = self.organ_service
+        card = QGroupBox("Pistons")
+        card.setObjectName("pistons")
+        row = QHBoxLayout(card)
+        for control_id, label in playing_aid_controls().items():
+            kind, _, rest = control_id.partition(":")
+            name = (json.loads(rest)[0] if kind == "piston"
+                    else "gc" if kind == "general-coupler" else "rv")
+            button = QPushButton(name.upper())
+            button.setObjectName(f"piston-assign-{name}")
+            button.setToolTip(label)
+            if kind == "piston":
+                button.setCheckable(True)
+                button.setChecked(organ.active_piston == name)
+                button.clicked.connect(
+                    lambda _checked=False, piston=name: self._trigger_piston(piston))
+            elif kind == "general-coupler":
+                button.setCheckable(True)
+                button.setChecked(organ.general_coupler_on)
+                button.clicked.connect(
+                    lambda _checked=False: self._toggle_general_coupler())
+            else:
+                button.clicked.connect(
+                    lambda _checked=False, cid=control_id: (
+                        self._random_voices(),
+                        self.midi_service.pulse_control_output(cid),
+                    ))
+            self._make_midi_assignable(button, control_id, label)
+            row.addWidget(button)
+        row.addStretch(1)
+        return card
+
+    def _trigger_piston(self, name: str) -> None:
+        organ = self.organ_service
+        self._trigger_general(piston_id(name), organ.active_piston != name)
+        self.midi_service.sync_couplers()
+
+    def _toggle_general_coupler(self) -> None:
+        organ = self.organ_service
+        self._perform(
+            lambda: organ.set_general_coupler(not organ.general_coupler_on))
+        self.midi_service.sync_couplers()
+        self._refresh(Panel.GENERALS)
 
     def _add_general(self) -> None:
         name, accepted = ask_text(

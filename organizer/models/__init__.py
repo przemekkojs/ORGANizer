@@ -29,6 +29,7 @@ from organizer.models.organ_objects import (
     Divisional,
     divisional_controls,
     is_button_control,
+    random_control_id,
     midi_control_id,
 )
 from organizer.models.keyboard_inputs import (
@@ -45,6 +46,7 @@ from organizer.models.pistons import (
     piston_id,
     piston_name,
     piston_registration,
+    playing_aid_controls,
 )
 from organizer.models.sample_ref import SampleVoiceRef, read_sample_ref
 from organizer.models.voice_types import (
@@ -82,6 +84,7 @@ __all__ = [
     "piston_id",
     "piston_name",
     "piston_registration",
+    "playing_aid_controls",
     "KeyboardInput",
     "effective_inputs",
     "input_device_ids",
@@ -103,5 +106,6 @@ __all__ = [
     "Divisional",
     "divisional_controls",
     "is_button_control",
+    "random_control_id",
     "midi_control_id",
 ]

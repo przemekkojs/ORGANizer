@@ -689,6 +689,10 @@ class OrganService:
             self._controllers.set_value(parts[0], parts[1], value, confirmed=True)
         elif kind == "general":
             self._generals.set_general_active(parts[0], bool(value), confirmed=True)
+        elif kind == "piston":
+            self.set_piston(parts[0], bool(value), confirmed=True)
+        elif kind == "general-coupler":
+            self.set_general_coupler(bool(value), confirmed=True)
         elif kind == "canceler":
             self._cancelers.set_canceler(
                 parts[0], parts[1], bool(value), confirmed=True
@@ -697,7 +701,7 @@ class OrganService:
             self._controllers.update_controller(
                 parts[0], parts[1], active=bool(value), confirmed=True
             )
-        # combination buttons are one-shot feedback: nothing to apply
+        # combination buttons and Random are one-shot: nothing to apply here
 
     def flush_effective_changes(self, previous: tuple[dict, ...]) -> list[str]:
         """Request effective voice/coupler differences the model already holds
