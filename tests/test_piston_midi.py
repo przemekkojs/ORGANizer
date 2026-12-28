@@ -11,6 +11,7 @@ from organizer.models import (  # noqa: E402
     random_control_id,
 )
 from organizer.ui.main_window import MainWindow  # noqa: E402
+from tests.fakes import wait_until  # noqa: E402
 from tests.test_midi_assignments import _controller_setup, _settle  # noqa: E402
 
 PISTON = midi_control_id("piston", "tt")
@@ -28,6 +29,9 @@ def _setup(tmp_path, **kwargs):
         setup.organ.set_midi_assignment(
             control_id, MidiControlAssignment(3, note, ["controller-a"]))
     setup.connect()
+    # The app builds the engine routes on every refresh; the harness does not.
+    setup.midi.refresh_engine_routes()
+    _settle(setup.app, 0.1)  # a press right after connect can be lost
 
     def fire(message):
         setup.devices["a"].input_endpoint._port.fire(message)
@@ -90,11 +94,11 @@ def test_the_replaced_piston_is_switched_off_on_its_device(tmp_path):
     setup = _setup(tmp_path)
     try:
         setup.fire([0x92, 61, 100])
-        assert setup.organ.active_piston == "tt"
+        assert wait_until(lambda: setup.organ.active_piston == "tt")
         setup.organ.trigger_general(setup.general.general_id)
-        _settle(setup.app)
         assert setup.organ.active_piston is None
-        assert [0x82, 61, 0] in setup.devices["a"].output_endpoint._port.sent
+        sent = setup.devices["a"].output_endpoint._port.sent
+        assert wait_until(lambda: [0x82, 61, 0] in sent)
     finally:
         setup.midi.shutdown()
 
