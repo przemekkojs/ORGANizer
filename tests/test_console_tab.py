@@ -685,7 +685,7 @@ def test_console_group_row_has_four_letter_tiles_without_dots(canceler_env):
     great = organ.state.keyboards[0]
     row = page.findChild(QWidget, f"console-cancelers-{great.object_id}")
     tiles = row.findChildren(GroupSwitchTile)
-    assert [t.text() for t in tiles] == ["R", "M", "A", "F", "C", "O"]
+    assert [t.text() for t in tiles] == ["R", "M", "A", "F", "C", "O", "S"]
     assert not row.findChildren(ConsoleToggle)
     general = page.findChild(QWidget, "console-cancelers-general-row")
     assert [t.text() for t in general.findChildren(GroupSwitchTile)] == [
@@ -748,7 +748,7 @@ def test_reed_lamp_ignores_group_switches_and_follows_the_r_canceler(tmp_path):
 
 
 def test_one_voice_groups_fit_their_canceler_rows_side_by_side(tmp_path):
-    # Every keyboard group is headed by a row of six 30px switches (200 px),
+    # Every keyboard group is headed by a row of seven 30px switches (246 px),
     # so a group with one register must still be planned that wide: groups must not
     # overlap or run past the viewport in a narrow window.
     names = ["Great", "Swell", "Choir", "Solo", "Echo"]
@@ -760,7 +760,7 @@ def test_one_voice_groups_fit_their_canceler_rows_side_by_side(tmp_path):
 
     window, organ, midi = make_window(tmp_path, populate)
     try:
-        window.resize(1150, 2600)  # 5 keyboards: 55 couplers
+        window.resize(1400, 2600)  # 5 keyboards: 55 couplers
         window.show()
         show_console(window)
         QApplication.processEvents()
@@ -780,7 +780,7 @@ def test_one_voice_groups_fit_their_canceler_rows_side_by_side(tmp_path):
         ]
         for row in rows:
             tiles = row.findChildren(GroupSwitchTile)
-            assert len(tiles) == 6
+            assert len(tiles) == 7
             assert all(t.width() == 30 and t.height() == 30 for t in tiles)
         spans = sorted(
             (g.mapTo(window.console_page, QPoint(0, 0)).x(), g.width())
@@ -1116,7 +1116,7 @@ def test_only_coupler_switches_resync_routes(tmp_path, kind, resyncs):
 
 
 @pytest.mark.parametrize("size", list(ButtonSize))
-def test_console_six_tiles_stay_inside_a_one_register_group(tmp_path, size):
+def test_console_switch_tiles_stay_inside_a_one_register_group(tmp_path, size):
     def populate(organ):
         great = organ.add_keyboard("Great", "Manual", "great")
         organ.add_voice(great.object_id, "Gamba", VoiceType.STRING, "8")
@@ -1131,7 +1131,7 @@ def test_console_six_tiles_stay_inside_a_one_register_group(tmp_path, size):
         QApplication.processEvents()
         group = toggles(window, f"group-{organ.state.keyboards[0].object_id}")[0]
         tiles = group.findChildren(GroupSwitchTile)
-        assert len(tiles) == 6
+        assert len(tiles) == 7
         for tile in tiles:
             right = tile.mapTo(group, tile.rect().topRight()).x()
             assert right < group.width()

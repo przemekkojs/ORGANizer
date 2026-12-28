@@ -153,13 +153,13 @@ def _group_width(columns, minimum, w, gap):
     return slots * w + (slots - 1) * gap
 
 
-def test_six_switch_tiles_fit_the_group_minimum_width():
+def test_seven_switch_tiles_fit_the_group_minimum_width():
     from organizer.ui.console_layout import GROUP_MIN_WIDTH, HEADER_MIN_WIDTH
 
-    # R M A F C O: six 30x30 tiles at the Console's 4 px gap.
-    assert (SWITCH_SIZE, SWITCH_COUNT, SWITCH_RESERVE_COLUMNS) == (30, 6, 2)
-    row = SWITCH_COUNT * SWITCH_SIZE + (SWITCH_COUNT - 1) * 4
-    assert GROUP_MIN_WIDTH == max(row, HEADER_MIN_WIDTH) == 200
+    # R M A F C O and S: seven 30x30 tiles at the Console's 4 px gap, S apart.
+    assert (SWITCH_SIZE, SWITCH_COUNT, SWITCH_RESERVE_COLUMNS) == (30, 7, 2)
+    row = SWITCH_COUNT * SWITCH_SIZE + (SWITCH_COUNT - 1) * 4 + 12
+    assert GROUP_MIN_WIDTH == max(row, HEADER_MIN_WIDTH) == 246
 
 
 def test_switch_row_reserves_two_columns_per_group():
@@ -328,7 +328,7 @@ def test_fit_respects_min_group_width():
                    min_group_columns=2).scroll
     assert fit(narrow, 600, *args[:2], args[2], 4, 0, 12,
                min_group_columns=2, min_group_width=GROUP_MIN_WIDTH).scroll
-    wide = 4 * 200 + 3 * 12
+    wide = 4 * 246 + 3 * 12
     plan = fit(wide, 600, *args[:2], args[2], 4, 0, 12,
                min_group_columns=2, min_group_width=GROUP_MIN_WIDTH)
     assert not plan.scroll

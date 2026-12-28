@@ -47,6 +47,7 @@ from organizer.models.pistons import (
     piston_name,
     piston_registration,
     playing_aid_controls,
+    sostenuto_controls,
 )
 from organizer.models.sample_ref import SampleVoiceRef, read_sample_ref
 from organizer.models.voice_types import (
@@ -85,6 +86,7 @@ __all__ = [
     "piston_name",
     "piston_registration",
     "playing_aid_controls",
+    "sostenuto_controls",
     "KeyboardInput",
     "effective_inputs",
     "input_device_ids",

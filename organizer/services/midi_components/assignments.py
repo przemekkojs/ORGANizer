@@ -61,6 +61,7 @@ ENGINE_APPLIED_KINDS = frozenset(
         "canceler",
         "piston",
         "general-coupler",
+        "sostenuto",
     }
 )
 

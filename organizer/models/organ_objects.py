@@ -82,6 +82,7 @@ class OrganKeyboard:
     inputs: list[KeyboardInput] = field(default_factory=list)
     # Runtime only (never persisted): group switches, ON = group sounds.
     anches_on: bool = field(default=True, compare=False)
+    sostenuto_on: bool = field(default=False, compare=False)  # runtime only
     fonds_on: bool = field(default=True, compare=False)
     # Runtime only: OFF silences the couplers heard when playing this keyboard.
     couplers_on: bool = field(default=True, compare=False)

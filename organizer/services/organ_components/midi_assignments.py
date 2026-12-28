@@ -12,6 +12,7 @@ from midi.switches import (
 from organizer.models import (
     PISTONS,
     playing_aid_controls,
+    sostenuto_controls,
     MidiControlAssignment,
     combination_controls,
     divisional_controls,
@@ -171,6 +172,13 @@ class MidiAssignmentManager:
                 self._ctx.host.set_general_coupler(enabled)
             return previous != enabled
 
+        for keyboard in self._ctx.state.keyboards:
+            if control_id == midi_control_id("sostenuto", keyboard.object_id):
+                previous = keyboard.sostenuto_on
+                if previous != enabled:
+                    self._ctx.host.set_sostenuto(keyboard.object_id, enabled)
+                return previous != enabled
+
         controllers = [
             ("Crescendo", self._ctx.state.crescendo),
             *(("Swell", item) for item in self._ctx.state.swells),
@@ -236,6 +244,7 @@ class MidiAssignmentManager:
         control_ids.update(combination_controls())
         control_ids.update(playing_aid_controls())
         control_ids.update(divisional_controls(self._ctx.state))
+        control_ids.update(sostenuto_controls(self._ctx.state))
         return control_ids
 
     def _tremolo_ids(self) -> list[str]:
@@ -285,6 +294,10 @@ class MidiAssignmentManager:
             for name in PISTONS
         )
         states[midi_control_id("general-coupler")] = self._ctx.host.general_coupler_on
+        states.update(
+            (midi_control_id("sostenuto", keyboard.object_id), keyboard.sostenuto_on)
+            for keyboard in self._ctx.state.keyboards
+        )
         for control_id in self._canceler_ids():
             _, _, rest = control_id.partition(":")
             kind, scope = json.loads(rest)

@@ -39,4 +39,5 @@ class PanicManager:
             tremolo.general_enabled = None
             tremolo.announced = False
         state.general_coupler_on = False
+        host.release_sostenuto()
         state.refresh_cancellations()

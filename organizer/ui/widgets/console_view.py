@@ -40,6 +40,7 @@ from organizer.ui.console_split import split_console
 from organizer.ui.render_scope import Panel
 from organizer.ui.console_layout import (
     GROUP_MIN_WIDTH,
+    SOSTENUTO_GAP,
     coupler_cells,
     MIN_DIGIT_SIDE,
     digit_square_side,
@@ -220,6 +221,7 @@ class ConsoleView(QWidget):
         self._console_header_sliders: dict[str, tuple] = {}
         self._console_coupler_toggles = {}
         self._console_canceler_toggles = {}
+        self._console_sostenuto_toggles: dict[str, GroupSwitchTile] = {}
         self._console_tremolo_toggles = {}
         # Per keyboard: its stacked (grid, toggles) sub-groups.
         self._console_voice_grids: list[
@@ -649,6 +651,16 @@ class ConsoleView(QWidget):
             )
             self._console_canceler_toggles[(kind, scope)] = toggle
             layout.addWidget(toggle)
+        if scope != "general":
+            # Sostenuto: set apart from the six canceller switches.
+            layout.addSpacing(SOSTENUTO_GAP)
+            sostenuto = GroupSwitchTile("S")
+            sostenuto.setObjectName(f"console-sostenuto-{scope}")
+            sostenuto.setToolTip("Sostenuto")
+            sostenuto.clicked_toggle.connect(
+                lambda item=scope: self._console_toggle_sostenuto(item))
+            self._console_sostenuto_toggles[scope] = sostenuto
+            layout.addWidget(sostenuto)
         layout.addStretch(1)
         return row
 
@@ -1088,6 +1100,10 @@ class ConsoleView(QWidget):
                 toggle.set_checked(self._window._switch_state(kind, scope))
             except ValueError:
                 pass
+        for keyboard in state.keyboards:
+            tile = self._console_sostenuto_toggles.get(keyboard.object_id)
+            if tile is not None:
+                tile.set_checked(keyboard.sostenuto_on)
         couplers = {c.key: c for c in state.couplers}
         for key, toggles in self._console_coupler_toggles.items():
             coupler = couplers.get(key)
@@ -1187,6 +1203,10 @@ class ConsoleView(QWidget):
     def _console_random(self) -> None:
         self._window._random_voices()
         self.midi_service.pulse_control_output(random_control_id())
+        self._window._console_refresh()
+
+    def _console_toggle_sostenuto(self, keyboard_id: str) -> None:
+        self._window._toggle_sostenuto(keyboard_id)
         self._window._console_refresh()
 
     def _console_hand_registration(self) -> None:

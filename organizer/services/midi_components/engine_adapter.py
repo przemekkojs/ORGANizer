@@ -43,6 +43,7 @@ from midi.constants import (
 from midi.messages import ControlKey
 from organizer.models import (
     playing_aid_controls,
+    sostenuto_controls,
     combination_controls,
     divisional_controls,
     midi_control_id,
@@ -208,6 +209,7 @@ def build_routes(
     assigned.extend(combination_controls().items())
     assigned.extend(playing_aid_controls().items())
     assigned.extend(divisional_controls(state).items())
+    assigned.extend(sostenuto_controls(state).items())
     # Cancelers silence voices toward the host: their routes never include it.
     canceler_ids = set()
     for scope, scope_label in [("general", "General")] + [

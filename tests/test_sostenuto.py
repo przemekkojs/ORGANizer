@@ -22,6 +22,7 @@ def _plain(rig, sostenuto=True):
     sync(midi)
     midi.sync_couplers_and_wait()
     if sostenuto:
+        keyboard.sostenuto_on = True  # the app sends it with the couplers
         midi.driver.set_sostenuto({keyboard.channel})
     return organ, midi, keyboard.channel
 

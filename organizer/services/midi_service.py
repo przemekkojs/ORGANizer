@@ -414,7 +414,7 @@ class MidiService(QObject):
     def rescan(self) -> None:
         if not self._begin_job("rescan"):
             return
-        self.note_inputs_reset.emit()  # devices are disconnected and reopened
+        self._reset_note_inputs()  # devices are disconnected and reopened
         self._feedback.reset_decoders()
         self._run_job("rescan", self._rescan)
 
@@ -550,7 +550,7 @@ class MidiService(QObject):
 
     def shutdown(self) -> None:
         self._shut_down = True
-        self.note_inputs_reset.emit()
+        self._reset_note_inputs()
         self.cancel_automatic_scan()
         self._remove_external_listener()
         self._remove_tremolo_listener()
@@ -638,6 +638,22 @@ class MidiService(QObject):
     def set_transpose(self, semitones: int) -> None:
         self.driver.set_transpose(semitones)
 
+    def _release_sostenuto(self) -> None:
+        """Sostenuto goes off with the held notes, in the driver and on lamps."""
+        state = self.organ_service.state
+        held = [k.object_id for k in state.keyboards if k.sostenuto_on]
+        self.organ_service.release_sostenuto()
+        self.driver.set_sostenuto(())
+        for keyboard_id in held:
+            control_id = midi_control_id("sostenuto", keyboard_id)
+            if control_id in state.midi_assignments:
+                self._feedback.send_state_feedback(control_id)
+            self.control_state_changed.emit(control_id, 0, False)
+
+    def _reset_note_inputs(self) -> None:
+        self._release_sostenuto()
+        self.note_inputs_reset.emit()
+
     def panic_registers(self) -> None:
         """Panic: Off to the host and devices at once (no confirmation), then
         every register OFF in the model, then device lamps follow."""
@@ -647,6 +663,7 @@ class MidiService(QObject):
                 adapter.panic_registers_off()
             except Exception:
                 logger.exception("Panic (registers) could not reach the engine")
+        self._release_sostenuto()  # before the model forgets who held
         self.organ_service.panic_reset_registers()
         state = self.organ_service.state
         for control_id in tuple(state.midi_assignments):
@@ -663,7 +680,7 @@ class MidiService(QObject):
                 adapter.panic_keyboards_off()
             except Exception:
                 logger.exception("Panic (keyboards) could not reach the engine")
-        self.note_inputs_reset.emit()
+        self._reset_note_inputs()
 
     def _device_has_output(self, device_id: str) -> bool:
         """A device profile with a MIDI OUT configured confirms changes."""
@@ -785,7 +802,7 @@ class MidiService(QObject):
         self._feedback.refresh_filter()  # device owners may have changed
         if kind == "rescan":
             # Notes pressed while the rescan reopened the inputs.
-            self.note_inputs_reset.emit()
+            self._reset_note_inputs()
         if kind == "control assignment scan":
             self._drop_scanned_messages()
             for info, channel, program in self._scan_programs:
@@ -861,7 +878,7 @@ class MidiService(QObject):
         del result
         self._feedback.refresh_filter()
         if kind.startswith(_ENDPOINT_JOBS):
-            self.note_inputs_reset.emit()
+            self._reset_note_inputs()
         if error is not None:
             self.error_occurred.emit(f"{kind.capitalize()} failed: {error}")
             self._set_status(f"{kind.capitalize()} failed")

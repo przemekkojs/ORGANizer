@@ -20,14 +20,16 @@ TOGGLE_MARGIN = 3
 # R M A F C O switch tiles: fixed 30x30 squares with one letter, no lamps.
 # Their row is wider than two minimum-width tiles: see ``GROUP_MIN_WIDTH``.
 SWITCH_SIZE = 30
-SWITCH_COUNT = 6
+SWITCH_COUNT = 7  # R M A F C O and, set apart, Sostenuto
+SOSTENUTO_GAP = 8
 SWITCH_RESERVE_COLUMNS = 2
 # A keyboard group's header ([<] name SLIDER [>]) needs at least this width.
 HEADER_MIN_WIDTH = 182
-# The R M A F C O row (at the Console's 4 px gap) is wider than the header:
+# The R M A F C O S row (at the Console's 4 px gap) is wider than the header:
 # no keyboard group is narrower than either.
 GROUP_MIN_WIDTH = max(HEADER_MIN_WIDTH,
-                      SWITCH_COUNT * SWITCH_SIZE + (SWITCH_COUNT - 1) * 4)
+                      SWITCH_COUNT * SWITCH_SIZE + (SWITCH_COUNT - 1) * 4
+                      + SOSTENUTO_GAP + 4)
 
 
 def group_reserve_columns(size: ButtonSize, gap: int) -> int:

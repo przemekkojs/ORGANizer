@@ -33,6 +33,14 @@ def piston_name(general_id: str | None) -> str | None:
     return general_id[len(_PREFIX):]
 
 
+def sostenuto_controls(state: OrganState) -> dict[str, str]:
+    """Ordered {control_id: display name} of the keyboards' Sostenuto."""
+    return {
+        midi_control_id("sostenuto", keyboard.object_id): f"{keyboard.name}: Sostenuto"
+        for keyboard in state.keyboards
+    }
+
+
 def playing_aid_controls() -> dict[str, str]:
     """Ordered {control_id: display name} of the pistons, the General Coupler
     and Random Voices."""

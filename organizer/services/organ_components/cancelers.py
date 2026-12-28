@@ -121,6 +121,27 @@ class CancelerManager:
             lambda: setattr(self._ctx.state, "general_coupler_on", on))
         return True
 
+    def set_sostenuto(
+        self, keyboard_id: str, on: bool, confirmed: bool = False
+    ) -> bool:
+        """Sostenuto (runtime only). Keyboards sharing a logical channel are
+        one physical keyboard, so they change together."""
+        keyboard = self._ctx.host._keyboard(keyboard_id)
+        on = bool(on)
+        if keyboard.sostenuto_on == on:
+            return False
+        if not confirmed and self._ctx.host._request_change(
+                midi_control_id("sostenuto", keyboard_id), int(on), int(not on)):
+            return False
+        for item in self._ctx.state.keyboards:
+            if item.channel == keyboard.channel:
+                item.sostenuto_on = on
+        return True
+
+    def release_sostenuto(self) -> None:
+        for keyboard in self._ctx.state.keyboards:
+            keyboard.sostenuto_on = False
+
     # -- recomputation --------------------------------------------------------
 
     def transition(self, mutate: Callable[[], None]) -> None:

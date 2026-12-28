@@ -10,9 +10,10 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QVBoxLayout,
 )
 
-from organizer.models import piston_id, playing_aid_controls
+from organizer.models import piston_id, playing_aid_controls, sostenuto_controls
 
 from organizer.ui.render_scope import Panel
 from organizer.ui.dialogs.messages import ask_text
@@ -99,7 +100,9 @@ class GeneralsPanel:
         organ = self.organ_service
         card = QGroupBox("Pistons")
         card.setObjectName("pistons")
-        row = QHBoxLayout(card)
+        rows = QVBoxLayout(card)
+        row = QHBoxLayout()
+        rows.addLayout(row)
         for control_id, label in playing_aid_controls().items():
             kind, _, rest = control_id.partition(":")
             name = (json.loads(rest)[0] if kind == "piston"
@@ -126,7 +129,32 @@ class GeneralsPanel:
             self._make_midi_assignable(button, control_id, label)
             row.addWidget(button)
         row.addStretch(1)
+        row = QHBoxLayout()
+        rows.addLayout(row)
+        by_id = {k.object_id: k for k in organ.state.keyboards}
+        for control_id, label in sostenuto_controls(organ.state).items():
+            keyboard_id = json.loads(control_id.partition(":")[2])[0]
+            keyboard = by_id[keyboard_id]
+            button = QPushButton(f"Sost. {keyboard.name}")
+            button.setObjectName(f"piston-assign-sostenuto-{keyboard_id}")
+            button.setToolTip(label)
+            button.setCheckable(True)
+            button.setChecked(keyboard.sostenuto_on)
+            button.clicked.connect(
+                lambda _checked=False, kid=keyboard_id: self._toggle_sostenuto(kid))
+            self._make_midi_assignable(button, control_id, label)
+            row.addWidget(button)
+        row.addStretch(1)
         return card
+
+    def _toggle_sostenuto(self, keyboard_id: str) -> None:
+        keyboard = next(
+            k for k in self.organ_service.state.keyboards
+            if k.object_id == keyboard_id)
+        self._perform(lambda: self.organ_service.set_sostenuto(
+            keyboard_id, not keyboard.sostenuto_on))
+        self.midi_service.sync_couplers()
+        self._refresh(Panel.GENERALS)
 
     def _trigger_piston(self, name: str) -> None:
         organ = self.organ_service

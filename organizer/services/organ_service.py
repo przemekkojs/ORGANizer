@@ -515,6 +515,15 @@ class OrganService:
     def set_general_coupler(self, on: bool, confirmed: bool = False) -> bool:
         return self._cancelers.set_general_coupler(on, confirmed)
 
+    def set_sostenuto(
+        self, keyboard_id: str, on: bool, confirmed: bool = False
+    ) -> bool:
+        return self._cancelers.set_sostenuto(keyboard_id, on, confirmed)
+
+    def release_sostenuto(self) -> None:
+        """Every Sostenuto off: notes or their routes are being reset."""
+        self._cancelers.release_sostenuto()
+
     @property
     def general_coupler_on(self) -> bool:
         return self.state.general_coupler_on
@@ -693,6 +702,8 @@ class OrganService:
             self.set_piston(parts[0], bool(value), confirmed=True)
         elif kind == "general-coupler":
             self.set_general_coupler(bool(value), confirmed=True)
+        elif kind == "sostenuto":
+            self.set_sostenuto(parts[0], bool(value), confirmed=True)
         elif kind == "canceler":
             self._cancelers.set_canceler(
                 parts[0], parts[1], bool(value), confirmed=True

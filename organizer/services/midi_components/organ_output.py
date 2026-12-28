@@ -101,6 +101,8 @@ class OrganOutput:
         self._managed_routes.clear()
         self.driver.set_input_zones(input_zones(state.keyboards))
         self.driver.set_keyboard_couplers(keyboard_couplers)
+        self.driver.set_sostenuto(
+            {k.channel for k in state.keyboards if k.sostenuto_on})
         self.driver.set_midi_through(self._manual_midi_through)
 
     def _send_messages(self) -> None:

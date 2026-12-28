@@ -206,6 +206,7 @@ class KeyboardManager:
         self._validate_keyboard_device(device_id)
         self._validate_channel_assignment(device_id, channel, object_id)
         keyboard = self._keyboard(object_id)
+        self._ctx.host.release_sostenuto()
         keyboard.device_id = device_id
         keyboard.channel = channel
         if keyboard.inputs:
@@ -223,6 +224,7 @@ class KeyboardManager:
         for item in inputs:
             validate_input(item)
             self._validate_keyboard_device(item.device_id)
+        self._ctx.host.release_sostenuto()
         keyboard.device_id = inputs[0].device_id
         keyboard.inputs = (
             [] if len(inputs) == 1 and inputs[0].is_plain else inputs
@@ -256,6 +258,7 @@ class KeyboardManager:
         """Give up channel ``taken``: the keyboard loses its device and waits,
         unassigned, on a free channel."""
         keyboard = self._keyboard(object_id)
+        self._ctx.host.release_sostenuto()
         occupied = {item.channel for item in self._ctx.state.keyboards} | {taken}
         keyboard.channel = next(
             c for c in DEVICE_LOGICAL_CHANNELS if c not in occupied)
