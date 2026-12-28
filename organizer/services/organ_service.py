@@ -220,6 +220,9 @@ class OrganService:
     def set_keyboard_position(self, object_id: str, axis: str, value: str) -> None:
         return self._keyboards.set_keyboard_position(object_id, axis, value)
 
+    def set_manual_rank(self, keyboard_id: str, rank: int) -> None:
+        return self._keyboards.set_manual_rank(keyboard_id, rank)
+
     def assign_keyboard(
         self, object_id: str, device_id: str, channel: int
     ) -> None:

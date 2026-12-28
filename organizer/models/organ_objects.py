@@ -76,6 +76,8 @@ class OrganKeyboard:
     position_lr: str | None = None
     position_height: str | None = None
     position_depth: str | None = None
+    # Place in the manual hierarchy, 1 = lowest (models.manual_order).
+    manual_rank: int | None = None
     # Empty = the one plain input ``device_id``; else the first is on it.
     inputs: list[KeyboardInput] = field(default_factory=list)
     # Runtime only (never persisted): group switches, ON = group sounds.
@@ -527,6 +529,8 @@ class OrganState:
                         else item.voice_ids
                     ),
                     **({"swell_id": item.swell_id} if item.swell_id else {}),
+                    **({"manual_rank": item.manual_rank}
+                       if item.manual_rank else {}),
                     **({"inputs": [input_to_dict(i) for i in item.inputs]}
                        if item.inputs else {}),
                     **{key: getattr(item, key) for key, _values in _POSITION_VALUES
@@ -786,6 +790,12 @@ class OrganState:
                         item["swell_id"]
                         if isinstance(item.get("swell_id"), str)
                         and item["swell_id"]
+                        else None
+                    ),
+                    manual_rank=(
+                        item["manual_rank"]
+                        if _in_range(item.get("manual_rank"), 1,
+                                     MAX_ORGAN_KEYBOARDS)
                         else None
                     ),
                     **{key: item[key] for key, values in _POSITION_VALUES

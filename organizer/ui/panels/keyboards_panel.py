@@ -20,6 +20,7 @@ from sound.spatial import DEPTHS, HEIGHTS, LEFT_RIGHT
 from organizer.models import is_assigned
 from organizer.ui.dialogs.messages import ask_text, confirm
 from organizer.models import (
+    manual_order,
     Coupler,
     OrganKeyboard,
     midi_control_id,
@@ -32,6 +33,8 @@ from organizer.ui.labels import coupler_label as _coupler_label
 from organizer.ui.widgets.device_combo import DeviceComboBox
 from organizer.ui.widgets.safe_inputs import SafeComboBox
 
+
+_ROMAN = ("I", "II", "III", "IV", "V", "VI")  # MAX_ORGAN_KEYBOARDS
 
 class KeyboardsPanel:
     def _render_keyboards(self) -> None:
@@ -108,6 +111,8 @@ class KeyboardsPanel:
             swell_combo.setCurrentIndex(max(index, 0))
             row.addWidget(QLabel("Swell (Console header)"))
             row.addWidget(swell_combo, 1)
+            if keyboard.keyboard_type != "Pedal":
+                self._add_manual_rank(row, keyboard)
             swell_combo.currentIndexChanged.connect(
                 lambda _index, item=keyboard, combo=swell_combo:
                     self._change_keyboard_swell(item, combo.currentData())
@@ -119,6 +124,29 @@ class KeyboardsPanel:
                     self._change_keyboard_device(item, combo.selected_device_id)
             )
             self.keyboard_body.addWidget(card)
+
+    def _add_manual_rank(self, row: QHBoxLayout,
+                         keyboard: OrganKeyboard) -> None:
+        """Its place among the manuals, I the lowest (models.manual_order)."""
+        order = manual_order(self.organ_service.state.keyboards)
+        combo = SafeComboBox()
+        combo.setObjectName("keyboard-manual-rank")
+        for rank, numeral in zip(range(1, len(order) + 1), _ROMAN):
+            combo.addItem(numeral, rank)
+        combo.setCurrentIndex(order.index(keyboard))
+        combo.currentIndexChanged.connect(
+            lambda _index, item=keyboard, box=combo:
+                self._change_manual_rank(item, box.currentData())
+        )
+        row.addWidget(QLabel("Manual"))
+        row.addWidget(combo)
+
+    def _change_manual_rank(self, keyboard: OrganKeyboard, rank: int) -> None:
+        if self._perform(
+            lambda: self.organ_service.set_manual_rank(keyboard.object_id, rank)
+        ):
+            # Another card swapped its number.
+            self._refresh(Panel.KEYBOARDS)
 
     def _position_row(self, keyboard: OrganKeyboard) -> QHBoxLayout:
         """Where the keyboard stands (sound.spatial)."""

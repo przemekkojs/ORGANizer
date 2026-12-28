@@ -3,6 +3,7 @@ from dataclasses import replace
 
 from midi.constants import DEVICE_LOGICAL_CHANNELS, RESERVED_LOGICAL_CHANNELS
 from organizer.models import (
+    manual_order,
     Coupler,
     EDGE_COUPLER_MODES,
     KeyboardInput,
@@ -158,6 +159,22 @@ class KeyboardManager:
             return
         setattr(keyboard, f"position_{axis}", stored)
         # A setting, like the tuning: into the active profile at once.
+        self._ctx.host.save()
+        if self._ctx.host.active_profile_id is not None:
+            self._ctx.host._persist_active_profile()
+
+    def set_manual_rank(self, object_id: str, rank: int) -> None:
+        """Put a manual at place ``rank`` (1 = lowest), swapping with the
+        manual there."""
+        keyboard = self._keyboard(object_id)
+        order = manual_order(self._ctx.state.keyboards)
+        if keyboard not in order or not 1 <= rank <= len(order):
+            raise ValueError(f"Invalid manual rank: {rank}")
+        index = order.index(keyboard)
+        order[index], order[rank - 1] = order[rank - 1], order[index]
+        for number, item in enumerate(order, start=1):
+            item.manual_rank = number
+        # A setting, like the position: into the active profile at once.
         self._ctx.host.save()
         if self._ctx.host.active_profile_id is not None:
             self._ctx.host._persist_active_profile()
