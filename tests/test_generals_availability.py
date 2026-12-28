@@ -52,6 +52,9 @@ class _Window(GeneralsPanel, CrescendoPanel):
         self.generals_section = QWidget()
         self.generals_body = QVBoxLayout(self.generals_section)
 
+    def _make_midi_assignable(self, *args) -> None:
+        pass
+
     def _open_midi_assignment(self, *args) -> None:
         pass
 

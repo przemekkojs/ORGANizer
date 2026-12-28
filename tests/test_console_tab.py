@@ -689,7 +689,7 @@ def test_console_group_row_has_four_letter_tiles_without_dots(canceler_env):
     assert not row.findChildren(ConsoleToggle)
     general = page.findChild(QWidget, "console-cancelers-general-row")
     assert [t.text() for t in general.findChildren(GroupSwitchTile)] == [
-        "R", "M", "A", "F", "C", "O"
+        "R", "M", "A", "F", "C", "O", "RV"  # RV: Random Voices, apart
     ]
 
 
