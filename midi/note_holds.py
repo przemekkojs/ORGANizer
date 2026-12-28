@@ -29,6 +29,11 @@ class NoteHoldTracker:
     def held_keys(self) -> tuple[PressKey, ...]:
         return tuple(self._presses)
 
+    def first_press(self, key: PressKey) -> Press | None:
+        """The press ``release`` would drop next."""
+        presses = self._presses.get(key)
+        return presses[0] if presses else None
+
     def press(
         self, key: PressKey, velocity: int, outputs: Iterable[Output]
     ) -> list[Output]:

@@ -10,6 +10,7 @@ from midi.constants import (
     STATUS_COMMAND_MASK,
 )
 from midi.device import MidiDevice
+from midi import sostenuto
 from midi.zones import InputZone, targets as zone_targets
 
 
@@ -144,6 +145,8 @@ def _key_notes(
     driver: Any, key: tuple[str, int, int]
 ) -> list[tuple[int, int]]:
     device_id, physical_channel, note = key
+    if device_id == sostenuto.HELD:  # already a keyboard note
+        return [(physical_channel, note)]
     zones = driver._input_zones.get(device_id)
     if zones is not None:
         return zone_targets(zones, device_id, [NOTE_ON | physical_channel, note, 0])
@@ -219,17 +222,29 @@ def couple_message(driver: Any, device_id: str, message: list[int]) -> list[list
     key = (device_id, status & STATUS_CHANNEL_MASK, message[1])
     velocity = message[2]
     if command == NOTE_ON and velocity > 0:
+        messages = []
+        if driver._sostenuto:
+            messages = sostenuto.before_press(
+                driver, [channel for channel, _ in _key_notes(driver, key)])
         started = driver._note_holds.press(
             key, velocity, _held_outputs(driver, key)
         )
-        messages = [_note_message(o, NOTE_ON, velocity) for o in started]
+        messages.extend(_note_message(o, NOTE_ON, velocity) for o in started)
     else:
+        messages = []
+        pressed = driver._note_holds.first_press(key)
+        if pressed is not None and driver._sostenuto:
+            messages = [
+                _note_message(o, NOTE_ON, pressed.velocity)
+                for o in sostenuto.before_release(
+                    driver, _key_notes(driver, key), pressed.velocity)
+            ]
         released = driver._note_holds.release(key)
         if released is not None:
             _, stopped = released
         else:  # Note Off for a key we never saw pressed
             stopped = _held_outputs(driver, key)
-        messages = [_note_message(o, command, velocity) for o in stopped]
+        messages.extend(_note_message(o, command, velocity) for o in stopped)
     if driver._edge_couplers:  # another key may now be the lowest / highest
         messages.extend(retarget_held_notes(driver))
     return messages

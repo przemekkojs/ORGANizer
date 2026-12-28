@@ -73,6 +73,16 @@ when at least one endpoint is open. Persist endpoint names and stable IDs, not
 runtime port indices. ORGANizer users can change assignments from **MIDI >
 Manage MIDI Device Endpoints**.
 
+### Sostenuto
+
+`driver.set_sostenuto(channels)` takes the full set of logical keyboard
+channels. A group runs from the first key pressed until no key of the keyboard
+is physically down; its notes keep sounding until the first key of the next
+group. Held notes are kept in the hold tracker like pressed keys, so couplers,
+the transposer and re-targeting apply to them. Removing a channel stops the
+notes not physically held; `panic(release_holds=True)` forgets them.
+`play_keyboard_message` is never sustained.
+
 ### Note tap
 
 `remove = driver.add_virtual_note_listener(listener)` calls

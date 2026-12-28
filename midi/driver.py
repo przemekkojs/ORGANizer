@@ -11,6 +11,7 @@ from typing import Any
 import rtmidi
 
 from midi import channel_mapping
+from midi import sostenuto as sostenuto_ops
 from midi import couplers as coupler_ops
 from midi import driver_config
 from midi.channel_mapping import AssignedChannelMapping, ChannelMappingStrategy
@@ -84,6 +85,7 @@ class MidiDriver:
         self._couple_down: dict[str, bool] = {}
         self._last_physical_channel: dict[str, int] = {}
         self._note_holds = NoteHoldTracker()
+        self._sostenuto: set[int] = set()  # logical channels, midi.sostenuto
         self._channel_couplers: list[tuple[str, str, int]] | None = None
         # The same by logical channel (the app); one of the two is in use.
         self._keyboard_couplers: list[tuple[int, int, int]] | None = None
@@ -369,9 +371,10 @@ class MidiDriver:
                 if other != device_id
                 for zone in zones
             }
-            stopped = self._note_holds.drop_device(
-                device_id, () if channel in targeted else (channel,)
-            )
+            # Sostenuto notes of the keyboard that goes away end with it.
+            gone = () if channel in targeted else (channel,)
+            stopped = sostenuto_ops.release_holds(self, gone)
+            stopped += self._note_holds.drop_device(device_id, gone)
             self.connection_errors.pop(device_id, None)
             self._save_configuration()
         # Keys held on the device would otherwise sound for ever.
@@ -475,6 +478,11 @@ class MidiDriver:
 
     def set_input_zones(self, zones: Iterable[InputZone]) -> None:
         return coupler_ops.set_input_zones(self, zones)
+
+    def set_sostenuto(self, channels: Iterable[int]) -> None:
+        """Keyboards (logical channels) whose released keys keep sounding;
+        the full set."""
+        return sostenuto_ops.set_sostenuto(self, channels)
 
     def set_midi_through(self, enabled: bool) -> None:
         self.router.set_midi_through(enabled)
