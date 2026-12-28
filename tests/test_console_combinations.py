@@ -85,21 +85,22 @@ def test_columns_are_digits_then_number_then_steps(env):
         assert _x(window, _button(window, name)) > _x(window, number)
 
 
-def test_actions_span_the_number_bar_width(env):
+def test_action_buttons_are_four_letter_squares(env):
     window, _, _ = env
+    buttons = [_button(window, f"console-comb-{n}")
+               for n in ("set", "cancel", "reset", "trigger")]
+    assert [b.text() for b in buttons] == ["S", "X", "R", "T"]
+    assert [b.toolTip() for b in buttons] == ["Set", "Cancel", "Reset", "Trigger"]
+    assert all(b.width() == b.height() for b in buttons)
+    assert all(b.property("role") == "confirm" for b in buttons)
+    xs = [_x(window, b) for b in buttons]
+    assert xs == sorted(xs)
+    # One row below the active label, inside the number bar.
+    assert len({_y(window, b) for b in buttons}) == 1
+    assert _y(window, buttons[0]) > _y(window, window.console_comb_active)
     number = window.console_comb_number
-    cancel = _button(window, "console-comb-cancel")
-    reset = _button(window, "console-comb-reset")
-    trigger = _button(window, "console-comb-trigger")
-    assert _x(window, cancel) == _x(window, number)
-    set_button = _button(window, "console-comb-set")
-    assert (
-        _x(window, set_button) + set_button.width()
-        == _x(window, number) + number.width()
-    )
-    assert _y(window, cancel) > _y(window, window.console_comb_active)
-    assert (_x(window, cancel) < _x(window, reset) < _x(window, trigger)
-            < _x(window, set_button))
+    assert _x(window, number) <= xs[0]
+    assert xs[-1] + buttons[-1].width() <= _x(window, number) + number.width()
 
 
 def test_left_panel_is_half_the_height_of_the_right_block(env):
@@ -133,15 +134,7 @@ def test_digit_click_still_calls_controller_and_pulses(env, monkeypatch):
 
 def test_console_set_button_exists_and_is_checkable(env):
     window, _, _ = env
-    set_button = _button(window, "console-comb-set")
-    assert set_button.isCheckable() and set_button.text() == "Set"
-    # Fourth in the Cancel / Reset / Trigger row.
-    trigger = _button(window, "console-comb-trigger")
-    assert _y(window, set_button) == _y(window, trigger)
-    assert _x(window, set_button) >= _x(window, trigger) + trigger.width()
-    number = window.console_comb_number
-    assert (_x(window, set_button) + set_button.width()
-            == _x(window, number) + number.width())
+    assert _button(window, "console-comb-set").isCheckable()
 
 
 def test_set_then_digit_saves_combination(env, monkeypatch):

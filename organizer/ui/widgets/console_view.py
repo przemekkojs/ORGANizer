@@ -364,7 +364,7 @@ class ConsoleView(QWidget):
         # Four rows of COMB_ROW_HEIGHT: the right-hand block; the digits take
         # half of it.
         block_height = 4 * COMB_ROW_HEIGHT + 3 * GAP
-        # Cancel + Reset + Trigger + Set
+        # Four quarters, one for each of S X R T.
         bar_width = 4 * COMB_BUTTON_WIDTH + 3 * GAP
 
         self.console_comb_number = QLabel()
@@ -404,21 +404,34 @@ class ConsoleView(QWidget):
         middle.setSpacing(GAP)
         middle.addWidget(self.console_comb_number, 0, 0, 2, 4)
         middle.addWidget(self.console_comb_active, 2, 0, 1, 4)
-        for column, (label, name, action, part) in enumerate((
-            ("Cancel", "console-comb-cancel", controller.cancel, "cancel"),
-            ("Reset", "console-comb-reset", controller.reset, "reset"),
-            ("Trigger", "console-comb-trigger", controller.trigger, "trigger"),
-        )):
-            middle.addWidget(button(label, name, action, part), 3, column)
-        # Set shares its state with the Combinations tab's checkbox (and its
-        # MIDI control); a digit then saves into that slot.
-        self.console_comb_set = QPushButton("Set")
+        # S X R T: Set, Cancel, Reset, Trigger as one-letter squares, each
+        # centred in a quarter of the number bar. Set shares its state with the
+        # Combinations tab's checkbox (and its MIDI control); a digit then
+        # saves into that slot.
+        self.console_comb_set = QPushButton("S")
         self.console_comb_set.setObjectName("console-comb-set")
+        self.console_comb_set.setToolTip("Set")
         self.console_comb_set.setCheckable(True)
-        self.console_comb_set.setFixedSize(COMB_BUTTON_WIDTH, COMB_ROW_HEIGHT)
+        self.console_comb_set.setFixedSize(COMB_ROW_HEIGHT, COMB_ROW_HEIGHT)
+        self.console_comb_set.setProperty("compact", True)
+        self.console_comb_set.setProperty("role", "confirm")
         self.console_comb_set.setChecked(self._window._combination_set_mode)
         self.console_comb_set.toggled.connect(self._window._set_combination_set_mode)
-        middle.addWidget(self.console_comb_set, 3, 3)
+        actions = [self.console_comb_set]
+        for letter, word, action, part in (
+            ("X", "Cancel", controller.cancel, "cancel"),
+            ("R", "Reset", controller.reset, "reset"),
+            ("T", "Trigger", controller.trigger, "trigger"),
+        ):
+            widget = button(
+                letter, f"console-comb-{part}", action, part, primary=True,
+                width=COMB_ROW_HEIGHT, height=COMB_ROW_HEIGHT,
+            )
+            widget.setToolTip(word)
+            actions.append(widget)
+        for column, widget in enumerate(actions):
+            middle.setColumnMinimumWidth(column, COMB_BUTTON_WIDTH)
+            middle.addWidget(widget, 3, column, Qt.AlignmentFlag.AlignHCenter)
 
         steps = QGridLayout()
         steps.setSpacing(GAP)
