@@ -1,7 +1,21 @@
 """Register generals: create/rename/edit/trigger/delete and route sync."""
-from organizer.models import RegisterGeneral, is_default_on_coupler, midi_control_id
+from organizer.models import (
+    RegisterGeneral,
+    is_default_on_coupler,
+    midi_control_id,
+    piston_name,
+    piston_registration,
+)
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import new_id, required_name
+
+
+def general_control_id(general_id: str) -> str:
+    """The MIDI control of a General or of a fixed piston."""
+    name = piston_name(general_id)
+    if name is None:
+        return midi_control_id("general", general_id)
+    return midi_control_id("piston", name)
 
 
 class GeneralManager:
@@ -113,7 +127,7 @@ class GeneralManager:
                 # The previously active General's Off is sent once this
                 # activation is applied (see below), not requested here.
                 if self._ctx.host._request_change(
-                    midi_control_id("general", general_id),
+                    general_control_id(general_id),
                     int(enabled),
                     int(not enabled),
                 ):
@@ -161,7 +175,25 @@ class GeneralManager:
             self._apply_active_general()
             raise
 
+    def release_piston(self) -> None:
+        """Release an active piston at once (a recall follows) and tell its
+        devices; a user's General stays."""
+        general_id = self._ctx.active_general_id
+        if piston_name(general_id) is None:
+            return
+        self.set_general_active(general_id, False, confirmed=True)
+        self._ctx.host._general_switched_off(general_id)
+
+    def refresh_piston(self, previous: tuple[dict, ...]) -> None:
+        """The instrument changed under an active piston: compute it again.
+        ``previous`` is the effective state from before the change."""
+        self._apply_active_general()
+        self._ctx.host._flush_effective_changes(previous)
+
     def _general(self, general_id: str) -> RegisterGeneral:
+        name = piston_name(general_id)
+        if name is not None:
+            return piston_registration(self._ctx.state, name)
         general = next(
             (item for item in self._ctx.state.generals if item.general_id == general_id),
             None,
@@ -193,7 +225,8 @@ class GeneralManager:
         for keyboard_id, tremolo in self._ctx.state.tremolos.items():
             tremolo.general_enabled = (
                 active.tremolo_states.get(keyboard_id, False)
-                if active is not None
+                # A piston leaves the tremolos to the hand.
+                if active is not None and piston_name(active.general_id) is None
                 else None
             )
 

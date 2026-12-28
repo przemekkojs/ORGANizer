@@ -40,6 +40,12 @@ from organizer.models.keyboard_inputs import (
     zoned_devices,
 )
 from organizer.models.manual_order import manual_order, pyramid_keys
+from organizer.models.pistons import (
+    PISTONS,
+    piston_id,
+    piston_name,
+    piston_registration,
+)
 from organizer.models.sample_ref import SampleVoiceRef, read_sample_ref
 from organizer.models.voice_types import (
     VOICE_TYPE_LABELS,
@@ -72,6 +78,10 @@ __all__ = [
     "OrganKeyboard",
     "manual_order",
     "pyramid_keys",
+    "PISTONS",
+    "piston_id",
+    "piston_name",
+    "piston_registration",
     "KeyboardInput",
     "effective_inputs",
     "input_device_ids",

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from organizer.models import midi_control_id
+from organizer.models import midi_control_id, piston_name
 from organizer.services.organ_components.context import OrganContext
 
 CANCELER_KINDS = ("reed", "mixture")
@@ -135,6 +135,8 @@ class CancelerManager:
                 coupler.sounds, (coupler.cancelled, coupler.general_coupled))
             for coupler in self._ctx.state.couplers
         }
+        piston = piston_name(self._ctx.active_general_id)
+        effective = self._ctx.host.effective_state_snapshot() if piston else None
         mutate()
         state = self._ctx.state
         state.refresh_cancellations()
@@ -152,4 +154,7 @@ class CancelerManager:
                 if coupler.sounds != old[0] and (
                         coupler.cancelled, coupler.general_coupled) != old[1]:
                     send_host(midi_control_id("coupler", *coupler.key), int(coupler.sounds))
+        if piston:
+            # Voices, footages or keyboards may have changed what it draws.
+            self._ctx.host._generals.refresh_piston(effective)
         self._ctx.host.save()

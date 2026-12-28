@@ -6,6 +6,8 @@ from typing import Any
 from midi.config import ConfigStore
 from midi.device import MidiDeviceInfo
 from organizer.models import (
+    piston_id,
+    piston_name,
     midi_control_id,
     CrescendoStage,
     CombinationPreset,
@@ -25,7 +27,10 @@ from organizer.services.organ_components.controllers import ControllerManager
 from organizer.services.organ_components.cancelers import CancelerManager
 from organizer.services.organ_components.voices import VoiceManager
 from organizer.services.organ_components.keyboards import KeyboardManager
-from organizer.services.organ_components.generals import GeneralManager
+from organizer.services.organ_components.generals import (
+    GeneralManager,
+    general_control_id,
+)
 from organizer.services.organ_components.profiles import ProfileManager
 from organizer.services.organ_components.crescendo import CrescendoManager
 from organizer.services.organ_components.combinations import CombinationManager
@@ -180,6 +185,20 @@ class OrganService:
 
     def set_general_active(self, general_id: str, enabled: bool) -> bool:
         return self._generals.set_general_active(general_id, enabled)
+
+    def set_piston(self, name: str, on: bool, confirmed: bool = False) -> bool:
+        return self._generals.set_general_active(
+            piston_id(name), on, confirmed=confirmed)
+
+    def trigger_piston(self, name: str) -> None:
+        self._generals.trigger_general(piston_id(name))
+
+    @property
+    def active_piston(self) -> str | None:
+        return piston_name(self.active_general_id)
+
+    def release_piston(self) -> None:
+        self._generals.release_piston()
 
     def delete_general(self, general_id: str) -> None:
         return self._generals.delete_general(general_id)
@@ -619,7 +638,7 @@ class OrganService:
         """A General lost its place to another one: notify its devices."""
         notify = getattr(self._requests.requester, "notify_off", None)
         if notify is not None:
-            notify(midi_control_id("general", general_id))
+            notify(general_control_id(general_id))
 
     def apply_midi_change(
         self, control_id: str, value: int, external: bool = False
