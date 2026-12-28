@@ -108,6 +108,19 @@ class CancelerManager:
         self.transition(mutate)
         return True
 
+    def set_general_coupler(self, on: bool, confirmed: bool = False) -> bool:
+        """The General Coupler (runtime only); the host gets the differences."""
+        current = self._ctx.state.general_coupler_on
+        on = bool(on)
+        if current == on:
+            return False
+        if not confirmed and self._ctx.host._request_change(
+                midi_control_id("general-coupler"), int(on), int(current)):
+            return False
+        self.transition(
+            lambda: setattr(self._ctx.state, "general_coupler_on", on))
+        return True
+
     # -- recomputation --------------------------------------------------------
 
     def transition(self, mutate: Callable[[], None]) -> None:
@@ -118,7 +131,8 @@ class CancelerManager:
             for voice_id, voice in self._ctx.state.voices.items()
         }
         couplers = {
-            coupler.key: (coupler.sounds, coupler.cancelled)
+            coupler.key: (
+                coupler.sounds, (coupler.cancelled, coupler.general_coupled))
             for coupler in self._ctx.state.couplers
         }
         mutate()
@@ -133,9 +147,9 @@ class CancelerManager:
                 if voice.is_enabled != old[0] and (voice.cancelled, voice.locked) != old[1]:
                     send_host(midi_control_id("voice", voice_id), int(voice.is_enabled))
             for coupler in state.couplers:
-                old = couplers.get(coupler.key)
-                if old is None:
-                    continue
-                if coupler.sounds != old[0] and coupler.cancelled != old[1]:
+                # A coupler new to the model starts silent for the host.
+                old = couplers.get(coupler.key, (False, (False, False)))
+                if coupler.sounds != old[0] and (
+                        coupler.cancelled, coupler.general_coupled) != old[1]:
                     send_host(midi_control_id("coupler", *coupler.key), int(coupler.sounds))
         self._ctx.host.save()

@@ -38,4 +38,5 @@ class PanicManager:
             tremolo.crescendo_enabled = False
             tremolo.general_enabled = None
             tremolo.announced = False
+        state.general_coupler_on = False
         state.refresh_cancellations()

@@ -92,7 +92,8 @@ class ChangeRequestManager:
         if kind == "coupler":
             key = tuple(parts)
             coupler = next((c for c in state.couplers if c.key == key), None)
-            if coupler is None or coupler.cancelled:  # held Off by C or O
+            # held Off by C or O, or On by the General Coupler
+            if coupler is None or coupler.cancelled or coupler.general_coupled:
                 return None
             return int(coupler.is_enabled)
         if kind == "controller-value":
@@ -166,7 +167,8 @@ class ChangeRequestManager:
                 )
         for coupler in self._ctx.state.couplers:
             old = previous_couplers.get(coupler.key, False)
-            if not coupler.cancelled and coupler.is_enabled != old:
+            held = coupler.cancelled or coupler.general_coupled
+            if not held and coupler.is_enabled != old:
                 items.append(
                     (
                         midi_control_id("coupler", *coupler.key),
@@ -273,9 +275,12 @@ class ChangeRequestManager:
             if origin == "recall" or (not enabled and origin != "restore"):
                 coupler.crescendo_enabled = False
             host.save_deferred()
-            if enabled and coupler.cancelled:
+            # Say again what really sounds when the host was told otherwise.
+            if (enabled and coupler.cancelled) or (
+                    not enabled and coupler.general_coupled
+                    and not coupler.cancelled):
                 send_host = getattr(self.requester, "send_host", None)
                 if send_host is not None:
-                    send_host(control_id, 0)
+                    send_host(control_id, int(coupler.sounds))
         else:
             host._apply_assigned_midi_change(control_id, kind, parts, value)

@@ -39,7 +39,7 @@ from organizer.models.keyboard_inputs import (
     validate_input,
     zoned_devices,
 )
-from organizer.models.manual_order import manual_order
+from organizer.models.manual_order import manual_order, pyramid_keys
 from organizer.models.sample_ref import SampleVoiceRef, read_sample_ref
 from organizer.models.voice_types import (
     VOICE_TYPE_LABELS,
@@ -71,6 +71,7 @@ __all__ = [
     "is_assigned",
     "OrganKeyboard",
     "manual_order",
+    "pyramid_keys",
     "KeyboardInput",
     "effective_inputs",
     "input_device_ids",

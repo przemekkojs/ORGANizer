@@ -414,7 +414,7 @@ class EngineAdapter(QObject):
             return False
         cancelled = (
             self._organ.is_voice_cancelled(json.loads(rest)[0]) if kind == "voice"
-            else self._organ.is_coupler_cancelled(route.control_id)
+            else self._organ.is_coupler_held(route.control_id)
         )
         if self._organ.active_general_id is None and not cancelled:
             return False

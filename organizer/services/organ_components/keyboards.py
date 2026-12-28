@@ -69,10 +69,13 @@ class KeyboardManager:
                 not in {item.coupler_slot for item in self._ctx.state.keyboards}
             ),
         )
-        self._ctx.state.keyboards.append(keyboard)
-        self._ctx.state.ensure_tremolos()
-        self._regenerate_couplers()
-        self._ctx.host.save()
+
+        def attach() -> None:
+            self._ctx.state.keyboards.append(keyboard)
+            self._ctx.state.ensure_tremolos()
+            self._regenerate_couplers()
+
+        self._ctx.host._cancelers.transition(attach)
         return keyboard
 
     def console_keyboard_order(self) -> list[str]:
@@ -111,13 +114,16 @@ class KeyboardManager:
 
         self._ctx.host._cancelers.transition(detach)
         self._normalize_channels()
-        self._ctx.state.couplers = [
-            item
-            for item in self._ctx.state.couplers
-            if item.source_id != object_id and item.destination_id != object_id
-        ]
-        self._regenerate_couplers()
-        self._ctx.host.save()
+
+        def drop_couplers() -> None:
+            self._ctx.state.couplers = [
+                item
+                for item in self._ctx.state.couplers
+                if object_id not in (item.source_id, item.destination_id)
+            ]
+            self._regenerate_couplers()
+
+        self._ctx.host._cancelers.transition(drop_couplers)
 
     def rename_keyboard(self, object_id: str, name: str) -> None:
         self._keyboard(object_id).name = required_name(name)
@@ -172,10 +178,14 @@ class KeyboardManager:
             raise ValueError(f"Invalid manual rank: {rank}")
         index = order.index(keyboard)
         order[index], order[rank - 1] = order[rank - 1], order[index]
-        for number, item in enumerate(order, start=1):
-            item.manual_rank = number
+
+        def renumber() -> None:
+            for number, item in enumerate(order, start=1):
+                item.manual_rank = number
+
+        # The General Coupler's pyramid follows the hierarchy.
+        self._ctx.host._cancelers.transition(renumber)
         # A setting, like the position: into the active profile at once.
-        self._ctx.host.save()
         if self._ctx.host.active_profile_id is not None:
             self._ctx.host._persist_active_profile()
 
@@ -315,7 +325,10 @@ class KeyboardManager:
             )
         elif (
             coupler.enabled != enabled
-            and not coupler.cancelled  # silenced: the hand state is model-only
+            # silenced, or held by the General Coupler: the hand state is
+            # model-only
+            and not coupler.cancelled
+            and not coupler.general_coupled
             and coupler.general_enabled is None
             and coupler.is_enabled != enabled
             and self._ctx.host._request_change(

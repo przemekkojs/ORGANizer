@@ -305,6 +305,8 @@ class Coupler:
     mode: str = "all"  # or "bass" / "melody": the lowest / highest held key
     # Runtime only: silenced by a Couplers or Octaves switch.
     cancelled: bool = field(default=False, repr=False, compare=False)
+    # Runtime only: kept sounding by the General Coupler.
+    general_coupled: bool = field(default=False, repr=False, compare=False)
 
     @property
     def switch_kind(self) -> str | None:
@@ -316,7 +318,7 @@ class Coupler:
     @property
     def sounds(self) -> bool:
         """What reaches the host and the routing; ``is_enabled`` is its state."""
-        return self.is_enabled and not self.cancelled
+        return (self.is_enabled or self.general_coupled) and not self.cancelled
 
     @property
     def route(self) -> tuple[str, str, int]:
@@ -449,6 +451,8 @@ class OrganState:
     general_fonds_on: bool = field(default=True, compare=False)
     general_couplers_on: bool = field(default=True, compare=False)
     general_octaves_on: bool = field(default=True, compare=False)
+    # Runtime only: the coupling pyramid (models.pyramid_keys) sounds.
+    general_coupler_on: bool = field(default=False, compare=False)
     # One per keyboard, keyed by keyboard id (see ensure_tremolos).
     tremolos: dict[str, Tremolo] = field(default_factory=dict)
 
@@ -499,7 +503,12 @@ class OrganState:
         for voice_id, voice in self.voices.items():
             voice.cancelled = voice_id in cancelled
         keyboards = {k.object_id: k for k in self.keyboards}
+        pyramid = set()
+        if self.general_coupler_on:
+            from organizer.models.manual_order import pyramid_keys
+            pyramid = pyramid_keys(self.keyboards)
         for coupler in self.couplers:
+            coupler.general_coupled = coupler.key in pyramid
             kind = coupler.switch_kind
             played = keyboards.get(coupler.destination_id)
             coupler.cancelled = kind is not None and not (

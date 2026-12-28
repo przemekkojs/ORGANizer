@@ -489,9 +489,18 @@ class OrganService:
         voice = self.state.voices.get(voice_id)
         return voice is not None and voice.cancelled
 
-    def is_coupler_cancelled(self, control_id: str) -> bool:
+    def set_general_coupler(self, on: bool, confirmed: bool = False) -> bool:
+        return self._cancelers.set_general_coupler(on, confirmed)
+
+    @property
+    def general_coupler_on(self) -> bool:
+        return self.state.general_coupler_on
+
+    def is_coupler_held(self, control_id: str) -> bool:
+        """Its sounding state is not its own: silenced by a C or O switch, or
+        kept on by the General Coupler."""
         return any(
-            coupler.cancelled
+            (coupler.cancelled or coupler.general_coupled)
             and control_id == midi_control_id("coupler", *coupler.key)
             for coupler in self.state.couplers
         )
