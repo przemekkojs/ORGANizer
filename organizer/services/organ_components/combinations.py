@@ -1,4 +1,5 @@
 """Combination presets and named combination sets (slots 0000-9999)."""
+import random
 import uuid
 from dataclasses import replace
 from typing import Any
@@ -52,6 +53,8 @@ class CombinationManager:
             if coupler is None:
                 raise ValueError("Coupler was not found")
             couplers[key] = coupler
+        # The recalled registration is heard: an active piston gives way.
+        self._ctx.host.release_piston()
         previous_voices = {
             voice_id: (voice.enabled, voice.crescendo_enabled)
             for voice_id, voice in voices.items()
@@ -110,6 +113,25 @@ class CombinationManager:
                 coupler.crescendo_enabled = crescendo_enabled
             raise
         self._ctx.host._tremolos.announce_effective(effective_tremolos)
+
+    def random_registration(self, rng: random.Random | None = None) -> None:
+        """Random Voices: each voice of a keyboard is drawn with probability
+        1/2, written to the hand registration like a recall. Couplers go off
+        (own unisons stay), as do an active General or piston and the General
+        Coupler; tremolos are left alone."""
+        rng = rng or random.Random()
+        state = self._ctx.state
+        self._ctx.host._generals.release_general()
+        self._ctx.host._cancelers.set_general_coupler(False)
+        carried = dict.fromkeys(
+            voice_id for keyboard in state.keyboards
+            for voice_id in keyboard.voice_ids or [] if voice_id in state.voices
+        )
+        self.set_combination_states(
+            {voice_id: rng.random() < 0.5 for voice_id in carried},
+            {coupler.key: is_default_on_coupler(coupler.key)
+             for coupler in state.couplers},
+        )
 
     def save_combination(self, number: int) -> None:
         validate_combination_number(number)

@@ -1,5 +1,6 @@
 """Fixed pistons MP MF F FF TT RT: computed Generals."""
 import os
+import random
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -11,6 +12,9 @@ from organizer.models import (  # noqa: E402
     piston_id,
     piston_name,
     piston_registration,
+)
+from organizer.services.combination_controller import (  # noqa: E402
+    CombinationController,
 )
 from organizer.services.organ_service import OrganService  # noqa: E402
 
@@ -154,3 +158,58 @@ def test_release_piston_leaves_a_general_alone(rig):
     organ.trigger_piston("f")
     organ.release_piston()
     assert organ.active_general_id is None
+
+
+def test_recall_releases_a_piston_but_not_a_general(rig):
+    organ, ids, _voices = rig
+    controller = CombinationController(organ)
+    organ.save_divisional(0, ids["I"], 0)
+    for recall in (controller.trigger, controller.reset, controller.cancel,
+                   lambda: organ.recall_divisional(0, ids["I"], 0)):
+        organ.trigger_piston("ff")
+        recall()
+        assert organ.active_piston is None
+    general = organ.create_general("G")
+    organ.trigger_general(general.general_id)
+    controller.trigger()
+    assert organ.active_general_id == general.general_id
+
+
+def test_reset_and_cancel_turn_gc_off_recall_does_not(rig):
+    organ, _ids, _voices = rig
+    controller = CombinationController(organ)
+    organ.set_general_coupler(True)
+    controller.trigger()
+    assert organ.general_coupler_on
+    controller.reset()
+    assert not organ.general_coupler_on
+    organ.set_general_coupler(True)
+    controller.cancel()
+    assert not organ.general_coupler_on
+
+
+def test_random_writes_the_hand_registration(rig):
+    organ, ids, _voices = rig
+    one, two, pedal = ids["I"], ids["II"], ids["P"]
+    general = organ.create_general("G")
+    organ.set_general_coupler(True)
+    organ.set_coupler(two, one, 0, True)
+    organ.trigger_general(general.general_id)
+    organ.set_tremolo_enabled(one, True)
+    organ.random_registration(random.Random(1))
+    assert organ.active_general_id is None and not organ.general_coupler_on
+    assert {c.key for c in organ.state.couplers if c.enabled} == {
+        (one, one, 0), (two, two, 0), (pedal, pedal, 0)}
+    assert organ.tremolo_enabled(one)
+    drawn = [v for v in organ.state.voices.values() if v.enabled]
+    assert 0 < len(drawn) < len(organ.state.voices)
+
+
+def test_recalling_after_random_restores(rig):
+    organ, _ids, voices = rig
+    controller = CombinationController(organ)
+    organ.set_voice_enabled(voices["Octave"].voice_id, True)
+    organ.save_combination(0)
+    organ.random_registration(random.Random(1))
+    controller.trigger()
+    assert _sounding(organ) == {"Octave"}

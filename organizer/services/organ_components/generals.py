@@ -178,8 +178,13 @@ class GeneralManager:
     def release_piston(self) -> None:
         """Release an active piston at once (a recall follows) and tell its
         devices; a user's General stays."""
+        if piston_name(self._ctx.active_general_id) is not None:
+            self.release_general()
+
+    def release_general(self) -> None:
+        """Release the active General or piston without awaiting a device."""
         general_id = self._ctx.active_general_id
-        if piston_name(general_id) is None:
+        if general_id is None:
             return
         self.set_general_active(general_id, False, confirmed=True)
         self._ctx.host._general_switched_off(general_id)

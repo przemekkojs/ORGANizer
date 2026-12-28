@@ -1,4 +1,5 @@
 import threading
+import random
 import logging
 from pathlib import Path
 from typing import Any
@@ -400,6 +401,9 @@ class OrganService:
 
     def save_divisional(self, number: int, keyboard_id: str, index: int) -> None:
         self._combinations.save_divisional(number, keyboard_id, index)
+
+    def random_registration(self, rng: random.Random | None = None) -> None:
+        return self._combinations.random_registration(rng)
 
     def recall_divisional(
         self, number: int, keyboard_id: str, index: int
