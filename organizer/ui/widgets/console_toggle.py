@@ -437,7 +437,7 @@ SWITCHES = (
 class GroupSwitchTile(QAbstractButton):
     """R/M/A/F/C/O switch: a fixed 30x30 square with one letter and no lamps.
 
-    Checked fills with the ``toggle_on`` role (R/M: engaged, A/F: the group
+    Checked fills with the ``accent`` role (R/M: engaged, A/F: the group
     sounds), unchecked with ``surface_elevated``; the letter takes whichever
     text role contrasts more. ``clicked_toggle`` fires on a user click so the
     Console can route it through the model before the tile is re-synced.
@@ -468,7 +468,7 @@ class GroupSwitchTile(QAbstractButton):
     def fill_color(self) -> QColor:
         manager = current_theme_manager()
         return QColor(
-            manager.color("toggle_on" if self.isChecked() else "surface_elevated")
+            manager.color("accent" if self.isChecked() else "surface_elevated")
         )
 
     def paintEvent(self, event) -> None:  # noqa: N802

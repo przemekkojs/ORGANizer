@@ -60,7 +60,7 @@ QPushButton#console-controller-toggle {
 }
 
 QPushButton#console-controller-toggle:checked {
-    background-color: {{toggle_on}};
+    background-color: {{accent}};
     border-color: {{accent}};
 }
 

@@ -34,8 +34,8 @@ QToolButton[role="chrome"]:focus, QToolButton[role="chrome-close"]:focus {
 
 QToolButton[role="panic"] {
     background: transparent;
-    color: {{error}};
-    border: {{border_width}}px solid {{error}};
+    color: {{accent}};
+    border: {{border_width}}px solid {{accent}};
     border-radius: {{radius_small}}px;
     padding: 1px 8px;
     margin: 4px 2px;
@@ -43,7 +43,7 @@ QToolButton[role="panic"] {
 }
 
 QToolButton[role="panic"]:hover {
-    background-color: {{error}};
+    background-color: {{accent}};
     color: {{background}};
 }
 
@@ -51,11 +51,11 @@ QToolButton[role="panic"]:focus {
     border: {{border_width}}px solid {{focus}};
 }
 
-/* Rescan MIDI beside the Panic buttons: the cancelers' green (toggle_on). */
+/* Rescan MIDI beside the Panic buttons: the cancelers' accent colour. */
 QToolButton[role="rescan"] {
     background: transparent;
-    color: {{toggle_on}};
-    border: {{border_width}}px solid {{toggle_on}};
+    color: {{accent}};
+    border: {{border_width}}px solid {{accent}};
     border-radius: {{radius_small}}px;
     padding: 1px 8px;
     margin: 4px 2px;
@@ -63,7 +63,7 @@ QToolButton[role="rescan"] {
 }
 
 QToolButton[role="rescan"]:hover {
-    background-color: {{toggle_on}};
+    background-color: {{accent}};
     color: {{background}};
 }
 

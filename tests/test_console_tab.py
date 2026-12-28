@@ -3,7 +3,10 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from pathlib import Path
+
 import pytest  # noqa: E402
+from PySide6.QtGui import QColor  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from organizer.services.midi_service import MidiService  # noqa: E402
@@ -1166,3 +1169,23 @@ def test_coupler_groups_are_set_apart(tmp_path):
         assert first_super[0] - second_unison[1] == 8
     finally:
         close(window, midi)
+
+def test_group_switch_tile_is_accent_when_checked():
+    _app()
+    from organizer.ui.theming.manager import current_theme_manager
+    tile = GroupSwitchTile("R")
+    tile.set_checked(True)
+    assert tile.fill_color() == QColor(current_theme_manager().color("accent"))
+
+
+def test_menu_bar_buttons_and_controller_switches_use_accent():
+    styles = Path(__file__).parents[1] / "organizer" / "styles" / "components"
+    chrome = (styles / "chrome.qss").read_text(encoding="utf-8")
+    console = (styles / "console.qss").read_text(encoding="utf-8")
+    blocks = [chrome.split(f'QToolButton[role="{role}"]{state} {{')[1].split("\n}")[0]
+              for role in ("panic", "rescan") for state in ("", ":hover")]
+    blocks.append(console.split(
+        "QPushButton#console-controller-toggle:checked {")[1].split("\n}")[0])
+    for block in blocks:
+        assert "{{accent}}" in block
+        assert "{{error}}" not in block and "{{toggle_on}}" not in block
