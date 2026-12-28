@@ -26,6 +26,8 @@ from PySide6.QtWidgets import (
 )
 
 from organizer.models import (
+    PISTONS,
+    random_control_id,
     VoiceType,
     DIVISIONALS_PER_KEYBOARD,
     combination_controls,
@@ -63,6 +65,7 @@ HEADER_HEIGHT = 30
 BUTTON_WIDTH = 96  # fits "Trigger" with margin
 COMB_BUTTON_WIDTH = 72  # Combinations panel buttons ("+1000", "Trigger")
 COMB_ROW_HEIGHT = 34
+PISTON_WIDTH = 56  # HR and the six pistons beside the Generals
 SPREAD_MAX_WIDTH = 1200
 PANEL_EXTRA_HEIGHT = 44  # frame + caption of one titled panel
 VOICES_PADDING = 12
@@ -223,6 +226,7 @@ class ConsoleView(QWidget):
             list[tuple[QGridLayout, list[ConsoleToggle]]]
         ] = []
         self._console_general_count = len(generals)
+        self._console_gc_button = None
 
         content = QWidget()
         content.setObjectName("console-content")
@@ -274,6 +278,8 @@ class ConsoleView(QWidget):
             + (1 + couplers_panel) * PANEL_EXTRA_HEIGHT
             + 2 * VOICES_PADDING
             + switch_rows_height
+            # the GC row of the Couplers panel
+            + couplers_panel * (COMB_ROW_HEIGHT + GAP)
         )
         old = self._console_scroll.takeWidget()
         if old is not None:
@@ -541,6 +547,16 @@ class ConsoleView(QWidget):
         )
         self._console_general_buttons: list[QPushButton] = []
         buttons: list[QPushButton] = [self._console_hr_button]
+        self._console_piston_buttons: dict[str, QPushButton] = {}
+        for name in PISTONS:
+            piston = QPushButton(name.upper())
+            piston.setObjectName(f"console-piston-{name}")
+            piston.setCheckable(True)
+            piston.setFixedWidth(PISTON_WIDTH)
+            piston.clicked.connect(
+                lambda checked=False, item=name: self._console_trigger_piston(item))
+            self._console_piston_buttons[name] = piston
+            buttons.append(piston)
         for index, general in enumerate(generals):
             switch = QPushButton(general.name)
             switch.setObjectName(f"console-general-{index}")
@@ -565,6 +581,15 @@ class ConsoleView(QWidget):
         stack = QVBoxLayout(panel)
         stack.setSpacing(GAP)
         stack.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        gc = QPushButton("GC")
+        gc.setObjectName("console-general-coupler")
+        gc.setToolTip("General Coupler")
+        gc.setProperty("role", "confirm")
+        gc.setCheckable(True)
+        gc.setFixedSize(BUTTON_WIDTH, COMB_ROW_HEIGHT)
+        gc.clicked.connect(lambda checked=False: self._console_toggle_gc())
+        self._console_gc_button = gc
+        stack.addWidget(gc)
         keyboards = {k.object_id: k for k in state.keyboards}
         blocks = ordered_coupler_groups(couplers, organ.console_keyboard_order())
         self._console_coupler_counts = [
@@ -630,11 +655,17 @@ class ConsoleView(QWidget):
     def _console_build_general_cancelers(self, generals) -> QWidget:
         panel = _panel("Voice cancellers", "console-cancelers-general")
         layout = QVBoxLayout(panel)
-        layout.addWidget(
-            self._console_canceler_row(
-                "general", generals, "console-cancelers-general-row"
-            )
+        row = self._console_canceler_row(
+            "general", generals, "console-cancelers-general-row"
         )
+        # Random Voices: momentary, apart from the switches at the row's end.
+        random_tile = GroupSwitchTile("RV")
+        random_tile.setObjectName("console-random")
+        random_tile.setCheckable(False)
+        random_tile.setToolTip("Random voices")
+        random_tile.clicked_toggle.connect(self._console_random)
+        row.layout().addWidget(random_tile)
+        layout.addWidget(row)
         return panel
 
     def _console_build_voices(self, generals, keyboard_ids) -> QWidget:
@@ -1074,6 +1105,10 @@ class ConsoleView(QWidget):
         for button, general in zip(self._console_general_buttons, generals):
             button.setChecked(general.general_id == active)
         self._console_hr_button.setChecked(active is None)
+        for name, button in self._console_piston_buttons.items():
+            button.setChecked(organ.active_piston == name)
+        if self._console_gc_button is not None:
+            self._console_gc_button.setChecked(organ.general_coupler_on)
         self._console_update_combination_display()
         for swell, header_slider in self._console_header_sliders.values():
             header_slider.blockSignals(True)
@@ -1139,6 +1174,19 @@ class ConsoleView(QWidget):
 
     def _console_toggle_controller_active(self, kind: str, controller) -> None:
         self._window._update_controller(kind, controller, active=not controller.active)
+        self._window._console_refresh()
+
+    def _console_trigger_piston(self, name: str) -> None:
+        self._window._trigger_piston(name)
+        self._window._console_refresh()
+
+    def _console_toggle_gc(self) -> None:
+        self._window._toggle_general_coupler()
+        self._window._console_refresh()
+
+    def _console_random(self) -> None:
+        self._window._random_voices()
+        self.midi_service.pulse_control_output(random_control_id())
         self._window._console_refresh()
 
     def _console_hand_registration(self) -> None:
