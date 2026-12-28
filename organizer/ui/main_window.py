@@ -443,6 +443,7 @@ class MainWindow(
     def _panic_registers(self) -> None:
         """Panic: Off on the wire at once, every register OFF in the model."""
         self.midi_service.panic_registers()
+        self.midi_service.sync_couplers()  # the General Coupler went off
         self._reset_playing_aids()
         self._refresh(Panel.VOICES, Panel.KEYBOARDS, Panel.GENERALS,
                       Panel.CRESCENDO, Panel.CONTROLLERS)

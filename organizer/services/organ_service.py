@@ -647,6 +647,12 @@ class OrganService:
         self._panic.reset_registers()
         self._apply_current_crescendo_value()
 
+    def _aid_switched_off(self, control_id: str) -> None:
+        """A Sostenuto or the General Coupler the app itself turned off."""
+        notify = getattr(self._requests.requester, "notify_off", None)
+        if notify is not None:
+            notify(control_id)
+
     def _general_switched_off(self, general_id: str) -> None:
         """A General lost its place to another one: notify its devices."""
         notify = getattr(self._requests.requester, "notify_off", None)

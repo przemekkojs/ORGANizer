@@ -5,6 +5,7 @@ from dataclasses import replace
 from typing import Any
 
 from organizer.models import (
+    piston_name,
     input_device_ids,
     CombinationPreset,
     DIVISIONALS_PER_KEYBOARD,
@@ -32,6 +33,8 @@ class CombinationManager:
         voice_states: dict[int, bool],
         coupler_states: dict[tuple[str, str, int], bool],
         tremolo_states: dict[str, bool] | None = None,
+        *,
+        release_general: bool = False,
     ) -> None:
         """Recall: apply the stored states exactly (Crescendo's contribution
         is cleared). Tremolos are model-only: set, then their effective
@@ -54,7 +57,8 @@ class CombinationManager:
                 raise ValueError("Coupler was not found")
             couplers[key] = coupler
         # The recalled registration is heard: an active piston gives way.
-        self._ctx.host.release_piston()
+        heard_voices, heard_couplers = self._give_way(
+            voices, couplers, release_general)
         previous_voices = {
             voice_id: (voice.enabled, voice.crescendo_enabled)
             for voice_id, voice in voices.items()
@@ -73,10 +77,11 @@ class CombinationManager:
             voice = voices[voice_id]
             if voice.locked:
                 continue
-            if not voice.cancelled and voice.is_enabled != bool(enabled) and request(
+            heard = heard_voices.get(voice_id, voice.is_enabled)
+            if not voice.cancelled and heard != bool(enabled) and request(
                 midi_control_id("voice", voice_id),
                 int(bool(enabled)),
-                int(voice.is_enabled),
+                int(heard),
                 "recall",
             ):
                 continue  # applied independently when confirmed
@@ -84,11 +89,12 @@ class CombinationManager:
             voice.crescendo_enabled = False
         for key, enabled in coupler_states.items():
             coupler = couplers[key]
+            heard = heard_couplers.get(key, coupler.is_enabled)
             if not (coupler.cancelled or coupler.general_coupled) and (
-                    coupler.is_enabled != bool(enabled)) and request(
+                    heard != bool(enabled)) and request(
                 midi_control_id("coupler", *key),
                 int(bool(enabled)),
-                int(coupler.is_enabled),
+                int(heard),
                 "recall",
             ):
                 continue
@@ -114,6 +120,35 @@ class CombinationManager:
             raise
         self._ctx.host._tremolos.announce_effective(effective_tremolos)
 
+    def _give_way(
+        self, voices: dict, couplers: dict, release_general: bool
+    ) -> tuple[dict, dict]:
+        """Release the active piston (``release_general``: a General too) for
+        a recall of ``voices`` and ``couplers``. Returns what was heard of
+        each before: their one request goes from there to the recalled state,
+        so a stop on in both is never switched off in between. The other
+        stops are flushed at once."""
+        host = self._ctx.host
+        general_id = self._ctx.active_general_id
+        if general_id is None or not (
+                release_general or piston_name(general_id) is not None):
+            return {}, {}
+        before = host.effective_state_snapshot()
+        self._ctx.active_general_id = None
+        host._general_switched_off(general_id)
+        host._generals._apply_active_general()
+        unchanged_voices, unchanged_couplers = dict(before[0]), dict(before[1])
+        unchanged_voices.update(
+            (voice_id, voice.is_enabled) for voice_id, voice in voices.items())
+        unchanged_couplers.update(
+            (key, coupler.is_enabled) for key, coupler in couplers.items())
+        host._flush_effective_changes(
+            (unchanged_voices, unchanged_couplers, *before[2:]))
+        return (
+            {voice_id: before[0].get(voice_id, False) for voice_id in voices},
+            {key: before[1].get(key, False) for key in couplers},
+        )
+
     def random_registration(self, rng: random.Random | None = None) -> None:
         """Random Voices: each voice of a keyboard is drawn with probability
         1/2, written to the hand registration like a recall. Couplers go off
@@ -121,7 +156,6 @@ class CombinationManager:
         Coupler; tremolos are left alone."""
         rng = rng or random.Random()
         state = self._ctx.state
-        self._ctx.host._generals.release_general()
         self._ctx.host._cancelers.set_general_coupler(False)
         carried = dict.fromkeys(
             voice_id for keyboard in state.keyboards
@@ -131,6 +165,7 @@ class CombinationManager:
             {voice_id: rng.random() < 0.5 for voice_id in carried},
             {coupler.key: is_default_on_coupler(coupler.key)
              for coupler in state.couplers},
+            release_general=True,
         )
 
     def save_combination(self, number: int) -> None:

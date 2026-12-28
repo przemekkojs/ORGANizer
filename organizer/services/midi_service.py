@@ -646,8 +646,6 @@ class MidiService(QObject):
         self.driver.set_sostenuto(())
         for keyboard_id in held:
             control_id = midi_control_id("sostenuto", keyboard_id)
-            if control_id in state.midi_assignments:
-                self._feedback.send_state_feedback(control_id)
             self.control_state_changed.emit(control_id, 0, False)
 
     def _reset_note_inputs(self) -> None:

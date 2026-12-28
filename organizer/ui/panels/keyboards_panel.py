@@ -145,6 +145,7 @@ class KeyboardsPanel:
         if self._perform(
             lambda: self.organ_service.set_manual_rank(keyboard.object_id, rank)
         ):
+            self.midi_service.sync_couplers()  # the pyramid may have turned
             # Another card swapped its number.
             self._refresh(Panel.KEYBOARDS)
 

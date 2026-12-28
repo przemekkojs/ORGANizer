@@ -140,7 +140,10 @@ class CancelerManager:
 
     def release_sostenuto(self) -> None:
         for keyboard in self._ctx.state.keyboards:
-            keyboard.sostenuto_on = False
+            if keyboard.sostenuto_on:
+                keyboard.sostenuto_on = False
+                self._ctx.host._aid_switched_off(
+                    midi_control_id("sostenuto", keyboard.object_id))
 
     # -- recomputation --------------------------------------------------------
 
@@ -157,10 +160,12 @@ class CancelerManager:
             for coupler in self._ctx.state.couplers
         }
         piston = piston_name(self._ctx.active_general_id)
-        effective = self._ctx.host.effective_state_snapshot() if piston else None
         mutate()
         state = self._ctx.state
         state.refresh_cancellations()
+        # After the cancellers (the host hears those unconfirmed, below),
+        # before the piston is computed again.
+        effective = self._ctx.host.effective_state_snapshot() if piston else None
         send_host = getattr(self._ctx.host._requests.requester, "send_host", None)
         if send_host is not None:
             for voice_id, voice in state.voices.items():

@@ -358,6 +358,8 @@ class CombinationsPanel:
         # Recall/reset also set every tremolo's hand register.
         for keyboard_id in self.organ_service.state.tremolos:
             self._sync_tremolo_toggles(keyboard_id)
+        # Reset drops the General Coupler: no request would tell the driver.
+        self.midi_service.sync_couplers()
 
     def _mark_combination_modified(self) -> None:
         self._combination_controller.mark_modified()

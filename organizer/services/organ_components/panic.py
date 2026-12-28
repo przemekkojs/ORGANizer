@@ -1,6 +1,7 @@
 """Panic: put every register in the model OFF, without sending anything."""
 from __future__ import annotations
 
+from organizer.models import midi_control_id
 from organizer.services.organ_components.context import OrganContext
 
 
@@ -38,6 +39,8 @@ class PanicManager:
             tremolo.crescendo_enabled = False
             tremolo.general_enabled = None
             tremolo.announced = False
-        state.general_coupler_on = False
+        if state.general_coupler_on:
+            state.general_coupler_on = False
+            host._aid_switched_off(midi_control_id("general-coupler"))
         host.release_sostenuto()
         state.refresh_cancellations()

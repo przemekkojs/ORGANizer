@@ -163,6 +163,7 @@ class ProfileManager:
             self._ctx.profile_store.delete_profile(profile_id)
             raise
 
+        self._end_playing_aids()
         self._ctx.state = empty_state
         self._ctx.active_general_id = None
         self._ctx.device_infos = {}
@@ -241,6 +242,7 @@ class ProfileManager:
         loaded_device_infos = self._read_device_infos(data["midi_devices"])
         self._ctx.profile_store.set_last_used_profile(profile_id)
 
+        self._end_playing_aids()
         silenced = self._silenced_on_couplers()
         self._ctx.state = loaded_state
         self._ctx.active_general_id = None
@@ -359,6 +361,21 @@ class ProfileManager:
             }
         )
 
+    def _end_playing_aids(self) -> None:
+        """This state is about to be replaced, and the General Coupler and
+        Sostenuto with it: no difference of the next one would say Off."""
+        host = self._ctx.host
+        host.release_sostenuto()
+        if not self._ctx.state.general_coupler_on:
+            return
+        send_host = getattr(host._requests.requester, "send_host", None)
+        if send_host is not None:
+            for coupler in self._ctx.state.couplers:
+                if coupler.general_coupled and not (
+                        coupler.is_enabled or coupler.cancelled):
+                    send_host(midi_control_id("coupler", *coupler.key), 0)
+        host._aid_switched_off(midi_control_id("general-coupler"))
+
     def _silenced_on_couplers(self) -> set[tuple]:
         """Couplers that are on but held Off at the host by C or O."""
         return {c.key for c in self._ctx.state.couplers
@@ -380,6 +397,7 @@ class ProfileManager:
         organizer = data.get("organizer", {})
         if not isinstance(organizer, dict):
             raise ValueError("Organizer configuration must be a JSON object")
+        self._end_playing_aids()
         silenced = self._silenced_on_couplers()
         self._ctx.state = (
             OrganState.from_dict(organizer) if organizer
