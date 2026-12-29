@@ -10,6 +10,7 @@ import numpy as np
 import edition
 
 from sound.sources import Layer, SynthData
+from sound.synth import balance
 from sound.synth import layout as L
 from sound.synth import mixture
 from sound.synth.fit_data import Correction
@@ -50,7 +51,7 @@ def _shape(voice_id: int, voice_type: str, note: int, f0: float, rank: float, ra
     """Harmonic amplitudes (not yet normalised) and phases, the factor that normalises
     them, and the pipe's random stream at the point the statics continue it."""
     v = voicing_for(voice_type)
-    rank_gain *= level_curve_gain(v.params, note)
+    rank_gain *= level_curve_gain(v.params, note) * 10.0 ** (balance.level_db(f0) / 20.0)
     rnd = pipe_random(voice_id, rank, note)
     jit_db = [rnd.uniform(-v.jitter_db, v.jitter_db) for _ in range(L.MAX_HARMONIC)]
     if not jitter:
@@ -75,6 +76,8 @@ def _shape(voice_id: int, voice_type: str, note: int, f0: float, rank: float, ra
     power = 0.5 * sum(a * a for a in amps)
     target = TARGET_RMS * v.level * rank_gain
     scale = target / math.sqrt(power) if power > 0 else 0.0
+    # After normalising, so the cut is not made up for by the other harmonics.
+    amps = [a * 10.0 ** (balance.harmonic_db((i + 1) * f0) / 20.0) for i, a in enumerate(amps)]
     return amps, phases, scale, rank_gain, rnd
 
 
