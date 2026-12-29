@@ -193,3 +193,12 @@ def test_the_menu_opens_the_dialog(env, monkeypatch):
     monkeypatch.setattr(env.window, "_sampler_preferences", lambda: (env.library, 75))
     env.window._open_match(env.target)
     assert opened == [env.target]
+
+
+def test_the_dialog_says_which_pitch_the_match_is_for(env):
+    env.organ.state.voices[env.target.voice_id].footage = "2"
+    dialog = env.dialog()
+    check(dialog, "Principal")
+    button(dialog, "match-run").click()
+    env.reply(dialog, FitResult(tuple((0.0,) * 32 for _ in range(6)), 0.0, 0.5, 1.0, (60,), (), 0, ()))
+    assert env.organ.state.voices[env.target.voice_id].fit.correction[3][0] > 1.0

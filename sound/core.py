@@ -24,7 +24,7 @@ from sound.protocol import (
 from sound.reverb.resolve import Resolver, default_resolver
 from sound.spatial import (NEUTRAL_CUES, PEDAL_SYNTH_GAIN_DB, BusCues, Placement, bus_cues,
                            pipe_pan)
-from sound.tuning import EQUAL_440, Tuning
+from sound.tuning import EQUAL_440, Tuning, parse_footage
 
 if TYPE_CHECKING:  # optional parts: reached through _synth() and _sampler()
     from sound.sampler_part import SamplesLoaded
@@ -40,19 +40,6 @@ BLOWER_NOTE = -1
 STOP_NOISE_GAP_S = 0.150
 
 Key = tuple[str, int, int]
-
-
-def parse_footage(text: str | None) -> Fraction | None:
-    """``"2 2/3"`` -> 8/3; missing or invalid -> ``None`` (plays as 8')."""
-    if not text:
-        return None
-    parts = text.split()
-    if not parts:
-        return None
-    try:
-        return sum((Fraction(p) for p in parts), Fraction(0))
-    except (ValueError, ZeroDivisionError):
-        return None
 
 
 def _ref(sample: VoiceSample | None) -> tuple[str, str, str | None] | None:

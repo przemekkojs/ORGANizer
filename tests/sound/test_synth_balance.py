@@ -1,6 +1,8 @@
 """Pitch rules of the synthesizer's balance."""
 import math
 
+from fractions import Fraction
+
 import pytest
 
 from sound.synth import balance
@@ -59,3 +61,23 @@ def test_low_pipe_gets_floored_and_boosted_harmonics():
 def test_sixteen_foot_flute_has_something_to_be_heard_by():
     amps = harmonic_amplitudes(1, "flute", 36, 32.7, 0, 1.0, 48000, jitter=False)
     assert amps[1] / amps[0] >= db(-9) * 0.999
+
+
+def test_a_fit_moved_to_another_footage_sheds_the_balance_of_its_reference():
+    zero = tuple((0.0,) * 32 for _ in range(6))
+    moved = balance.rebase(zero, Fraction(2), Fraction(8))
+    f2, f8 = 2093.0045, 523.2511  # c'' (knot 72) at 2' and 8'
+    assert moved[3][0] == pytest.approx(
+        balance.level_db(f2) - balance.level_db(f8) + balance.harmonic_db(f2), abs=1e-3)
+    assert moved[3][1] == pytest.approx(
+        balance.level_db(f2) - balance.level_db(f8)
+        + balance.harmonic_db(2 * f2) - balance.harmonic_db(2 * f8), abs=1e-3)
+    assert balance.rebase(zero, Fraction(8), Fraction(8)) == zero
+
+
+def test_the_reinforcement_of_a_low_reference_is_shed_too():
+    zero = tuple((0.0,) * 32 for _ in range(6))
+    moved = balance.rebase(zero, Fraction(16), Fraction(8))  # knot 36: 32.7 and 65.4 Hz
+    assert moved[0][1] == pytest.approx(0.0, abs=0.05)  # both get (nearly) the full boost
+    moved = balance.rebase(zero, Fraction(16), Fraction(4))  # 130.8 Hz: none
+    assert moved[0][1] == pytest.approx(3.0) and moved[0][0] == moved[0][6] == 0.0

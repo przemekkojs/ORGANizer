@@ -48,3 +48,16 @@ class Tuning:
 
 
 EQUAL_440 = Tuning()
+
+
+def parse_footage(text: str | None) -> Fraction | None:
+    """``"2 2/3"`` -> 8/3; missing or invalid -> ``None`` (plays as 8')."""
+    if not text:
+        return None
+    parts = text.split()
+    if not parts:
+        return None
+    try:
+        return sum((Fraction(p) for p in parts), Fraction(0))
+    except (ValueError, ZeroDivisionError):
+        return None

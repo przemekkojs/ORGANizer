@@ -7,6 +7,10 @@ ear (design of 2026-12-29).
 from __future__ import annotations
 
 import math
+from fractions import Fraction
+
+from sound.synth.fit_data import FIT_KNOTS, Correction, clean_correction
+from sound.tuning import EQUAL_440
 
 LEVEL_FROM_HZ = 261.63  # c': pipes above it get softer
 LEVEL_DB_PER_OCTAVE = -4.5
@@ -47,3 +51,25 @@ def reinforce(amps: list[float], f0: float) -> list[float]:
         for i, floor_db in enumerate(LOW_FLOORS_DB[:len(out) - 1], start=1):
             out[i] = max(out[i], out[0] * 10.0 ** (floor_db / 20.0) * w) * boost
     return out
+
+
+def _pipe_db(f0: float, n: int) -> float:
+    """What the rules above do to harmonic ``n`` of the pipe of ``f0``."""
+    boost = LOW_BOOST_DB * low_weight(f0) if 2 <= n <= 1 + len(LOW_FLOORS_DB) else 0.0
+    return level_db(f0) + harmonic_db(n * f0) + boost
+
+
+def rebase(correction: Correction, from_footage: Fraction | None,
+           to_footage: Fraction | None) -> Correction:
+    """A fit of a stop of one footage, for a stop of another.
+
+    A correction is measured against the synth, so it undoes the balance at the
+    recorded stop's pitch; this puts the balance of the other pitch in its place.
+    (The floor under a low pipe's harmonics is left out: it is not a gain.)
+    """
+    rows = []
+    for knot, row in zip(FIT_KNOTS, correction):
+        a = EQUAL_440.pipe_frequency(knot, from_footage)
+        b = EQUAL_440.pipe_frequency(knot, to_footage)
+        rows.append(tuple(v + _pipe_db(a, n) - _pipe_db(b, n) for n, v in enumerate(row, start=1)))
+    return clean_correction(tuple(rows))
