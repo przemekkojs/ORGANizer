@@ -10,6 +10,7 @@ from organizer.services.organ_components.helpers import required_name
 from sound.spatial import MAX_WIDTH
 from organizer.models.synth_data import clean_correction, clean_overrides
 from organizer.models.synth_fit import NEUTRAL_PARAMS, VoiceFit, applied_overrides
+from sound.section import fixed
 
 
 class VoiceManager:
@@ -184,6 +185,8 @@ class VoiceManager:
         voice = self._voice(voice_id)
         if role is not None and role not in NOISE_ROLES:
             raise ValueError(f"noise role must be one of {NOISE_ROLES} or None")
+        if role is not None and fixed(voice_id) is not None:
+            raise ValueError("A Floating Division voice cannot be a noise.")
         if voice.noise_role == role:
             return
         if role is not None and voice.synthesized:

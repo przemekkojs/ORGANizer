@@ -185,3 +185,12 @@ def test_synth_only_edition_builds_fixed_voices(monkeypatch):
     core, f = make_core([entry(262, Feed(3)), entry(257, Feed(1))])
     core.handle(UnisonNote(1, 60, True))
     assert len(sounding(f)) == 4
+
+
+def test_a_removed_pedal_keyboard_gets_no_new_orage():
+    core, f = make_core([entry(262, Feed(3))])
+    assert ("Ped", 262, 36) in sounding(f)
+    core.handle(KeyboardsChanged((("I", 1, (1,)), ("II", 2, ()))))
+    calls = f.mixer.calls
+    released = calls.index(("release_bus", "Ped"))
+    assert not [c for c in calls[released:] if c[0] == "on" and c[1][0] == "Ped"]

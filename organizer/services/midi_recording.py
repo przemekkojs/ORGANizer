@@ -22,10 +22,31 @@ from midi.constants import (
 )
 from midi.recorder import UNISON_EVENT, Player, Recorder, load
 from organizer.models import EDGE_COUPLER_LOGICAL_CHANNEL, midi_control_id
+from organizer.models.aux_registers import accessory_key, couple_key, stop_key
+from sound.section import ACCESSORIES, STOPS
 
 # Tremolos have no protocol note: in a take they follow the bass and melody
 # couplers on their channel, one note per keyboard slot.
 _TREMOLO_NOTE = 72
+# The section's switches follow them: the stops, then per keyboard slot its
+# coupler and the accessories its kind offers (at most 6, so all stay below 128).
+_STOP_NOTE = 78
+_KEYBOARD_NOTE = _STOP_NOTE + len(STOPS)
+_NOTES_PER_KEYBOARD = 6
+
+
+def _aux_notes(state: Any) -> dict[str, int]:
+    """Aux register key -> its note on the edge coupler channel."""
+    notes = {stop_key(stop.voice_id): _STOP_NOTE + index
+             for index, stop in enumerate(STOPS)}
+    for keyboard in state.keyboards:
+        pedal = keyboard.keyboard_type == "Pedal"
+        keys = [couple_key(keyboard.object_id)] + [
+            accessory_key(item.key, keyboard.object_id) for item in ACCESSORIES
+            if (item.pedal if pedal else item.manuals)]
+        first = _KEYBOARD_NOTE + keyboard.coupler_slot * _NOTES_PER_KEYBOARD
+        notes.update({key: first + index for index, key in enumerate(keys)})
+    return notes
 
 
 class MidiRecording(QObject):
@@ -113,6 +134,10 @@ class MidiRecording(QObject):
             states[EDGE_COUPLER_LOGICAL_CHANNEL,
                    _TREMOLO_NOTE + keyboard.coupler_slot] = bool(
                 tremolo and tremolo.is_enabled)
+        for key, note in _aux_notes(state).items():
+            register = state.aux.get(key)
+            states[EDGE_COUPLER_LOGICAL_CHANNEL, note] = bool(
+                register and register.is_enabled)
         return states
 
     # -- playback ------------------------------------------------------------
@@ -194,4 +219,7 @@ class MidiRecording(QObject):
             for keyboard in state.keyboards:
                 if _TREMOLO_NOTE + keyboard.coupler_slot == note:
                     return midi_control_id("tremolo", keyboard.object_id)
+            for key, aux_note in _aux_notes(state).items():
+                if aux_note == note:
+                    return midi_control_id("aux", key)
         return None

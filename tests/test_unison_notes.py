@@ -5,6 +5,8 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from midi.recorder import Player, load  # noqa: E402
+from organizer.models import midi_control_id  # noqa: E402
+from organizer.models.aux_registers import accessory_key, couple_key, stop_key  # noqa: E402
 from organizer.services.midi_recording import MidiRecording  # noqa: E402
 from tests.test_keyboard_inputs import rig, sync  # noqa: E402, F401
 from tests.test_recorder import Clock  # noqa: E402
@@ -161,3 +163,26 @@ def test_a_take_replays_the_unison_notes_and_sends_none_out(rig, tmp_path, monke
     assert replayed[:len(recorded)] == recorded
     assert replayed[len(recorded):] == [(1, 64, False), (2, 64, False)]
     assert not [m for m in sent if m[0] & 0xF0 == 0xA0]
+
+
+def test_a_take_carries_the_sections_switches(rig, tmp_path):
+    organ, midi = _two_manuals(rig)
+    organ.add_keyboard("Pedal", "Pedal", "Keys")
+    great, _swell, pedal = organ.state.keyboards
+    keys = {stop_key(257), couple_key(great.object_id),
+            accessory_key("glocken", great.object_id),
+            accessory_key("orage", pedal.object_id)}
+    for key in keys:
+        organ.set_aux_enabled(key, True)
+    recording = MidiRecording(organ, midi)
+    recording.start_recording()
+    recording.stop_recording(tmp_path / "take.mid")
+    for key in keys:
+        organ.set_aux_enabled(key, False)
+
+    heard = {}
+    recording.register_played.connect(lambda control, on: heard.update({control: on}))
+    for _time, message in load(tmp_path / "take.mid"):
+        recording.play_message(message)
+    assert {control for control, on in heard.items() if on} >= {
+        midi_control_id("aux", key) for key in keys}

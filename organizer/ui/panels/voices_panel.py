@@ -36,6 +36,7 @@ from organizer.ui.dialogs.voice_dialog import VoiceDialog
 from organizer.ui.widgets.console_toggle import SWITCHES
 from organizer.models.sample_ref import NOISE_ROLE_LABELS, NOISE_ROLES
 from organizer.ui.widgets.safe_inputs import SafeSlider
+from sound.section import fixed
 
 _WIDTH_SLIDER_PX = 140
 
@@ -365,7 +366,9 @@ class VoicesPanel:
         def apply() -> None:
             before = voice.sample.library_voice_id if voice.sample else None
             self.organ_service.set_voice_sample(voice.voice_id, ref)
-            if (ref.library_voice_id if ref else None) != before:
+            # A stop of the Floating Division is never a noise.
+            if (ref.library_voice_id if ref else None) != before \
+                    and fixed(voice.voice_id) is None:
                 self.organ_service.set_voice_noise_role(voice.voice_id, role)
 
         if self._perform(apply):

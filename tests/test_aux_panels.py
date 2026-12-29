@@ -261,3 +261,12 @@ def test_a_sample_status_change_redraws_the_matrices(env, title):
     window.reset_render_stats()
     window.sound_service.sampler_status_changed.emit()
     assert window.render_stats.get(title.upper()) == 1
+
+
+def test_a_noise_library_voice_gives_a_floating_stop_no_role(env):
+    window, organ, _midi = env
+    stop = organ.state.voice(257)
+    window._apply_sample_choice(stop, SampleVoiceRef("set", "noise"), "stop")
+    assert stop.sample is not None and stop.noise_role is None
+    with pytest.raises(ValueError):
+        organ.set_voice_noise_role(257, "stop")

@@ -353,6 +353,8 @@ class SoundEngineCore:
                 self._stop(key)
         for kb_id in sorted(removed):
             self._modulation.pop(kb_id, None)
+            # Its placement may still name it the pedal, where Orage plays.
+            self._placement.pop(kb_id, None)
             self._mixer.release_bus(kb_id)
         gone = set(self._channel_kb) - {ch for ch, _ids in new.values()}
         for channel in gone:
