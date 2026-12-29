@@ -25,7 +25,8 @@ _SAMPLER = ("sound/sampler_part.py", "sound/sample_loader.py", "sound/sampler_vo
             "voicelib/compass/dsp.py", "voicelib/compass/render.py",
             "voicelib/compass/extend.py", f"{_DIALOGS}/sample_voice_dialog.py",
             f"{_DIALOGS}/sample_load_dialog.py", f"{_DIALOGS}/compass_dialog.py",
-            "sound/section_samples.py", "voicelib/percussion.py")
+            "sound/section_samples.py", "voicelib/percussion.py",
+            f"{_DIALOGS}/aux_sample_dialog.py")
 _NO_LIBRARY = ("sound/samples.py", "sound/sample_pitch.py",
                "organizer/ui/panels/import_flow.py",
                f"{_DIALOGS}/assign_devices_dialog.py",

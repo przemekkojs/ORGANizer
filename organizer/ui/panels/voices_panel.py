@@ -361,7 +361,7 @@ class VoicesPanel:
     def _close_stale_synth_dialogs(self) -> None:
         """Close dialogs whose voice is gone or replaced (removed, or another state loaded)."""
         for voice_id in list(self._synth_dialogs):
-            if self.organ_service.state.voices.get(voice_id) is not self._synth_dialogs[voice_id].voice:
+            if self.organ_service.state.voice(voice_id) is not self._synth_dialogs[voice_id].voice:
                 dialog = self._synth_dialogs.pop(voice_id)
                 dialog.close()
 
