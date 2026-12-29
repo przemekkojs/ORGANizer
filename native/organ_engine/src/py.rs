@@ -19,6 +19,7 @@ use pyo3::prelude::*;
 use crate::bus::BusParam;
 use crate::engine::{Engine, EngineConfig, EngineError};
 use crate::params::{MAX_PARAM_BLOCKS, PARAM_BLOCK_LEN};
+use crate::pcm::PcmSource;
 use crate::source::{SourceId, StartParams};
 use crate::stats::StatsSnapshot;
 #[cfg(feature = "synth")]
@@ -41,7 +42,7 @@ fn added_id(added: Result<SourceId, EngineError>) -> PyResult<u32> {
 }
 
 /// Bumped on every incompatible change; `sound/native.py` checks it.
-const API_VERSION: u32 = 13;
+const API_VERSION: u32 = 14;
 
 fn check_release_limit(ms: f32) -> PyResult<()> {
     if ms.is_finite() && ms >= 0.0 {
@@ -264,6 +265,36 @@ impl PyEngine {
             self.with(|engine| engine.add_source(Arc::new(table)))
         })?;
         drop(buf);
+        added_id(added)
+    }
+
+    /// Register a mono buffer (1-D C-contiguous finite float32, not empty)
+    /// made at `rate` Hz, played once or looped; the start rate is a pitch
+    /// ratio. `release_ms = None`: a key up is ignored and the buffer rings
+    /// out (not for a loop). Returns the source id.
+    #[pyo3(signature = (samples, rate, r#loop, release_ms, voice))]
+    fn add_pcm(
+        &self,
+        py: Python<'_>,
+        samples: &Bound<'_, PyAny>,
+        rate: f32,
+        r#loop: bool,
+        release_ms: Option<f32>,
+        voice: u32,
+    ) -> PyResult<u32> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(closed_error());
+        }
+        let buf = f32_buffer(samples, "samples")?;
+        if buf.dimensions() != 1 || !buf.is_c_contiguous() {
+            return Err(PyValueError::new_err("samples must be 1-D and C-contiguous"));
+        }
+        let data = buf.to_vec(py)?;
+        let added = py.detach(|| {
+            let source = PcmSource::new(data.into(), rate, r#loop, release_ms)
+                .map_err(PyValueError::new_err)?;
+            self.with(|engine| engine.add_voice_source(voice, Arc::new(source)))
+        })?;
         added_id(added)
     }
 
