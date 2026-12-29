@@ -128,6 +128,7 @@ class KeyboardManager:
             self._regenerate_couplers()
 
         self._ctx.host._cancelers.transition(drop_couplers)
+        self._ctx.host._drop_removed_entries()
 
     def rename_keyboard(self, object_id: str, name: str) -> None:
         self._keyboard(object_id).name = required_name(name)
