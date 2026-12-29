@@ -244,6 +244,7 @@ class MidiCommunicationDriver(MidiDriver):
                 timer_thread.join()
         with self._lock:
             self._note_holds.clear()
+            self._collect_unison()
             virtual_input = self._virtual_input
             self._virtual_input = None
             self._virtual_input_available = False
@@ -745,6 +746,8 @@ class MidiCommunicationDriver(MidiDriver):
         if release_holds:
             with self._lock:
                 self._note_holds.clear()
+                self._collect_unison()
+            self._flush_unison()
 
     def flush_controls(
         self, items: Iterable[tuple[ControlKey, int, int | None]]
