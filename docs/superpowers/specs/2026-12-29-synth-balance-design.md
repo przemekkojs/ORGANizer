@@ -62,8 +62,8 @@ All values apply per pipe, a mixture rank by its own frequency `f0`:
 - **Pedal:** synthesized voices on a pedal keyboard play 3 dB louder, on top of
   the existing placement boost. Sampled voices do not.
 
-The level rule, the pitch-independent top (`w = 0`) and the pedal boost are
-exactly what was auditioned.
+The treble rules and the lowest-pipe harmonics are exactly what was auditioned;
+the pedal was heard at +2 and +4 dB.
 
 Known effects, accepted by ear or stated here: the top octaves of 8' stops are
 softer too; mixtures are quieter; lowest manual pipes (for example a Bourdon 16')
