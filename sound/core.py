@@ -22,7 +22,8 @@ from sound.protocol import (
     VoiceRemoved, VoiceSample,
 )
 from sound.reverb.resolve import Resolver, default_resolver
-from sound.spatial import NEUTRAL_CUES, BusCues, Placement, bus_cues, pipe_pan
+from sound.spatial import (NEUTRAL_CUES, PEDAL_SYNTH_GAIN_DB, BusCues, Placement, bus_cues,
+                           pipe_pan)
 from sound.tuning import EQUAL_440, Tuning
 
 if TYPE_CHECKING:  # optional parts: reached through _synth() and _sampler()
@@ -768,9 +769,18 @@ class SoundEngineCore:
 
     def _start(self, key: Key) -> None:
         pipe = self._pipe(key)
-        self._mixer.note_on(key, pipe, getattr(pipe, "mixer_gain", DEFAULT_GAIN),
-                            pan=self._pan(key))
+        self._mixer.note_on(key, pipe, self._pipe_gain(key[0], pipe), pan=self._pan(key))
         self._sounding[key] = pipe
+
+    def _pipe_gain(self, keyboard_id: str, pipe) -> float:
+        """A sample brings its own gain; a synth pipe is louder on the pedal."""
+        gain = getattr(pipe, "mixer_gain", None)
+        if gain is not None:
+            return gain
+        placement = self._placement.get(keyboard_id)
+        if placement is None or not placement.pedal:
+            return DEFAULT_GAIN
+        return DEFAULT_GAIN * 10.0 ** (PEDAL_SYNTH_GAIN_DB / 20.0)
 
     def _stop(self, key: Key) -> None:
         if self._sounding.pop(key, None) is not None:

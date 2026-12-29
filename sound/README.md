@@ -34,6 +34,11 @@ noise and chiff, drift, panning). Everything the user can change is a per-voice
 live block of 12 floats (`ParamTable`, block index = voice id), glided on the
 audio thread, so changes are heard on held notes without a rebuild.
 
+- `balance.py` (numpy-free): every pipe is normalised to its type's level, so
+  its pitch is weighed here (by ear, design of 2026-12-29). Above 261.63 Hz a
+  pipe loses 4.5 dB per octave; harmonics above 2 kHz lose a further 2.25 dB per
+  octave; below 130 Hz (full an octave lower) harmonics 2..6 get a floor
+  (-12..-28 dB of the fundamental) and +3 dB, added after normalising.
 - `layout.py` (indices, mirrors `synth.rs`), `voicing.py` (per-type constants
   and spectra; the file voicing edits go to), `params.py` (`PARAM_SPECS`,
   `clean_params`, `clean_overrides`, `live_block`, `choruses_for`), `presets.py`
@@ -83,7 +88,8 @@ audio thread, so changes are heard on held notes without a rebuild.
 width 100 adds 70, width -100 is the centre) and `bus_cues(Placement)` (gain,
 200 Hz and 4 kHz shelves, delay, reverb send, pan offset; a pedal keyboard gets
 +4 dB and +4 dB of bass). The pan is per pipe: `Engine.start(..., pan)`, and
-`set_pan(handle, pan)` moves a sounding one over 20 ms. The engine's balance law
+`set_pan(handle, pan)` moves a sounding one over 20 ms. Synth pipes on a
+pedal keyboard play `PEDAL_SYNTH_GAIN_DB` (+3 dB) louder still; samples do not. The engine's balance law
 keeps the power of a centred pipe. The rest is per keyboard bus
 (`BUS_LOW_SHELF`, `BUS_HIGH_SHELF`, `BUS_DELAY` up to 20 ms, `BUS_SEND`, and
 `BUS_GAIN`); the delay changes by cross-fading, without a pitch glide.

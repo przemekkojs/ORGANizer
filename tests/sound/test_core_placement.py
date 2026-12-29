@@ -4,6 +4,7 @@ import pickle
 import pytest
 
 from sound.core import SoundEngineCore
+from sound.native_mixer import DEFAULT_GAIN
 from sound.protocol import (
     DrawnState, FullSync, KeyboardPlacement, KeyboardsChanged, NoteEvent,
     PlacementChanged, SettingsChanged, TuningChanged, VoiceAdded, VoiceChanged,
@@ -94,3 +95,19 @@ def test_a_new_mixer_gets_width_and_placement_again(message):
     assert len(f.created) > 1
     assert f.mixer.placements["R"] == bus_cues(Placement("right", depth="far"))
     assert f.mixer.pans[("R", 1, 60)] == pytest.approx(pipe_pan(60, 30, 35.0))
+
+
+def test_synth_pedal_plays_louder():
+    placement = PlacementChanged((
+        KeyboardPlacement("L", "center", "bottom", "middle", True),
+        PLACEMENT.keyboards[1]))
+    core, f = make_core(placement=placement)
+    press(core)
+    assert f.mixer.gains[("L", 1, 60)] == pytest.approx(DEFAULT_GAIN * 10 ** (3 / 20))
+    assert f.mixer.gains[("R", 1, 60)] == DEFAULT_GAIN
+
+
+def test_no_placement_means_no_pedal_boost():
+    core, f = make_core(placement=PlacementChanged(()))
+    press(core)
+    assert f.mixer.gains[("L", 1, 60)] == DEFAULT_GAIN

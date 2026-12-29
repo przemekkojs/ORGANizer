@@ -4,8 +4,9 @@ import threading
 import pytest
 
 from sound.native import load_native
-from sound.protocol import (DrawnState, FullSync, KeyboardsChanged, NoteEvent, ReleaseAll,
-                            SamplerConfig, VoiceChanged, VoiceAdded, VoiceSample)
+from sound.protocol import (DrawnState, FullSync, KeyboardPlacement, KeyboardsChanged, NoteEvent,
+                            PlacementChanged, ReleaseAll, SamplerConfig, VoiceChanged, VoiceAdded,
+                            VoiceSample)
 from sound.sample_loader import LoadJob, SampleLoader, SamplesLoaded
 from sound.sampler_voice import LoadedLayer, LoadedVoice, SamplerVoice
 from sound.samples import plan_voice
@@ -220,3 +221,10 @@ def test_taking_the_role_away_reloads_the_voice():
     rig.core.flush_pending()
     assert rig.loader.jobs[-1].voices[KEY].noise_role is None
     assert rig.loader.jobs[-1].voices[BLOWER].noise_role == "blower"
+
+
+def test_the_blower_on_the_pedal_is_not_boosted():
+    rig = NoiseRig()
+    rig.handle(PlacementChanged((KeyboardPlacement("GO", "center", "bottom", "middle", True),)))
+    rig.started()
+    assert rig.mixer.gains[("GO", BLOWER, -1)] == 1.0

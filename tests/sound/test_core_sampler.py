@@ -4,7 +4,8 @@ import pytest
 from sound.core import SoundEngineCore
 from sound.native_mixer import DEFAULT_GAIN
 from sound.protocol import (
-    DrawnState, FullSync, KeyboardsChanged, LoadCancel, NoteEvent, SamplerConfig,
+    DrawnState, FullSync, KeyboardPlacement, KeyboardsChanged, LoadCancel, NoteEvent,
+    PlacementChanged, SamplerConfig,
     SamplerStatus, SettingsChanged, TuningChanged, VoiceAdded, VoiceChanged,
     VoiceRemoved, VoiceSample,
 )
@@ -390,3 +391,10 @@ def test_the_flag_changes_nothing_in_synth_mode_and_full_sync_forgets_it(rig):
     rig.handle(hybrid(), full_sync(samples={2: A}))
     rig.core.flush_pending()
     assert set(rig.loader.jobs[-1].voices) == {2}
+
+
+def test_sampled_pipes_on_the_pedal_are_not_boosted(rig):
+    rig.handle(PlacementChanged((KeyboardPlacement("GO", "center", "bottom", "middle", True),)))
+    playing(rig, 48, voices={1: keys_loaded()})
+    (call,) = ons(rig)
+    assert rig.mixer.gains[call[1]] == call[2].mixer_gain == 1.0
