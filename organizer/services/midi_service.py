@@ -205,6 +205,11 @@ class MidiService(QObject):
         self._remove_tremolo_listener = organ_service.add_tremolo_listener(
             self._feedback.send_state_feedback
         )
+        # So are the Floating Division and accessory switches.
+        self._remove_aux_listener = organ_service.add_aux_listener(
+            lambda key: self._feedback.send_state_feedback(
+                midi_control_id("aux", key))
+        )
 
     # Shared state lives in the MidiContext; these keep the legacy names.
     @property
@@ -554,6 +559,7 @@ class MidiService(QObject):
         self.cancel_automatic_scan()
         self._remove_external_listener()
         self._remove_tremolo_listener()
+        self._remove_aux_listener()
         self.driver.set_message_filter(None)
         if self._engine_adapter is not None:
             self.organ_service.set_change_requester(None)
@@ -630,6 +636,11 @@ class MidiService(QObject):
             if control_id in self.organ_service.state.midi_assignments:
                 tremolo.announced = tremolo.is_enabled
                 self._feedback.send_state_feedback(control_id)
+        for key, register in self.organ_service.state.aux.items():
+            control_id = midi_control_id("aux", key)
+            if control_id in self.organ_service.state.midi_assignments:
+                register.announced = register.is_enabled
+                self._feedback.send_state_feedback(control_id)
 
     @property
     def transpose(self) -> int:
@@ -665,7 +676,7 @@ class MidiService(QObject):
         self.organ_service.panic_reset_registers()
         state = self.organ_service.state
         for control_id in tuple(state.midi_assignments):
-            if control_id.partition(":")[0] in {"voice", "coupler", "tremolo"}:
+            if control_id.partition(":")[0] in {"voice", "coupler", "tremolo", "aux"}:
                 self._feedback.send_state_feedback(control_id)
         self._switch_output.sync()
 

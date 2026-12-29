@@ -201,6 +201,10 @@ class MidiAssignmentManager:
                     keyboard.object_id, enabled
                 )
 
+        for key in self._ctx.state.aux:
+            if control_id == midi_control_id("aux", key):
+                return self._ctx.host.set_aux_enabled(key, enabled)
+
         if control_id.startswith("canceler:"):
             _, _, rest = control_id.partition(":")
             kind, scope = json.loads(rest)
@@ -241,6 +245,8 @@ class MidiAssignmentManager:
         )
         control_ids.update(self._canceler_ids())
         control_ids.update(self._tremolo_ids())
+        control_ids.update(
+            midi_control_id("aux", key) for key in self._ctx.state.aux)
         control_ids.update(combination_controls())
         control_ids.update(playing_aid_controls())
         control_ids.update(divisional_controls(self._ctx.state))
@@ -306,4 +312,8 @@ class MidiAssignmentManager:
             states[midi_control_id("tremolo", keyboard.object_id)] = (
                 self._ctx.host.tremolo_enabled(keyboard.object_id)
             )
+        states.update(
+            (midi_control_id("aux", key), register.enabled)
+            for key, register in self._ctx.state.aux.items()
+        )
         return states
