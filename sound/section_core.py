@@ -17,10 +17,22 @@ BUS = "floating"  # the Floating Division's own bus (no keyboard has this id)
 PLACEMENT = Placement("center", "top", "far", False)
 # Orage rumbles from the pedal's place, on the pedal keyboard's bus.
 _ON_THE_PEDAL = "orage"
+# Synthesized pipes against a register's (``DEFAULT_GAIN``), tuned by ear: a
+# chord on one high-pressure reed is louder than on the large organ's tutti;
+# the three sub-bass pipes of Orage are only a rumble. Percussion and sample
+# pipes bring their own gain.
+_GAINS = {"chamade16": 8.0, "chamade8": 8.5, "chamade4": 10.0, "tuba8": 7.5, "tuba4": 7.0,
+          "orage": 0.5}
 
 
 def is_fixed(voice_id: int) -> bool:
     return voice_id >= FIXED_VOICE_BASE
+
+
+def gain(voice_id: int) -> float:
+    """The factor on a synthesized pipe's gain; 1 for the user's voices."""
+    info = fixed(voice_id)
+    return 1.0 if info is None else _GAINS.get(info.key, 1.0)
 
 
 class Section:

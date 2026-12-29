@@ -26,6 +26,7 @@ from sound.reverb.resolve import Resolver, default_resolver
 from sound.section_core import BUS as SECTION_BUS
 from sound.section_core import PLACEMENT as SECTION_PLACEMENT
 from sound.section_core import Section, is_fixed
+from sound.section_core import gain as section_gain
 from sound.spatial import NEUTRAL_CUES, BusCues, Placement, bus_cues, pipe_pan
 from sound.tuning import EQUAL_440, Tuning
 
@@ -825,8 +826,10 @@ class SoundEngineCore:
         if key[0] == SECTION_BUS and not self._section_placed:
             self._mixer.set_placement(SECTION_BUS, self._cues(SECTION_BUS))
             self._section_placed = True
-        self._mixer.note_on(key, pipe, getattr(pipe, "mixer_gain", DEFAULT_GAIN),
-                            pan=self._pan(key))
+        gain = getattr(pipe, "mixer_gain", None)
+        if gain is None:
+            gain = DEFAULT_GAIN * section_gain(key[1])
+        self._mixer.note_on(key, pipe, gain, pan=self._pan(key))
         self._sounding[key] = pipe
 
     def _stop(self, key: Key) -> None:

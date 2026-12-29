@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from sound.core import SoundEngineCore
+from sound.core import SoundEngineCore, parse_footage
 from sound.native import load_native
 from sound.native_mixer import NativeMixer
 from sound.protocol import (
@@ -21,6 +21,7 @@ from sound.protocol import (
     SectionEntry, SettingsChanged, UnisonNote, VoiceAdded,
 )
 from sound.section import ACCESSORIES, STOPS
+from sound.synth.presets import effective_params
 from tools.dev.render_synth import write_wav
 
 RATE = 48000
@@ -53,9 +54,10 @@ def render(native, voice) -> np.ndarray:
         core.handle(SettingsChanged(RATE, 2048, 1.0))
         pedal = not voice.manuals
         channel = PEDAL if pedal else MANUAL
+        preset = effective_params(voice.name, voice.voice_type, parse_footage(voice.footage), {})
         core.handle(FullSync(
             voices=(VoiceAdded(voice.voice_id, voice.name, voice.voice_type, voice.footage,
-                               synthesized=True),),
+                               synth=tuple(sorted(preset.items())), synthesized=True),),
             keyboards=KeyboardsChanged((("I", MANUAL, ()), ("P", PEDAL, ()))),
             drawn=DrawnState(frozenset()),
             placement=PlacementChanged((KeyboardPlacement("P", "center", "bottom", "middle", True),)),
