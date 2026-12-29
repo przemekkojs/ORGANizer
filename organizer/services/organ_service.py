@@ -855,6 +855,9 @@ class OrganService:
     ) -> None:
         return self._keyboards._validate_channel_assignment(device_id, channel, excluding_keyboard_id)
 
+    def _drop_removed_entries(self) -> None:
+        self._profiles.drop_removed_entries()
+
     def _regenerate_couplers(self) -> None:
         return self._keyboards._regenerate_couplers()
 

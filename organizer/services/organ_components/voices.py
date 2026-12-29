@@ -261,4 +261,5 @@ class VoiceManager:
                     preset.voice_states.pop(voice_id, None)
                     for divisional in preset.divisionals.values():
                         divisional.voice_states.pop(voice_id, None)
+        self._ctx.host._drop_removed_entries()
         self._ctx.host._sync_general_routes()
