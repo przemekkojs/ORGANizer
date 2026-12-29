@@ -533,7 +533,8 @@ class MainWindow(
         self._connect_engine()
         self.sound_service.driver_fallback.connect(self._driver_fallback)
         self.sound_service.sampler_status_changed.connect(
-            lambda: self._refresh(Panel.VOICES, Panel.ENGINE))
+            lambda: self._refresh(
+                Panel.VOICES, Panel.ENGINE, Panel.GENERALS, Panel.CRESCENDO))
 
     def _make_section(self, title: str, add_callback=None):
         section = QGroupBox()

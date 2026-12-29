@@ -251,3 +251,13 @@ def test_new_pipes_of_a_floating_stop_reload_the_samples(env, monkeypatch):
     organ.state.fixed_voices[257].sample = SampleVoiceRef("trumpet", "set/trumpet.voice")
     window._library_voices_changed({"trumpet"})
     assert reloads == [True]
+
+
+@pytest.mark.parametrize("title", ["Generals", "Crescendo"])
+def test_a_sample_status_change_redraws_the_matrices(env, title):
+    """An accessory's "(Unavailable)" depends on what the engine could read."""
+    window, _organ, _midi = env
+    _tab(window, title)
+    window.reset_render_stats()
+    window.sound_service.sampler_status_changed.emit()
+    assert window.render_stats.get(title.upper()) == 1
