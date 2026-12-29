@@ -134,12 +134,10 @@ class _Pipe:
         self.note = note
         self.frequency = frequency
         self.mixer_gain = _LEVELS[voice.kind]
-        self._data: PcmData | None = None
 
     def _build(self) -> PcmData:
-        if self._data is None:
-            self._data = self._voice.render(self.note, self.frequency)
-        return self._data
+        """Made on demand: the engine copies it, and keeping it would double it."""
+        return self._voice.render(self.note, self.frequency)
 
     def layers(self) -> tuple[Layer, ...]:
         return (Layer(("pcm", self._voice.voice_id, self.note), self._build, 1.0),)
