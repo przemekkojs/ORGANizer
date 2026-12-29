@@ -1,4 +1,6 @@
 """The synthetic percussion and the Zimbelstern."""
+import weakref
+
 import numpy as np
 import pytest
 
@@ -114,3 +116,9 @@ def test_the_synth_entry_builds_percussion_for_the_accessories_only():
     for voice_id in (1, 257, ORAGE):
         voice = make(voice_id, "x", "flute", 4, RATE, tuning=EQUAL_440, synth={})
         assert hasattr(voice, "synth")
+
+
+def test_a_pipe_keeps_no_copy_of_its_uploaded_buffer():
+    (layer,) = make_percussion(GLOCKEN, RATE, EQUAL_440).pipe(60).layers()
+    kept = weakref.ref(layer.build().samples)
+    assert kept() is None
