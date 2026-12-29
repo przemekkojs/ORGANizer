@@ -12,6 +12,10 @@ LEVEL_FROM_HZ = 261.63  # c': pipes above it get softer
 LEVEL_DB_PER_OCTAVE = -4.5
 HARMONIC_FROM_HZ = 2000.0  # harmonics above it get a further cut
 HARMONIC_DB_PER_OCTAVE = -2.25
+# The lowest pipes: harmonics 2..6 get at least this much of the fundamental, then a boost.
+LOW_FROM_HZ = 130.0  # the weight is 0 here and 1 an octave lower
+LOW_FLOORS_DB = (-12.0, -16.0, -20.0, -24.0, -28.0)
+LOW_BOOST_DB = 3.0
 
 
 def _falling(f: float, start: float, db_per_octave: float) -> float:
@@ -26,3 +30,20 @@ def level_db(f0: float) -> float:
 def harmonic_db(fn: float) -> float:
     """Further level of a harmonic at ``fn`` Hz, 0 or less."""
     return _falling(fn, HARMONIC_FROM_HZ, HARMONIC_DB_PER_OCTAVE)
+
+
+def low_weight(f0: float) -> float:
+    """How much of the low-pipe reinforcement the pipe of ``f0`` gets, 0..1."""
+    return min(1.0, max(0.0, math.log2(LOW_FROM_HZ / f0)))
+
+
+def reinforce(amps: list[float], f0: float) -> list[float]:
+    """``amps`` (fundamental first) with the harmonics of a low pipe filled out,
+    so that an almost pure 16' is heard. Added on top of the normalised level."""
+    out = list(amps)
+    w = low_weight(f0)
+    if w:
+        boost = 10.0 ** (LOW_BOOST_DB * w / 20.0)
+        for i, floor_db in enumerate(LOW_FLOORS_DB[:len(out) - 1], start=1):
+            out[i] = max(out[i], out[0] * 10.0 ** (floor_db / 20.0) * w) * boost
+    return out

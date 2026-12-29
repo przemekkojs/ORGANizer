@@ -33,3 +33,29 @@ def test_high_pipe_is_softer_with_a_softer_top(monkeypatch):
 def test_the_highest_pipe_stays_audible():
     amps = harmonic_amplitudes(1, "flute", 96, 16744.0, 0, 1.0, 48000)
     assert 0.0 < amps[0] < 1.0
+
+
+def db(x):
+    return 10 ** (x / 20)
+
+
+def test_low_weight():
+    assert balance.low_weight(261.63) == 0.0 == balance.low_weight(130.0)
+    assert balance.low_weight(130.0 / math.sqrt(2)) == pytest.approx(0.5)
+    assert balance.low_weight(65.0) == 1.0 == balance.low_weight(8.0)
+
+
+def test_low_pipe_gets_floored_and_boosted_harmonics():
+    pure = [1.0, 0, 0, 0, 0, 0, 0.5]
+    out = balance.reinforce(pure, 32.7)
+    assert out == pytest.approx([1.0, db(-9), db(-13), db(-17), db(-21), db(-25), 0.5])
+    rich = balance.reinforce([1.0, 0.9, 0, 0, 0, 0], 32.7)
+    assert rich[1] == pytest.approx(0.9 * db(3))
+    half = balance.reinforce(pure, 130.0 / math.sqrt(2))
+    assert half[1] == pytest.approx(db(-12) * 0.5 * db(1.5))
+    assert balance.reinforce(pure, 200.0) == pure
+
+
+def test_sixteen_foot_flute_has_something_to_be_heard_by():
+    amps = harmonic_amplitudes(1, "flute", 36, 32.7, 0, 1.0, 48000, jitter=False)
+    assert amps[1] / amps[0] >= db(-9) * 0.999
