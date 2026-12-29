@@ -25,7 +25,7 @@ from sound.protocol import (
 from sound.reverb.resolve import Resolver, default_resolver
 from sound.section_core import BUS as SECTION_BUS
 from sound.section_core import PLACEMENT as SECTION_PLACEMENT
-from sound.section_core import Section, is_fixed
+from sound.section_core import Section, is_fixed, sampled_gain, sampled_note
 from sound.section_core import gain as section_gain
 from sound.spatial import NEUTRAL_CUES, BusCues, Placement, bus_cues, pipe_pan
 from sound.tuning import EQUAL_440, Tuning
@@ -115,6 +115,7 @@ class SoundEngineCore:
         self._bank_used = False
         self._reasons: dict[int, str] = {}
         self._synthesized: set[int] = set()  # played by the synth in sampler mode too
+        self._percussion: dict[int, str] = {}  # voice id -> the set of WAV files
         self._sample_rate = DEFAULT_SAMPLE_RATE
         self._max_polyphony = DEFAULT_MAX_POLYPHONY
         self._master = 1.0
@@ -190,8 +191,15 @@ class SoundEngineCore:
             self._synthesized.add(msg.voice_id)
         else:
             self._synthesized.discard(msg.voice_id)
+        if msg.percussion:
+            self._percussion[msg.voice_id] = msg.percussion
+        else:
+            self._percussion.pop(msg.voice_id, None)
         if not self._mode_present():
             pass  # an edition without this mode: the voice stays silent
+        elif self._sampled(msg.voice_id) and msg.percussion:
+            self._voices[msg.voice_id] = self._percussion_voice(msg.voice_id, msg.name)
+            self._pending_job = True  # the status says whether the set was read
         elif self._sampled(msg.voice_id):
             self._voices[msg.voice_id] = _sampler().SilentVoice(msg.voice_id, msg.name)
             if msg.sample is not None:
@@ -212,7 +220,17 @@ class SoundEngineCore:
         if voice is None:
             self._voice_added(VoiceAdded(msg.voice_id, msg.name, msg.voice_type,
                                          msg.footage, msg.sample, msg.synth, msg.width,
-                                         msg.correction, msg.noise_role, msg.synthesized))
+                                         msg.correction, msg.noise_role, msg.synthesized,
+                                         msg.percussion))
+            return
+        if self.mode == "sampler" and msg.percussion != self._percussion.get(msg.voice_id):
+            self._drop_voice_sound(msg.voice_id)  # another source altogether
+            del self._voices[msg.voice_id]
+            self._pending_job = True
+            self._voice_added(VoiceAdded(
+                msg.voice_id, msg.name, msg.voice_type, msg.footage, msg.sample,
+                msg.synth, msg.width, msg.correction, msg.noise_role, msg.synthesized,
+                msg.percussion))
             return
         if msg.synthesized != (msg.voice_id in self._synthesized):
             if self.mode == "sampler":  # another kind of voice: build it anew
@@ -313,6 +331,7 @@ class SoundEngineCore:
         self._width.pop(msg.voice_id, None)
         self._noise.pop(msg.voice_id, None)
         self._synthesized.discard(msg.voice_id)
+        self._percussion.pop(msg.voice_id, None)
         if self._voices.pop(msg.voice_id, None) is not None:
             if self._samples.pop(msg.voice_id, None) is not None and self.mode == "sampler":
                 self._pending_job = True
@@ -512,6 +531,7 @@ class SoundEngineCore:
         self._samples.clear()
         self._reasons = {}
         self._synthesized = set()
+        self._percussion = {}
         self._job_refs = {}
         self._job_id = 0  # a result of an earlier job belongs to another profile
         self._loading = False
@@ -573,6 +593,22 @@ class SoundEngineCore:
         if self.mode == "sampler" and (old.library_root, old.sample_bits) != (
                 msg.library_root, msg.sample_bits):
             self._pending_job = True
+            if old.library_root != msg.library_root:
+                self._reload_percussion()
+
+    def _percussion_voice(self, voice_id: int, name: str):
+        return _sampler().make_percussion(
+            voice_id, name, self._percussion[voice_id], self._config.library_root)
+
+    def _reload_percussion(self) -> None:
+        for voice_id in self._percussion:
+            voice = self._voices.get(voice_id)
+            if voice is None or not self._sampled(voice_id):
+                continue
+            self._drop_voice_sound(voice_id)
+            self._voices[voice_id] = self._percussion_voice(voice_id, voice.name)
+        self._sync()
+        self._requeue_prewarm()
 
     def _load_cancel(self, _msg: LoadCancel) -> None:
         if self._sampler is not None:
@@ -606,8 +642,14 @@ class SoundEngineCore:
             voice = self._voices[vid]
             if vid in self._synthesized:
                 continue
-            if self._samples.get(vid) is None:
-                voices.append((vid, "no-sample"))
+            if vid in self._percussion:
+                if _sampler() is not None and isinstance(voice, _sampler().SilentVoice):
+                    voices.append((vid, "missing-audio"))
+                elif getattr(voice, "partial", False):
+                    voices.append((vid, "partial"))
+            elif self._samples.get(vid) is None:
+                if not is_fixed(vid):  # an accessory with none is simply not there
+                    voices.append((vid, "no-sample"))
             elif _plays_samples(voice):
                 if vid in self._reasons:
                     voices.append((vid, self._reasons[vid]))
@@ -628,7 +670,7 @@ class SoundEngineCore:
             return
         self._reasons = dict(msg.reasons)
         for vid, voice in list(self._voices.items()):
-            if vid in self._synthesized:
+            if vid in self._synthesized or vid in self._percussion:
                 continue
             sample = self._samples.get(vid)
             loaded = msg.voices.get(vid)
@@ -818,7 +860,8 @@ class SoundEngineCore:
         if _plays_samples(voice):
             if key[2] == BLOWER_NOTE:
                 return voice.noise(0, False)
-            return voice.pipe(key[2], self._shaken(key[0]))
+            return voice.pipe(sampled_note(key[1], key[2], voice.loaded.keys),
+                              self._shaken(key[0]))
         return voice.pipe(key[2])
 
     def _start(self, key: Key) -> None:
@@ -829,6 +872,8 @@ class SoundEngineCore:
         gain = getattr(pipe, "mixer_gain", None)
         if gain is None:
             gain = DEFAULT_GAIN * section_gain(key[1])
+        elif _plays_samples(self._voices[key[1]]):
+            gain *= sampled_gain(key[1])
         self._mixer.note_on(key, pipe, gain, pan=self._pan(key))
         self._sounding[key] = pipe
 

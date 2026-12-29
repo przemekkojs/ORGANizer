@@ -5,9 +5,17 @@ contribution and a General override, and no protocol note.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from sound.section import ACCESSORIES, STOPS
+
+_SET_ID = re.compile(r"[a-z0-9][a-z0-9-]*")
+
+
+def is_set_id(value) -> bool:
+    """Whether ``value`` can name a set of WAV files (voicelib.percussion)."""
+    return isinstance(value, str) and _SET_ID.fullmatch(value) is not None
 
 
 def stop_key(voice_id: int) -> str:

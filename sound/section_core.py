@@ -29,6 +29,27 @@ def is_fixed(voice_id: int) -> bool:
     return voice_id >= FIXED_VOICE_BASE
 
 
+# A sampled floating stop is recorded at a register's level; this is what lets
+# it ride over the tutti like the synthesized one (the voice's volume adjusts it).
+SAMPLED_STOP_GAIN = 4.0
+# One drum, one star: a library voice plays its nearest key, whatever it is.
+_ANY_KEY = ("zimbelstern", "grancassa")
+
+
+def sampled_gain(voice_id: int) -> float:
+    """The factor on a library sample's gain; 1 but for the floating stops."""
+    info = fixed(voice_id)
+    return SAMPLED_STOP_GAIN if info is not None and info.kind == "reed" else 1.0
+
+
+def sampled_note(voice_id: int, pitch: int, keys: Container[int]) -> int:
+    """The key of a library voice that plays ``pitch``."""
+    info = fixed(voice_id)
+    if info is None or info.key not in _ANY_KEY or not keys:
+        return pitch
+    return min(keys, key=lambda key: (abs(key - pitch), key))
+
+
 def gain(voice_id: int) -> float:
     """The factor on a synthesized pipe's gain; 1 for the user's voices."""
     info = fixed(voice_id)
