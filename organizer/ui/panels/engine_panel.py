@@ -567,7 +567,8 @@ class EnginePanel:
             self._engine_replace_unselectable_temperament()
             self.sound_service.sync_registry()
             # Register availability depends on whether this app plays.
-            self._refresh(Panel.GENERALS, Panel.ENGINE, Panel.VOICES)
+            self._refresh(Panel.CRESCENDO, Panel.GENERALS, Panel.ENGINE,
+                          Panel.VOICES)
 
     def _engine_replace_unselectable_temperament(self) -> None:
         """After a mode change only: a stored one stays shown on profile load."""

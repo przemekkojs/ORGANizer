@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import edition
 from organizer.models import voice_label
-from organizer.models.aux_registers import accessory_key
+from organizer.models.aux_registers import accessory_key, couple_key, stop_key
 from sound.section import ACCESSORIES, STOPS, FixedVoice
 
 FLOATING_TITLE = "Floating Division"
@@ -38,3 +38,21 @@ def available_text(organ_service, key: str, label: str) -> str:
 
 def stops() -> tuple[FixedVoice, ...]:
     return STOPS
+
+
+def matrix_sections(keyboards) -> list[tuple[str, list[tuple[str, str]]]]:
+    """The switch rows of the Generals and Crescendo matrices: (section title,
+    [(switch key, row label)])."""
+    if not shown() or not keyboards:
+        return []
+    accessories = [
+        (key, f"{keyboard.name}: {label}")
+        for keyboard in keyboards
+        for key, label in keyboard_accessories(keyboard)
+    ]
+    floating = [(stop_key(stop.voice_id), stop_label(stop)) for stop in STOPS]
+    floating += [
+        (couple_key(keyboard.object_id), f"Couple to {keyboard.name}")
+        for keyboard in keyboards
+    ]
+    return [("Accessoires", accessories), (FLOATING_TITLE, floating)]

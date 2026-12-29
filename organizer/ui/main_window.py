@@ -483,7 +483,9 @@ class MainWindow(
 
     def _library_voices_changed(self, voice_ids: set[str]) -> None:
         """Generated pipes changed: reload the samples when the active profile uses them."""
-        used = {voice.sample.library_voice_id for voice in self.organ_service.state.voices.values()
+        state = self.organ_service.state
+        used = {voice.sample.library_voice_id
+                for voice in (*state.voices.values(), *state.fixed_voices.values())
                 if getattr(voice, "sample", None) is not None}
         if used & voice_ids:
             self.sound_service.reload_samples()
@@ -847,7 +849,7 @@ class MainWindow(
     def _control_panels(control_id: str) -> tuple[Panel, ...]:
         """Panels showing the state an assignable control changes."""
         kind, _, parts = control_id.partition(":")
-        if kind in {"voice", "coupler", "canceler", "tremolo"}:
+        if kind in {"voice", "coupler", "canceler", "tremolo", "aux"}:
             # Registers voice rows / coupler grid (coupler 'Crescendo'/
             # 'General' boxes).
             return (Panel.VOICES,)

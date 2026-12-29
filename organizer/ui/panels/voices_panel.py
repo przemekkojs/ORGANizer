@@ -29,6 +29,9 @@ from organizer.models import (
 )
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
 from organizer.ui.dialogs.tremolo_params_dialog import TremoloParamsDialog
+from organizer.models.aux_registers import couple_key, stop_key
+from organizer.ui import aux_labels
+from organizer.ui.panels import aux_menu
 from organizer.ui.dialogs.voice_dialog import VoiceDialog
 from organizer.ui.widgets.console_toggle import SWITCHES
 from organizer.models.sample_ref import NOISE_ROLE_LABELS, NOISE_ROLES
@@ -91,6 +94,8 @@ class VoicesPanel:
             # Always last, even without voices (future home of more controls).
             layout.addWidget(self._accessoires_section(keyboard))
             self.voices_body.addWidget(group)
+        if aux_labels.shown():
+            self.voices_body.addWidget(self._floating_card())
 
     @staticmethod
     def _register_panels() -> tuple[Panel, ...]:
@@ -134,7 +139,38 @@ class VoicesPanel:
         )
         self._tremolo_toggles.setdefault(keyboard.object_id, []).append(toggle)
         layout.addWidget(toggle)
+        if aux_labels.shown():
+            for key, label in aux_labels.keyboard_accessories(keyboard):
+                layout.addWidget(self._aux_checkbox(key, label))
         return section
+
+    def _aux_checkbox(self, key: str, label: str) -> QCheckBox:
+        """A switch of the Floating Division or an accessory."""
+        toggle = QCheckBox(
+            aux_labels.available_text(self.organ_service, key, label))
+        toggle.setObjectName(f"aux-{key}")
+        toggle.setChecked(self.organ_service.aux_enabled(key))
+        toggle.toggled.connect(
+            lambda enabled, item=key: self._aux_toggled(item, enabled))
+        aux_menu.attach_aux_menu(self, toggle, key)
+        self._aux_toggles.setdefault(key, []).append(toggle)
+        return toggle
+
+    def _floating_card(self) -> QGroupBox:
+        """The fixed stops and one coupler switch per keyboard."""
+        card = QGroupBox(aux_labels.FLOATING_TITLE)
+        card.setObjectName("voices-floating")
+        layout = QVBoxLayout(card)
+        for stop in aux_labels.stops():
+            layout.addWidget(self._aux_checkbox(
+                stop_key(stop.voice_id), aux_labels.stop_label(stop)))
+        heading = QLabel("Couple to")
+        heading.setObjectName("voices-section-title")
+        layout.addWidget(heading)
+        for keyboard in self.organ_service.state.keyboards:
+            layout.addWidget(self._aux_checkbox(
+                couple_key(keyboard.object_id), keyboard.name))
+        return card
 
     def _tremolo_menu_actions(self, keyboard_id: str) -> list[str]:
         actions = ["Assign MIDI..."]
@@ -379,7 +415,7 @@ class VoicesPanel:
     def _close_stale_synth_dialogs(self) -> None:
         """Close dialogs whose voice is gone or replaced (removed, or another state loaded)."""
         for voice_id in list(self._synth_dialogs):
-            if self.organ_service.state.voices.get(voice_id) is not self._synth_dialogs[voice_id].voice:
+            if self.organ_service.state.voice(voice_id) is not self._synth_dialogs[voice_id].voice:
                 dialog = self._synth_dialogs.pop(voice_id)
                 dialog.close()
 

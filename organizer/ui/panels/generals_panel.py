@@ -91,6 +91,7 @@ class GeneralsPanel:
             unavailable_coupler_keys,
             self.organ_service.active_general_id,
             tremolos=self._crescendo_tremolo_rows(),
+            **self._matrix_aux_rows(),
         )
         self.generals_matrix = matrix
         self.generals_body.addWidget(matrix)
@@ -212,6 +213,10 @@ class GeneralsPanel:
             )
         elif route_kind == "tremolo" and isinstance(route_id, str):
             operation = lambda: self.organ_service.set_general_tremolo_state(
+                general_id, route_id, enabled
+            )
+        elif route_kind == "aux" and isinstance(route_id, str):
+            operation = lambda: self.organ_service.set_general_aux_state(
                 general_id, route_id, enabled
             )
         else:

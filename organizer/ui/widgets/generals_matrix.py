@@ -54,8 +54,12 @@ class GeneralsMatrix(QWidget):
         active_general_id: str | None,
         *,
         tremolos: list[tuple[str, str]] = (),
+        aux: list[tuple[str, list[tuple[str, str]]]] = (),
+        unavailable_aux: set[str] = frozenset(),
     ) -> None:
-        """``tremolos``: (keyboard id, keyboard name) of each Tremolo row."""
+        """``tremolos``: (keyboard id, keyboard name) of each Tremolo row.
+        ``aux``: (section title, [(switch key, row label)]) of the Floating
+        Division and accessory rows."""
         self._clear_layout(self._matrix_row)
         self._cells = {}
         label_panel = QWidget()
@@ -79,6 +83,8 @@ class GeneralsMatrix(QWidget):
             unavailable_voice_ids,
             unavailable_coupler_keys,
             tremolos,
+            aux,
+            unavailable_aux,
         )
         locked = {
             voice.voice_id
@@ -106,6 +112,8 @@ class GeneralsMatrix(QWidget):
             apply_stripe(route_label, ordinal)
             ordinal += 1
             route_label.setToolTip(
+                ("The built-in sound engine is off." if unavailable else label)
+                if route_kind == "aux" else
                 f"{route_kind.capitalize()} routing identifier: {route_id}"
                 + (
                     f"; {locked_voice_reason()}."
@@ -187,6 +195,7 @@ class GeneralsMatrix(QWidget):
                         "voice": general.voice_states,
                         "coupler": general.coupler_states,
                         "tremolo": general.tremolo_states,
+                        "aux": general.aux_states,
                     }[route_kind].get(route_id, False)
                     checkbox = QCheckBox()
                     self._cells[(general.general_id, route_kind, route_id)] = checkbox
@@ -276,6 +285,8 @@ class GeneralsMatrix(QWidget):
         unavailable_voice_ids: set[int],
         unavailable_coupler_keys: set[tuple[str, str, int]],
         tremolos: list[tuple[str, str]] = (),
+        aux: list[tuple[str, list[tuple[str, str]]]] = (),
+        unavailable_aux: set[str] = frozenset(),
     ) -> list[tuple[str, str, str | None, object | None, bool]]:
         specs: list[tuple[str, str, str | None, object | None, bool]] = []
         for section_name, voices in sections:
@@ -319,6 +330,12 @@ class GeneralsMatrix(QWidget):
             specs.extend(
                 ("route", label, "tremolo", keyboard_id, False)
                 for keyboard_id, label in tremolos
+            )
+        for title, rows in aux:
+            specs.append(("section", title, None, None, False))
+            specs.extend(
+                ("route", label, "aux", key, key in unavailable_aux)
+                for key, label in rows
             )
         return specs
 
