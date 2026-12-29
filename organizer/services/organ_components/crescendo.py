@@ -230,6 +230,8 @@ class CrescendoManager:
             coupler.crescendo_enabled = False
         for tremolo in self._ctx.state.tremolos.values():
             tremolo.crescendo_enabled = False
+        for register in self._ctx.state.aux.values():
+            register.crescendo_enabled = False
         controller = self._ctx.state.crescendo
         if controller is not None and controller.active:
             self._apply_crescendo_transition(
@@ -272,6 +274,10 @@ class CrescendoManager:
                 )
                 for keyboard in self._ctx.state.keyboards
             },
+            aux_actions={
+                key: bool(previous and previous.aux_actions.get(key))
+                for key in self._ctx.state.aux
+            },
         )
         self._ctx.state.crescendo_stages.append(stage)
         self._ctx.host.save()
@@ -300,7 +306,8 @@ class CrescendoManager:
         route_id: int | str | tuple[str, str, int],
         route_state: bool,
     ) -> None:
-        """``route_id``: voice ID, coupler key, or keyboard id for "tremolo"."""
+        """``route_id``: voice ID, coupler key, keyboard id for "tremolo" or
+        switch key for "aux"."""
         if not isinstance(route_state, bool):
             raise ValueError("Crescendo routing state must be true or false")
         stage = next(
@@ -348,6 +355,10 @@ class CrescendoManager:
             self._set_route_cascading(
                 stage, "tremolo_actions", route_id, route_state
             )
+        elif route_kind == "aux":
+            if not isinstance(route_id, str) or route_id not in self._ctx.state.aux:
+                raise ValueError(f"Switch {route_id} was not found")
+            self._set_route_cascading(stage, "aux_actions", route_id, route_state)
         else:
             raise ValueError(f"Unknown Crescendo route type: {route_kind}")
         self._ctx.host.save()
@@ -381,6 +392,10 @@ class CrescendoManager:
                 keyboard_id: stage.tremolo_actions.get(keyboard_id, False)
                 for keyboard_id in keyboard_ids
             }
+            stage.aux_actions = {
+                key: stage.aux_actions.get(key, False)
+                for key in self._ctx.state.aux
+            }
 
     def _apply_crescendo_transition(
         self, previous_value: int, value: int, *, stages: bool = False
@@ -410,3 +425,5 @@ class CrescendoManager:
                 tremolo.crescendo_enabled = bool(
                     stage.tremolo_actions.get(keyboard_id, False)
                 )
+            for key, register in self._ctx.state.aux.items():
+                register.crescendo_enabled = bool(stage.aux_actions.get(key, False))

@@ -126,9 +126,11 @@ class OrganService:
     def effective_state_snapshot(
         self,
     ) -> tuple[
-        dict[int, bool], dict[tuple[str, str, int], bool], dict[str, bool]
+        dict[int, bool], dict[tuple[str, str, int], bool], dict[str, bool],
+        dict[str, bool],
     ]:
-        """Effective (voices, couplers, tremolos) for ``flush_effective_changes``."""
+        """Effective (voices, couplers, tremolos, aux) for
+        ``flush_effective_changes``."""
         return (
             {
                 voice_id: voice.is_enabled
@@ -136,6 +138,7 @@ class OrganService:
             },
             {coupler.key: coupler.is_enabled for coupler in self.state.couplers},
             self._tremolos.effective_snapshot(),
+            self._aux.effective_snapshot(),
         )
 
     def set_midi_assignment(
@@ -182,6 +185,11 @@ class OrganService:
         return self._generals.set_general_tremolo_state(
             general_id, keyboard_id, enabled
         )
+
+    def set_general_aux_state(
+        self, general_id: str, key: str, enabled: bool
+    ) -> None:
+        return self._generals.set_general_aux_state(general_id, key, enabled)
 
     def trigger_general(self, general_id: str) -> str | None:
         return self._generals.trigger_general(general_id)
@@ -277,9 +285,10 @@ class OrganService:
         voice_states: dict[int, bool],
         coupler_states: dict[tuple[str, str, int], bool],
         tremolo_states: dict[str, bool] | None = None,
+        aux_states: dict[str, bool] | None = None,
     ) -> None:
         return self._combinations.set_combination_states(
-            voice_states, coupler_states, tremolo_states
+            voice_states, coupler_states, tremolo_states, aux_states
         )
 
     def save_combination(self, number: int) -> None:
@@ -587,6 +596,10 @@ class OrganService:
 
     def aux_effective(self, key: str) -> bool:
         return self._aux.effective(key)
+
+    def aux_available(self, key: str) -> bool:
+        """Whether the switch can be heard; else it is "(Unavailable)"."""
+        return self._aux.available(key)
 
     def set_aux_enabled(self, key: str, enabled: bool) -> bool:
         """A Floating Division or accessory switch: model-only, like a Tremolo."""

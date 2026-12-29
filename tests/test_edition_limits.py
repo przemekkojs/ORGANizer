@@ -15,6 +15,7 @@ from organizer.services.organ_service import OrganService  # noqa: E402
 from organizer.services.sound_service import SoundService  # noqa: E402
 from organizer.ui.main_window import MainWindow  # noqa: E402
 from organizer.ui.panels.generals_panel import unavailable_register_ids  # noqa: E402
+from sound.section import FIXED_VOICE_BASE  # noqa: E402
 from sound.settings import SoundSettings, SoundSettingsStore  # noqa: E402
 from tests.fakes import FakeRtMidi  # noqa: E402
 from tests.qt_support import dispose_window  # noqa: E402
@@ -243,5 +244,8 @@ def test_locked_voices_never_reach_the_engine(monkeypatch, full_profile):
     midi = MidiService(service, rtmidi_module=FakeRtMidi([]))
     sound = SoundService(service, midi, process_factory=lambda settings: None)
     voices, keyboards = sound._snapshot()
-    assert sorted(voices) == full_profile.ids[:2]
+    user = sorted(i for i in voices if i < FIXED_VOICE_BASE)
+    assert user == full_profile.ids[:2]
+    # the section's fixed voices do not count against the limit
+    assert set(voices) - set(user) == set(service.state.fixed_voices)
     assert list(keyboards.keyboards[0][2]) == full_profile.ids[:2]

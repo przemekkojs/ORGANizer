@@ -34,6 +34,7 @@ class GeneralManager:
             tremolo_states={
                 keyboard.object_id: False for keyboard in self._ctx.state.keyboards
             },
+            aux_states={key: False for key in self._ctx.state.aux},
         )
         self._ctx.state.generals.append(general)
         try:
@@ -109,6 +110,24 @@ class GeneralManager:
                 general.tremolo_states[keyboard_id] = previous
             else:
                 general.tremolo_states.pop(keyboard_id, None)
+            raise
+
+    def set_general_aux_state(
+        self, general_id: str, key: str, enabled: bool
+    ) -> None:
+        general = self._general(general_id)
+        if key not in self._ctx.state.aux:
+            raise ValueError(f"Switch {key} was not found")
+        had_state = key in general.aux_states
+        previous = general.aux_states.get(key, False)
+        general.aux_states[key] = bool(enabled)
+        try:
+            self._ctx.host._save_generals()
+        except Exception:
+            if had_state:
+                general.aux_states[key] = previous
+            else:
+                general.aux_states.pop(key, None)
             raise
 
     def trigger_general(self, general_id: str) -> str | None:
@@ -234,6 +253,13 @@ class GeneralManager:
                 if active is not None and piston_name(active.general_id) is None
                 else None
             )
+        for key, register in self._ctx.state.aux.items():
+            register.general_enabled = (
+                active.aux_states.get(key, False)
+                # ... and the section's switches.
+                if active is not None and piston_name(active.general_id) is None
+                else None
+            )
 
     def _sync_general_routes(self) -> None:
         voice_ids = set(self._ctx.state.voices)
@@ -251,5 +277,9 @@ class GeneralManager:
             general.tremolo_states = {
                 keyboard_id: general.tremolo_states.get(keyboard_id, False)
                 for keyboard_id in keyboard_ids
+            }
+            general.aux_states = {
+                key: general.aux_states.get(key, False)
+                for key in self._ctx.state.aux
             }
         self._apply_active_general()

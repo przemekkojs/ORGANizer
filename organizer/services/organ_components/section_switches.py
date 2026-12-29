@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+import edition
+from organizer.models.engine_options import effective_engine_mode
 from organizer.services.organ_components.context import OrganContext
 
 
@@ -27,6 +29,13 @@ class SectionSwitchManager:
     def effective(self, key: str) -> bool:
         return self._register(key).is_enabled
 
+    def available(self, key: str) -> bool:
+        """Only the built-in engine plays these: false when the profile's mode
+        is off or the edition has no engine."""
+        self._register(key)
+        return edition.sound() and effective_engine_mode(
+            self._ctx.state.engine_mode) != "off"
+
     def set_enabled(self, key: str, enabled: bool) -> bool:
         register = self._register(key)
         enabled = bool(enabled)
@@ -37,6 +46,19 @@ class SectionSwitchManager:
         self._ctx.host.save()
         self._announce(register, before)
         return True
+
+    def effective_snapshot(self) -> dict[str, bool]:
+        return {
+            key: register.is_enabled
+            for key, register in self._ctx.state.aux.items()
+        }
+
+    def announce_effective(self, previous: dict[str, bool]) -> None:
+        """Tell listeners about switches whose effective state differs from
+        what was last announced; one never announced and missing from
+        ``previous`` counts as off."""
+        for key, register in list(self._ctx.state.aux.items()):
+            self._announce(register, bool(previous.get(key, False)))
 
     def _announce(self, register, before: bool) -> None:
         """Tell listeners about an effective change, once."""

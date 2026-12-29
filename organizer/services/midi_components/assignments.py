@@ -66,9 +66,11 @@ ENGINE_APPLIED_KINDS = frozenset(
 )
 
 
-# Model-only controls with no protocol key: state feedback goes to the
-# assigned devices and the host, and the host's messages toggle them.
-TREMOLO_PREFIX = "tremolo:"
+# Model-only controls with no protocol key (the Tremolo, the Floating Division
+# and accessory switches): state feedback goes to the assigned devices and the
+# host, and the host's messages toggle them.
+MODEL_ONLY_KINDS = ("tremolo", "aux")
+MODEL_ONLY_PREFIXES = tuple(f"{kind}:" for kind in MODEL_ONLY_KINDS)
 HOST = "host"
 # A pulse's mirror comes back within milliseconds; keep the window short so a
 # device that does not mirror cannot swallow a real press right after.
@@ -337,7 +339,7 @@ class AssignmentFeedback:
         ``from_host``: a host message attributed to the device on its logical
         channel (``HOST`` when no device is on it). Only notes count, read as
         on/off; non-plain assignments match their host note whatever their
-        devices; tremolos are skipped (``host_message`` handles them), and so
+        devices; model-only controls are skipped (``host_message`` handles them), and so
         are controls the engine applies from that very note (not voices or
         couplers: their host route is the protocol key)."""
         if not from_host and self._take_echo(_DISPATCH, device_id, message):
@@ -369,7 +371,7 @@ class AssignmentFeedback:
             self.organ_service.state.midi_assignments.items()
         ):
             if control_id not in valid_control_ids or (
-                from_host and control_id.startswith(TREMOLO_PREFIX)
+                from_host and control_id.startswith(MODEL_ONLY_PREFIXES)
             ):
                 continue
             host_note = from_host and not assignment.is_plain
@@ -459,25 +461,26 @@ class AssignmentFeedback:
     # -- device LED feedback for voices/couplers ----------------------------
 
     def send_state_feedback(self, control_id: str) -> None:
-        """Send a voice/coupler/tremolo's current state to its assigned devices.
+        """Send a voice/coupler/model-only control's state to its assigned
+        devices.
 
         Voices/couplers: called after the engine applied, rolled back or
         received a change. Devices that confirm the control through the
         engine already got the engine's message; the others (assignment key
         differs from the protocol key, so the engine cannot address them) get
-        their own assignment note here. Tremolo: called after every
+        their own assignment note here. Model-only: called after every
         (model-only) change; it has no protocol key, so the host is sent the
         assignment note too (also for "any device" assignments). One
         unconfirmed message each, expected back once as an echo.
         """
         kind = control_id.partition(":")[0]
-        if kind not in {"voice", "coupler", "tremolo"}:
+        if kind not in {"voice", "coupler", *MODEL_ONLY_KINDS}:
             return
         state = self.organ_service.state
         assignment = state.midi_assignments.get(control_id)
         if assignment is None:
             return
-        to_host = kind == "tremolo"
+        to_host = kind in MODEL_ONLY_KINDS
         if not assignment.is_plain and not (to_host and assignment.has_host_note):
             return  # feedback to the devices of other types is not a note
         if not assignment.device_ids and not to_host:
@@ -538,7 +541,7 @@ class AssignmentFeedback:
             control_id
             for control_id, assignment
             in self.organ_service.state.midi_assignments.items()
-            if control_id.startswith(TREMOLO_PREFIX)
+            if control_id.startswith(MODEL_ONLY_PREFIXES)
             and control_id in valid_control_ids
             and assignment.channel == channel
             and assignment.note == note
@@ -563,6 +566,9 @@ class AssignmentFeedback:
         for keyboard_id, tremolo in state.tremolos.items():
             if control_id == midi_control_id("tremolo", keyboard_id):
                 return tremolo.is_enabled
+        for key, register in state.aux.items():
+            if control_id == midi_control_id("aux", key):
+                return register.is_enabled
         return None
 
     def _output_device(self, *candidates: str) -> MidiDevice | None:

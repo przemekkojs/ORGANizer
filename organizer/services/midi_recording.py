@@ -1,5 +1,6 @@
 """MIDI recording and playback of what is played on the organ: keyboard
-messages as sent to the virtual output, and registers as protocol notes."""
+messages as sent to the virtual output, registers as protocol notes, and the
+unison notes of the Floating Division and accessories."""
 
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ from midi.constants import (
     STATUS_COMMAND_MASK,
     VOICE_LOGICAL_CHANNELS,
 )
-from midi.recorder import Player, Recorder, load
+from midi.recorder import UNISON_EVENT, Player, Recorder, load
 from organizer.models import EDGE_COUPLER_LOGICAL_CHANNEL, midi_control_id
 
 # Tremolos have no protocol note: in a take they follow the bass and melody
@@ -41,7 +42,7 @@ class MidiRecording(QObject):
         self.clock: Callable[[], float] = time.monotonic
         self._recorder: Recorder | None = None
         self._registers: dict[tuple[int, int], bool] = {}
-        self._remove_listener: Callable[[], None] | None = None
+        self._remove_listeners: tuple[Callable[[], None], ...] = ()
         self._player: Player | None = None
         self._lock = threading.Lock()  # the player, shared with its thread
         self._wake = threading.Event()
@@ -59,8 +60,20 @@ class MidiRecording(QObject):
         recorder.start()
         self._registers = {}
         self.capture_registers()  # the registration the take starts with
-        self._remove_listener = self._midi.driver.add_keyboard_message_listener(
-            recorder.feed)
+
+        def key(message: list[int]) -> None:
+            # A keyboard's own aftertouch would read as a unison note.
+            if message[0] & STATUS_COMMAND_MASK != UNISON_EVENT:
+                recorder.feed(message)
+
+        def unison(channel: int, note: int, on: bool) -> None:
+            recorder.feed(
+                [UNISON_EVENT | (channel - 1), note, 127 if on else 0])
+
+        driver = self._midi.driver
+        self._remove_listeners = (
+            driver.add_keyboard_message_listener(key),
+            driver.add_unison_note_listener(unison))
 
     def capture_registers(self) -> None:
         """Record every register that changed since the last call."""
@@ -80,9 +93,9 @@ class MidiRecording(QObject):
             return
         self.capture_registers()
         self._recorder.stop()
-        if self._remove_listener is not None:
-            self._remove_listener()
-            self._remove_listener = None
+        for remove in self._remove_listeners:
+            remove()
+        self._remove_listeners = ()
         if path is not None:
             self._recorder.save(path)
         self._recorder = None
@@ -147,9 +160,13 @@ class MidiRecording(QObject):
 
     def play_message(self, message: list[int]) -> None:
         """Keys go out as they were recorded (already coupled and transposed);
-        registers are applied like a user's."""
+        registers are applied like a user's; unison notes stay inside."""
         channel = (message[0] & STATUS_CHANNEL_MASK) + 1
-        if channel not in RESERVED_LOGICAL_CHANNELS:
+        if message[0] & STATUS_COMMAND_MASK == UNISON_EVENT:
+            if message[2] in (0, 127):
+                self._midi.driver.play_unison_note(
+                    channel, message[1], message[2] == 127)
+        elif channel not in RESERVED_LOGICAL_CHANNELS:
             self._midi.driver.play_keyboard_message(message)
         elif message[0] & STATUS_COMMAND_MASK in (NOTE_ON, NOTE_OFF):
             self._register_message.emit(list(message))
