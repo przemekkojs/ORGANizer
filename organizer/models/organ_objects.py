@@ -396,6 +396,8 @@ class CrescendoStage:
     coupler_actions: dict[tuple[str, str, int], bool] = field(default_factory=dict)
     # Keyed by keyboard id (one Tremolo per keyboard).
     tremolo_actions: dict[str, bool] = field(default_factory=dict)
+    # Keyed as models.aux_registers says.
+    aux_actions: dict[str, bool] = field(default_factory=dict)
 
 
 DIVISIONALS_PER_KEYBOARD = 8
@@ -407,6 +409,7 @@ class Divisional:
 
     voice_states: dict[int, bool] = field(default_factory=dict)
     tremolo: bool = False
+    aux_states: dict[str, bool] = field(default_factory=dict)  # accessories only
 
 
 @dataclass
@@ -416,6 +419,7 @@ class CombinationPreset:
     tremolo_states: dict[str, bool] = field(default_factory=dict)
     # (keyboard_id, 0..7) -> Divisional
     divisionals: dict[tuple[str, int], Divisional] = field(default_factory=dict)
+    aux_states: dict[str, bool] = field(default_factory=dict)
 
 
 @dataclass
@@ -425,6 +429,7 @@ class RegisterGeneral:
     voice_states: dict[int, bool] = field(default_factory=dict)
     coupler_states: dict[tuple[str, str, int], bool] = field(default_factory=dict)
     tremolo_states: dict[str, bool] = field(default_factory=dict)
+    aux_states: dict[str, bool] = field(default_factory=dict)
 
 
 @dataclass
@@ -633,6 +638,7 @@ class OrganState:
                         for key, state in stage.coupler_actions.items()
                     ],
                     **_tremolo_records("tremolo_actions", stage.tremolo_actions),
+                    **_aux_records("aux_actions", stage.aux_actions),
                 }
                 for stage in self.crescendo_stages
             ],
@@ -651,6 +657,7 @@ class OrganState:
                         for key, state in preset.coupler_states.items()
                     ],
                     **_tremolo_records("tremolo_states", preset.tremolo_states),
+                    **_aux_records("aux_states", preset.aux_states),
                     **_divisional_records(preset.divisionals),
                 }
                 for number, preset in sorted(self.combination_presets.items())
@@ -672,6 +679,7 @@ class OrganState:
                         for key, state in general.coupler_states.items()
                     ],
                     **_tremolo_records("tremolo_states", general.tremolo_states),
+                    **_aux_records("aux_states", general.aux_states),
                 }
                 for general in self.generals
             ],
@@ -695,6 +703,7 @@ class OrganState:
                 if (tremolo := self.tremolos.get(keyboard.object_id)) is not None
             ],
         }
+        result.update(_section_records(self))
         if self.general_reed_off:
             result["general_reed_off"] = True
         if self.general_mixture_off:
@@ -941,6 +950,7 @@ class OrganState:
             set(voice_registry),
             coupler_keys,
             {keyboard.object_id for keyboard in keyboards},
+            keys_for(keyboards),
         )
         midi_assignments = _read_midi_assignments(
             data.get("midi_assignments", {})
@@ -975,6 +985,7 @@ class OrganState:
         )
         state.ensure_crescendo()
         state.ensure_tremolos()
+        _read_section(state, data)
         state.refresh_cancellations()
         return state
 
@@ -1094,8 +1105,11 @@ def combination_controls() -> dict[str, str]:
 # Imported at module end on purpose: serialization imports the dataclasses
 # above, so a top-level import here would be circular (see serialization.py).
 from organizer.models.serialization import (  # noqa: E402
+    _aux_records,
     _boolean,
     _footage,
+    _read_section,
+    _section_records,
     _voice_type,
     _controller_to_dict,
     _integer,

@@ -38,6 +38,19 @@ class SectionSwitchManager:
         self._announce(register, before)
         return True
 
+    def effective_snapshot(self) -> dict[str, bool]:
+        return {
+            key: register.is_enabled
+            for key, register in self._ctx.state.aux.items()
+        }
+
+    def announce_effective(self, previous: dict[str, bool]) -> None:
+        """Tell listeners about switches whose effective state differs from
+        what was last announced; one never announced and missing from
+        ``previous`` counts as off."""
+        for key, register in list(self._ctx.state.aux.items()):
+            self._announce(register, bool(previous.get(key, False)))
+
     def _announce(self, register, before: bool) -> None:
         """Tell listeners about an effective change, once."""
         baseline = register.announced if register.announced is not None else before
