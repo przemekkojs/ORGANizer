@@ -589,6 +589,7 @@ class SoundService(QObject):
         elif isinstance(msg, SamplerStatus):
             self._silence = dict(msg.voices)
             self._sampler_memory = (int(msg.loaded_bytes), bool(msg.locked), msg.lock_warning)
+            self._set_silent(self._silence)
             self.sampler_status_changed.emit()
         elif isinstance(msg, Stats) and self._status == RUNNING:
             self._set_limiter(bool(msg.limiter_active))
@@ -643,7 +644,9 @@ class SoundService(QObject):
             synthesized = voice.synthesized or (
                 voice.sample is None
                 and (not sampler or fixed(voice_id).kind == "reed"))
-            messages[voice_id] = replace(message, synthesized=synthesized)
+            messages[voice_id] = replace(
+                message, synthesized=synthesized,
+                percussion=voice.percussion if sampler else None)
         return messages
 
     def _section(self) -> tuple[SectionEntry, ...]:
@@ -766,7 +769,8 @@ class SoundService(QObject):
                                         synth=added.synth, sample=added.sample,
                                         width=added.width, correction=added.correction,
                                         noise_role=added.noise_role,
-                                        synthesized=added.synthesized))
+                                        synthesized=added.synthesized,
+                                        percussion=added.percussion))
         self._sent_voices = voices
         if keyboards != self._sent_keyboards:
             self._send(keyboards)
@@ -776,8 +780,15 @@ class SoundService(QObject):
         had = bool(self._silence) or self._sampler_memory != (0, True, None)
         self._silence = {}
         self._sampler_memory = (0, True, None)
+        self._set_silent({})
         if had:
             self.sampler_status_changed.emit()
+
+    def _set_silent(self, silence: dict[int, str]) -> None:
+        """Tell the model which accessories have nothing to play."""
+        self._organ.set_silent_accessories(
+            voice_id for voice_id, reason in silence.items()
+            if fixed(voice_id) is not None and reason not in ("loading", "partial"))
 
     def sync_sampler_config(self) -> None:
         """Send ``SamplerConfig`` when the library, bits or RAM limit changed
@@ -808,7 +819,7 @@ class SoundService(QObject):
         if voice is not None and (voice.synthesized or (
                 voice.sample is None and item is not None and item.kind == "reed")):
             return None if edition.SYNTH else "no-synth"
-        if voice is not None and voice.sample is None:
+        if voice is not None and voice.sample is None and voice.percussion is None:
             return "no-sample"
         return self._silence.get(voice_id)
 

@@ -30,6 +30,7 @@ class VoiceAdded:
     correction: tuple = ()  # sound.synth.fit_data.Correction; () = not fitted
     noise_role: str | None = None  # "blower" | "stop" | "key": a noise, not a pipe
     synthesized: bool = False  # sampler mode: the synth plays it
+    percussion: str | None = None  # sampler mode: an accessory's set of WAV files
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,7 @@ class VoiceChanged:
     correction: tuple = ()  # sound.synth.fit_data.Correction; () = not fitted
     noise_role: str | None = None  # "blower" | "stop" | "key": a noise, not a pipe
     synthesized: bool = False  # sampler mode: the synth plays it
+    percussion: str | None = None  # sampler mode: an accessory's set of WAV files
 
 
 @dataclass(frozen=True)

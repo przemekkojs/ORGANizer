@@ -13,6 +13,7 @@ import math
 from typing import Any
 
 from midi.switches import DEFAULT_TYPE
+from organizer.models.aux_registers import is_set_id
 from organizer.models.sample_ref import read_sample_ref
 from organizer.models.synth_data import clean_overrides
 from organizer.models.voice_types import VoiceType, normalize_footage
@@ -380,6 +381,7 @@ def _section_records(state: Any) -> dict[str, Any]:
             **({"synth": dict(voice.synth)} if voice.synth else {}),
             **({"width": voice.width} if voice.width else {}),
             **({"sample": voice.sample.to_dict()} if voice.sample else {}),
+            **({"percussion": voice.percussion} if voice.percussion else {}),
         }
         if changed:
             voices.append({"id": voice_id, **changed})
@@ -402,6 +404,8 @@ def _read_section(state: Any, data: dict[str, Any]) -> None:
             voice.synth = clean_overrides(item.get("synth"))
             voice.width = _width(item.get("width"))
             voice.sample = read_sample_ref(item.get("sample"))
+            percussion = item.get("percussion")
+            voice.percussion = percussion if is_set_id(percussion) else None
 
 
 def _action_state(value: Any) -> bool:

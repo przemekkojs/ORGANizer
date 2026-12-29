@@ -605,6 +605,14 @@ class OrganService:
         """A Floating Division or accessory switch: model-only, like a Tremolo."""
         return self._aux.set_enabled(key, enabled)
 
+    def set_accessory_sample(self, name: str,
+                             ref: SampleVoiceRef | str | None) -> None:
+        return self._aux.set_sample(name, ref)
+
+    def set_silent_accessories(self, voice_ids) -> None:
+        """From the engine: fixed voices whose chosen sample cannot be read."""
+        return self._aux.set_silent(voice_ids)
+
     def add_aux_listener(self, listener) -> Any:
         """``listener(key)`` after a switch changed; returns a remover."""
         return self._aux.add_listener(listener)

@@ -260,6 +260,9 @@ class Voice:
     noise_role: str | None = None
     # Sampler mode: the synth plays this voice instead of samples.
     synthesized: bool = False
+    # Accessories only: the set of WAV files played instead of a library voice
+    # (voicelib.percussion); at most one of it and ``sample``.
+    percussion: str | None = None
 
     @property
     def drawn(self) -> bool:

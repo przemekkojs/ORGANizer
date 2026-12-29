@@ -18,6 +18,7 @@ from typing import Protocol
 from sound.protocol import LoadFinished, LoadProgress, SamplerConfig, VoiceSample
 from sound.sampler_voice import LoadedLayer, LoadedVoice
 from sound.samples import SampleSpec, VoicePlan, plan_voice
+from sound.section_core import is_fixed
 from voicelib.library import Library
 from voicelib.voicefile import VoiceFormatError
 
@@ -152,8 +153,10 @@ class SampleLoader:
         if not ok:
             self._finish_aborted(job, plans, reasons, "cancelled", "")
             return
-        needed: dict[SampleSpec, int] = {}  # -> the first voice that plays it
-        for voice_id, plan in plans.items():
+        # -> the voice it counts for: the lowest id, so a user's voice before a
+        # fixed one (256+), which holds no place in the engine's voice limit.
+        needed: dict[SampleSpec, int] = {}
+        for voice_id, plan in sorted(plans.items()):
             for layers in plan.keys.values():
                 for layer in layers:
                     needed.setdefault(layer.spec, voice_id)
@@ -169,7 +172,8 @@ class SampleLoader:
             self._lock_warning = None
         # A source kept for another voice must not count for one that is gone.
         moved = [s for s, entry in self._bank.items()
-                 if entry.voice != needed[s] and entry.voice not in job.voices]
+                 if entry.voice != needed[s]
+                 and (entry.voice not in job.voices or is_fixed(entry.voice))]
         if moved:
             self._engine.set_source_voices(
                 [(self._bank[s].source_id, needed[s]) for s in moved])

@@ -348,3 +348,23 @@ def test_each_source_is_counted_for_a_voice_that_uses_it(rig, mini_library):
     r.run(r.job((), extra={9: shared}))
     (moves,) = r.engine.named("set_source_voices")[0]
     assert len(moves) == len(r.adds()) and {voice for _source, voice in moves} == {9}
+
+
+def test_a_sample_shared_with_a_fixed_voice_counts_for_the_users_voice(rig, mini_library):
+    """A fixed voice (256+) holds no place in the voice limit, so a sample a
+    user's voice plays too must be that voice's, whatever the job's order."""
+    ref = mini_library.refs["Principal 8"]
+    shared = VoiceSample(ref.voice_id, ref.rel_path)
+    r = rig()
+    r.run(r.job((), extra={267: shared, 1: shared}))
+    assert {args[1] for args in r.adds()} == {1}
+
+    other = rig()
+    other.run(other.job((), extra={267: shared}))
+    assert {args[1] for args in other.adds()} == {267}
+    other.run(other.job((), extra={267: shared, 1: shared}))
+    (moves,) = other.engine.named("set_source_voices")[-1]
+    assert moves and {voice for _source, voice in moves} == {1}
+    other.run(other.job((), extra={267: shared}))
+    (moves,) = other.engine.named("set_source_voices")[-1]
+    assert moves and {voice for _source, voice in moves} == {267}
