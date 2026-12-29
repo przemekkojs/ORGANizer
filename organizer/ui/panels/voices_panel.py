@@ -208,6 +208,24 @@ class VoicesPanel:
             toggle.setChecked(enabled)
             toggle.blockSignals(False)
 
+    def _aux_toggled(self, key: str, enabled: bool) -> None:
+        """A Floating Division or accessory switch: model-only, like a Tremolo."""
+        if self.organ_service.aux_enabled(key) != enabled:
+            self._perform(
+                lambda: self.organ_service.set_aux_enabled(key, enabled))
+        self._sync_aux_toggles(key)
+
+    def _sync_aux_toggles(self, key: str) -> None:
+        getattr(self, "_schedule_console_refresh", lambda: None)()
+        try:
+            enabled = self.organ_service.aux_enabled(key)
+        except ValueError:
+            return
+        for toggle in self._aux_toggles.get(key, []):
+            toggle.blockSignals(True)
+            toggle.setChecked(enabled)
+            toggle.blockSignals(False)
+
     _SILENT_TEXT = {
         "loading": ("Loading...", "info", "The samples of this voice are loading."),
         "no-sample": ("No samples", "warning",

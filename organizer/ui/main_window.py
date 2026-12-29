@@ -133,6 +133,7 @@ class MainWindow(
             tuple[str, str], list[GroupSwitchTile]
         ] = {}
         self._tremolo_toggles: dict[str, list[QCheckBox]] = {}
+        self._aux_toggles: dict[str, list[QCheckBox]] = {}
         self._coupler_toggles: dict[
             tuple[str, str, int], list[QCheckBox]
         ] = {}
@@ -678,6 +679,7 @@ class MainWindow(
                 self._width_controls,
                 self._canceler_toggles,
                 self._tremolo_toggles,
+                self._aux_toggles,
                 self._coupler_toggles,
             )
         return ()
