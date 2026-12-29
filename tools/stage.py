@@ -32,7 +32,7 @@ _NO_LIBRARY = ("sound/samples.py", "sound/sample_pitch.py",
                f"{_DIALOGS}/import_progress_dialog.py",
                f"{_DIALOGS}/import_report_dialog.py",
                f"{_DIALOGS}/import_source_dialog.py")
-_SYNTH = ("sound/synth", "sound/synth_part.py", "sound/voice.py", "sound/pipes.py",
+_SYNTH = ("sound/synth", "sound/synth_part.py", "sound/percussion.py", "sound/voice.py", "sound/pipes.py",
           f"{_DIALOGS}/synth_params_dialog.py")
 _VOICE_PARAMS = (f"{_DIALOGS}/synth_params_dialog.py",)
 _FIT = ("sound/fit", "sound/synth/correction.py", f"{_DIALOGS}/fit_dialog.py",

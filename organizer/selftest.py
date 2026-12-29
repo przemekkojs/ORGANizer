@@ -142,8 +142,9 @@ def _check_limits() -> str:
     try:
         for voice in range(edition.MAX_VOICES):
             engine.add_synth(tables, statics, 0, 48000, voice)
+        # One voice more, numbered past the fixed voices (they hold no place).
         try:
-            engine.add_synth(tables, statics, 0, 48000, edition.MAX_VOICES)
+            engine.add_synth(tables, statics, 0, 48000, 1000)
         except ValueError:
             return f"{built[0]} voices enforced, polyphony up to {built[1]}"
         raise RuntimeError(f"the engine took more than {built[0]} voices")
