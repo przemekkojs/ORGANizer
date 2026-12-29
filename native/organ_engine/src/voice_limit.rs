@@ -1,28 +1,33 @@
 //! Which voices hold sources, so that no more than `MAX_VOICES` ever do. Voice
-//! numbers are the caller's; control side only.
+//! numbers are the caller's; control side only. The fixed voices
+//! (`FIXED_VOICES`) are tracked but hold no place.
 
 use std::collections::HashMap;
 
-use crate::MAX_VOICES;
+use crate::{FIXED_VOICES, MAX_VOICES};
 
 #[derive(Default)]
 pub struct VoiceLedger {
     /// source id -> voice
     owner: HashMap<u32, u32>,
-    /// voice -> how many sources it holds
+    /// voice (not a fixed one) -> how many sources it holds
     held: HashMap<u32, u32>,
 }
 
 impl VoiceLedger {
     /// Whether `voice` may take another source.
     pub fn allows(&self, voice: u32) -> bool {
-        self.held.contains_key(&voice) || (self.held.len() as u32) < MAX_VOICES
+        FIXED_VOICES.contains(&voice)
+            || self.held.contains_key(&voice)
+            || (self.held.len() as u32) < MAX_VOICES
     }
 
     pub fn add(&mut self, source: u32, voice: u32) {
         self.remove(source);
         self.owner.insert(source, voice);
-        *self.held.entry(voice).or_insert(0) += 1;
+        if !FIXED_VOICES.contains(&voice) {
+            *self.held.entry(voice).or_insert(0) += 1;
+        }
     }
 
     /// Forget a source; unknown ids are ignored.

@@ -112,6 +112,19 @@ keeps the power of a centred pipe. The rest is per keyboard bus
   the sample rate changed (`reverb_resolver(id, rate)` -> `(left, right)` or
   `None`; unknown ids mean no reverb) and the levels only when they changed.
 
+## Floating Division and accessories
+
+Voices 256 and up are fixed (`section.py`). The app sends which are on and which
+keys feed each (`SectionChanged`), and the notes reaching a keyboard at unison
+(`UnisonNote`); `section_core.py` sounds every pitch once, however many
+keyboards ask for it, and the drones (Zimbelstern, Orage) while they are on. The
+floating bus stands high, far and in the centre; Orage plays on the pedal
+keyboard's bus. Percussion (`percussion.py`) and accessory WAV sets
+(`section_samples.py`) are `PcmData` sources (`Engine.add_pcm`, `API_VERSION`
+14); Chamade and Tuba are synth voices with their own presets and a gain that
+lets one chord match the large instrument's tutti. `python -m
+tools.dev.render_section` renders them.
+
 ## Reverb
 
 `organ_engine` has one stereo partitioned-FFT convolver (partition = `BLOCK`

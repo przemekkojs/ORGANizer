@@ -632,7 +632,8 @@ def test_console_general_canceler_row_sits_between_couplers_and_voices(canceler_
     page = show_console(window)
     root = page.findChild(QWidget, "console-content").layout()
     names = [root.itemAt(i).widget().objectName() for i in range(root.count()) if root.itemAt(i).widget()]
-    assert names.index("console-couplers") + 1 == names.index("console-cancelers-general")
+    assert names.index("console-couplers") + 1 == names.index("console-floating")
+    assert names.index("console-floating") + 1 == names.index("console-cancelers-general")
     assert names.index("console-cancelers-general") + 1 == names.index("console-voices")
     assert toggles(window, "canceler-general-reed")
     assert toggles(window, "canceler-general-mixture")
@@ -857,7 +858,7 @@ def test_console_groups_split_fonds_anches_accessoires(groups_env):
     }
     assert _grid_toggles(fonds) == [toggles_by_name["Prinzipal"], toggles_by_name["Mixtur"]]
     assert _grid_toggles(anches) == [toggles_by_name["Trompete"]]
-    tremolo = _grid_toggles(accessoires)
+    tremolo = _grid_toggles(accessoires)[:1]  # the section's switches follow
     assert tremolo == window._console_tremolo_toggles[kid]
     assert tremolo[0].name_label.text() == "Tremolo"
     # Stacked under the header and the R/M/A/F row, in this order.

@@ -30,6 +30,7 @@ class VoiceAdded:
     correction: tuple = ()  # sound.synth.fit_data.Correction; () = not fitted
     noise_role: str | None = None  # "blower" | "stop" | "key": a noise, not a pipe
     synthesized: bool = False  # sampler mode: the synth plays it
+    percussion: str | None = None  # sampler mode: an accessory's set of WAV files
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,7 @@ class VoiceChanged:
     correction: tuple = ()  # sound.synth.fit_data.Correction; () = not fitted
     noise_role: str | None = None  # "blower" | "stop" | "key": a noise, not a pipe
     synthesized: bool = False  # sampler mode: the synth plays it
+    percussion: str | None = None  # sampler mode: an accessory's set of WAV files
 
 
 @dataclass(frozen=True)
@@ -111,6 +113,35 @@ class DrawnState:
 
 @dataclass(frozen=True)
 class NoteEvent:
+    channel: int
+    note: int
+    on: bool
+
+
+@dataclass(frozen=True)
+class Feed:
+    """The keys of a keyboard channel that play a fixed voice (``sound.section``)."""
+    channel: int
+    low: int = 0
+    high: int = 127
+    shift: int = 0
+
+
+@dataclass(frozen=True)
+class SectionEntry:
+    voice_id: int
+    feeds: tuple[Feed, ...]  # () = off
+
+
+@dataclass(frozen=True)
+class SectionChanged:
+    """Every switched-on fixed voice."""
+    entries: tuple[SectionEntry, ...]
+
+
+@dataclass(frozen=True)
+class UnisonNote:
+    """A note reaching a keyboard channel at unison (octave couplers left out)."""
     channel: int
     note: int
     on: bool
@@ -219,6 +250,7 @@ class FullSync:
     mode: str = "synth"
     reverb: ReverbChanged = ReverbChanged("none", 100, 0)
     placement: PlacementChanged = PlacementChanged(())
+    section: tuple[SectionEntry, ...] = ()
 
 
 # -- engine -> app ------------------------------------------------------

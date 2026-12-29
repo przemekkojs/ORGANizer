@@ -36,6 +36,10 @@ _FAMILIES = (
     _family("Cornett", r"\bcornett?\b", choruses=3),
     _family("Vox Celeste", r"\b(?:celeste|c(?:o|oe|a|ae)?elestis)\b", vol=-9, br=-0.12, ag=-0.15, detune_cents=7),
     _family("Vox Humana", r"\bvo(?:x|ix) huma(?:na|ine)\b", vol=-7, nasal=1.0, detune_cents=7),
+    # High-pressure reeds (the Floating Division): their loudness is the stop's
+    # gain (sound.section_core); here only the character.
+    _family("Chamade", r"\bchamade", br=0.35, ag=0.40, wd=0.05),
+    _family("Tuba", r"\btuba", br=-0.22, ag=-0.20, wd=0.35),
     _family("Trompette harmonique", r"\btromp\w* harm(?:oni|\b)|\bharmonic trumpet\b", vol=-1, br=-0.08, ag=-0.05),
     _family("Trompette", r"\b(?:trompet|trumpet)", vol=1, br=0.12, ag=0.10),
     _family("Clairon", r"\bclairon\b", vol=1, br=0.20, ag=0.10),

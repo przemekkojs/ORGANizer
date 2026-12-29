@@ -268,3 +268,17 @@ def test_declining_the_removal_keeps_the_reverb(tmp_path, monkeypatch):
     dialog.remove_reverb_button.click()
     assert dialog.reverb_list.count() == 1
     dialog.deleteLater()
+
+
+def test_profiles_using_finds_the_samples_of_the_section(tmp_path, imported):
+    library, report = imported
+    organ = organ_with_profile(tmp_path, report.voices[0], "Montre")
+    found_voice = report.voices[0]
+    ref = SampleVoiceRef(found_voice.voice_id, found_voice.rel_path)
+    organ.load_profile(next(p["profile_id"] for p in organ.profile_store.list_profiles()
+                            if p["name"] == "Uses it"))
+    organ.set_accessory_sample("celesta", ref)
+    organ.set_voice_sample(257, ref)
+    organ.save_profile()
+    found = profiles_using(organ.profile_store.directory, {found_voice.voice_id})
+    assert sorted(found["Uses it"]) == ["Celesta", "Chamade", "Montre"]

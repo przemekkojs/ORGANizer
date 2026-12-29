@@ -8,6 +8,7 @@ from midi.constants import COMBINATION_LOGICAL_CHANNEL, COUPLER_LOGICAL_CHANNEL
 from midi.switches import (DEFAULT_TYPE, NRPN_LSB_CC, NRPN_MSB_CC, SWITCH_TYPES,
                            SYSEX_END, SYSEX_START)
 import edition
+from organizer.models.aux_registers import AuxRegister, keys_for
 from organizer.models.engine_options import (
     DEFAULT_ENGINE_MODE,
     DEFAULT_REVERB_DRY,
@@ -28,6 +29,7 @@ from organizer.models.sample_ref import SampleVoiceRef, read_sample_ref, read_no
 from organizer.models.synth_data import clean_overrides
 from organizer.models.synth_fit import VoiceFit, read_voice_fit
 from organizer.models.voice_types import VoiceType
+from sound.section import ACCESSORIES, STOPS
 from sound.spatial import (DEPTHS, HEIGHTS, LEFT_RIGHT, MAX_WIDTH, Placement,
                            default_height)
 
@@ -258,6 +260,9 @@ class Voice:
     noise_role: str | None = None
     # Sampler mode: the synth plays this voice instead of samples.
     synthesized: bool = False
+    # Accessories only: the set of WAV files played instead of a library voice
+    # (voicelib.percussion); at most one of it and ``sample``.
+    percussion: str | None = None
 
     @property
     def drawn(self) -> bool:
@@ -394,6 +399,8 @@ class CrescendoStage:
     coupler_actions: dict[tuple[str, str, int], bool] = field(default_factory=dict)
     # Keyed by keyboard id (one Tremolo per keyboard).
     tremolo_actions: dict[str, bool] = field(default_factory=dict)
+    # Keyed as models.aux_registers says.
+    aux_actions: dict[str, bool] = field(default_factory=dict)
 
 
 DIVISIONALS_PER_KEYBOARD = 8
@@ -405,6 +412,7 @@ class Divisional:
 
     voice_states: dict[int, bool] = field(default_factory=dict)
     tremolo: bool = False
+    aux_states: dict[str, bool] = field(default_factory=dict)  # accessories only
 
 
 @dataclass
@@ -414,6 +422,7 @@ class CombinationPreset:
     tremolo_states: dict[str, bool] = field(default_factory=dict)
     # (keyboard_id, 0..7) -> Divisional
     divisionals: dict[tuple[str, int], Divisional] = field(default_factory=dict)
+    aux_states: dict[str, bool] = field(default_factory=dict)
 
 
 @dataclass
@@ -423,6 +432,7 @@ class RegisterGeneral:
     voice_states: dict[int, bool] = field(default_factory=dict)
     coupler_states: dict[tuple[str, str, int], bool] = field(default_factory=dict)
     tremolo_states: dict[str, bool] = field(default_factory=dict)
+    aux_states: dict[str, bool] = field(default_factory=dict)
 
 
 @dataclass
@@ -456,6 +466,13 @@ class OrganState:
     general_coupler_on: bool = field(default=False, compare=False)
     # One per keyboard, keyed by keyboard id (see ensure_tremolos).
     tremolos: dict[str, Tremolo] = field(default_factory=dict)
+    # The Floating Division and accessory switches, keyed as aux_registers says.
+    aux: dict[str, AuxRegister] = field(default_factory=dict, compare=False)
+    # The section's own voices (sound.section), outside the user's 256.
+    fixed_voices: dict[int, Voice] = field(default_factory=dict, compare=False)
+
+    def __post_init__(self) -> None:
+        self.ensure_aux()
 
     def ensure_crescendo(self) -> None:
         """Every instrument has its one Crescendo; it needs no MIDI device
@@ -473,6 +490,25 @@ class OrganState:
                 self.tremolos[keyboard_id] = Tremolo(keyboard_id)
         for keyboard_id in [k for k in self.tremolos if k not in keyboard_ids]:
             del self.tremolos[keyboard_id]
+        self.ensure_aux()
+
+    def ensure_aux(self) -> None:
+        """The section's voices and one switch for everything it offers."""
+        for item in (*STOPS, *ACCESSORIES):
+            if item.voice_id not in self.fixed_voices:
+                self.fixed_voices[item.voice_id] = Voice(
+                    item.voice_id, item.name, voice_type=VoiceType(item.voice_type),
+                    footage=item.footage)
+        keys = keys_for(self.keyboards)
+        for key in keys:
+            if key not in self.aux:
+                self.aux[key] = AuxRegister(key)
+        for key in self.aux.keys() - set(keys):
+            del self.aux[key]
+
+    def voice(self, voice_id: int) -> Voice | None:
+        """A user's voice or one of the section's."""
+        return self.voices.get(voice_id) or self.fixed_voices.get(voice_id)
 
     def refresh_cancellations(self) -> None:
         """Recompute the runtime flags: cancelled and beyond the voice limit."""
@@ -605,6 +641,7 @@ class OrganState:
                         for key, state in stage.coupler_actions.items()
                     ],
                     **_tremolo_records("tremolo_actions", stage.tremolo_actions),
+                    **_aux_records("aux_actions", stage.aux_actions),
                 }
                 for stage in self.crescendo_stages
             ],
@@ -623,6 +660,7 @@ class OrganState:
                         for key, state in preset.coupler_states.items()
                     ],
                     **_tremolo_records("tremolo_states", preset.tremolo_states),
+                    **_aux_records("aux_states", preset.aux_states),
                     **_divisional_records(preset.divisionals),
                 }
                 for number, preset in sorted(self.combination_presets.items())
@@ -644,6 +682,7 @@ class OrganState:
                         for key, state in general.coupler_states.items()
                     ],
                     **_tremolo_records("tremolo_states", general.tremolo_states),
+                    **_aux_records("aux_states", general.aux_states),
                 }
                 for general in self.generals
             ],
@@ -667,6 +706,7 @@ class OrganState:
                 if (tremolo := self.tremolos.get(keyboard.object_id)) is not None
             ],
         }
+        result.update(_section_records(self))
         if self.general_reed_off:
             result["general_reed_off"] = True
         if self.general_mixture_off:
@@ -913,6 +953,7 @@ class OrganState:
             set(voice_registry),
             coupler_keys,
             {keyboard.object_id for keyboard in keyboards},
+            keys_for(keyboards),
         )
         midi_assignments = _read_midi_assignments(
             data.get("midi_assignments", {})
@@ -947,6 +988,7 @@ class OrganState:
         )
         state.ensure_crescendo()
         state.ensure_tremolos()
+        _read_section(state, data)
         state.refresh_cancellations()
         return state
 
@@ -1066,8 +1108,11 @@ def combination_controls() -> dict[str, str]:
 # Imported at module end on purpose: serialization imports the dataclasses
 # above, so a top-level import here would be circular (see serialization.py).
 from organizer.models.serialization import (  # noqa: E402
+    _aux_records,
     _boolean,
     _footage,
+    _read_section,
+    _section_records,
     _voice_type,
     _controller_to_dict,
     _integer,

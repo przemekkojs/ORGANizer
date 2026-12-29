@@ -192,7 +192,7 @@ class SwitchOutputSync:
 
     def _states(self) -> dict[str, bool]:
         states = self._organ.midi_control_states()
-        # Voices, couplers and tremolos show what really sounds.
+        # Voices, couplers, tremolos and section switches show what really sounds.
         state = self._organ.state
         states.update(
             (midi_control_id("voice", voice_id), voice.is_enabled)
@@ -205,5 +205,9 @@ class SwitchOutputSync:
         states.update(
             (midi_control_id("tremolo", keyboard_id), tremolo.is_enabled)
             for keyboard_id, tremolo in state.tremolos.items()
+        )
+        states.update(
+            (midi_control_id("aux", key), register.is_enabled)
+            for key, register in state.aux.items()
         )
         return states

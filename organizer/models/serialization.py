@@ -13,6 +13,9 @@ import math
 from typing import Any
 
 from midi.switches import DEFAULT_TYPE
+from organizer.models.aux_registers import is_set_id
+from organizer.models.sample_ref import read_sample_ref
+from organizer.models.synth_data import clean_overrides
 from organizer.models.voice_types import VoiceType, normalize_footage
 from organizer.models.organ_objects import (
     CombinationPreset,
@@ -28,6 +31,7 @@ from organizer.models.organ_objects import (
     TREMOLO_RATE_RANGE,
     Tremolo,
     Voice,
+    _width,
     is_default_on_coupler,
     DIVISIONALS_PER_KEYBOARD,
     EDGE_COUPLER_MODES,
@@ -129,6 +133,9 @@ def _read_crescendo_stages(value: Any) -> list[CrescendoStage]:
                 tremolo_actions=_read_tremolo_states(
                     item.get("tremolo_actions", []), "Crescendo tremolo"
                 ),
+                aux_actions=_read_aux_states(
+                    item.get("aux_actions", []), "Crescendo aux"
+                ),
             )
         )
     return stages
@@ -176,6 +183,7 @@ def _read_combination_presets(
                 item.get("tremolo_states", []), "combination tremolo"
             ),
             _read_divisionals(item.get("divisionals", [])),
+            _read_aux_states(item.get("aux_states", []), "combination aux"),
         )
     return presets
 
@@ -220,6 +228,7 @@ def _divisional_records(
                 for voice_id, state in sorted(item.voice_states.items())
             ],
             "tremolo": item.tremolo,
+            **_aux_records("aux_states", item.aux_states),
         }
         for (keyboard_id, index), item in sorted(divisionals.items())
     ]}
@@ -238,7 +247,10 @@ def _read_divisionals(value: Any) -> dict[tuple[str, int], Divisional]:
         for action in _list_of_dicts(item.get("voice_states", []), "divisional voice states"):
             voice_id = _integer(action, "voice_id", minimum=0, maximum=255)
             voice_states[voice_id] = _boolean(action, "state", False)
-        result[key] = Divisional(voice_states, _boolean(item, "tremolo", False))
+        result[key] = Divisional(
+            voice_states, _boolean(item, "tremolo", False),
+            _read_aux_states(item.get("aux_states", []), "divisional aux"),
+        )
     return result
 
 
@@ -247,6 +259,7 @@ def _read_generals(
     voice_ids: set[int],
     coupler_keys: set[tuple[str, str, int]],
     keyboard_ids: set[str] | None = None,
+    aux_keys: list[str] | None = None,
 ) -> list[RegisterGeneral]:
     records = _list_of_dicts(value, "generals")
     generals = []
@@ -285,6 +298,7 @@ def _read_generals(
         tremolo_states = _read_tremolo_states(
             item.get("tremolo_states", []), "General tremolo"
         )
+        aux_states = _read_aux_states(item.get("aux_states", []), "General aux")
         generals.append(
             RegisterGeneral(
                 general_id,
@@ -301,6 +315,7 @@ def _read_generals(
                     keyboard_id: tremolo_states.get(keyboard_id, False)
                     for keyboard_id in sorted(keyboard_ids or ())
                 },
+                {key: aux_states.get(key, False) for key in aux_keys or ()},
             )
         )
     return generals
@@ -328,6 +343,69 @@ def _tremolo_records(key: str, states: dict[str, bool]) -> dict[str, Any]:
         if state
     ]
     return {key: records} if records else {}
+
+
+def _read_aux_states(value: Any, label: str) -> dict[str, bool]:
+    """``[{"key", "state"}]`` -> {key: state}; like the tremolo records, keys
+    of removed keyboards are dropped later, not rejected."""
+    states: dict[str, bool] = {}
+    for action in _list_of_dicts(value, f"{label} states"):
+        key = _required_string(action, "key")
+        if key in states:
+            raise ValueError(f"Duplicate {label} switch: {key}")
+        states[key] = _boolean(action, "state", False)
+    return states
+
+
+def _aux_records(name: str, states: dict[str, bool]) -> dict[str, Any]:
+    """``{name: [...]}`` with the switches that are on; empty when none is."""
+    records = [{"key": key, "state": True} for key, state in states.items() if state]
+    return {name: records} if records else {}
+
+
+def _section_records(state: Any) -> dict[str, Any]:
+    """The hand state of the section's switches and what was changed on its
+    voices; empty when everything is off and default."""
+    switches = [
+        {
+            "key": key,
+            "enabled": register.enabled,
+            "crescendo_enabled": register.crescendo_enabled,
+        }
+        for key, register in state.aux.items()
+        if register.enabled or register.crescendo_enabled
+    ]
+    voices = []
+    for voice_id, voice in sorted(state.fixed_voices.items()):
+        changed = {
+            **({"synth": dict(voice.synth)} if voice.synth else {}),
+            **({"width": voice.width} if voice.width else {}),
+            **({"sample": voice.sample.to_dict()} if voice.sample else {}),
+            **({"percussion": voice.percussion} if voice.percussion else {}),
+        }
+        if changed:
+            voices.append({"id": voice_id, **changed})
+    return {
+        **({"aux": switches} if switches else {}),
+        **({"fixed_voices": voices} if voices else {}),
+    }
+
+
+def _read_section(state: Any, data: dict[str, Any]) -> None:
+    """Apply ``_section_records``; unknown switches and voices are dropped."""
+    for item in _list_of_dicts(data.get("aux", []), "aux"):
+        register = state.aux.get(_required_string(item, "key"))
+        if register is not None:
+            register.enabled = _boolean(item, "enabled", False)
+            register.crescendo_enabled = _boolean(item, "crescendo_enabled", False)
+    for item in _list_of_dicts(data.get("fixed_voices", []), "fixed_voices"):
+        voice = state.fixed_voices.get(item.get("id"))
+        if voice is not None:
+            voice.synth = clean_overrides(item.get("synth"))
+            voice.width = _width(item.get("width"))
+            voice.sample = read_sample_ref(item.get("sample"))
+            percussion = item.get("percussion")
+            voice.percussion = percussion if is_set_id(percussion) else None
 
 
 def _action_state(value: Any) -> bool:

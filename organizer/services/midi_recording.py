@@ -1,5 +1,6 @@
 """MIDI recording and playback of what is played on the organ: keyboard
-messages as sent to the virtual output, and registers as protocol notes."""
+messages as sent to the virtual output, registers as protocol notes, and the
+unison notes of the Floating Division and accessories."""
 
 from __future__ import annotations
 
@@ -19,12 +20,33 @@ from midi.constants import (
     STATUS_COMMAND_MASK,
     VOICE_LOGICAL_CHANNELS,
 )
-from midi.recorder import Player, Recorder, load
+from midi.recorder import UNISON_EVENT, Player, Recorder, load
 from organizer.models import EDGE_COUPLER_LOGICAL_CHANNEL, midi_control_id
+from organizer.models.aux_registers import accessory_key, couple_key, stop_key
+from sound.section import ACCESSORIES, STOPS
 
 # Tremolos have no protocol note: in a take they follow the bass and melody
 # couplers on their channel, one note per keyboard slot.
 _TREMOLO_NOTE = 72
+# The section's switches follow them: the stops, then per keyboard slot its
+# coupler and the accessories its kind offers (at most 6, so all stay below 128).
+_STOP_NOTE = 78
+_KEYBOARD_NOTE = _STOP_NOTE + len(STOPS)
+_NOTES_PER_KEYBOARD = 6
+
+
+def _aux_notes(state: Any) -> dict[str, int]:
+    """Aux register key -> its note on the edge coupler channel."""
+    notes = {stop_key(stop.voice_id): _STOP_NOTE + index
+             for index, stop in enumerate(STOPS)}
+    for keyboard in state.keyboards:
+        pedal = keyboard.keyboard_type == "Pedal"
+        keys = [couple_key(keyboard.object_id)] + [
+            accessory_key(item.key, keyboard.object_id) for item in ACCESSORIES
+            if (item.pedal if pedal else item.manuals)]
+        first = _KEYBOARD_NOTE + keyboard.coupler_slot * _NOTES_PER_KEYBOARD
+        notes.update({key: first + index for index, key in enumerate(keys)})
+    return notes
 
 
 class MidiRecording(QObject):
@@ -41,7 +63,7 @@ class MidiRecording(QObject):
         self.clock: Callable[[], float] = time.monotonic
         self._recorder: Recorder | None = None
         self._registers: dict[tuple[int, int], bool] = {}
-        self._remove_listener: Callable[[], None] | None = None
+        self._remove_listeners: tuple[Callable[[], None], ...] = ()
         self._player: Player | None = None
         self._lock = threading.Lock()  # the player, shared with its thread
         self._wake = threading.Event()
@@ -59,8 +81,20 @@ class MidiRecording(QObject):
         recorder.start()
         self._registers = {}
         self.capture_registers()  # the registration the take starts with
-        self._remove_listener = self._midi.driver.add_keyboard_message_listener(
-            recorder.feed)
+
+        def key(message: list[int]) -> None:
+            # A keyboard's own aftertouch would read as a unison note.
+            if message[0] & STATUS_COMMAND_MASK != UNISON_EVENT:
+                recorder.feed(message)
+
+        def unison(channel: int, note: int, on: bool) -> None:
+            recorder.feed(
+                [UNISON_EVENT | (channel - 1), note, 127 if on else 0])
+
+        driver = self._midi.driver
+        self._remove_listeners = (
+            driver.add_keyboard_message_listener(key),
+            driver.add_unison_note_listener(unison))
 
     def capture_registers(self) -> None:
         """Record every register that changed since the last call."""
@@ -80,9 +114,9 @@ class MidiRecording(QObject):
             return
         self.capture_registers()
         self._recorder.stop()
-        if self._remove_listener is not None:
-            self._remove_listener()
-            self._remove_listener = None
+        for remove in self._remove_listeners:
+            remove()
+        self._remove_listeners = ()
         if path is not None:
             self._recorder.save(path)
         self._recorder = None
@@ -100,6 +134,10 @@ class MidiRecording(QObject):
             states[EDGE_COUPLER_LOGICAL_CHANNEL,
                    _TREMOLO_NOTE + keyboard.coupler_slot] = bool(
                 tremolo and tremolo.is_enabled)
+        for key, note in _aux_notes(state).items():
+            register = state.aux.get(key)
+            states[EDGE_COUPLER_LOGICAL_CHANNEL, note] = bool(
+                register and register.is_enabled)
         return states
 
     # -- playback ------------------------------------------------------------
@@ -147,9 +185,13 @@ class MidiRecording(QObject):
 
     def play_message(self, message: list[int]) -> None:
         """Keys go out as they were recorded (already coupled and transposed);
-        registers are applied like a user's."""
+        registers are applied like a user's; unison notes stay inside."""
         channel = (message[0] & STATUS_CHANNEL_MASK) + 1
-        if channel not in RESERVED_LOGICAL_CHANNELS:
+        if message[0] & STATUS_COMMAND_MASK == UNISON_EVENT:
+            if message[2] in (0, 127):
+                self._midi.driver.play_unison_note(
+                    channel, message[1], message[2] == 127)
+        elif channel not in RESERVED_LOGICAL_CHANNELS:
             self._midi.driver.play_keyboard_message(message)
         elif message[0] & STATUS_COMMAND_MASK in (NOTE_ON, NOTE_OFF):
             self._register_message.emit(list(message))
@@ -177,4 +219,7 @@ class MidiRecording(QObject):
             for keyboard in state.keyboards:
                 if _TREMOLO_NOTE + keyboard.coupler_slot == note:
                     return midi_control_id("tremolo", keyboard.object_id)
+            for key, aux_note in _aux_notes(state).items():
+                if aux_note == note:
+                    return midi_control_id("aux", key)
         return None

@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from organizer.services.profile_store import ProfileStore
+from sound.section import fixed
 
 
 def profiles_using(profile_directory: Path,
@@ -21,6 +22,11 @@ def profiles_using(profile_directory: Path,
         try:
             state = store.load_profile(item["profile_id"])["state"]
             voices = state.get("voices") or []
+            # The section's records hold only what differs: the id, no name.
+            voices = voices + [
+                {**record, "name": fixed(record.get("id")).name}
+                for record in state.get("fixed_voices") or []
+                if isinstance(record, dict) and fixed(record.get("id")) is not None]
             names = [voice.get("name", "?") for voice in voices
                      if isinstance(voice, dict)
                      and isinstance(voice.get("sample"), dict)

@@ -29,6 +29,9 @@ class NoteHoldTracker:
     def held_keys(self) -> tuple[PressKey, ...]:
         return tuple(self._presses)
 
+    def presses(self) -> list[tuple[PressKey, Press]]:
+        return [(key, press) for key, held in self._presses.items() for press in held]
+
     def first_press(self, key: PressKey) -> Press | None:
         """The press ``release`` would drop next."""
         presses = self._presses.get(key)

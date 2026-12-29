@@ -110,6 +110,11 @@ class MidiDriver:
         # reads it without a lock (empty tuple = fast path).
         self._virtual_note_listeners: tuple[Callable[[int, int, bool], None], ...] = ()
         self._virtual_note_listener_lock = threading.Lock()
+        # Unison tap (couplers.unison_notes): what sounds now, and the changes
+        # not yet reported; both under the driver lock.
+        self._unison_note_listeners: tuple[Callable[[int, int, bool], None], ...] = ()
+        self._unison_held: set[tuple[int, int]] = set()
+        self._unison_pending: list[tuple[int, int, bool]] = []
         self._stop_event = threading.Event()
         self._worker: threading.Thread | None = None
         self.connection_errors: dict[str, DeviceConnectionError] = {}
@@ -375,12 +380,14 @@ class MidiDriver:
             gone = () if channel in targeted else (channel,)
             stopped = sostenuto_ops.release_holds(self, gone)
             stopped += self._note_holds.drop_device(device_id, gone)
+            self._collect_unison()
             self.connection_errors.pop(device_id, None)
             self._save_configuration()
         # Keys held on the device would otherwise sound for ever.
         for output_channel, note in stopped:
             self._send_keyboard_message(
                 [NOTE_OFF | (output_channel - 1), note, 0])
+        self._flush_unison()
         if disconnect:
             registered.disconnect()
 
@@ -525,6 +532,7 @@ class MidiDriver:
         with self._lock:
             self._worker = None
             self._note_holds.clear()
+            self._collect_unison()
             virtual_input = self._virtual_input
             self._virtual_input = None
             self._virtual_input_available = False
@@ -537,6 +545,7 @@ class MidiDriver:
         MidiDevice._close_port(virtual_output)
         for device in devices:
             device.disconnect()
+        self._flush_unison()
 
     def set_message_filter(
         self, consumes: Callable[[str, list[int]], bool] | None
@@ -574,6 +583,7 @@ class MidiDriver:
             )
         for virtual_message in virtual_messages:
             self._send_keyboard_message(virtual_message)
+        self._flush_unison()
         self.router.process_message(device_id, logical_message)
 
     def process_external_message(self, message: Iterable[int]) -> None:
@@ -835,6 +845,48 @@ class MidiDriver:
             except Exception:
                 # LOG: logger.exception("Virtual note listener failed")
                 pass  # LOG: placeholder
+
+    def add_unison_note_listener(
+        self, listener: Callable[[int, int, bool], None]
+    ) -> Callable[[], None]:
+        """Call ``listener(logical_channel, note, on)`` when a note starts or
+        stops reaching a keyboard at unison (``couplers.unison_notes``; played
+        takes too). Same rules as :meth:`add_virtual_note_listener`; returns an
+        idempotent remover."""
+        with self._virtual_note_listener_lock:
+            self._unison_note_listeners += (listener,)
+
+        def remove() -> None:
+            with self._virtual_note_listener_lock:
+                self._unison_note_listeners = tuple(
+                    item for item in self._unison_note_listeners
+                    if item is not listener)
+
+        return remove
+
+    def play_unison_note(self, channel: int, note: int, on: bool) -> None:
+        """Report a unison note of a recorded take; nothing is sent out."""
+        for listener in self._unison_note_listeners:
+            try:
+                listener(channel, note, on)
+            except Exception:
+                pass  # LOG: placeholder
+
+    def _collect_unison(self) -> None:
+        """Note what changed in the unison notes; the caller holds the lock."""
+        held = coupler_ops.unison_notes(self)
+        self._unison_pending.extend(
+            (*note, False) for note in sorted(self._unison_held - held))
+        self._unison_pending.extend(
+            (*note, True) for note in sorted(held - self._unison_held))
+        self._unison_held = held
+
+    def _flush_unison(self) -> None:
+        """Report the collected changes; call without the lock."""
+        with self._lock:
+            events, self._unison_pending = self._unison_pending, []
+        for event in events:
+            self.play_unison_note(*event)
 
     def add_keyboard_message_listener(
         self, listener: Callable[[list[int]], None]

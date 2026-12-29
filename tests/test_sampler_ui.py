@@ -157,11 +157,12 @@ def test_no_sample_marker_and_off_mode_has_none(win):
     assert not _markers(win)
 
 
-def test_sampler_status_refreshes_voices_and_engine(win, monkeypatch):
+def test_sampler_status_refreshes_what_shows_samples(win, monkeypatch):
     seen = []
     monkeypatch.setattr(win, "_refresh", lambda *p: seen.append(p))
     win.sound_service.sampler_status_changed.emit()
-    assert (Panel.VOICES, Panel.ENGINE) in seen
+    # The matrices say which accessories are unavailable.
+    assert (Panel.VOICES, Panel.ENGINE, Panel.GENERALS, Panel.CRESCENDO) in seen
 
 
 def _ref():

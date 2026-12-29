@@ -16,7 +16,7 @@ from sound.expression import (DEFAULT_TREMOLO, OPEN_SWELL, swell_params,
                               tremolo_depths)
 import numpy as np
 
-from sound.sources import SourceRef, SynthData, TableData
+from sound.sources import PcmData, SourceRef, SynthData, TableData
 from sound.spatial import NEUTRAL_CUES, BusCues
 
 # Per-pipe gain: one 8' pipe sounds at about -33 dBFS RMS (0.02-0.04), so a
@@ -52,9 +52,15 @@ def _upload_synth(engine, data: SynthData) -> int:
                             data.block)
 
 
+def _upload_pcm(engine, data: PcmData) -> int:
+    return engine.add_pcm(data.samples, data.sample_rate, data.loop, data.release_ms,
+                          data.voice)
+
+
 UPLOADERS: dict[type, Uploader] = {
     TableData: _upload_table,
     SynthData: _upload_synth,
+    PcmData: _upload_pcm,
     # A preloaded engine source: its owner (the sample loader) frees it.
     SourceRef: lambda _engine, data: data.source_id,
 }

@@ -6,7 +6,7 @@ from typing import Any
 
 class ProfileStorageError(ValueError):
     pass
-from organizer.models.serialization import _read_divisionals
+from organizer.models.serialization import _read_aux_states, _read_divisionals
 
 
 def validate_combination_file(
@@ -80,6 +80,12 @@ def validate_slots(store: Any, slots: Any) -> None:
             raise ProfileStorageError(
                 f"Invalid tremolo state in combination slot {number}"
             )
+        try:  # optional (additive): missing = every switch off
+            _read_aux_states(slot.get("aux_states", []), "combination aux")
+        except ValueError as exc:
+            raise ProfileStorageError(
+                f"Invalid switch state in combination slot {number}"
+            ) from exc
 
 
 def required_id(data: dict[str, Any], key: str) -> str:

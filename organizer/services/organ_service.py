@@ -38,6 +38,7 @@ from organizer.services.organ_components.combinations import CombinationManager
 from organizer.services.organ_components.midi_assignments import MidiAssignmentManager
 from organizer.services.organ_components.requests import ChangeRequestManager
 from organizer.services.organ_components.tremolos import TremoloManager
+from organizer.services.organ_components.section_switches import SectionSwitchManager
 from organizer.services.organ_components.panic import PanicManager
 from organizer.services.organ_components.sound_options import SoundOptionsManager
 from organizer.models.engine_options import default_new_mode
@@ -61,6 +62,7 @@ class OrganService:
         self._midi_assignments = MidiAssignmentManager(self._organ_ctx)
         self._requests = ChangeRequestManager(self._organ_ctx)
         self._tremolos = TremoloManager(self._organ_ctx)
+        self._aux = SectionSwitchManager(self._organ_ctx)
         self._panic = PanicManager(self._organ_ctx)
         self._sound_options = SoundOptionsManager(self._organ_ctx)
         if config_path is None:
@@ -124,9 +126,11 @@ class OrganService:
     def effective_state_snapshot(
         self,
     ) -> tuple[
-        dict[int, bool], dict[tuple[str, str, int], bool], dict[str, bool]
+        dict[int, bool], dict[tuple[str, str, int], bool], dict[str, bool],
+        dict[str, bool],
     ]:
-        """Effective (voices, couplers, tremolos) for ``flush_effective_changes``."""
+        """Effective (voices, couplers, tremolos, aux) for
+        ``flush_effective_changes``."""
         return (
             {
                 voice_id: voice.is_enabled
@@ -134,6 +138,7 @@ class OrganService:
             },
             {coupler.key: coupler.is_enabled for coupler in self.state.couplers},
             self._tremolos.effective_snapshot(),
+            self._aux.effective_snapshot(),
         )
 
     def set_midi_assignment(
@@ -180,6 +185,11 @@ class OrganService:
         return self._generals.set_general_tremolo_state(
             general_id, keyboard_id, enabled
         )
+
+    def set_general_aux_state(
+        self, general_id: str, key: str, enabled: bool
+    ) -> None:
+        return self._generals.set_general_aux_state(general_id, key, enabled)
 
     def trigger_general(self, general_id: str) -> str | None:
         return self._generals.trigger_general(general_id)
@@ -275,9 +285,10 @@ class OrganService:
         voice_states: dict[int, bool],
         coupler_states: dict[tuple[str, str, int], bool],
         tremolo_states: dict[str, bool] | None = None,
+        aux_states: dict[str, bool] | None = None,
     ) -> None:
         return self._combinations.set_combination_states(
-            voice_states, coupler_states, tremolo_states
+            voice_states, coupler_states, tremolo_states, aux_states
         )
 
     def save_combination(self, number: int) -> None:
@@ -579,6 +590,32 @@ class OrganService:
     def add_tremolo_listener(self, listener) -> Any:
         """``listener(control_id)`` after a tremolo change; returns a remover."""
         return self._tremolos.add_listener(listener)
+
+    def aux_enabled(self, key: str) -> bool:
+        return self._aux.enabled(key)
+
+    def aux_effective(self, key: str) -> bool:
+        return self._aux.effective(key)
+
+    def aux_available(self, key: str) -> bool:
+        """Whether the switch can be heard; else it is "(Unavailable)"."""
+        return self._aux.available(key)
+
+    def set_aux_enabled(self, key: str, enabled: bool) -> bool:
+        """A Floating Division or accessory switch: model-only, like a Tremolo."""
+        return self._aux.set_enabled(key, enabled)
+
+    def set_accessory_sample(self, name: str,
+                             ref: SampleVoiceRef | str | None) -> None:
+        return self._aux.set_sample(name, ref)
+
+    def set_silent_accessories(self, voice_ids) -> None:
+        """From the engine: fixed voices whose chosen sample cannot be read."""
+        return self._aux.set_silent(voice_ids)
+
+    def add_aux_listener(self, listener) -> Any:
+        """``listener(key)`` after a switch changed; returns a remover."""
+        return self._aux.add_listener(listener)
 
     def enable_voices(self, keyboard_id: str) -> None:
         return self._voices.enable_voices(keyboard_id)

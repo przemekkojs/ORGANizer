@@ -38,10 +38,10 @@ The order is the priority.
 | 1 | Code signing and an installer | S-M | A barrier at the very first start; the certificate costs money |
 | 2 | Tutti/Sforzando pistons, Zimbelstern and similar, metronome | S-M | Cheap and visible |
 | 3 | Voicing for samples: EQ and pan per voice | M | Today mostly volume, tuning, release and width |
-| 4 | Import of GrandOrgue organs and of non-compacted Hauptwerk definitions | L / M | Many more organs become playable |
-| 5 | Lower RAM use (compression, release streaming) | L | Masterpiece claims both; Hauptwerk deliberately does not stream from disk |
-| 6 | Wind model | L | Matters for a "living" sound; tuning it by ear will be harder than the code |
-| 7 | Microphone perspectives with a mixer, multichannel output, ASIO | L (ASIO alone: M) | For users with larger audio setups |
+| 4 | Lower RAM use (compression, release streaming) | L | Masterpiece claims both; Hauptwerk deliberately does not stream from disk |
+| 5 | Wind model | L | Matters for a "living" sound; tuning it by ear will be harder than the code |
+| 6 | Microphone perspectives with a mixer, multichannel output, ASIO | L (ASIO alone: M) | For users with larger audio setups |
+| 7 | Import of GrandOrgue organs and of non-compacted Hauptwerk definitions | L / S-M | Smaller gain than first assumed, see below |
 | 8 | Console that looks like the original instrument | XL | A strong point of the sample players |
 | 9 | Synthesis at Organteq's level | XL | Physical modelling, per-pipe voicing |
 
@@ -50,6 +50,15 @@ remote control from a phone (M), Linux/macOS (L), VST plug-in (XL).
 
 Not found in ORGANizer's code when this was written: ASIO, metronome, sostenuto,
 tutti, Zimbelstern, undo.
+
+**About the GrandOrgue import.** It was first rated as opening many more organs;
+a later check does not support that. The only candidates found without a
+Hauptwerk version are [Lars Palo's free Swedish organs](http://familjenpalo.se/vpo/download),
+and even for them it is only that no such version was seen. Piotr Grabowski
+publishes all sets for Hauptwerk and some also for GrandOrgue. Not all producers
+on the [GrandOrgue list](https://github.com/GrandOrgue/grandorgue/wiki/Sample-Sets)
+were checked. The gain is mostly a few free instruments and convenience for people
+who already have GrandOrgue sets.
 
 ## What the others do not do
 

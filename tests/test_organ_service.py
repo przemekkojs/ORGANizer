@@ -1431,7 +1431,8 @@ def test_effective_snapshot_includes_tremolos(tmp_path):
     service = OrganService(tmp_path / "organizer.json")
     great = service.add_keyboard("Great", "Manual", "great")
     service.set_tremolo_enabled(great.object_id, True)
-    voices, couplers, tremolos = service.effective_state_snapshot()
+    voices, couplers, tremolos, aux = service.effective_state_snapshot()
+    assert aux and not any(aux.values())
     assert tremolos == {great.object_id: True}
     assert MainWindow._crescendo_state_snapshot(
         SimpleNamespace(organ_service=service)
