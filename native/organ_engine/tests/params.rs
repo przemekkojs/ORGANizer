@@ -134,3 +134,13 @@ fn table_source_ignores_params() {
     let b = render_mono(&e, 256);
     assert!(a.iter().chain(&b).all(|v| v.abs() <= 1.0));
 }
+
+#[test]
+fn param_block_271_is_accepted() {
+    assert_eq!(MAX_PARAM_BLOCKS, 272);
+    let mut t = ParamTable::new();
+    t.set(271, &block(0.7), false);
+    assert_eq!(t.get(271, 0), (0.7, 0.7));
+    t.set(272, &block(0.7), false);
+    assert_eq!(t.get(272, 0), (0.0, 0.0));
+}

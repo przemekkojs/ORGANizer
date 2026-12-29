@@ -29,6 +29,16 @@ class SynthData:
 
 
 @dataclass(frozen=True)
+class PcmData:
+    """A mono buffer (``Engine.add_pcm``). The layer's rate is a pitch ratio."""
+    samples: np.ndarray       # float32, not empty, finite
+    sample_rate: int          # the buffer's own
+    loop: bool
+    release_ms: float | None  # None: rings out after key up (never for a loop)
+    voice: int                # the fixed voice it belongs to
+
+
+@dataclass(frozen=True)
 class Layer:
     source_key: Hashable          # one engine source per key (cached)
     build: Callable[[], object]   # returns source data (TableData now)

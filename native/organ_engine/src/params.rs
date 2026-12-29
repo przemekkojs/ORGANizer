@@ -5,8 +5,8 @@
 
 /// Floats in one block.
 pub const PARAM_BLOCK_LEN: usize = 16;
-/// Blocks in the table (block index = voice id).
-pub const MAX_PARAM_BLOCKS: usize = 256;
+/// Blocks in the table (block index = voice id): the user's 256 and the fixed voices'.
+pub const MAX_PARAM_BLOCKS: usize = 272;
 /// Time constant of a glided change.
 pub const PARAM_GLIDE_MS: f32 = 20.0;
 

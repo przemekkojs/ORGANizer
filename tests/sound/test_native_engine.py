@@ -413,15 +413,15 @@ def test_tremolo_reaches_the_real_engine(native):
 
 def test_param_block_constants_and_validation(native):
     import array
-    assert native.PARAM_BLOCK_LEN == 16 and native.MAX_PARAM_BLOCKS == 256
+    assert native.PARAM_BLOCK_LEN == 16 and native.MAX_PARAM_BLOCKS == 272
     engine = make_engine(native)
     try:
         engine.set_param_block(0, array.array("f", [1.0] * 16), False)
-        engine.set_param_block(255, array.array("f", [1.0, 2.0]))
+        engine.set_param_block(271, array.array("f", [1.0, 2.0]))
         with pytest.raises(ValueError):
             engine.set_param_block(0, array.array("f", [1.0] * 17))
         with pytest.raises(ValueError):
-            engine.set_param_block(256, array.array("f", [1.0]))
+            engine.set_param_block(272, array.array("f", [1.0]))
     finally:
         engine.close()
 
