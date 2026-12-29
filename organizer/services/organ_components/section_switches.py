@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+import edition
+from organizer.models.engine_options import effective_engine_mode
 from organizer.services.organ_components.context import OrganContext
 
 
@@ -26,6 +28,13 @@ class SectionSwitchManager:
 
     def effective(self, key: str) -> bool:
         return self._register(key).is_enabled
+
+    def available(self, key: str) -> bool:
+        """Only the built-in engine plays these: false when the profile's mode
+        is off or the edition has no engine."""
+        self._register(key)
+        return edition.sound() and effective_engine_mode(
+            self._ctx.state.engine_mode) != "off"
 
     def set_enabled(self, key: str, enabled: bool) -> bool:
         register = self._register(key)

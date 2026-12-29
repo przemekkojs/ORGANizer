@@ -597,6 +597,10 @@ class OrganService:
     def aux_effective(self, key: str) -> bool:
         return self._aux.effective(key)
 
+    def aux_available(self, key: str) -> bool:
+        """Whether the switch can be heard; else it is "(Unavailable)"."""
+        return self._aux.available(key)
+
     def set_aux_enabled(self, key: str, enabled: bool) -> bool:
         """A Floating Division or accessory switch: model-only, like a Tremolo."""
         return self._aux.set_enabled(key, enabled)
