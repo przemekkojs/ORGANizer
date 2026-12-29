@@ -553,7 +553,7 @@ def test_choosing_off_stops_the_engine_and_refreshes_generals(env, monkeypatch):
     _choose(window, "engine-mode", "off")
     assert window.organ_service.state.engine_mode == "off"
     assert len(synced) == 1
-    assert (Panel.GENERALS, Panel.ENGINE, Panel.VOICES) in refreshed
+    assert (Panel.CRESCENDO, Panel.GENERALS, Panel.ENGINE, Panel.VOICES) in refreshed
     status = _w(window, QLabel, "engine-status")
     assert status.text() == "Off for this profile"
     generals = window.render_stats[Panel.GENERALS.name]

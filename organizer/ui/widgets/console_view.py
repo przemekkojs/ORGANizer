@@ -35,7 +35,9 @@ from organizer.models import (
     midi_control_id,
     voice_label,
 )
+from organizer.models.aux_registers import couple_key, stop_key
 from organizer.services.organ_components.cancelers import GROUP_KINDS
+from organizer.ui import aux_labels
 from organizer.ui.console_split import split_console
 from organizer.ui.render_scope import Panel
 from organizer.ui.console_layout import (
@@ -53,6 +55,7 @@ from organizer.ui.console_layout import (
 )
 from organizer.ui.coupler_order import ordered_coupler_groups
 from organizer.ui.labels import coupler_label
+from organizer.ui.panels import aux_menu
 from organizer.ui.widgets.console_toggle import (
     ArrowButton,
     ConsoleToggle,
@@ -130,6 +133,9 @@ class ConsoleView(QWidget):
         self._console_coupler_toggles: dict[tuple, list[ConsoleToggle]] = {}
         self._console_canceler_toggles: dict[tuple[str, str], GroupSwitchTile] = {}
         self._console_tremolo_toggles: dict[str, list[ConsoleToggle]] = {}
+        # Floating Division and accessory tiles, by switch key.
+        self._console_aux_toggles: dict[str, list[ConsoleToggle]] = {}
+        self._console_floating_blocks: list[tuple] = []
         self._console_fingerprint_value: tuple | None = None
         # Per keyboard: sizes of its non-empty sub-groups (Fonds, Anches,
         # Accessoires); per coupler block (destination keyboard): its size.
@@ -210,6 +216,10 @@ class ConsoleView(QWidget):
             len(state.general_swells),
             len(state.crescendo_stages),
             self._window.second_console is not None,
+            # The section's switches: which exist and which can be heard.
+            tuple(
+                (key, organ.aux_available(key)) for key in sorted(state.aux)
+            ) if aux_labels.shown() else (),
         )
 
     # ------------------------------------------------------------------ build
@@ -223,6 +233,8 @@ class ConsoleView(QWidget):
         self._console_canceler_toggles = {}
         self._console_sostenuto_toggles: dict[str, GroupSwitchTile] = {}
         self._console_tremolo_toggles = {}
+        self._console_aux_toggles = {}
+        self._console_floating_blocks = []
         # Per keyboard: its stacked (grid, toggles) sub-groups.
         self._console_voice_grids: list[
             list[tuple[QGridLayout, list[ConsoleToggle]]]
@@ -257,6 +269,12 @@ class ConsoleView(QWidget):
         else:
             self._console_coupler_counts = []
             self._console_coupler_blocks = []
+        # The Floating Division is the main window's alone.
+        floating_height = 0
+        if not self._side and aux_labels.shown() and state.keyboards:
+            floating, caption_height = self._console_build_floating(generals)
+            root.addWidget(floating, 0)
+            floating_height = PANEL_EXTRA_HEIGHT + caption_height + GAP * 4
         root.addWidget(self._console_build_general_cancelers(generals), 0)
         root.addWidget(self._console_build_voices(generals, keyboard_ids), 0)
         # The R/M/A/F rows are fixed 30 px (not grid-sized): they count in the
@@ -282,6 +300,7 @@ class ConsoleView(QWidget):
             + switch_rows_height
             # the GC row of the Couplers panel
             + couplers_panel * (COMB_ROW_HEIGHT + GAP)
+            + floating_height
         )
         old = self._console_scroll.takeWidget()
         if old is not None:
@@ -632,6 +651,65 @@ class ConsoleView(QWidget):
             stack.addLayout(grid)
         return panel
 
+    def _console_aux_tile(self, key: str, label: str, name: str,
+                          general_count: int,
+                          variant: str | None = None) -> ConsoleToggle:
+        """One switch of the Floating Division or an accessory."""
+        toggle = ConsoleToggle(
+            aux_labels.available_text(self.organ_service, key, label),
+            "aux", general_count, variant=variant,
+            size=self._window._console_size(),
+        )
+        toggle.setObjectName(name)
+        toggle.clicked_toggle.connect(
+            lambda item=key: self._console_toggle_aux(item))
+        aux_menu.attach_aux_menu(self._window, toggle, key)
+        self._console_aux_toggles.setdefault(key, []).append(toggle)
+        return toggle
+
+    def _console_build_floating(self, generals) -> tuple[QWidget, int]:
+        """The fixed stops and one coupler switch per keyboard; returns the
+        panel and the height of its caption."""
+        organ = self.organ_service
+        panel = _panel(aux_labels.FLOATING_TITLE, "console-floating")
+        stack = QVBoxLayout(panel)
+        stack.setSpacing(GAP)
+        stack.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+
+        def add_block(toggles, groups) -> None:
+            grid = QGridLayout()
+            grid.setSpacing(GAP)
+            grid.setAlignment(
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+            for index, toggle in enumerate(toggles):
+                grid.addWidget(toggle, 0, index)  # re-flowed by _console_apply_scale
+            stack.addLayout(grid)
+            self._console_floating_blocks.append((grid, toggles, groups))
+
+        stops = [
+            self._console_aux_tile(
+                stop_key(stop.voice_id), aux_labels.stop_label(stop),
+                f"console-stop-{stop.voice_id}", len(generals), stop.voice_type)
+            for stop in aux_labels.stops()
+        ]
+        # One group per stop name: the Chamades, then the Tubas.
+        add_block(stops, [
+            len(list(group)) for _name, group in
+            groupby(aux_labels.stops(), lambda stop: stop.name)
+        ])
+        stack.addSpacing(SECTION_SPACING)
+        caption = QLabel("Couple to")
+        stack.addWidget(caption)
+        keyboards = {k.object_id: k for k in organ.state.keyboards}
+        couples = [
+            self._console_aux_tile(
+                couple_key(keyboard_id), keyboards[keyboard_id].name,
+                f"console-couple-{keyboard_id}", len(generals), "coupler")
+            for keyboard_id in organ.console_keyboard_order()
+        ]
+        add_block(couples, [len(couples)])
+        return panel, caption.sizeHint().height() + GAP
+
     def _console_canceler_row(
         self, scope: str, generals, name: str
     ) -> QWidget:
@@ -777,11 +855,20 @@ class ConsoleView(QWidget):
                 lambda kid=keyboard_id: self._console_toggle_tremolo(kid)
             )
             self._console_tremolo_toggles.setdefault(keyboard_id, []).append(tremolo)
+            accessoires = [tremolo]
+            if aux_labels.shown():
+                accessoires += [
+                    self._console_aux_tile(
+                        key, label,
+                        f"console-acc-{key.split(':')[1]}-{keyboard_id}",
+                        len(generals))
+                    for key, label in aux_labels.keyboard_accessories(keyboard)
+                ]
             keyboard_grids.append(self._console_section_grid(
-                column, f"console-accessoires-{keyboard_id}", [tremolo],
+                column, f"console-accessoires-{keyboard_id}", accessoires,
                 bool(keyboard_grids),
             ))
-            sizes.append(1)
+            sizes.append(len(accessoires))
             self._console_voice_grids.append(keyboard_grids)
             self._console_group_counts.append(sizes)
             column.addStretch(1)
@@ -982,7 +1069,9 @@ class ConsoleView(QWidget):
             viewport.width() - CONSOLE_MARGIN,
             viewport.height(),
             self._console_group_counts,
-            self._console_coupler_counts,
+            # The Floating Division's rows stack like further coupler blocks.
+            self._console_coupler_counts
+            + [groups for _grid, _toggles, groups in self._console_floating_blocks],
             # Stacked, the Combinations panel has a second row of its height.
             self._console_fixed_height + (
                 self._console_comb_sizes[0] + GAP * 3
@@ -1006,7 +1095,11 @@ class ConsoleView(QWidget):
         ):
             self._console_reflow_couplers(
                 grid, block_toggles, groups, plan.coupler_columns)
+        for grid, block_toggles, groups in self._console_floating_blocks:
+            self._console_reflow_couplers(
+                grid, block_toggles, groups, plan.coupler_columns)
         for toggles in (
+            *self._console_aux_toggles.values(),
             *self._console_voice_toggles.values(),
             *self._console_coupler_toggles.values(),
             *self._console_tremolo_toggles.values(),
@@ -1095,6 +1188,18 @@ class ConsoleView(QWidget):
                 toggle.indicators.set_states(
                     False, False, tremolo.crescendo_enabled, lit, hints
                 )
+        for key, toggles in self._console_aux_toggles.items():
+            register = state.aux.get(key)
+            if register is None:
+                continue
+            includes = [g.aux_states.get(key, False) for g in generals]
+            lit = [f and g.general_id == active_id for f, g in zip(includes, generals)]
+            hints = [f and not on for f, on in zip(includes, lit)]
+            for toggle in toggles:
+                toggle.set_checked(register.enabled)
+                toggle.indicators.set_states(
+                    False, False, register.crescendo_enabled, lit, hints
+                )
         for (kind, scope), toggle in self._console_canceler_toggles.items():
             try:
                 toggle.set_checked(self._window._switch_state(kind, scope))
@@ -1174,6 +1279,10 @@ class ConsoleView(QWidget):
         self._window._tremolo_toggled(
             keyboard_id, not self.organ_service.tremolo_enabled(keyboard_id)
         )
+        self._window._console_refresh()
+
+    def _console_toggle_aux(self, key: str) -> None:
+        self._window._aux_toggled(key, not self.organ_service.aux_enabled(key))
         self._window._console_refresh()
 
     def _console_toggle_canceler(self, kind: str, scope: str) -> None:
