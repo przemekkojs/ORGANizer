@@ -47,8 +47,10 @@ Each session works in its own worktree from `feature/floating-division` and does
 
 ### Task 1: Contract
 
+(Windows reserves the file name `aux`, so no module or file may be named `aux.*`.)
+
 **Files:**
-- Create: `sound/section.py`, `organizer/models/aux_registers.py`, `organizer/services/organ_components/aux.py`, `organizer/ui/panels/aux_menu.py`
+- Create: `sound/section.py`, `organizer/models/aux_registers.py`, `organizer/services/organ_components/section_switches.py`, `organizer/ui/panels/aux_menu.py`
 - Modify: `sound/protocol.py`, `organizer/models/organ_objects.py`, `organizer/services/organ_service.py`, `tools/stage.py` (if needed)
 - Test: `tests/test_aux_model.py`, `tests/sound/test_section_catalogue.py`
 
@@ -100,7 +102,7 @@ add_aux_listener(listener(key)) -> remover
 def attach_aux_menu(window, widget, key: str) -> None
 ```
 
-`organ_components/aux.py` follows `tremolos.py` (announce effective changes once). `set_voice_synth`, `set_voice_width` and `set_voice_sample` accept fixed voice ids.
+`organ_components/section_switches.py` follows `tremolos.py` (announce effective changes once). `set_voice_synth`, `set_voice_width` and `set_voice_sample` accept fixed voice ids.
 
 - [ ] **Step 1:** Tests: the catalogue has the ids above, `glocken.low, high == 48, 84`, `celesta.low, high == 36, 96`, `xylophone == (48, 84)`, `bells`: `(48, 79)`, pedal `(36, 67)`, `pedal_shift == 12`; `grancassa`: pedal only, `(36, 47)`, `fold == 36`; `orage.drone_notes == (36, 37, 38)`, footage `"16"`, pedal only. Glocken, celesta, xylophone footage `"4"`, bells `"8"`.
 - [ ] **Step 2:** Tests: a pedal keyboard offers orage, grancassa, bells, zimbelstern and no glocken; a manual offers zimbelstern, glocken, celesta, xylophone, bells; `ensure_aux` is idempotent and drops keys of removed keyboards; `set_aux_enabled` notifies once, not under a General override; `state.voice(257).footage == "8"`.
@@ -165,7 +167,7 @@ Rules: pitch = `fold` if set, else `note + feed.shift`, for notes in `feed.low..
 
 ### Task 7: Stored registration
 
-**Files:** Modify `organizer/models/{organ_objects.py,serialization.py}`, `services/organ_components/{generals,crescendo,combinations,panic,keyboards,profiles,aux}.py`, `services/{organ_service.py,profile_store.py,profile_validation.py,combination_controller.py}`. Test `tests/test_aux_registration.py`.
+**Files:** Modify `organizer/models/{organ_objects.py,serialization.py}`, `services/organ_components/{generals,crescendo,combinations,panic,keyboards,profiles,section_switches}.py`, `services/{organ_service.py,profile_store.py,profile_validation.py,combination_controller.py}`. Test `tests/test_aux_registration.py`.
 
 **Interfaces:** `RegisterGeneral.aux_states`, `CrescendoStage.aux_actions`, `CombinationPreset.aux_states`, `Divisional.aux_states` (the keyboard's `acc:` keys only), all `dict[str, bool]`; `OrganService.set_general_aux_state(general_id, key, enabled)`; `set_crescendo_route(stage, "aux", key, state)`. Saved only when on; `ProfileStore.VERSION = 15`; fixed voices save only non-default `synth`, `sample`, `width`.
 
@@ -220,7 +222,7 @@ Follow `tremolo_states` / `tremolo_actions` at every place they appear (`git gre
 
 ### Task 12: Sample store and playback
 
-**Files:** Create `voicelib/percussion.py` (numpy-free store), `sound/section_samples.py`; modify `organizer/models/aux_registers.py`, `organ_components/aux.py`, `services/{sound_service.py,profile_store.py,profile_validation.py}`, `sound/{protocol.py,section_core.py}`. Test `tests/voicelib/test_percussion_store.py`, `tests/sound/test_section_samples.py`.
+**Files:** Create `voicelib/percussion.py` (numpy-free store), `sound/section_samples.py`; modify `organizer/models/aux_registers.py`, `organ_components/section_switches.py`, `services/{sound_service.py,profile_store.py,profile_validation.py}`, `sound/{protocol.py,section_core.py}`. Test `tests/voicelib/test_percussion_store.py`, `tests/sound/test_section_samples.py`.
 
 **Interfaces:** `PercussionStore(library_root).import_files(accessory_name, paths) -> set_id` copies WAVs into `<library>/percussion/<set_id>/` named `<midi note>.wav` (one `loop.wav` / `hit.wav` for Zimbelstern / Grancassa; Orage `36.wav`..`38.wav`); notes come from file names (`60`, `c1`, `C4`-style rejected with a message naming the file). `OrganService.set_accessory_sample(name, ref: SampleVoiceRef | str | None)`: a library voice or a percussion set id, saved in the profile. In Sampler mode an accessory without one is silent and `aux_available` is false; in Synth mode refs are ignored and kept. Missing notes use the nearest given note, resampled. Floating stops keep the ordinary voice sample path.
 

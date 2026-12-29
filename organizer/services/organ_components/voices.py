@@ -243,10 +243,10 @@ class VoiceManager:
         return True
 
     def _voice(self, voice_id: int) -> Voice:
-        try:
-            return self._ctx.state.voices[voice_id]
-        except KeyError as exc:
-            raise ValueError(f"Voice ID {voice_id} was not found") from exc
+        voice = self._ctx.state.voice(voice_id)
+        if voice is None:
+            raise ValueError(f"Voice ID {voice_id} was not found")
+        return voice
 
     def _remove_unreferenced_voices(self, voice_ids: list[int]) -> None:
         referenced = {

@@ -38,6 +38,7 @@ from organizer.services.organ_components.combinations import CombinationManager
 from organizer.services.organ_components.midi_assignments import MidiAssignmentManager
 from organizer.services.organ_components.requests import ChangeRequestManager
 from organizer.services.organ_components.tremolos import TremoloManager
+from organizer.services.organ_components.section_switches import SectionSwitchManager
 from organizer.services.organ_components.panic import PanicManager
 from organizer.services.organ_components.sound_options import SoundOptionsManager
 from organizer.models.engine_options import default_new_mode
@@ -61,6 +62,7 @@ class OrganService:
         self._midi_assignments = MidiAssignmentManager(self._organ_ctx)
         self._requests = ChangeRequestManager(self._organ_ctx)
         self._tremolos = TremoloManager(self._organ_ctx)
+        self._aux = SectionSwitchManager(self._organ_ctx)
         self._panic = PanicManager(self._organ_ctx)
         self._sound_options = SoundOptionsManager(self._organ_ctx)
         if config_path is None:
@@ -579,6 +581,20 @@ class OrganService:
     def add_tremolo_listener(self, listener) -> Any:
         """``listener(control_id)`` after a tremolo change; returns a remover."""
         return self._tremolos.add_listener(listener)
+
+    def aux_enabled(self, key: str) -> bool:
+        return self._aux.enabled(key)
+
+    def aux_effective(self, key: str) -> bool:
+        return self._aux.effective(key)
+
+    def set_aux_enabled(self, key: str, enabled: bool) -> bool:
+        """A Floating Division or accessory switch: model-only, like a Tremolo."""
+        return self._aux.set_enabled(key, enabled)
+
+    def add_aux_listener(self, listener) -> Any:
+        """``listener(key)`` after a switch changed; returns a remover."""
+        return self._aux.add_listener(listener)
 
     def enable_voices(self, keyboard_id: str) -> None:
         return self._voices.enable_voices(keyboard_id)
