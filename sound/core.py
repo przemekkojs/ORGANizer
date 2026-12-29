@@ -2,7 +2,8 @@
 
 Driven from one thread by ``handle(message)``; it owns no audio stream, process
 or threads (the mixer's engine renders on its own). Mixer keys are
-``(keyboard_id, voice_id, note)``.
+``(keyboard_id, voice_id, note)``; the fixed voices' pipes are keyed
+``("floating", voice_id, pitch)`` (``sound.section_core``).
 """
 from __future__ import annotations
 
@@ -18,10 +19,13 @@ from sound.native_mixer import DEFAULT_GAIN, NativeMixer
 from sound.protocol import (
     DrawnState, FullSync, KeyboardModulation, KeyboardsChanged, LoadCancel,
     ModulationChanged, NoteEvent, PlacementChanged, ReleaseAll, ReverbChanged, SamplerConfig,
-    SamplerStatus, SettingsChanged, Shutdown, TuningChanged, VoiceAdded, VoiceChanged,
-    VoiceRemoved, VoiceSample,
+    SamplerStatus, SectionChanged, SettingsChanged, Shutdown, TuningChanged, UnisonNote,
+    VoiceAdded, VoiceChanged, VoiceRemoved, VoiceSample,
 )
 from sound.reverb.resolve import Resolver, default_resolver
+from sound.section_core import BUS as SECTION_BUS
+from sound.section_core import PLACEMENT as SECTION_PLACEMENT
+from sound.section_core import Section, is_fixed
 from sound.spatial import NEUTRAL_CUES, BusCues, Placement, bus_cues, pipe_pan
 from sound.tuning import EQUAL_440, Tuning
 
@@ -132,6 +136,8 @@ class SoundEngineCore:
         self._stop_noise_at: dict[int, float] = {}
         self._stop_noises = 0  # numbers the mixer keys of the one shots
         self._held: dict[int, set[int]] = {}
+        self._section = Section()
+        self._section_placed = False  # its bus cues are in the current mixer
         self._sounding: dict[Key, object] = {}
         self.shut_down = False
         self._handlers = {
@@ -151,6 +157,8 @@ class SoundEngineCore:
             PlacementChanged: self._placement_changed,
             SamplerConfig: self._sampler_config,
             LoadCancel: self._load_cancel,
+            SectionChanged: self._section_changed,
+            UnisonNote: self._unison_note,
         }
         sampler_part = _sampler()
         if sampler_part is not None:
@@ -326,6 +334,9 @@ class SoundEngineCore:
         for kb_id in sorted(removed):
             self._modulation.pop(kb_id, None)
             self._mixer.release_bus(kb_id)
+        gone = set(self._channel_kb) - {ch for ch, _ids in new.values()}
+        for channel in gone:
+            self._section.forget_channel(channel)
         self._keyboards = new
         for kb_id in new:
             if kb_id in added and kb_id in self._modulation:
@@ -472,8 +483,11 @@ class SoundEngineCore:
             if kb_id in changed:
                 self._mixer.set_placement(kb_id, self._cues(kb_id))
         self._repan(lambda key: key[0] in changed)
+        self._sync_section()  # the pedal's bus may be another one now
 
     def _cues(self, keyboard_id: str) -> BusCues:
+        if keyboard_id == SECTION_BUS:
+            return bus_cues(SECTION_PLACEMENT)
         placement = self._placement.get(keyboard_id)
         return NEUTRAL_CUES if placement is None else bus_cues(placement)
 
@@ -509,6 +523,7 @@ class SoundEngineCore:
         self._modulation = {}
         self._width = {}
         self._placement = {}
+        self._section = Section()
         self.tuning = Tuning(msg.tuning.a4, msg.tuning.temperament)
         self.mode = msg.mode
         self._reverb = msg.reverb
@@ -523,6 +538,30 @@ class SoundEngineCore:
         self._keyboards_changed(msg.keyboards)
         self._modulation_changed(msg.modulation)
         self._set_drawn(msg.drawn)  # not a register change: no stop noise
+        self._section_changed(SectionChanged(msg.section))
+
+    # -- floating division and accessories -------------------------------
+
+    def _section_changed(self, msg: SectionChanged) -> None:
+        self._section.set_entries(msg.entries)
+        self._sync_section()
+        self._requeue_prewarm()
+
+    def _unison_note(self, msg: UnisonNote) -> None:
+        self._section.note(msg)
+        self._sync_section()
+
+    def _section_keys(self) -> Iterable[Key]:
+        return self._section.keys(self._voices, self._placement)
+
+    def _sync_section(self) -> None:
+        """``_sync`` for the fixed voices only (they follow no keyboard)."""
+        desired = list(self._section_keys())
+        for key in [k for k in self._sounding if is_fixed(k[1]) and k not in desired]:
+            self._stop(key)
+        for key in desired:
+            if key not in self._sounding:
+                self._start(key)
 
     # -- sampler --------------------------------------------------------
 
@@ -623,6 +662,7 @@ class SoundEngineCore:
         if close is not None:
             close()
         self._mixer = self._new_mixer()
+        self._section_placed = False
         self._prepared.clear()
         for kb_id in self._keyboards:
             if kb_id in self._modulation:
@@ -665,6 +705,17 @@ class SoundEngineCore:
             and self._on_a_keyboard(voice_id)
             for note in PREWARM_NOTES
             if (voice_id, note) not in self._prepared)
+        self._prewarm.extend(
+            (voice_id, note)
+            for voice_id in self._section.switched_on()
+            if self._prewarmable(self._voices.get(voice_id))
+            for note in self._section.reachable(voice_id, PREWARM_NOTES)
+            if (voice_id, note) not in self._prepared)
+
+    @staticmethod
+    def _prewarmable(voice) -> bool:
+        """A voice that builds its pipes (sample voices have theirs loaded)."""
+        return voice is not None and hasattr(voice, "pipe") and not _plays_samples(voice)
 
     def idle(self, budget_s: float) -> bool:
         """Build and upload queued pipes until the queue is empty or the budget
@@ -673,8 +724,9 @@ class SoundEngineCore:
         while self._prewarm:
             voice_id, note = self._prewarm.popleft()
             voice = self._voices.get(voice_id)
-            if (voice is None or voice_id not in self._drawn
-                    or not hasattr(voice, "synth")):
+            wanted = (self._section.is_on(voice_id) if is_fixed(voice_id)
+                      else voice_id in self._drawn)
+            if not wanted or not self._prewarmable(voice):
                 continue
             self._mixer.prepare(voice.pipe(note))
             self._prepared.add((voice_id, note))
@@ -690,6 +742,7 @@ class SoundEngineCore:
         self._mixer.release_all()
         self._sounding.clear()
         self._held.clear()
+        self._section.release_all()
 
     def _desired(self) -> Iterable[Key]:
         for channel, notes in self._held.items():
@@ -707,6 +760,7 @@ class SoundEngineCore:
             kb_id = self._keyboard_of(voice_id)
             if kb_id is not None and _plays_samples(self._voices.get(voice_id)):
                 yield (kb_id, voice_id, BLOWER_NOTE)
+        yield from self._section_keys()
 
     # -- noises -----------------------------------------------------------
 
@@ -768,6 +822,9 @@ class SoundEngineCore:
 
     def _start(self, key: Key) -> None:
         pipe = self._pipe(key)
+        if key[0] == SECTION_BUS and not self._section_placed:
+            self._mixer.set_placement(SECTION_BUS, self._cues(SECTION_BUS))
+            self._section_placed = True
         self._mixer.note_on(key, pipe, getattr(pipe, "mixer_gain", DEFAULT_GAIN),
                             pan=self._pan(key))
         self._sounding[key] = pipe
