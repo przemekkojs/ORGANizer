@@ -58,6 +58,8 @@ def _controller_to_dict(
     if not combination:
         result["cc"] = item.cc
         result["host_confirms"] = item.host_confirms
+        if (item.cc_min, item.cc_max) != (0, 127):
+            result["cc_min"], result["cc_max"] = item.cc_min, item.cc_max
     return result
 
 
@@ -77,7 +79,13 @@ def _read_controller(
     if not isinstance(data, dict):
         raise ValueError("Invalid MIDI controller object")
     cc = 11 if combination else _integer(data, "cc", minimum=0, maximum=127)
+    cc_min = _integer(data, "cc_min", minimum=0, maximum=127) if "cc_min" in data else 0
+    cc_max = _integer(data, "cc_max", minimum=0, maximum=127) if "cc_max" in data else 127
+    if cc_min >= cc_max:
+        cc_min, cc_max = 0, 127
     return ControllerObject(
+        cc_min=cc_min,
+        cc_max=cc_max,
         object_id=_required_string(data, "id"),
         name=_required_string(data, "name"),
         device_id=(

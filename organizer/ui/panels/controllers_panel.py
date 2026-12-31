@@ -5,6 +5,7 @@ widgets so they stay callable as ``MainWindow.<method>``."""
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QWidget,
     QCheckBox,
     QDialog,
     QGroupBox,
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from midi.device import MidiDeviceInfo
+from organizer.ui.dialogs.cc_calibration_dialog import CcCalibrationDialog
 from organizer.ui.render_scope import Panel
 from organizer.ui.dialogs.messages import ask_text
 from organizer.models import (
@@ -217,7 +219,11 @@ class ControllersPanel:
                     self._set_controller_value(item_kind, item, value)
             )
             layout.addLayout(value_row)
-            layout.addWidget(slider)
+            range_row = QHBoxLayout()
+            range_row.addWidget(self._cc_limit(kind, controller, "cc_min", "CC min"))
+            range_row.addWidget(slider, 1)
+            range_row.addWidget(self._cc_limit(kind, controller, "cc_max", "CC max"))
+            layout.addLayout(range_row)
             self._controller_views[controller.object_id] = (slider, value_label)
 
         if isinstance(controller, GeneralSwellObject):
@@ -232,12 +238,39 @@ class ControllersPanel:
                 layout.addWidget(checkbox)
         return card
 
+    def _cc_limit(
+        self, kind: str, controller: ControllerObject, attribute: str, text: str
+    ) -> QWidget:
+        box = QWidget()
+        layout = QHBoxLayout(box)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(QLabel(text))
+        spin = SafeSpinBox()
+        spin.setObjectName(f"controller-{attribute.replace('_', '-')}")
+        spin.setRange(0, 127)
+        spin.setValue(getattr(controller, attribute))
+        spin.setKeyboardTracking(False)  # typing "100" must not pass through "1"
+        spin.valueChanged.connect(
+            lambda value, item=controller, item_kind=kind, name=attribute:
+                self._update_controller(item_kind, item, **{name: value})
+        )
+        layout.addWidget(spin)
+        return box
+
     def _scan_controller(self, controller: ControllerObject) -> None:
         if self.midi_service.scanning:
             return
-        self._pending_scan_target = ("controller", controller)
-        if not self.midi_service.scan_for_cc():
-            self._pending_scan_target = None
+        if not self.midi_service.start_cc_calibration():
+            return
+        dialog = CcCalibrationDialog(controller.name, self.midi_service, self)
+        dialog.exec()
+        if dialog.found is None:
+            return
+        device_id, cc, low, high = dialog.found
+        kind = self._controller_kind(controller)
+        self._update_controller(
+            kind, controller, device_id=device_id, cc=cc, cc_min=low, cc_max=high)
+        self._refresh(*self._controller_panels(kind))
 
     def _scan_result(
         self, scan_kind: str, info: MidiDeviceInfo, message: list[int]
@@ -377,6 +410,8 @@ class ControllersPanel:
         active: bool | None = None,
         inverted: bool | None = None,
         host_confirms: bool | None = None,
+        cc_min: int | None = None,
+        cc_max: int | None = None,
     ) -> None:
         if device_id == "" and kind != "Crescendo":
             return
@@ -389,6 +424,8 @@ class ControllersPanel:
                 active=active,
                 inverted=inverted,
                 host_confirms=host_confirms,
+                cc_min=cc_min,
+                cc_max=cc_max,
             )
         ):
             # Reset the card's inputs to the unchanged model.

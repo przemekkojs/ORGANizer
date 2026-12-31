@@ -106,6 +106,9 @@ class ControllerObject:
     name: str
     device_id: str
     cc: int = 11
+    # The pedal's own range of CC values, stretched to 0..127.
+    cc_min: int = 0
+    cc_max: int = 127
     value: int = 0
     active: bool = True
     inverted: bool = False
@@ -911,6 +914,8 @@ class OrganState:
                     active=general.active,
                     inverted=general.inverted,
                     host_confirms=general.host_confirms,
+                    cc_min=general.cc_min,
+                    cc_max=general.cc_max,
                     swell_ids=_string_list(item.get("swell_ids", []), "swell_ids"),
                 )
             )
