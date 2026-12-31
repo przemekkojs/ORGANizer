@@ -1,6 +1,6 @@
 \manualchapter{Registers}{Couplers at the top, then the voices of every keyboard.}
 \section{Voices}
-\begin{manualfigure}{registers-voices.png}{The voices of a keyboard}{fig:registers}{\figmark{.48}{.166}{1}\figmark{.48}{.277}{2}\figmark{.035}{.364}{3}\figmark{.64}{.364}{4}\figmark{.747}{.255}{5}}
+\begin{manualfigure}{registers-voices.png}{The voices of a keyboard}{fig:registers}{\figmark{.48}{.166}{1}\figmark{.48}{.277}{2}\figmark{.035}{.364}{3}\figmark{.74}{.364}{4}\figmark{.747}{.255}{5}}
 \item Group switches for all keyboards. Couplers are listed above the voices.
 \item Group switches of this keyboard.
 \item The toggle of a voice. A tick means the stop is drawn.
@@ -23,6 +23,18 @@ There is one set for the whole organ and one for every keyboard. The \apptab{Reg
 
 \section{Tremolo}
 Under \emph{Accessoires} every keyboard has a \ui{Tremolo}. It can be assigned to a MIDI control and is stored in Generals, combinations and Crescendo stages like a voice. Right-click its box to set the \ui{Rate} and \ui{Depth} for that keyboard.
+
+\section{Registration numbers 1--5}
+Every voice on a keyboard has five boxes, numbered 1 to 5. A ticked box puts the voice into that number of that keyboard. The numbers work like small Generals of one keyboard and are chosen on the \apptab{Console}, section~\ref{sec:registrations}. They are saved with the instrument; a profile from an earlier version has no boxes ticked.
+
+\section{Floating Division and accessories}
+The \emph{Floating Division} has five reed stops of its own: Chamade 16\ft{}, 8\ft{} and 4\ft{}, and Tuba 8\ft{} and 4\ft{}. It has no keyboard; a coupler \ui{Couple to} a keyboard, or \ui{Couple to All keyboards}, lets you play it. It follows only the keys of that keyboard itself: a coupler between keyboards does not pass it on.
+
+The accessories appear under \emph{Accessoires} of the keyboards that can use them: Zimbelstern, Orage (the pedal only, a rumble of its lowest pipes), Glocken, Celesta, Xylophone, Grancassa (the pedal only) and Tubular bells.
+
+Their switches work like the Tremolo: they are stored in Generals, combinations and Crescendo stages and can be assigned to MIDI controls, but the pistons, \ui{RV}, the group switches and the other couplers leave them alone. \ui{Cancel}, \ui{Reset} and Panic switch them off. They are played by the built-in engine only, and they do not count among the 256 voices.
+
+In Sampler mode a floating stop is synthesized unless you give it a sample. An accessory needs one: right-click it and choose \ui{Samples...}, then pick a voice of the library or your own WAV files. Without a sample it is marked \emph{(Unavailable)}.
 
 \section{Couplers}
 Couplers are grouped by destination keyboard. \emph{Swell/Great} couples the Swell to the Great; \emph{Super} and \emph{Sub} add the octave above or below. \emph{Pedal/Great B} is a bass coupler: the lowest key held on the Great also plays the Pedal. \emph{Swell/Great M} is a melody coupler: the highest key held on the Great also plays the Swell. The unison coupler of a keyboard with itself (for example \emph{Great/Great}) is on by default: without it the keyboard's own keys do not sound.
@@ -56,7 +68,7 @@ Tick \ui{Synthesized} to let one voice of a sampled instrument be produced by th
 
 \section{Assigning a physical control}
 \label{sec:assign}
-The same dialog serves voices, couplers, Generals, tremolos, combination buttons, divisionals, group switches and the \ui{Send OUT} box of swells and Crescendo.
+The same dialog serves voices, couplers, Generals, tremolos, combination buttons, registration numbers, pistons, \ui{GC}, \ui{RV}, Sostenuto, accessories, the Floating Division, group switches and the \ui{Send OUT} box of swells and Crescendo.
 \begin{steps}
 \item Right-click the control.
 \item Click \ui{Scan} and press the button or stop on your device.

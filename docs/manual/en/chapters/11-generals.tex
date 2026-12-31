@@ -1,8 +1,28 @@
 \manualchapter{Generals}{Stored registrations that replace the hand registration while active.}
-\begin{manualfigure}{generals.png}{The Generals tab}{fig:generals}{\figmark{.855}{.155}{1}\figmark{.49}{.212}{2}\figmark{.40}{.33}{3}}
+\begin{manualfigure}{generals.png}{The Generals tab}{fig:generals}{\figmark{.855}{.155}{1}\figmark{.21}{.395}{2}\figmark{.53}{.49}{3}}
 \item \ui{Add General}.
 \item Name, \ui{Active} box and \ui{Delete} of each General.
-\item The matrix of stops, couplers and tremolos that belong to it.
+\item The matrix of stops, couplers, tremolos, accessories and the Floating Division that belong to it.
 \end{manualfigure}
 
 Only one General is active at a time. While it is active, your hand registration is kept unchanged underneath; when you leave the General, it returns. On the \apptab{Console}, \ui{HR} stands for the hand registration.
+
+\section{Fixed pistons}
+Besides your own Generals there are six ready ones, worked out from the instrument as it is now. They draw the unison of every keyboard and couple each higher manual to the lower ones and to the pedal.
+\begin{manualtable}{Fixed pistons}{KY}{Piston & Stops drawn}
+\ui{MP} & The 8\ft{} voices that are neither reed nor mixture; on the pedal 16\ft{} and 8\ft{}.\\\rowrule
+\ui{MF} & All voices except mixtures and those marked Anches.\\\rowrule
+\ui{F} & All voices except mixtures.\\\rowrule
+\ui{FF} & All voices.\\\rowrule
+\ui{TT} & All voices, and the super and sub couplers too.\\\rowrule
+\ui{RT} & The reeds only.\\
+\end{manualtable}
+A piston takes the place of a General: press it again, or \ui{HR}, to return to your hand registration. It does not move the tremolos.
+
+\section{General Coupler and Random}
+\ui{GC}, the General Coupler, couples every higher manual to every lower one and to the pedal while it is on, without changing the couplers you have drawn. \ui{RV} draws random voices. \ui{Reset} and \ui{Cancel} switch \ui{GC} off.
+
+On the \apptab{Generals} tab the card \ui{Pistons} holds all of these, for trying them out and assigning MIDI to them.
+
+\section{Sostenuto}
+Every keyboard has a Sostenuto: the tile \ui{S} beside its group switches on the \apptab{Console}. While it is on, the notes you release keep sounding until you start the next group, that is, until you press a key after all keys were up. Panic and a change of the keyboard's device or inputs switch it off.

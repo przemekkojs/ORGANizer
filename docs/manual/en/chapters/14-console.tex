@@ -3,7 +3,20 @@
 \end{manualfigure}
 From top to bottom: transposer and recording, combination controls, Generals, couplers, voice cancellers, one column of stops per keyboard and, below them, the Crescendo and swell indicators. The small lamps on a tile show which Generals contain it, whether the Crescendo holds it and whether a canceller silences it. Couplers are shaded by octave: Super lightest, Sub darkest; bass and melody couplers have colours of their own.
 
-A keyboard's column holds its group switches, its divisionals and its stops. \ui{<} and \ui{>} in the header change the display order of the keyboards. The slider between them, if present, is that keyboard's swell.
+A keyboard's column holds its group switches, its registration numbers and its stops. \ui{<} and \ui{>} in the header change the display order of the keyboards. The slider between them, if present, is that keyboard's swell.
+
+\section{Registration numbers}
+\label{sec:registrations}
+Every keyboard has the buttons \ui{0} \ui{1} \ui{2} \ui{3} \ui{4} \ui{5} \ui{X}.
+\begin{manualtable}{Registration buttons}{KY}{Button & What it does}
+\ui{1}--\ui{5} & Sounds the voices ticked for that number on the \apptab{Registers} tab, instead of your hand registration of this keyboard. Pressing the active number again releases it.\\\rowrule
+\ui{0} & Returns to the hand registration.\\\rowrule
+\ui{X} & Returns to the hand registration and switches its stops off.\\
+\end{manualtable}
+While a number is active you can go on changing the stops by hand: you hear the change after returning. The stop tiles show your hand registration. Generals and the Crescendo are not affected by \ui{X}; activating a General or a piston, \ui{Reset}, \ui{Cancel} and Panic release the numbers. Combinations save and recall the hand registration. Each button can be assigned to a MIDI control.
+
+\section{Floating Division}
+The Floating Division has its own group on the console, with its stops and its \ui{Couple to} row. Accessories have tiles with their keyboard. Both are shown in the main window only.
 
 \section{Transposer}
 The arrows move all keyboards by up to 11 semitones down or up; \ui{0} returns. It applies to the built-in engine and to the external program, and is not saved.
