@@ -18,7 +18,10 @@ def test_voice_row_has_only_toggle_edit_remove(tmp_path):
         for vt in VoiceType:
             organ.add_voice(great.object_id, f"V-{vt.name}", vt, "8")
         for row in _rows(window):
-            assert len(row.findChildren(QCheckBox)) == 1
+            boxes = row.findChildren(QCheckBox)
+            # the toggle and the five registration numbers
+            assert [b.text() for b in boxes[1:]] == ["1", "2", "3", "4", "5"]
+            assert len(boxes) == 6
             assert {b.text() for b in row.findChildren(QPushButton)} == {"Edit", "Remove"}
             texts = {c.text() for c in row.findChildren(QCheckBox)}
             assert not texts & {"Crescendo", "General", "Reed cancelled", "Mixture cancelled"}
@@ -65,8 +68,8 @@ def test_registers_group_voices_into_fonds_and_anches_sections(tmp_path):
         assert fonds is not None and anches is not None
         assert fonds.findChild(QLabel, "voices-section-title").text() == "Fonds"
         assert anches.findChild(QLabel, "voices-section-title").text() == "Anches"
-        fonds_texts = {c.text() for c in fonds.findChildren(QCheckBox)}
-        anches_texts = {c.text() for c in anches.findChildren(QCheckBox)}
+        fonds_texts = {c.text() for c in fonds.findChildren(QCheckBox) if not c.text().isdigit()}
+        anches_texts = {c.text() for c in anches.findChildren(QCheckBox) if not c.text().isdigit()}
         assert any("Flöte" in t for t in fonds_texts)
         assert any("Trompete" in t for t in fonds_texts)
         assert len(anches_texts) == 1 and "Oboe" in next(iter(anches_texts))

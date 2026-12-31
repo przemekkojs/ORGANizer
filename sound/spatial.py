@@ -25,6 +25,7 @@ _DEPTH = {"near": (1.5, 1.5, 0.0, 0.7),
           "far": (-2.5, -4.0, 8.0, 1.5)}
 PEDAL_GAIN_DB = 4.0
 PEDAL_LOW_DB = 4.0
+PEDAL_SYNTH_GAIN_DB = 3.0  # synth pipes only: recordings keep their own balance
 
 
 def default_height(pedal: bool) -> str:

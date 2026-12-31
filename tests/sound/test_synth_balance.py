@@ -1,0 +1,83 @@
+"""Pitch rules of the synthesizer's balance."""
+import math
+
+from fractions import Fraction
+
+import pytest
+
+from sound.synth import balance
+from sound.synth.layout import S_CHIFF_GAIN, S_NOISE_GAIN
+from sound.synth.pipe import build_pipe_data, harmonic_amplitudes
+
+
+def test_level_falls_above_middle_c():
+    assert balance.level_db(65.0) == 0.0 == balance.level_db(261.63)
+    assert balance.level_db(523.26) == pytest.approx(-4.5)
+    assert balance.level_db(2093.04) == pytest.approx(-13.5)
+    assert balance.harmonic_db(2000.0) == 0.0
+    assert balance.harmonic_db(8000.0) == pytest.approx(-4.5)
+
+
+def test_high_pipe_is_softer_with_a_softer_top(monkeypatch):
+    args = (1, "principal", 84, 1046.52, 0, 1.0, 48000)
+    amps = harmonic_amplitudes(*args)
+    statics = build_pipe_data(*args).statics
+    monkeypatch.setattr(balance, "level_db", lambda f: 0.0)
+    monkeypatch.setattr(balance, "harmonic_db", lambda f: 0.0)
+    flat = harmonic_amplitudes(*args)
+    assert amps[0] / flat[0] == pytest.approx(10 ** (-9 / 20), rel=1e-6)
+    top = -9 - 2.25 * math.log2(2 * 1046.52 / 2000)
+    assert amps[1] / flat[1] == pytest.approx(10 ** (top / 20), rel=1e-6)
+    for i in (S_CHIFF_GAIN, S_NOISE_GAIN):
+        assert statics[i] / build_pipe_data(*args).statics[i] == pytest.approx(10 ** (-9 / 20), rel=1e-5)
+
+
+def test_the_highest_pipe_stays_audible():
+    amps = harmonic_amplitudes(1, "flute", 96, 16744.0, 0, 1.0, 48000)
+    assert 0.0 < amps[0] < 1.0
+
+
+def db(x):
+    return 10 ** (x / 20)
+
+
+def test_low_weight():
+    assert balance.low_weight(261.63) == 0.0 == balance.low_weight(130.0)
+    assert balance.low_weight(130.0 / math.sqrt(2)) == pytest.approx(0.5)
+    assert balance.low_weight(65.0) == 1.0 == balance.low_weight(8.0)
+
+
+def test_low_pipe_gets_floored_and_boosted_harmonics():
+    pure = [1.0, 0, 0, 0, 0, 0, 0.5]
+    out = balance.reinforce(pure, 32.7)
+    assert out == pytest.approx([1.0, db(-9), db(-13), db(-17), db(-21), db(-25), 0.5])
+    rich = balance.reinforce([1.0, 0.9, 0, 0, 0, 0], 32.7)
+    assert rich[1] == pytest.approx(0.9 * db(3))
+    half = balance.reinforce(pure, 130.0 / math.sqrt(2))
+    assert half[1] == pytest.approx(db(-12) * 0.5 * db(1.5))
+    assert balance.reinforce(pure, 200.0) == pure
+
+
+def test_sixteen_foot_flute_has_something_to_be_heard_by():
+    amps = harmonic_amplitudes(1, "flute", 36, 32.7, 0, 1.0, 48000, jitter=False)
+    assert amps[1] / amps[0] >= db(-9) * 0.999
+
+
+def test_a_fit_moved_to_another_footage_sheds_the_balance_of_its_reference():
+    zero = tuple((0.0,) * 32 for _ in range(6))
+    moved = balance.rebase(zero, Fraction(2), Fraction(8))
+    f2, f8 = 2093.0045, 523.2511  # c'' (knot 72) at 2' and 8'
+    assert moved[3][0] == pytest.approx(
+        balance.level_db(f2) - balance.level_db(f8) + balance.harmonic_db(f2), abs=1e-3)
+    assert moved[3][1] == pytest.approx(
+        balance.level_db(f2) - balance.level_db(f8)
+        + balance.harmonic_db(2 * f2) - balance.harmonic_db(2 * f8), abs=1e-3)
+    assert balance.rebase(zero, Fraction(8), Fraction(8)) == zero
+
+
+def test_the_reinforcement_of_a_low_reference_is_shed_too():
+    zero = tuple((0.0,) * 32 for _ in range(6))
+    moved = balance.rebase(zero, Fraction(16), Fraction(8))  # knot 36: 32.7 and 65.4 Hz
+    assert moved[0][1] == pytest.approx(0.0, abs=0.05)  # both get (nearly) the full boost
+    moved = balance.rebase(zero, Fraction(16), Fraction(4))  # 130.8 Hz: none
+    assert moved[0][1] == pytest.approx(3.0) and moved[0][0] == moved[0][6] == 0.0

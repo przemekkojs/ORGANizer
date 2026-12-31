@@ -13,8 +13,10 @@ from PySide6.QtCore import QObject, Signal
 
 from organizer.services.fit_session import FitSession
 from sound.fit.protocol import FitRequest, FitResult
+from sound.synth import balance
 from sound.synth.fit_data import Correction, clean_correction
 from sound.synth.params import PARAM_SPECS
+from sound.tuning import parse_footage
 
 _MEASURED = ("volume_db", "noise", "attack")
 _STEPS = 1000  # progress steps of one reference
@@ -58,17 +60,21 @@ class CharacterMatch(QObject):
         self._references: list[Reference] = []
         self._results: list[FitResult] = []
         self._strength = 100
+        self._target: tuple[str, str | None] | None = None
 
     @property
     def busy(self) -> bool:
         return bool(self._references)
 
-    def start(self, references: Sequence[Reference], strength: int) -> None:
+    def start(self, references: Sequence[Reference], strength: int,
+              target: tuple[str, str | None] | None = None) -> None:
+        """``target`` is the (type, footage) of the stop being matched."""
         self.cancel()
         if not references:
             return
         self._references = list(references)
         self._strength = strength
+        self._target = target
         self._next()
 
     def cancel(self) -> None:
@@ -89,8 +95,9 @@ class CharacterMatch(QObject):
     def _on_done(self, result: FitResult) -> None:
         if not self._references:
             return
-        offset = self._references[len(self._results)].volume_db
-        self._results.append(replace(result, volume_db=result.volume_db + offset))
+        reference = self._references[len(self._results)]
+        self._results.append(replace(result, volume_db=result.volume_db + reference.volume_db,
+                                     correction=self._for_target(result.correction, reference)))
         if len(self._results) < len(self._references):
             self._emit_progress(0)
             self._next()
@@ -98,6 +105,15 @@ class CharacterMatch(QObject):
         correction, measured = combine(self._results, self._strength)
         self._references, self._results = [], []
         self.done.emit(correction, measured)
+
+    def _for_target(self, correction: Correction, reference: Reference) -> Correction:
+        """The reference's correction at the matched stop's pitch. A mixture's ranks
+        have no one pitch, so it is taken as it is."""
+        request = reference.request
+        if self._target is None or "mixture" in (request.voice_type, self._target[0]):
+            return correction
+        return balance.rebase(correction, parse_footage(request.footage),
+                              parse_footage(self._target[1]))
 
     def _on_failed(self, message: str) -> None:
         if not self._references:

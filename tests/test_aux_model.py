@@ -71,4 +71,5 @@ def test_fixed_voices_are_voices_with_their_own_ids(tmp_path):
     organ.set_voice_synth(257, {"brightness": 0.3})
     assert voice.width == 40 and voice.synth == {"brightness": 0.3}
     # The section's stops exist without any keyboard; the rest comes with one.
-    assert sorted(OrganState().aux) == [stop_key(voice_id) for voice_id in range(256, 261)]
+    assert sorted(OrganState().aux) == ["couple:all"] + [
+        stop_key(voice_id) for voice_id in range(256, 261)]

@@ -48,7 +48,9 @@ def test_different_voices_differ():
 
 
 @pytest.mark.parametrize("voice_type", TYPES)
-def test_steady_rms_matches_the_type_level(voice_type):
+def test_steady_rms_matches_the_type_level(voice_type, monkeypatch):
+    from sound.synth import balance
+    monkeypatch.setattr(balance, "harmonic_db", lambda f: 0.0)  # about the type level only
     data = build(voice_type=voice_type, gain=0.8)
     rms = float(np.sqrt(np.mean(data.tables.sum(axis=0) ** 2)))
     assert rms == pytest.approx(TARGET_RMS * voicing_for(voice_type).level * 0.8
@@ -165,6 +167,9 @@ def _reed_bins(monkeypatch, upper_db, note=36, freq=65.41):
 
 
 def test_upper_db_adds_harmonics_above_32_and_keeps_the_lower_ones(monkeypatch):
+    from sound.synth import balance
+    monkeypatch.setattr(balance, "harmonic_db", lambda f: 0.0)  # about upper_db only
+    monkeypatch.setattr(balance, "reinforce", lambda amps, f0: list(amps))
     plain, a = _reed_bins(monkeypatch, None)
     full, b = _reed_bins(monkeypatch, 0.0)
     assert np.abs(a[33:]).max() < 1e-3 * np.abs(a).max()

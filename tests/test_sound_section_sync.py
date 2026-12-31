@@ -49,7 +49,7 @@ def test_a_stop_needs_to_be_on_and_coupled(setup):
     setup.run()
     _on(setup, stop_key(257))  # coupled to nothing
     _on(setup, couple_key(setup.great.object_id))
-    assert _sections(setup) == (SectionEntry(257, (Feed(setup.great.channel),)),)
+    assert _sections(setup) == (SectionEntry(257, (Feed(setup.great.channel, direct=True),)),)
     setup.organ.set_aux_enabled(stop_key(257), False)
     assert _sections(setup, 2) == ()
 

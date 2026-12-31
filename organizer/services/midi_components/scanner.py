@@ -70,6 +70,7 @@ class DeviceScanner:
         self._apply_couplers = apply_couplers
         self._report_error = report_error
         self._report_virtual_midi_unavailable = report_virtual_midi_unavailable
+        self._cc_seen: dict[tuple[str, int], tuple[int, int]] = {}
 
     _resolve_endpoint = staticmethod(EndpointManager._resolve_endpoint)
 
@@ -305,6 +306,16 @@ class DeviceScanner:
             for info in endpoints
         }
 
+    def _record_cc(self, device_id: str, message: list[int]) -> None:
+        if len(message) != 3 or message[0] & STATUS_COMMAND_MASK != 0xB0:
+            return
+        cc, value = message[1], message[2]
+        if cc in (0, 32) or cc >= 120:  # bank select and channel mode
+            return
+        seen = self._cc_seen
+        low, high = seen.get((device_id, cc), (value, value))
+        seen[device_id, cc] = (min(low, value), max(high, value))
+
     def _wait_for_message(
         self,
         cancel_event: threading.Event,
@@ -332,6 +343,9 @@ class DeviceScanner:
 
         def record_message(endpoint: MidiDeviceInfo, message: list[int]) -> None:
             if cancel_event.is_set():
+                return
+            if message_kind == "cc range":  # collects until cancelled
+                self._record_cc(endpoint.device_id, message)
                 return
             decoder = decoders.setdefault(endpoint.device_id, SwitchDecoder())
             match = _matches_scan(

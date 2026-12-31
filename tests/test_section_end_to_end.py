@@ -3,6 +3,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import pytest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from organizer.models.aux_registers import couple_key, stop_key  # noqa: E402
@@ -17,7 +18,13 @@ from tests.test_sound_service import FakeProcess, wait_for  # noqa: E402
 KEY = ("floating", 257, 60)  # the Chamade 8'
 
 
-def test_a_coupled_key_sounds_one_pipe_of_a_floating_stop(rig, tmp_path):
+@pytest.mark.parametrize("coupled, played, sounds", [
+    ("II", "Pads", True),    # its own keyboard
+    ("II", "Keys", False),   # II/I does not carry the floating stop to I
+    ("all", "Keys", True),   # All keyboards
+])
+def test_a_floating_coupler_hears_only_its_own_keys(
+        rig, tmp_path, coupled, played, sounds):
     organ, midi = rig
     organ.create_empty_profile("Section")
     organ.state.engine_mode = "synth"
@@ -45,26 +52,27 @@ def test_a_coupled_key_sounds_one_pipe_of_a_floating_stop(rig, tmp_path):
         processes[-1].started(service.settings.driver)
         service.poll()
         organ.set_aux_enabled(stop_key(257), True)
-        organ.set_aux_enabled(couple_key(swell.object_id), True)
+        organ.set_aux_enabled(couple_key(swell.object_id if coupled == "II" else "all"), True)
         service.sync()
-        keys = next(d for d in midi.driver.devices if d.device_id == "Keys")
+        keys = next(d for d in midi.driver.devices if d.device_id == played)
         midi.driver.process_device_message(keys, [0x90, 60, 64])
-        assert wait_for(lambda: processes[-1].messages(UnisonNote)
-                        and processes[-1].messages(SectionChanged))
+        def notes():
+            return processes[-1].messages(UnisonNote)
 
-        mixers = MixerFactory()
-        core = SoundEngineCore(mixers)
-        for message in list(processes[-1].sent):
-            core.handle(message)
-        core.flush_pending()
-        sounding = [key for key in mixers.mixer.sounding if key[1] >= 256]
-        assert sounding == [KEY]
+        assert wait_for(lambda: notes() and processes[-1].messages(SectionChanged))
+
+        def heard():
+            mixers = MixerFactory()
+            core = SoundEngineCore(mixers)
+            for message in list(processes[-1].sent):
+                core.handle(message)
+            core.flush_pending()
+            return [key for key in mixers.mixer.sounding if key[1] >= 256]
+
+        assert wait_for(lambda: heard() == ([KEY] if sounds else []))
 
         midi.driver.process_device_message(keys, [0x80, 60, 0])
-        assert wait_for(lambda: any(not m.on for m in processes[-1].messages(UnisonNote)))
-        for message in processes[-1].messages(UnisonNote):
-            if not message.on:
-                core.handle(message)
-        assert KEY not in mixers.mixer.sounding
+        assert wait_for(lambda: any(not m.on for m in notes()))
+        assert wait_for(lambda: heard() == [])
     finally:
         service.shutdown()

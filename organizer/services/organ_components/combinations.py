@@ -8,13 +8,10 @@ from organizer.models import (
     piston_name,
     input_device_ids,
     CombinationPreset,
-    DIVISIONALS_PER_KEYBOARD,
-    Divisional,
     MAX_COMBINATIONS,
     is_default_on_coupler,
     midi_control_id,
 )
-from organizer.models.aux_registers import keys_for
 from organizer.models.serialization import (
     _aux_records,
     _coupler_key_record,
@@ -86,12 +83,16 @@ class CombinationManager:
         }
         effective_aux = self._ctx.host._aux.effective_snapshot()
         request = self._ctx.host._request_change
+        overridden = {
+            voice_id: voice.is_enabled for voice_id, voice in voices.items()
+            if voice.registration_enabled is not None
+        }
         for voice_id, enabled in voice_states.items():
             voice = voices[voice_id]
             if voice.locked:
                 continue
             heard = heard_voices.get(voice_id, voice.is_enabled)
-            if not voice.cancelled and heard != bool(enabled) and request(
+            if not voice.cancelled and voice_id not in overridden and heard != bool(enabled) and request(
                 midi_control_id("voice", voice_id),
                 int(bool(enabled)),
                 int(heard),
@@ -137,6 +138,10 @@ class CombinationManager:
                 coupler.enabled = enabled
                 coupler.crescendo_enabled = crescendo_enabled
             raise
+        if overridden:  # only a cleared Crescendo can change what they sound
+            current = self._ctx.host.effective_state_snapshot()
+            current[0].update(overridden)
+            self._ctx.host._flush_effective_changes(current[:2])
         self._ctx.host._tremolos.announce_effective(effective_tremolos)
         self._ctx.host._aux.announce_effective(effective_aux)
 
@@ -217,62 +222,11 @@ class CombinationManager:
         """What a Set stores for a voice: its drawn state, or for a voice beyond
         the voice limit whatever was stored before."""
         voice = self._ctx.state.voices[voice_id]
-        return previous.get(voice_id, False) if voice.locked else voice.drawn
-
-    def save_divisional(self, number: int, keyboard_id: str, index: int) -> None:
-        validate_combination_number(number)
-        keyboard = self._divisional_keyboard(keyboard_id, index)
-        previous = self._ctx.state.combination_presets.get(number)
-        preset = previous or CombinationPreset()
-        tremolo = self._ctx.state.tremolos.get(keyboard_id)
-        kept = preset.divisionals.get((keyboard_id, index))
-        divisional = Divisional(
-            {
-                voice_id: self._captured(voice_id, kept.voice_states if kept else {})
-                for voice_id in keyboard.voice_ids or []
-            },
-            tremolo is not None and tremolo.is_enabled,
-            {key: self._ctx.state.aux[key].is_enabled
-             for key in self._accessory_keys(keyboard)},
-        )
-        self._store_preset(number, replace(preset, divisionals={
-            **preset.divisionals, (keyboard_id, index): divisional,
-        }), previous)
-
-    def recall_divisional(
-        self, number: int, keyboard_id: str, index: int
-    ) -> tuple[dict[int, bool], dict[str, bool]] | None:
-        """Apply a stored divisional to its keyboard; None when empty."""
-        validate_combination_number(number)
-        keyboard = self._divisional_keyboard(keyboard_id, index)
-        preset = self._ctx.state.combination_presets.get(number)
-        divisional = preset and preset.divisionals.get((keyboard_id, index))
-        if not divisional:
-            return None
-        voices = {
-            voice_id: divisional.voice_states.get(voice_id, False)
-            for voice_id in keyboard.voice_ids or []
-        }
-        tremolos = {keyboard_id: divisional.tremolo}
-        accessories = {
-            key: divisional.aux_states.get(key, False)
-            for key in self._accessory_keys(keyboard)
-        }
-        self.set_combination_states(voices, {}, tremolos, accessories)
-        return voices, tremolos
-
-    def _accessory_keys(self, keyboard: Any) -> list[str]:
-        """The keyboard's accessories; its floating coupler is not divisional."""
-        return [key for key in keys_for([keyboard]) if key.startswith("acc:")]
-
-    def _divisional_keyboard(self, keyboard_id: str, index: int) -> Any:
-        if not 0 <= index < DIVISIONALS_PER_KEYBOARD:
-            raise ValueError("Divisional number must be between 1 and 8")
-        keyboard = next(
-            (k for k in self._ctx.state.keyboards if k.object_id == keyboard_id), None)
-        if keyboard is None:
-            raise ValueError(f"Unknown keyboard: {keyboard_id}")
-        return keyboard
+        if voice.locked:
+            return previous.get(voice_id, False)
+        if voice.registration_enabled is not None:  # the hand, not the number
+            return voice.enabled or voice.crescendo_enabled
+        return voice.drawn
 
     def _store_preset(
         self, number: int, preset: CombinationPreset,

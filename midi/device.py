@@ -138,6 +138,9 @@ class MidiDevice:
         self._driver_messages: queue.Queue[list[int]] = queue.Queue()
         self._listener_lock = threading.Lock()
         self._message_listeners: list[Callable[[list[int]], None]] = []
+        # {cc: (low, high)} of a pedal: everything inside the program is 0..127.
+        self.cc_ranges: dict[int, tuple[int, int]] = {}
+        self._cc_sent: dict[int, tuple[int, int]] = {}  # cc -> (raw, value)
         # Optional engine hook: when set, driver-bound input goes here
         # (called on the rtmidi callback thread; must only enqueue) instead
         # of the polled ``_driver_messages`` queue.
@@ -388,6 +391,7 @@ class MidiDevice:
             return
         if not packet:
             return
+        packet = self.scale_input(packet)
         with self.input_endpoint._lock:
             if (
                 self.input_endpoint._port is None
@@ -455,10 +459,40 @@ class MidiDevice:
             except queue.Empty:
                 return
 
+    def scale_input(self, packet: list[int]) -> list[int]:
+        """A ranged CC as 0..127; a mirror of what was sent comes back exactly."""
+        span = self._cc_range(packet)
+        if span is None:
+            return packet
+        low, high = span
+        cc, raw = packet[1], packet[2]
+        sent = self._cc_sent.get(cc)
+        if sent is not None and sent[0] == raw:
+            value = sent[1]
+        else:
+            value = max(0, min(127, round((raw - low) * 127 / (high - low))))
+        return [packet[0], cc, value]
+
+    def scale_output(self, packet: list[int]) -> list[int]:
+        """0..127 as the pedal's own range."""
+        span = self._cc_range(packet)
+        if span is None:
+            return packet
+        low, high = span
+        raw = round(low + packet[2] * (high - low) / 127)
+        self._cc_sent[packet[1]] = (raw, packet[2])
+        return [packet[0], packet[1], raw]
+
+    def _cc_range(self, packet: list[int]) -> tuple[int, int] | None:
+        if len(packet) != 3 or packet[0] & 0xF0 != 0xB0:
+            return None
+        return self.cc_ranges.get(packet[1])
+
     def send_message(self, message: Iterable[int]) -> None:
         packet = [int(value) for value in message]
         if not packet or any(value < 0 or value > 255 for value in packet):
             raise ValueError("A MIDI message must contain bytes in the range 0-255")
+        packet = self.scale_output(packet)
         target = describe_endpoint(self.name, self.device_id, self.output_name)
         try:
             self.output_endpoint.send(packet)

@@ -120,11 +120,13 @@ class NoteEvent:
 
 @dataclass(frozen=True)
 class Feed:
-    """The keys of a keyboard channel that play a fixed voice (``sound.section``)."""
+    """The keys of a keyboard channel that play a fixed voice (``sound.section``).
+    ``direct``: only the keyboard's own keys, not what couplers bring to it."""
     channel: int
     low: int = 0
     high: int = 127
     shift: int = 0
+    direct: bool = False
 
 
 @dataclass(frozen=True)
@@ -141,10 +143,12 @@ class SectionChanged:
 
 @dataclass(frozen=True)
 class UnisonNote:
-    """A note reaching a keyboard channel at unison (octave couplers left out)."""
+    """A note reaching a keyboard channel at unison (octave couplers left out);
+    ``direct``: a key of that keyboard itself."""
     channel: int
     note: int
     on: bool
+    direct: bool = False
 
 
 @dataclass(frozen=True)

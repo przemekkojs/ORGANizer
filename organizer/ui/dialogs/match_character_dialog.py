@@ -141,7 +141,8 @@ class MatchCharacterDialog(BaseDialog):
         self.report_label.hide()
         self.progress_bar.setRange(0, 0)
         self.progress_bar.show()
-        self.match.start(references, self.strength_slider.value())
+        self.match.start(references, self.strength_slider.value(),
+                         (self.voice.voice_type.value, self.voice.footage))
         self._update_buttons()
 
     def _on_progress(self, done: int, total: int) -> None:

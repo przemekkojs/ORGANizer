@@ -105,6 +105,7 @@ class CombinationController:
         self._notify()
         state = self._organ.state
         self._perform(lambda: self._organ.set_general_coupler(False))
+        self._perform(self._organ.release_registrations)
         ok = self._perform(
             lambda: self._apply(
                 {voice_id: False for voice_id in state.voices},
@@ -121,10 +122,11 @@ class CombinationController:
         return ok
 
     def cancel(self) -> None:
+        """Back to 0000 with nothing on; the slot's content is not recalled."""
         if not self._select(0):
             return
-        if self.reset():
-            self._trigger(0)
+        self._perform(self._organ.release_general)
+        self.reset()
 
     def mark_modified(self) -> None:
         if self.active is not None:

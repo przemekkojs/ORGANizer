@@ -23,6 +23,7 @@ from organizer.models import (
 )
 from organizer.models.sample_ref import SampleVoiceRef
 from organizer.models.voice_types import UNSET, VoiceType
+from organizer.services.organ_components.registrations import RegistrationManager
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.controllers import ControllerManager
 from organizer.services.organ_components.cancelers import CancelerManager
@@ -55,6 +56,7 @@ class OrganService:
         self._voices = VoiceManager(self._organ_ctx)
         self._cancelers = CancelerManager(self._organ_ctx)
         self._keyboards = KeyboardManager(self._organ_ctx)
+        self._registrations = RegistrationManager(self._organ_ctx)
         self._generals = GeneralManager(self._organ_ctx)
         self._profiles = ProfileManager(self._organ_ctx)
         self._crescendo = CrescendoManager(self._organ_ctx)
@@ -207,6 +209,22 @@ class OrganService:
     @property
     def active_piston(self) -> str | None:
         return piston_name(self.active_general_id)
+
+    def set_registration_voice(
+        self, keyboard_id: str, number: int, voice_id: int, on: bool
+    ) -> None:
+        self._registrations.set_voice(keyboard_id, number, voice_id, on)
+
+    def press_registration(self, keyboard_id: str, index: int) -> None:
+        """A keyboard's 0..5 and X buttons (6 = X)."""
+        self._registrations.press(keyboard_id, index)
+
+    def release_registrations(self) -> None:
+        self._registrations.release_all()
+
+    def release_general(self) -> None:
+        """Release the active General or piston without awaiting a device."""
+        self._generals.release_general()
 
     def release_piston(self) -> None:
         self._generals.release_piston()
@@ -410,16 +428,8 @@ class OrganService:
     ) -> None:
         return self._combinations._persist_combination_config_data(configurations, active_id)
 
-    def save_divisional(self, number: int, keyboard_id: str, index: int) -> None:
-        self._combinations.save_divisional(number, keyboard_id, index)
-
     def random_registration(self, rng: random.Random | None = None) -> None:
         return self._combinations.random_registration(rng)
-
-    def recall_divisional(
-        self, number: int, keyboard_id: str, index: int
-    ) -> tuple[dict[int, bool], dict[str, bool]] | None:
-        return self._combinations.recall_divisional(number, keyboard_id, index)
 
     def _combination_presets_from_slots(
         self, slots: list[dict[str, Any]]
@@ -498,8 +508,10 @@ class OrganService:
         active: bool | None = None,
         inverted: bool | None = None,
         host_confirms: bool | None = None,
+        cc_min: int | None = None,
+        cc_max: int | None = None,
     ) -> None:
-        result = self._controllers.update_controller(kind, object_id, name=name, device_id=device_id, cc=cc, value=value, active=active, inverted=inverted, host_confirms=host_confirms)
+        result = self._controllers.update_controller(kind, object_id, name=name, device_id=device_id, cc=cc, value=value, active=active, inverted=inverted, host_confirms=host_confirms, cc_min=cc_min, cc_max=cc_max)
         if device_id is not None or cc is not None or host_confirms is not None:
             self._invalidate_routes()
         return result

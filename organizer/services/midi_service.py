@@ -446,6 +446,42 @@ class MidiService(QObject):
         )
         return True
 
+    def start_cc_calibration(self) -> bool:
+        """Collect the values pedals send until ``cancel_automatic_scan``."""
+        kind = "CC calibration"
+        if not self._begin_job(kind):
+            return False
+        self._scanner._cc_seen = {}
+        self.apply_cc_ranges()  # none while scanning: the raw values are wanted
+        cancel_event = threading.Event()
+        self._auto_scan_cancel = cancel_event
+        self._run_job(
+            kind,
+            lambda: self._wait_for_message(cancel_event, message_kind="cc range"),
+        )
+        return True
+
+    def cc_calibration(self) -> tuple[str, int, int, int] | None:
+        """``(device_id, cc, lowest, highest)`` of the widest CC heard."""
+        seen = self._scanner._cc_seen.copy()
+        if not seen:
+            return None
+        (device_id, cc), (low, high) = max(
+            seen.items(), key=lambda item: item[1][1] - item[1][0])
+        return self._owning_profile_id(device_id), cc, low, high
+
+    def apply_cc_ranges(self) -> None:
+        """Give each device the ranges of its pedals."""
+        ranges: dict[str, dict[int, tuple[int, int]]] = {}
+        if not self.scanning:
+            state = self.organ_service.state
+            for item in (state.crescendo, *state.swells, *state.general_swells):
+                if item is not None and (item.cc_min, item.cc_max) != (0, 127):
+                    ranges.setdefault(item.device_id, {})[item.cc] = (
+                        item.cc_min, item.cc_max)
+        for device in tuple(self._devices.values()):
+            device.cc_ranges = ranges.get(device.device_id, {})
+
     def scan_for_note(self) -> bool:
         """The next key press; reported by ``scan_result`` as "note scan"."""
         kind = "note scan"
@@ -746,6 +782,7 @@ class MidiService(QObject):
 
     def poll_messages(self) -> None:
         self._feedback.refresh_filter()  # catches pruned or replaced assignments
+        self.apply_cc_ranges()
         for device in tuple(self._devices.values()):
             for message in device.get_messages():
                 if self.driver.input_capture:

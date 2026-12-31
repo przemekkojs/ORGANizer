@@ -23,13 +23,14 @@ from sound.spatial import MAX_WIDTH
 from organizer.ui.dialogs.messages import ask_item, show_warning
 from organizer.models import (
     OrganKeyboard,
+    REGISTRATION_NUMBERS,
     Voice,
     midi_control_id,
     voice_label,
 )
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
 from organizer.ui.dialogs.tremolo_params_dialog import TremoloParamsDialog
-from organizer.models.aux_registers import couple_key, stop_key
+from organizer.models.aux_registers import ALL_KEYBOARDS, couple_key, stop_key
 from organizer.ui import aux_labels
 from organizer.ui.panels import aux_menu
 from organizer.ui.dialogs.voice_dialog import VoiceDialog
@@ -171,6 +172,8 @@ class VoicesPanel:
         for keyboard in self.organ_service.state.keyboards:
             layout.addWidget(self._aux_checkbox(
                 couple_key(keyboard.object_id), keyboard.name))
+        layout.addWidget(self._aux_checkbox(
+            couple_key(ALL_KEYBOARDS), aux_labels.ALL_LABEL))
         return card
 
     def _tremolo_menu_actions(self, keyboard_id: str) -> list[str]:
@@ -451,6 +454,7 @@ class VoicesPanel:
                 self._remove_voice(keyboard_item, voice_item)
         )
         layout.addWidget(user_toggle, 1)
+        self._add_registration_ticks(layout, keyboard, voice)
         marker = self._silent_marker(voice)
         if marker is not None:
             layout.addWidget(marker)
@@ -458,6 +462,26 @@ class VoicesPanel:
         layout.addWidget(edit)
         layout.addWidget(remove)
         return row
+
+    def _add_registration_ticks(
+            self, layout: QHBoxLayout, keyboard: OrganKeyboard, voice: Voice) -> None:
+        """Whether the voice is in the keyboard's registrations 1-5."""
+        for number in REGISTRATION_NUMBERS:
+            box = QCheckBox(str(number))
+            box.setObjectName(
+                f"voice-registration-{keyboard.object_id}-{voice.voice_id}-{number}")
+            box.setToolTip(f"In registration {number}")
+            box.setChecked(voice.voice_id in keyboard.registrations.get(number, ()))
+            box.toggled.connect(
+                lambda on, kid=keyboard.object_id, vid=voice.voice_id, n=number:
+                    self._registration_ticked(kid, n, vid, on))
+            layout.addWidget(box)
+
+    def _registration_ticked(
+            self, keyboard_id: str, number: int, voice_id: int, on: bool) -> None:
+        self._perform(lambda: self.organ_service.set_registration_voice(
+            keyboard_id, number, voice_id, on))
+        getattr(self, "_schedule_console_refresh", lambda: None)()
 
     def _add_width_slider(self, layout: QHBoxLayout, voice: Voice) -> None:
         slider = SafeSlider(Qt.Orientation.Horizontal)

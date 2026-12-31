@@ -70,3 +70,16 @@ QPushButton#console-group-prev,
 QPushButton#console-group-next {
     padding: 0;
 }
+
+/* A keyboard's 0 and X: always accent. 1-5: grey, ringed when active. */
+QPushButton[registration="accent"] {
+    background-color: {{accent}};
+    color: {{text_on_accent}};
+    border-color: {{accent}};
+}
+
+QPushButton[registration="number"]:checked {
+    background-color: {{surface_elevated}};
+    color: {{accent}};
+    border: 2px solid {{accent}};
+}

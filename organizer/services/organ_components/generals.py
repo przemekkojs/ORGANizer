@@ -164,6 +164,8 @@ class GeneralManager:
             return False
         replaced_id = self._ctx.active_general_id if enabled else None
         self._ctx.active_general_id = new_active_id
+        if enabled:  # the last pressed wins
+            self._ctx.host._registrations.forget()
         if replaced_id is not None:
             # Generals are exclusive, whichever side switched: tell the
             # replaced General's devices it is off.
@@ -227,6 +229,7 @@ class GeneralManager:
         return general
 
     def _apply_active_general(self) -> None:
+        self._ctx.host._registrations.apply()
         active = (
             self._general(self._ctx.active_general_id)
             if self._ctx.active_general_id is not None

@@ -27,8 +27,9 @@ from sound.section_core import BUS as SECTION_BUS
 from sound.section_core import PLACEMENT as SECTION_PLACEMENT
 from sound.section_core import Section, is_fixed, sampled_gain, sampled_note
 from sound.section_core import gain as section_gain
-from sound.spatial import NEUTRAL_CUES, BusCues, Placement, bus_cues, pipe_pan
-from sound.tuning import EQUAL_440, Tuning
+from sound.spatial import (NEUTRAL_CUES, PEDAL_SYNTH_GAIN_DB, BusCues, Placement, bus_cues,
+                           pipe_pan)
+from sound.tuning import EQUAL_440, Tuning, parse_footage
 
 if TYPE_CHECKING:  # optional parts: reached through _synth() and _sampler()
     from sound.sampler_part import SamplesLoaded
@@ -44,19 +45,6 @@ BLOWER_NOTE = -1
 STOP_NOISE_GAP_S = 0.150
 
 Key = tuple[str, int, int]
-
-
-def parse_footage(text: str | None) -> Fraction | None:
-    """``"2 2/3"`` -> 8/3; missing or invalid -> ``None`` (plays as 8')."""
-    if not text:
-        return None
-    parts = text.split()
-    if not parts:
-        return None
-    try:
-        return sum((Fraction(p) for p in parts), Fraction(0))
-    except (ValueError, ZeroDivisionError):
-        return None
 
 
 def _ref(sample: VoiceSample | None) -> tuple[str, str, str | None] | None:
@@ -873,11 +861,23 @@ class SoundEngineCore:
             self._section_placed = True
         gain = getattr(pipe, "mixer_gain", None)
         if gain is None:
-            gain = DEFAULT_GAIN * section_gain(key[1])
+            # The section's levels were tuned by ear: no pedal boost on top.
+            gain = (DEFAULT_GAIN * section_gain(key[1]) if is_fixed(key[1])
+                    else self._pipe_gain(key[0], pipe))
         elif _plays_samples(self._voices[key[1]]):
             gain *= sampled_gain(key[1])
         self._mixer.note_on(key, pipe, gain, pan=self._pan(key))
         self._sounding[key] = pipe
+
+    def _pipe_gain(self, keyboard_id: str, pipe) -> float:
+        """A sample brings its own gain; a synth pipe is louder on the pedal."""
+        gain = getattr(pipe, "mixer_gain", None)
+        if gain is not None:
+            return gain
+        placement = self._placement.get(keyboard_id)
+        if placement is None or not placement.pedal:
+            return DEFAULT_GAIN
+        return DEFAULT_GAIN * 10.0 ** (PEDAL_SYNTH_GAIN_DB / 20.0)
 
     def _stop(self, key: Key) -> None:
         if self._sounding.pop(key, None) is not None:

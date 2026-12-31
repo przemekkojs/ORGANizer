@@ -101,3 +101,21 @@ def test_cancel_terminates_the_running_fit(env):
     match.start([reference("c")], 100)  # nothing of the cancelled run is left
     reply(match, processes, result(2.0))
     assert seen[-1][1][0][0] == 2.0
+
+
+@pytest.mark.parametrize("strength", [100, 50])
+def test_a_reference_of_another_footage_is_moved_to_the_stops_pitch(env, strength):
+    from fractions import Fraction
+    from sound.synth import balance
+    match, processes, seen = env
+    match.start([reference("a")], strength, target=("principal", "2"))
+    reply(match, processes, result(0.0))
+    want = balance.rebase(result(0.0).correction, Fraction(8), Fraction(2))[3][0] * strength / 100
+    assert want > 0 and seen[-1][1][3][0] == pytest.approx(want, abs=0.01)
+
+
+def test_a_mixture_is_not_moved(env):
+    match, processes, seen = env
+    match.start([reference("a")], 100, target=("mixture", "2"))
+    reply(match, processes, result(1.0))
+    assert seen[-1][1][3][0] == 1.0

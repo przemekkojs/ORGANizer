@@ -115,7 +115,6 @@ def test_saving_a_combination_keeps_the_stored_state_of_a_locked_voice(
     service.save_combination(1)
     states = service.combination_states(1).voice_states
     assert [states[i] for i in full_profile.ids] == [False, False, True, True]
-    service.save_divisional(1, full_profile.keyboard_id, 0)
     service.save_combination(2)
     preset = service.state.combination_presets[2]
     assert not preset.voice_states.get(full_profile.ids[3], False)

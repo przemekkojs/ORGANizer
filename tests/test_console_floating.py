@@ -55,7 +55,9 @@ def test_the_panel_has_the_stops_and_a_coupler_per_keyboard(env):
         assert tile.name_label.text() == name
     assert any(label.text() == "Couple to"
                for label in panel.findChildren(QWidget) if hasattr(label, "text"))
-    assert len(panel.findChildren(ConsoleToggle)) == 8
+    assert panel.findChild(
+        ConsoleToggle, "console-couple-all").name_label.text() == "All keyboards"
+    assert len(panel.findChildren(ConsoleToggle)) == 9
 
 
 def test_accessories_follow_the_tremolo_and_fit_the_keyboard(env):

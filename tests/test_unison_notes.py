@@ -151,8 +151,13 @@ def test_a_take_replays_the_unison_notes_and_sends_none_out(rig, tmp_path, monke
     session.stop_recording(path)
     events = [message for _, message in load(path)]
     # Aftertouch from the keyboard is not recorded: 0xA0 means a unison note.
-    assert [m for m in events if m[0] & 0xF0 == 0xA0 and m[1] == 60] == [
+    notes = [m for m in events if m[0] & 0xF0 == 0xA0 and m[1] == 60]
+    assert [m for m in notes if m[2] in (0, 127)] == [
         [0xA0, 60, 127], [0xA1, 60, 127], [0xA0, 60, 0], [0xA1, 60, 0]]
+    # The keys of I itself (126 on, 1 off) are told apart: II only hears them
+    # through the coupler.
+    assert [m for m in notes if m[2] not in (0, 127)] == [
+        [0xA0, 60, 126], [0xA0, 60, 1]]
 
     midi.driver.set_keyboard_couplers(OWN)  # the take, not the organ, decides
     sent = []
@@ -186,3 +191,13 @@ def test_a_take_carries_the_sections_switches(rig, tmp_path):
         recording.play_message(message)
     assert {control for control, on in heard.items() if on} >= {
         midi_control_id("aux", key) for key in keys}
+
+
+def test_direct_notes_are_a_keyboards_own_keys_only(rig):
+    _organ, midi = _two_manuals(rig, OWN + [(2, 1, 0)])  # a key on I reaches II
+    heard = []
+    midi.driver.add_direct_note_listener(
+        lambda channel, note, state: heard.append((channel, note, state)))
+    unison = play(midi, "Keys", on(60), off(60))
+    assert (2, 60, True) in unison  # the coupler reaches II
+    assert heard == [(1, 60, True), (1, 60, False)]

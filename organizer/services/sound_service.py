@@ -43,7 +43,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from voicelib.library import default_library_root
 from voicelib.reverbs import ReverbLibrary
 
-from organizer.models.aux_registers import accessory_key, couple_key, stop_key
+from organizer.models.aux_registers import ALL_KEYBOARDS, accessory_key, couple_key, stop_key
 from organizer.models.engine_options import effective_engine_mode, read_temperament, read_tuning_a4
 from organizer.models.synth_fit import applied_overrides
 import edition
@@ -302,6 +302,9 @@ class SoundService(QObject):
         add_unison = getattr(midi_service.driver, "add_unison_note_listener", None)
         self._remove_unison_listener = (
             add_unison(self._on_unison_note) if add_unison is not None else None)
+        add_direct = getattr(midi_service.driver, "add_direct_note_listener", None)
+        self._remove_direct_listener = (
+            add_direct(self._on_direct_note) if add_direct is not None else None)
         applied = getattr(midi_service, "control_state_changed", None)
         if applied is not None:
             applied.connect(lambda *_args: self.sync_drawn())
@@ -438,7 +441,8 @@ class SoundService(QObject):
         self._remove_listener()
         if self._remove_tremolo_listener is not None:
             self._remove_tremolo_listener()
-        for remove in (self._remove_unison_listener, self._remove_aux_listener):
+        for remove in (self._remove_unison_listener, self._remove_direct_listener,
+                       self._remove_aux_listener):
             if remove is not None:
                 remove()
         self.stop()
@@ -619,6 +623,12 @@ class SoundService(QObject):
         if target is not None:
             target.put(UnisonNote(channel, note, on))
 
+    def _on_direct_note(self, channel: int, note: int, on: bool) -> None:
+        """As ``_on_note``: a keyboard's own keys, for the floating couplers."""
+        target = self._note_queue
+        if target is not None:
+            target.put(UnisonNote(channel, note, on, direct=True))
+
     def _snapshot(self):
         state = self._organ.state
         voices = {
@@ -661,8 +671,10 @@ class SoundService(QObject):
         for stop in STOPS:
             if on(stop_key(stop.voice_id)):
                 feeds[stop.voice_id] = [
-                    Feed(int(keyboard.channel)) for keyboard in state.keyboards
-                    if on(couple_key(keyboard.object_id))]
+                    Feed(int(keyboard.channel), direct=True)
+                    for keyboard in state.keyboards
+                    if on(couple_key(keyboard.object_id))
+                    or on(couple_key(ALL_KEYBOARDS))]
         for item in ACCESSORIES:
             feeds[item.voice_id] = [
                 Feed(int(keyboard.channel),

@@ -81,7 +81,7 @@ def test_registers_has_the_floating_division_card(env):
     assert card.title() == "Floating Division"
     assert [box.text() for box in card.findChildren(QCheckBox)] == [
         "Chamade 16'", "Chamade 8'", "Chamade 4'", "Tuba 8'", "Tuba 4'",
-        "Great", "Pedal"]
+        "Great", "Pedal", "All keyboards"]
     assert "Couple to" in [label.text() for label in card.findChildren(QLabel)]
 
 
@@ -134,18 +134,6 @@ def test_a_recall_updates_the_checkbox(env):
     window._combination_controller.trigger()
     window._sync_combination_toggles({}, {})
     assert _box(window, STOP).isChecked()
-
-
-def test_a_divisional_updates_the_checkbox(env):
-    window, organ, _ = env
-    _tab(window, "Registers")
-    great, key = _kid(organ), _keys(organ)[2]
-    organ.set_aux_enabled(key, True)
-    organ.save_divisional(organ.state.selected_combination, great, 0)
-    organ.set_aux_enabled(key, False)
-    window._render_all()
-    window._press_divisional(great, 0)
-    assert _box(window, key).isChecked()
 
 
 @pytest.mark.parametrize("index", [0, 1, 2], ids=["stop", "coupler", "accessory"])

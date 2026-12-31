@@ -220,6 +220,15 @@ def unison_notes(driver: Any) -> set[tuple[int, int]]:
     return {n for n in notes if n[0] not in RESERVED_LOGICAL_CHANNELS}
 
 
+def direct_notes(driver: Any) -> set[tuple[int, int]]:
+    """The (keyboard channel, note) pairs held keys play on their own keyboard,
+    couplers left out. The caller holds the lock."""
+    notes: set[tuple[int, int]] = set()
+    for key, press in driver._note_holds.presses():
+        notes.update(set(_source_notes(driver, key)).intersection(press.outputs))
+    return {n for n in notes if n[0] not in RESERVED_LOGICAL_CHANNELS}
+
+
 def _unison_targets(
     driver: Any, key: tuple[str, int, int]
 ) -> set[tuple[int, int]]:

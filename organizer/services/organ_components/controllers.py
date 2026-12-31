@@ -102,11 +102,17 @@ class ControllerManager:
         active: bool | None = None,
         inverted: bool | None = None,
         host_confirms: bool | None = None,
+        cc_min: int | None = None,
+        cc_max: int | None = None,
         confirmed: bool = False,
     ) -> None:
         if kind == "Combinations" and cc is not None:
             raise ValueError("Combinations use MIDI notes, not CCs")
         controller = self._controller(kind, object_id)
+        low = controller.cc_min if cc_min is None else cc_min
+        high = controller.cc_max if cc_max is None else cc_max
+        if not 0 <= low < high <= 127:
+            raise ValueError("CC min must be below CC max, both between 0 and 127")
         if (
             not confirmed
             and active is not None
@@ -131,6 +137,7 @@ class ControllerManager:
             if not 0 <= cc <= 127:
                 raise ValueError("MIDI CC must be between 0 and 127")
             controller.cc = cc
+        controller.cc_min, controller.cc_max = low, high
         if value is not None:
             if not 0 <= value <= 127:
                 raise ValueError("MIDI value must be between 0 and 127")

@@ -80,7 +80,8 @@ class VoiceManager:
             keyboard.voice_ids = []
         if voice_id not in keyboard.voice_ids:
             self._ctx.host._cancelers.transition(
-                lambda: keyboard.voice_ids.append(voice_id)
+                lambda: (keyboard.voice_ids.append(voice_id),
+                         self._ctx.host._registrations.apply())
             )
 
     def remove_voice(self, keyboard_id: str, voice_id: int) -> None:
@@ -219,6 +220,7 @@ class VoiceManager:
             return self.set_voice_enabled_silently(voice_id, enabled)
         if (
             voice.general_enabled is None  # manual voice under a General: model-only
+            and voice.registration_enabled is None
             and voice.is_enabled != enabled
             and self._ctx.host._request_change(
                 midi_control_id("voice", voice_id), int(enabled), int(voice.is_enabled)
@@ -265,4 +267,5 @@ class VoiceManager:
                     for divisional in preset.divisionals.values():
                         divisional.voice_states.pop(voice_id, None)
         self._ctx.host._drop_removed_entries()
+        self._ctx.host._registrations.prune()
         self._ctx.host._sync_general_routes()
