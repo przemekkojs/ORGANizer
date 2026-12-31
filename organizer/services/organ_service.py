@@ -208,6 +208,10 @@ class OrganService:
     def active_piston(self) -> str | None:
         return piston_name(self.active_general_id)
 
+    def release_general(self) -> None:
+        """Release the active General or piston without awaiting a device."""
+        self._generals.release_general()
+
     def release_piston(self) -> None:
         self._generals.release_piston()
 

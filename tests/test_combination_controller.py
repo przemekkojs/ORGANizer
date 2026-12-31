@@ -73,11 +73,20 @@ def test_mark_modified_clears_active(setup):
     assert c.active is None
 
 
-def test_cancel_selects_zero_resets_and_triggers(setup):
+def test_cancel_selects_zero_and_leaves_nothing_on(setup):
     service, voice, c, _ = setup
+    service.set_voice_enabled(voice.voice_id, True)
+    c.digit(0, allow_save=True)  # a stored 0000 is not recalled
+    general = service.create_general("Full")
+    service.set_general_voice_state(general.general_id, voice.voice_id, True)
+    service.set_general_active(general.general_id, True)
     c.adjust(55, trigger=False)
+
     c.cancel()
-    assert c.number == 0 and c.active == 0
+
+    assert c.number == 0 and c.active is None
+    assert service.active_general_id is None
+    assert not service.state.voices[voice.voice_id].is_enabled
 
 
 def test_listeners_notified(setup):
