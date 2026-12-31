@@ -238,7 +238,9 @@ class ChangeRequestManager:
         if (item is None or getattr(item, "locked", False)
                 or item.is_enabled == enabled):
             return
-        if item.general_enabled is not None:
+        if getattr(item, "registration_enabled", None) is not None:
+            item.registration_enabled = enabled
+        elif item.general_enabled is not None:
             item.general_enabled = enabled
         elif enabled:
             item.crescendo_enabled = True

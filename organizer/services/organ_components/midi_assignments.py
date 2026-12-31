@@ -16,6 +16,7 @@ from organizer.models import (
     MidiControlAssignment,
     combination_controls,
     divisional_controls,
+    registration_controls,
     is_assigned,
     midi_control_id,
 )
@@ -250,6 +251,7 @@ class MidiAssignmentManager:
         control_ids.update(combination_controls())
         control_ids.update(playing_aid_controls())
         control_ids.update(divisional_controls(self._ctx.state))
+        control_ids.update(registration_controls(self._ctx.state))
         control_ids.update(sostenuto_controls(self._ctx.state))
         return control_ids
 

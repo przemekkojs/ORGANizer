@@ -86,12 +86,16 @@ class CombinationManager:
         }
         effective_aux = self._ctx.host._aux.effective_snapshot()
         request = self._ctx.host._request_change
+        overridden = {
+            voice_id: voice.is_enabled for voice_id, voice in voices.items()
+            if voice.registration_enabled is not None
+        }
         for voice_id, enabled in voice_states.items():
             voice = voices[voice_id]
             if voice.locked:
                 continue
             heard = heard_voices.get(voice_id, voice.is_enabled)
-            if not voice.cancelled and heard != bool(enabled) and request(
+            if not voice.cancelled and voice_id not in overridden and heard != bool(enabled) and request(
                 midi_control_id("voice", voice_id),
                 int(bool(enabled)),
                 int(heard),
@@ -137,6 +141,10 @@ class CombinationManager:
                 coupler.enabled = enabled
                 coupler.crescendo_enabled = crescendo_enabled
             raise
+        if overridden:  # only a cleared Crescendo can change what they sound
+            current = self._ctx.host.effective_state_snapshot()
+            current[0].update(overridden)
+            self._ctx.host._flush_effective_changes(current[:2])
         self._ctx.host._tremolos.announce_effective(effective_tremolos)
         self._ctx.host._aux.announce_effective(effective_aux)
 
@@ -217,7 +225,11 @@ class CombinationManager:
         """What a Set stores for a voice: its drawn state, or for a voice beyond
         the voice limit whatever was stored before."""
         voice = self._ctx.state.voices[voice_id]
-        return previous.get(voice_id, False) if voice.locked else voice.drawn
+        if voice.locked:
+            return previous.get(voice_id, False)
+        if voice.registration_enabled is not None:  # the hand, not the number
+            return voice.enabled or voice.crescendo_enabled
+        return voice.drawn
 
     def save_divisional(self, number: int, keyboard_id: str, index: int) -> None:
         validate_combination_number(number)

@@ -80,6 +80,9 @@ class OrganKeyboard:
     position_depth: str | None = None
     # Place in the manual hierarchy, 1 = lowest (models.manual_order).
     manual_rank: int | None = None
+    # {1..5: ticked voice ids}; the active number is runtime only.
+    registrations: dict[int, list[int]] = field(default_factory=dict)
+    registration: int | None = field(default=None, compare=False)
     # Empty = the one plain input ``device_id``; else the first is on it.
     inputs: list[KeyboardInput] = field(default_factory=list)
     # Runtime only (never persisted): group switches, ON = group sounds.
@@ -239,6 +242,8 @@ class Voice:
     enabled: bool = False
     legacy_midi_message: object | None = None
     crescendo_enabled: bool = False
+    # Runtime: the keyboard registration (1-5) overriding this voice.
+    registration_enabled: bool | None = field(default=None, repr=False, compare=False)
     general_enabled: bool | None = field(default=None, repr=False, compare=False)
     voice_type: VoiceType = VoiceType.PRINCIPAL
     footage: str | None = None
@@ -268,7 +273,10 @@ class Voice:
     def drawn(self) -> bool:
         """Effective register state ignoring any canceler."""
         # Crescendo outranks a General, which stands in for the hand register.
-        base = self.enabled if self.general_enabled is None else self.general_enabled
+        if self.registration_enabled is not None:
+            base = self.registration_enabled
+        else:
+            base = self.enabled if self.general_enabled is None else self.general_enabled
         return base or self.crescendo_enabled
 
     @property
@@ -577,6 +585,10 @@ class OrganState:
                     **({"swell_id": item.swell_id} if item.swell_id else {}),
                     **({"manual_rank": item.manual_rank}
                        if item.manual_rank else {}),
+                    **({"registrations": {
+                        str(number): list(ids)
+                        for number, ids in sorted(item.registrations.items())}}
+                       if item.registrations else {}),
                     **({"inputs": [input_to_dict(i) for i in item.inputs]}
                        if item.inputs else {}),
                     **{key: getattr(item, key) for key, _values in _POSITION_VALUES
@@ -842,6 +854,7 @@ class OrganState:
                         and item["swell_id"]
                         else None
                     ),
+                    registrations=_read_registrations(item.get("registrations")),
                     manual_rank=(
                         item["manual_rank"]
                         if _in_range(item.get("manual_rank"), 1,
@@ -1049,6 +1062,35 @@ _COMBINATION_TRUNCATIONS = (
 )
 
 
+REGISTRATION_NUMBERS = (1, 2, 3, 4, 5)
+REGISTRATION_CLEAR = 6  # the X button; 0 is the hand
+
+
+def registration_controls(state: "OrganState") -> dict[str, str]:
+    """{control_id: display name} of the 0..5 and X buttons of every keyboard."""
+    labels = ("Hand", *(f"Registration {n}" for n in REGISTRATION_NUMBERS), "Clear")
+    return {
+        midi_control_id("registration", keyboard.object_id, index):
+            f"{keyboard.name}: {label}"
+        for keyboard in state.keyboards
+        for index, label in enumerate(labels)
+    }
+
+
+def _read_registrations(value: Any) -> dict[int, list[int]]:
+    """Invalid entries are dropped: the ticks are optional."""
+    if not isinstance(value, dict):
+        return {}
+    result = {}
+    for number in REGISTRATION_NUMBERS:
+        ids = value.get(str(number))
+        if isinstance(ids, list):
+            kept = [i for i in ids if _in_range(i, 0, 255)]
+            if kept:
+                result[number] = kept
+    return result
+
+
 def divisional_controls(state: "OrganState") -> dict[str, str]:
     """{control_id: display name} of every divisional piston."""
     return {
@@ -1062,7 +1104,7 @@ def divisional_controls(state: "OrganState") -> dict[str, str]:
 def is_button_control(control_id: str) -> bool:
     """A one-shot button: a Combinations panel control, a divisional or
     Random Voices."""
-    return (control_id.startswith("divisional:")
+    return (control_id.startswith(("divisional:", "registration:"))
             or control_id == random_control_id()
             or control_id in combination_controls())
 

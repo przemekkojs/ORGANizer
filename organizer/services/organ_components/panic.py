@@ -22,6 +22,7 @@ class PanicManager:
         self._ctx.active_general_id = None
         if previous_general_id is not None:
             host._general_switched_off(previous_general_id)
+        host._registrations.forget()
         controller = state.crescendo
         if controller is not None:
             controller.active = False
@@ -31,6 +32,7 @@ class PanicManager:
             voice.enabled = False
             voice.crescendo_enabled = False
             voice.general_enabled = None
+            voice.registration_enabled = None
         for coupler in state.couplers:
             coupler.enabled = False
             coupler.crescendo_enabled = False

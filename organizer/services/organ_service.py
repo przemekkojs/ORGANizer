@@ -23,6 +23,7 @@ from organizer.models import (
 )
 from organizer.models.sample_ref import SampleVoiceRef
 from organizer.models.voice_types import UNSET, VoiceType
+from organizer.services.organ_components.registrations import RegistrationManager
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.controllers import ControllerManager
 from organizer.services.organ_components.cancelers import CancelerManager
@@ -55,6 +56,7 @@ class OrganService:
         self._voices = VoiceManager(self._organ_ctx)
         self._cancelers = CancelerManager(self._organ_ctx)
         self._keyboards = KeyboardManager(self._organ_ctx)
+        self._registrations = RegistrationManager(self._organ_ctx)
         self._generals = GeneralManager(self._organ_ctx)
         self._profiles = ProfileManager(self._organ_ctx)
         self._crescendo = CrescendoManager(self._organ_ctx)
@@ -207,6 +209,18 @@ class OrganService:
     @property
     def active_piston(self) -> str | None:
         return piston_name(self.active_general_id)
+
+    def set_registration_voice(
+        self, keyboard_id: str, number: int, voice_id: int, on: bool
+    ) -> None:
+        self._registrations.set_voice(keyboard_id, number, voice_id, on)
+
+    def press_registration(self, keyboard_id: str, index: int) -> None:
+        """A keyboard's 0..5 and X buttons (6 = X)."""
+        self._registrations.press(keyboard_id, index)
+
+    def release_registrations(self) -> None:
+        self._registrations.release_all()
 
     def release_general(self) -> None:
         """Release the active General or piston without awaiting a device."""
