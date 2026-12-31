@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import edition
 from organizer.models import voice_label
-from organizer.models.aux_registers import accessory_key, couple_key, stop_key
+from organizer.models.aux_registers import ALL_KEYBOARDS, accessory_key, couple_key, stop_key
 from sound.section import ACCESSORIES, STOPS, FixedVoice
 
 FLOATING_TITLE = "Floating Division"
@@ -36,6 +36,9 @@ def available_text(organ_service, key: str, label: str) -> str:
     return label if organ_service.aux_available(key) else f"{label} (Unavailable)"
 
 
+ALL_LABEL = "All keyboards"
+
+
 def stops() -> tuple[FixedVoice, ...]:
     return STOPS
 
@@ -55,4 +58,5 @@ def matrix_sections(keyboards) -> list[tuple[str, list[tuple[str, str]]]]:
         (couple_key(keyboard.object_id), f"Couple to {keyboard.name}")
         for keyboard in keyboards
     ]
+    floating.append((couple_key(ALL_KEYBOARDS), f"Couple to {ALL_LABEL}"))
     return [("Accessoires", accessories), (FLOATING_TITLE, floating)]

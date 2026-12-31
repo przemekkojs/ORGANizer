@@ -35,7 +35,7 @@ from organizer.models import (
     midi_control_id,
     voice_label,
 )
-from organizer.models.aux_registers import couple_key, stop_key
+from organizer.models.aux_registers import ALL_KEYBOARDS, couple_key, stop_key
 from organizer.services.organ_components.cancelers import GROUP_KINDS
 from organizer.ui import aux_labels
 from organizer.ui.console_split import split_console
@@ -709,6 +709,9 @@ class ConsoleView(QWidget):
                 f"console-couple-{keyboard_id}", len(generals), "coupler")
             for keyboard_id in organ.console_keyboard_order()
         ]
+        couples.append(self._console_aux_tile(
+            couple_key(ALL_KEYBOARDS), aux_labels.ALL_LABEL,
+            "console-couple-all", len(generals), "coupler"))
         add_block(couples, [len(couples)])
         return panel, caption.sizeHint().height() + GAP
 

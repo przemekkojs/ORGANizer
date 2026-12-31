@@ -30,7 +30,7 @@ from organizer.models import (
 )
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
 from organizer.ui.dialogs.tremolo_params_dialog import TremoloParamsDialog
-from organizer.models.aux_registers import couple_key, stop_key
+from organizer.models.aux_registers import ALL_KEYBOARDS, couple_key, stop_key
 from organizer.ui import aux_labels
 from organizer.ui.panels import aux_menu
 from organizer.ui.dialogs.voice_dialog import VoiceDialog
@@ -172,6 +172,8 @@ class VoicesPanel:
         for keyboard in self.organ_service.state.keyboards:
             layout.addWidget(self._aux_checkbox(
                 couple_key(keyboard.object_id), keyboard.name))
+        layout.addWidget(self._aux_checkbox(
+            couple_key(ALL_KEYBOARDS), aux_labels.ALL_LABEL))
         return card
 
     def _tremolo_menu_actions(self, keyboard_id: str) -> list[str]:

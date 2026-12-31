@@ -26,6 +26,9 @@ def couple_key(keyboard_id: str) -> str:
     return f"couple:{keyboard_id}"
 
 
+ALL_KEYBOARDS = "all"  # couple:all, the floating stops on every keyboard
+
+
 def accessory_key(name: str, keyboard_id: str) -> str:
     return f"acc:{name}:{keyboard_id}"
 
@@ -38,6 +41,7 @@ def keys_for(keyboards) -> list[str]:
         keys.append(couple_key(keyboard.object_id))
         keys.extend(accessory_key(item.key, keyboard.object_id) for item in ACCESSORIES
                     if (item.pedal if pedal else item.manuals))
+    keys.append(couple_key(ALL_KEYBOARDS))
     return keys
 
 

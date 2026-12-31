@@ -81,7 +81,7 @@ def test_registers_has_the_floating_division_card(env):
     assert card.title() == "Floating Division"
     assert [box.text() for box in card.findChildren(QCheckBox)] == [
         "Chamade 16'", "Chamade 8'", "Chamade 4'", "Tuba 8'", "Tuba 4'",
-        "Great", "Pedal"]
+        "Great", "Pedal", "All keyboards"]
     assert "Couple to" in [label.text() for label in card.findChildren(QLabel)]
 
 

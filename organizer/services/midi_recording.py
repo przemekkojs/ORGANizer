@@ -22,7 +22,7 @@ from midi.constants import (
 )
 from midi.recorder import UNISON_EVENT, Player, Recorder, load
 from organizer.models import EDGE_COUPLER_LOGICAL_CHANNEL, midi_control_id
-from organizer.models.aux_registers import accessory_key, couple_key, stop_key
+from organizer.models.aux_registers import ALL_KEYBOARDS, accessory_key, couple_key, stop_key
 from sound.section import ACCESSORIES, STOPS
 
 # Tremolos have no protocol note: in a take they follow the bass and melody
@@ -33,6 +33,9 @@ _TREMOLO_NOTE = 72
 _STOP_NOTE = 78
 _KEYBOARD_NOTE = _STOP_NOTE + len(STOPS)
 _NOTES_PER_KEYBOARD = 6
+_ALL_NOTE = _KEYBOARD_NOTE + 6 * _NOTES_PER_KEYBOARD  # after the sixth slot
+# A keyboard's own keys share the unison event, told apart by its value.
+_DIRECT_ON, _DIRECT_OFF = 126, 1
 
 
 def _aux_notes(state: Any) -> dict[str, int]:
@@ -46,6 +49,7 @@ def _aux_notes(state: Any) -> dict[str, int]:
             if (item.pedal if pedal else item.manuals)]
         first = _KEYBOARD_NOTE + keyboard.coupler_slot * _NOTES_PER_KEYBOARD
         notes.update({key: first + index for index, key in enumerate(keys)})
+    notes[couple_key(ALL_KEYBOARDS)] = _ALL_NOTE
     return notes
 
 
@@ -91,8 +95,13 @@ class MidiRecording(QObject):
             recorder.feed(
                 [UNISON_EVENT | (channel - 1), note, 127 if on else 0])
 
+        def direct(channel: int, note: int, on: bool) -> None:
+            recorder.feed([UNISON_EVENT | (channel - 1), note,
+                           _DIRECT_ON if on else _DIRECT_OFF])
+
         driver = self._midi.driver
         self._remove_listeners = (
+            driver.add_direct_note_listener(direct),
             driver.add_keyboard_message_listener(key),
             driver.add_unison_note_listener(unison))
 
@@ -191,6 +200,9 @@ class MidiRecording(QObject):
             if message[2] in (0, 127):
                 self._midi.driver.play_unison_note(
                     channel, message[1], message[2] == 127)
+            elif message[2] in (_DIRECT_ON, _DIRECT_OFF):
+                self._midi.driver.play_direct_note(
+                    channel, message[1], message[2] == _DIRECT_ON)
         elif channel not in RESERVED_LOGICAL_CHANNELS:
             self._midi.driver.play_keyboard_message(message)
         elif message[0] & STATUS_COMMAND_MASK in (NOTE_ON, NOTE_OFF):

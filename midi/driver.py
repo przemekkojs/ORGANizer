@@ -114,7 +114,10 @@ class MidiDriver:
         # not yet reported; both under the driver lock.
         self._unison_note_listeners: tuple[Callable[[int, int, bool], None], ...] = ()
         self._unison_held: set[tuple[int, int]] = set()
-        self._unison_pending: list[tuple[int, int, bool]] = []
+        self._unison_pending: list[tuple[int, int, bool, bool]] = []  # ..., direct
+        # The same for a keyboard's own keys (couplers.direct_notes).
+        self._direct_note_listeners: tuple[Callable[[int, int, bool], None], ...] = ()
+        self._direct_held: set[tuple[int, int]] = set()
         self._stop_event = threading.Event()
         self._worker: threading.Thread | None = None
         self.connection_errors: dict[str, DeviceConnectionError] = {}
@@ -864,6 +867,30 @@ class MidiDriver:
 
         return remove
 
+    def add_direct_note_listener(
+        self, listener: Callable[[int, int, bool], None]
+    ) -> Callable[[], None]:
+        """As :meth:`add_unison_note_listener`, for the keys of a keyboard
+        itself (``couplers.direct_notes``)."""
+        with self._virtual_note_listener_lock:
+            self._direct_note_listeners += (listener,)
+
+        def remove() -> None:
+            with self._virtual_note_listener_lock:
+                self._direct_note_listeners = tuple(
+                    item for item in self._direct_note_listeners
+                    if item is not listener)
+
+        return remove
+
+    def play_direct_note(self, channel: int, note: int, on: bool) -> None:
+        """Report a direct note of a recorded take; nothing is sent out."""
+        for listener in self._direct_note_listeners:
+            try:
+                listener(channel, note, on)
+            except Exception:
+                pass  # LOG: placeholder
+
     def play_unison_note(self, channel: int, note: int, on: bool) -> None:
         """Report a unison note of a recorded take; nothing is sent out."""
         for listener in self._unison_note_listeners:
@@ -873,20 +900,25 @@ class MidiDriver:
                 pass  # LOG: placeholder
 
     def _collect_unison(self) -> None:
-        """Note what changed in the unison notes; the caller holds the lock."""
-        held = coupler_ops.unison_notes(self)
-        self._unison_pending.extend(
-            (*note, False) for note in sorted(self._unison_held - held))
-        self._unison_pending.extend(
-            (*note, True) for note in sorted(held - self._unison_held))
-        self._unison_held = held
+        """Note what changed in the unison and direct notes; the caller holds
+        the lock."""
+        for direct, find, attribute in (
+                (False, coupler_ops.unison_notes, "_unison_held"),
+                (True, coupler_ops.direct_notes, "_direct_held")):
+            held, before = find(self), getattr(self, attribute)
+            self._unison_pending.extend(
+                (*note, False, direct) for note in sorted(before - held))
+            self._unison_pending.extend(
+                (*note, True, direct) for note in sorted(held - before))
+            setattr(self, attribute, held)
 
     def _flush_unison(self) -> None:
         """Report the collected changes; call without the lock."""
         with self._lock:
             events, self._unison_pending = self._unison_pending, []
-        for event in events:
-            self.play_unison_note(*event)
+        for channel, note, on, direct in events:
+            play = self.play_direct_note if direct else self.play_unison_note
+            play(channel, note, on)
 
     def add_keyboard_message_listener(
         self, listener: Callable[[list[int]], None]

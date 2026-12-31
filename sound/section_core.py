@@ -59,13 +59,14 @@ def gain(voice_id: int) -> float:
 class Section:
     def __init__(self) -> None:
         self._feeds: dict[int, tuple] = {}  # switched-on voices only
-        self._held: dict[int, set[int]] = {}  # unison notes by channel
+        # Notes by (channel, direct): unison arrivals, or the own keys.
+        self._held: dict[tuple[int, bool], set[int]] = {}
 
     def set_entries(self, entries: tuple[SectionEntry, ...]) -> None:
         self._feeds = {entry.voice_id: entry.feeds for entry in entries if entry.feeds}
 
     def note(self, msg: UnisonNote) -> None:
-        notes = self._held.setdefault(msg.channel, set())
+        notes = self._held.setdefault((msg.channel, msg.direct), set())
         if msg.on:
             notes.add(msg.note)
         else:
@@ -76,7 +77,8 @@ class Section:
         self._held.clear()
 
     def forget_channel(self, channel: int) -> None:
-        self._held.pop(channel, None)
+        for direct in (False, True):
+            self._held.pop((channel, direct), None)
 
     def is_on(self, voice_id: int) -> bool:
         return voice_id in self._feeds
@@ -91,7 +93,7 @@ class Section:
             return list(info.drone_notes)
         wanted = set()
         for feed in feeds:
-            for note in self._held.get(feed.channel, ()):
+            for note in self._held.get((feed.channel, feed.direct), ()):
                 if feed.low <= note <= feed.high:
                     wanted.add(info.fold if info.fold is not None else note + feed.shift)
         return sorted(p for p in wanted if 0 <= p <= 127)
