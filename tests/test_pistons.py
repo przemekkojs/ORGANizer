@@ -163,9 +163,7 @@ def test_release_piston_leaves_a_general_alone(rig):
 def test_recall_releases_a_piston_but_not_a_general(rig):
     organ, ids, _voices = rig
     controller = CombinationController(organ)
-    organ.save_divisional(0, ids["I"], 0)
-    for recall in (controller.trigger, controller.reset, controller.cancel,
-                   lambda: organ.recall_divisional(0, ids["I"], 0)):
+    for recall in (controller.trigger, controller.reset, controller.cancel):
         organ.trigger_piston("ff")
         recall()
         assert organ.active_piston is None

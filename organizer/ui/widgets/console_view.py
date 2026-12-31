@@ -26,12 +26,12 @@ from PySide6.QtWidgets import (
 )
 
 from organizer.models import (
+    REGISTRATION_NUMBERS,
     PISTONS,
     random_control_id,
     VoiceType,
-    DIVISIONALS_PER_KEYBOARD,
     combination_controls,
-    divisional_controls,
+    registration_controls,
     midi_control_id,
     voice_label,
 )
@@ -114,7 +114,7 @@ def _spread(widgets, max_width: int = SPREAD_MAX_WIDTH) -> QWidget:
     return row
 
 
-DIVISIONAL_WIDTH = 18  # eight fit the narrowest keyboard group
+REGISTRATION_WIDTH = 18  # 0..5 and X fit the narrowest keyboard group
 
 
 def _centered(layout: QVBoxLayout, widget: QWidget) -> None:
@@ -136,6 +136,7 @@ class ConsoleView(QWidget):
         # Floating Division and accessory tiles, by switch key.
         self._console_aux_toggles: dict[str, list[ConsoleToggle]] = {}
         self._console_floating_blocks: list[tuple] = []
+        self._console_registration_buttons: dict[str, list[QPushButton]] = {}
         self._console_fingerprint_value: tuple | None = None
         # Per keyboard: sizes of its non-empty sub-groups (Fonds, Anches,
         # Accessoires); per coupler block (destination keyboard): its size.
@@ -235,6 +236,7 @@ class ConsoleView(QWidget):
         self._console_tremolo_toggles = {}
         self._console_aux_toggles = {}
         self._console_floating_blocks = []
+        self._console_registration_buttons = {}
         # Per keyboard: its stacked (grid, toggles) sub-groups.
         self._console_voice_grids: list[
             list[tuple[QGridLayout, list[ConsoleToggle]]]
@@ -280,7 +282,7 @@ class ConsoleView(QWidget):
         # The R/M/A/F rows are fixed 30 px (not grid-sized): they count in the
         # fixed height, the General row plus one per-keyboard row when any.
         self._console_extra_rows = 0
-        # General R/M/A/F row; per keyboard its row and the divisionals.
+        # General R/M/A/F row; per keyboard its row and the 0..5, X row.
         switch_rows_height = SWITCH_SIZE + (
             2 * (SWITCH_SIZE + GAP) if self._console_group_counts else 0
         )
@@ -816,7 +818,7 @@ class ConsoleView(QWidget):
                     keyboard_id, generals, f"console-cancelers-{keyboard_id}"
                 )
             )
-            column.addWidget(self._console_divisional_row(keyboard_id))
+            column.addWidget(self._console_registration_row(keyboard_id))
             keyboard_grids: list[tuple[QGridLayout, list[ConsoleToggle]]] = []
             sizes: list[int] = []
             for key, members in (
@@ -876,33 +878,39 @@ class ConsoleView(QWidget):
         row.addStretch(1)
         return panel
 
-    def _console_divisional_row(self, keyboard_id: str) -> QWidget:
-        """The keyboard's 8 divisional pistons (Set + press stores)."""
+    def _console_registration_row(self, keyboard_id: str) -> QWidget:
+        """0 (the hand), registrations 1-5 and X (the hand, cleared)."""
         row = QWidget()
-        row.setObjectName(f"console-divisionals-{keyboard_id}")
+        row.setObjectName(f"console-registrations-{keyboard_id}")
         # Fills the group's planned width, never widens it.
         row.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(GAP // 2)
-        names = divisional_controls(self.organ_service.state)
-        for index in range(DIVISIONALS_PER_KEYBOARD):
-            control_id = midi_control_id("divisional", keyboard_id, index)
-            piston = QPushButton(str(index + 1))
-            piston.setObjectName(f"console-divisional-{keyboard_id}-{index}")
-            piston.setProperty("compact", True)
-            piston.setFixedHeight(SWITCH_SIZE)
-            piston.setMinimumWidth(DIVISIONAL_WIDTH)
-            piston.setMaximumWidth(SWITCH_SIZE)
-            piston.setToolTip(names[control_id])
-            piston.clicked.connect(
+        names = registration_controls(self.organ_service.state)
+        buttons = []
+        for index, label in enumerate("012345X"):
+            control_id = midi_control_id("registration", keyboard_id, index)
+            button = QPushButton(label)
+            button.setObjectName(f"console-registration-{keyboard_id}-{index}")
+            button.setProperty("compact", True)
+            number = index in REGISTRATION_NUMBERS
+            button.setProperty("registration", "number" if number else "accent")
+            button.setCheckable(number)
+            button.setFixedHeight(SWITCH_SIZE)
+            button.setMinimumWidth(REGISTRATION_WIDTH)
+            button.setMaximumWidth(SWITCH_SIZE)
+            button.setToolTip(names[control_id])
+            button.clicked.connect(
                 lambda checked=False, cid=control_id, kid=keyboard_id, i=index: (
-                    self._window._press_divisional(kid, i),
+                    self._window._press_registration(kid, i),
                     self.midi_service.pulse_control_output(cid),
                 )
             )
-            self._window._make_midi_assignable(piston, control_id, names[control_id])
-            layout.addWidget(piston)
+            self._window._make_midi_assignable(button, control_id, names[control_id])
+            layout.addWidget(button)
+            buttons.append(button)
+        self._console_registration_buttons[keyboard_id] = buttons
         return row
 
     def _console_header_slider(self, keyboard, swell) -> QSlider:
@@ -1149,6 +1157,11 @@ class ConsoleView(QWidget):
         state = organ.state
         generals = list(state.generals)
         active_id = organ.active_general_id
+        for keyboard in state.keyboards:
+            for index, button in enumerate(
+                    self._console_registration_buttons.get(keyboard.object_id, ())):
+                if button.isCheckable():
+                    button.setChecked(keyboard.registration == index)
         for voice_id, toggles in self._console_voice_toggles.items():
             voice = state.voices.get(voice_id)
             if voice is None:

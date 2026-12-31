@@ -8,13 +8,10 @@ from organizer.models import (
     piston_name,
     input_device_ids,
     CombinationPreset,
-    DIVISIONALS_PER_KEYBOARD,
-    Divisional,
     MAX_COMBINATIONS,
     is_default_on_coupler,
     midi_control_id,
 )
-from organizer.models.aux_registers import keys_for
 from organizer.models.serialization import (
     _aux_records,
     _coupler_key_record,
@@ -230,61 +227,6 @@ class CombinationManager:
         if voice.registration_enabled is not None:  # the hand, not the number
             return voice.enabled or voice.crescendo_enabled
         return voice.drawn
-
-    def save_divisional(self, number: int, keyboard_id: str, index: int) -> None:
-        validate_combination_number(number)
-        keyboard = self._divisional_keyboard(keyboard_id, index)
-        previous = self._ctx.state.combination_presets.get(number)
-        preset = previous or CombinationPreset()
-        tremolo = self._ctx.state.tremolos.get(keyboard_id)
-        kept = preset.divisionals.get((keyboard_id, index))
-        divisional = Divisional(
-            {
-                voice_id: self._captured(voice_id, kept.voice_states if kept else {})
-                for voice_id in keyboard.voice_ids or []
-            },
-            tremolo is not None and tremolo.is_enabled,
-            {key: self._ctx.state.aux[key].is_enabled
-             for key in self._accessory_keys(keyboard)},
-        )
-        self._store_preset(number, replace(preset, divisionals={
-            **preset.divisionals, (keyboard_id, index): divisional,
-        }), previous)
-
-    def recall_divisional(
-        self, number: int, keyboard_id: str, index: int
-    ) -> tuple[dict[int, bool], dict[str, bool]] | None:
-        """Apply a stored divisional to its keyboard; None when empty."""
-        validate_combination_number(number)
-        keyboard = self._divisional_keyboard(keyboard_id, index)
-        preset = self._ctx.state.combination_presets.get(number)
-        divisional = preset and preset.divisionals.get((keyboard_id, index))
-        if not divisional:
-            return None
-        voices = {
-            voice_id: divisional.voice_states.get(voice_id, False)
-            for voice_id in keyboard.voice_ids or []
-        }
-        tremolos = {keyboard_id: divisional.tremolo}
-        accessories = {
-            key: divisional.aux_states.get(key, False)
-            for key in self._accessory_keys(keyboard)
-        }
-        self.set_combination_states(voices, {}, tremolos, accessories)
-        return voices, tremolos
-
-    def _accessory_keys(self, keyboard: Any) -> list[str]:
-        """The keyboard's accessories; its floating coupler is not divisional."""
-        return [key for key in keys_for([keyboard]) if key.startswith("acc:")]
-
-    def _divisional_keyboard(self, keyboard_id: str, index: int) -> Any:
-        if not 0 <= index < DIVISIONALS_PER_KEYBOARD:
-            raise ValueError("Divisional number must be between 1 and 8")
-        keyboard = next(
-            (k for k in self._ctx.state.keyboards if k.object_id == keyboard_id), None)
-        if keyboard is None:
-            raise ValueError(f"Unknown keyboard: {keyboard_id}")
-        return keyboard
 
     def _store_preset(
         self, number: int, preset: CombinationPreset,

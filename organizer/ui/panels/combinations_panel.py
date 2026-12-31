@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from organizer.models import REGISTRATION_CLEAR
 from organizer.ui.render_scope import Panel
 from organizer.ui.dialogs.messages import ask_text
 from organizer.models import (
@@ -394,34 +395,25 @@ class CombinationsPanel:
             self.midi_service.sync_couplers()
             self._refresh(Panel.GENERALS, Panel.VOICES)
 
-    def _press_divisional(self, keyboard_id: str, index: int) -> None:
-        """Set + piston stores into the selected number; else recall."""
+    def _press_registration(self, keyboard_id: str, index: int) -> None:
+        """A keyboard's 0..5 and X buttons."""
         organ = self.organ_service
-        number = organ.state.selected_combination
-        if self._combination_set_mode:
-            self._clear_combination_set_mode()
-            if self._perform(
-                lambda: organ.save_divisional(number, keyboard_id, index)
-            ):
-                self._application_status_changed(
-                    f"Divisional {index + 1} saved in {number:04d}"
-                )
-            return
-        recalled: list = []
-        if self._perform(lambda: recalled.append(
-            organ.recall_divisional(number, keyboard_id, index)
-        )) and recalled[0] is not None:
-            self._mark_combination_modified()
-            self._sync_combination_toggles(recalled[0][0], {})
-            self._console_refresh()
+        if self._perform(lambda: organ.press_registration(keyboard_id, index)):
+            if index == REGISTRATION_CLEAR:
+                self._mark_combination_modified()
+                keyboard = next(
+                    k for k in organ.state.keyboards if k.object_id == keyboard_id)
+                self._sync_combination_toggles(
+                    dict.fromkeys(keyboard.voice_ids or [], False), {})
+        self._console_refresh()
 
     def _apply_combination_control(
         self, control_id: str, enabled: bool
     ) -> bool:
         kind, _, rest = control_id.partition(":")
-        if kind == "divisional":
+        if kind == "registration":
             if enabled:
-                self._press_divisional(*json.loads(rest))
+                self._press_registration(*json.loads(rest))
             return True
         if control_id == COMBINATION_SET_CONTROL_ID:
             self.combination_set_checkbox.setChecked(enabled)

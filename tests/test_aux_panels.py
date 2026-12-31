@@ -136,18 +136,6 @@ def test_a_recall_updates_the_checkbox(env):
     assert _box(window, STOP).isChecked()
 
 
-def test_a_divisional_updates_the_checkbox(env):
-    window, organ, _ = env
-    _tab(window, "Registers")
-    great, key = _kid(organ), _keys(organ)[2]
-    organ.set_aux_enabled(key, True)
-    organ.save_divisional(organ.state.selected_combination, great, 0)
-    organ.set_aux_enabled(key, False)
-    window._render_all()
-    window._press_divisional(great, 0)
-    assert _box(window, key).isChecked()
-
-
 @pytest.mark.parametrize("index", [0, 1, 2], ids=["stop", "coupler", "accessory"])
 def test_general_matrix_cell(env, index):
     window, organ, _ = env

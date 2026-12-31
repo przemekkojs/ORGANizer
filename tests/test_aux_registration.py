@@ -114,20 +114,6 @@ def test_a_combination_stores_and_recalls_them(tmp_path):
     assert _hand(organ, keys) == [False] * 4
 
 
-def test_a_divisional_stores_the_keyboards_accessories_only(tmp_path):
-    organ, great, _swell, keys = _organ(tmp_path)
-    _on(organ, keys)
-    organ.save_divisional(3, great.object_id, 0)
-    stored = organ.state.combination_presets[3].divisionals[great.object_id, 0]
-    assert [key for key, on in stored.aux_states.items() if on] == [keys[2]]
-    assert all(key.startswith("acc:") and key.endswith(great.object_id)
-               for key in stored.aux_states)
-    for key in keys:
-        organ.set_aux_enabled(key, False)
-    organ.recall_divisional(3, great.object_id, 0)
-    assert _hand(organ, keys) == [False, False, True, False]
-
-
 def test_pistons_and_random_voices_leave_them_to_the_hand(tmp_path):
     organ, _great, _swell, keys = _organ(tmp_path)
     _on(organ, keys[:2])
@@ -167,7 +153,7 @@ def test_a_saved_profile_keeps_the_switches_and_the_fixed_voices(tmp_path):
     organ.save_combination(1)
     organ.set_aux_enabled(keys[1], False)
     profile_id = _saved(organ)
-    assert ProfileStore.VERSION == 15
+    assert ProfileStore.VERSION == 16
     assert [v["id"] for v in organ.state.to_dict()["fixed_voices"]] == [257, 258]
     organ.create_empty_profile("Other")
     assert "aux" not in organ.state.to_dict()
