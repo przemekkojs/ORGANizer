@@ -10,7 +10,8 @@ class PanicManager:
         self._ctx = ctx
 
     def reset_registers(self) -> None:
-        """Voices, couplers (default unisons too) and tremolos go OFF; the
+        """Voices, couplers (default unisons too) and tremolos (and the section's
+        switches) go OFF; the
         active General and Crescendo are deactivated so nothing re-enables
         them. Group switches (Fonds/Anches, Reed/Mixture) are left alone.
         Nothing is requested: the caller already put Off on the wire."""
@@ -39,6 +40,11 @@ class PanicManager:
             tremolo.crescendo_enabled = False
             tremolo.general_enabled = None
             tremolo.announced = False
+        for register in state.aux.values():
+            register.enabled = False
+            register.crescendo_enabled = False
+            register.general_enabled = None
+            register.announced = False
         if state.general_coupler_on:
             state.general_coupler_on = False
             host._aid_switched_off(midi_control_id("general-coupler"))

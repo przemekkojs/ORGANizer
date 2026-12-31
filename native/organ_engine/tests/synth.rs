@@ -472,7 +472,7 @@ fn rejects_bad_construction() {
     let mut s = base_statics();
     s[S_PAN] = f32::NAN;
     assert!(SynthSource::new(sine_tables(), s, 0, SR).is_err());
-    assert!(SynthSource::new(sine_tables(), base_statics(), 256, SR).is_err());
+    assert!(SynthSource::new(sine_tables(), base_statics(), 272, SR).is_err());
 }
 
 #[test]

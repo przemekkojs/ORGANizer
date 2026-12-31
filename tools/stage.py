@@ -24,7 +24,9 @@ _DIALOGS = "organizer/ui/dialogs"
 _SAMPLER = ("sound/sampler_part.py", "sound/sample_loader.py", "sound/sampler_voice.py",
             "voicelib/compass/dsp.py", "voicelib/compass/render.py",
             "voicelib/compass/extend.py", f"{_DIALOGS}/sample_voice_dialog.py",
-            f"{_DIALOGS}/sample_load_dialog.py", f"{_DIALOGS}/compass_dialog.py")
+            f"{_DIALOGS}/sample_load_dialog.py", f"{_DIALOGS}/compass_dialog.py",
+            "sound/section_samples.py", "voicelib/percussion.py",
+            f"{_DIALOGS}/aux_sample_dialog.py")
 _NO_LIBRARY = ("sound/samples.py", "sound/sample_pitch.py",
                "organizer/ui/panels/import_flow.py",
                f"{_DIALOGS}/assign_devices_dialog.py",
@@ -32,7 +34,7 @@ _NO_LIBRARY = ("sound/samples.py", "sound/sample_pitch.py",
                f"{_DIALOGS}/import_progress_dialog.py",
                f"{_DIALOGS}/import_report_dialog.py",
                f"{_DIALOGS}/import_source_dialog.py")
-_SYNTH = ("sound/synth", "sound/synth_part.py", "sound/voice.py", "sound/pipes.py",
+_SYNTH = ("sound/synth", "sound/synth_part.py", "sound/percussion.py", "sound/voice.py", "sound/pipes.py",
           f"{_DIALOGS}/synth_params_dialog.py")
 _VOICE_PARAMS = (f"{_DIALOGS}/synth_params_dialog.py",)
 _FIT = ("sound/fit", "sound/synth/correction.py", f"{_DIALOGS}/fit_dialog.py",

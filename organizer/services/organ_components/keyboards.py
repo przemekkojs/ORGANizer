@@ -105,9 +105,13 @@ class KeyboardManager:
         def detach() -> None:
             self._ctx.state.keyboards.remove(keyboard)
             self._ctx.state.ensure_tremolos()
-            # Stages and Generals lose its tremolo in their route syncs.
+            # Stages and Generals lose its tremolo and switches in their
+            # route syncs.
             for preset in self._ctx.state.combination_presets.values():
                 preset.tremolo_states.pop(object_id, None)
+                for key in [k for k in preset.aux_states
+                            if k not in self._ctx.state.aux]:
+                    del preset.aux_states[key]
                 for key in [k for k in preset.divisionals if k[0] == object_id]:
                     del preset.divisionals[key]
             self._ctx.host._remove_unreferenced_voices(keyboard.voice_ids or [])
@@ -124,6 +128,7 @@ class KeyboardManager:
             self._regenerate_couplers()
 
         self._ctx.host._cancelers.transition(drop_couplers)
+        self._ctx.host._drop_removed_entries()
 
     def rename_keyboard(self, object_id: str, name: str) -> None:
         self._keyboard(object_id).name = required_name(name)

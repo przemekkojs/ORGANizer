@@ -14,7 +14,9 @@ from organizer.models import (
     is_default_on_coupler,
     midi_control_id,
 )
+from organizer.models.aux_registers import keys_for
 from organizer.models.serialization import (
+    _aux_records,
     _coupler_key_record,
     _divisional_records,
     _read_coupler_key,
@@ -33,12 +35,18 @@ class CombinationManager:
         voice_states: dict[int, bool],
         coupler_states: dict[tuple[str, str, int], bool],
         tremolo_states: dict[str, bool] | None = None,
+        aux_states: dict[str, bool] | None = None,
         *,
         release_general: bool = False,
     ) -> None:
         """Recall: apply the stored states exactly (Crescendo's contribution
-        is cleared). Tremolos are model-only: set, then their effective
-        differences become assignment feedback."""
+        is cleared). Tremolos and the section's switches are model-only: set,
+        then their effective differences become assignment feedback."""
+        # A set stored before a keyboard was removed may still name its switches.
+        registers = {
+            key: register for key, register in self._ctx.state.aux.items()
+            if key in (aux_states or {})
+        }
         tremolo_states = tremolo_states or {}
         tremolos = {
             keyboard_id: self._ctx.host._tremolos.tremolo(keyboard_id)
@@ -72,6 +80,11 @@ class CombinationManager:
             for keyboard_id, tremolo in tremolos.items()
         }
         effective_tremolos = self._ctx.host._tremolos.effective_snapshot()
+        previous_registers = {
+            key: (register.enabled, register.crescendo_enabled)
+            for key, register in registers.items()
+        }
+        effective_aux = self._ctx.host._aux.effective_snapshot()
         request = self._ctx.host._request_change
         for voice_id, enabled in voice_states.items():
             voice = voices[voice_id]
@@ -103,12 +116,18 @@ class CombinationManager:
         for keyboard_id, enabled in tremolo_states.items():
             tremolos[keyboard_id].enabled = bool(enabled)
             tremolos[keyboard_id].crescendo_enabled = False
+        for key, register in registers.items():
+            register.enabled = bool(aux_states[key])
+            register.crescendo_enabled = False
         try:
             self._ctx.host.save()
         except Exception:
             for keyboard_id, (enabled, crescendo_enabled) in previous_tremolos.items():
                 tremolos[keyboard_id].enabled = enabled
                 tremolos[keyboard_id].crescendo_enabled = crescendo_enabled
+            for key, (enabled, crescendo_enabled) in previous_registers.items():
+                registers[key].enabled = enabled
+                registers[key].crescendo_enabled = crescendo_enabled
             for voice_id, (enabled, crescendo_enabled) in previous_voices.items():
                 voice = voices[voice_id]
                 voice.enabled = enabled
@@ -119,6 +138,7 @@ class CombinationManager:
                 coupler.crescendo_enabled = crescendo_enabled
             raise
         self._ctx.host._tremolos.announce_effective(effective_tremolos)
+        self._ctx.host._aux.announce_effective(effective_aux)
 
     def _give_way(
         self, voices: dict, couplers: dict, release_general: bool
@@ -186,6 +206,10 @@ class CombinationManager:
                 keyboard_id: tremolo.is_enabled
                 for keyboard_id, tremolo in self._ctx.state.tremolos.items()
             },
+            aux_states={
+                key: register.is_enabled
+                for key, register in self._ctx.state.aux.items()
+            },
             divisionals=dict(previous.divisionals) if previous else {},
         ), previous)
 
@@ -208,6 +232,8 @@ class CombinationManager:
                 for voice_id in keyboard.voice_ids or []
             },
             tremolo is not None and tremolo.is_enabled,
+            {key: self._ctx.state.aux[key].is_enabled
+             for key in self._accessory_keys(keyboard)},
         )
         self._store_preset(number, replace(preset, divisionals={
             **preset.divisionals, (keyboard_id, index): divisional,
@@ -228,8 +254,16 @@ class CombinationManager:
             for voice_id in keyboard.voice_ids or []
         }
         tremolos = {keyboard_id: divisional.tremolo}
-        self.set_combination_states(voices, {}, tremolos)
+        accessories = {
+            key: divisional.aux_states.get(key, False)
+            for key in self._accessory_keys(keyboard)
+        }
+        self.set_combination_states(voices, {}, tremolos, accessories)
         return voices, tremolos
+
+    def _accessory_keys(self, keyboard: Any) -> list[str]:
+        """The keyboard's accessories; its floating coupler is not divisional."""
+        return [key for key in keys_for([keyboard]) if key.startswith("acc:")]
 
     def _divisional_keyboard(self, keyboard_id: str, index: int) -> Any:
         if not 0 <= index < DIVISIONALS_PER_KEYBOARD:
@@ -422,9 +456,14 @@ class CombinationManager:
                 for item in slot.get("tremolo_states", [])
             }
             divisionals = _read_divisionals(slot.get("divisionals", []))
-            if voice_states or coupler_states or tremolo_states or divisionals:
+            aux_states = {
+                item["key"]: item["state"] for item in slot.get("aux_states", [])
+            }
+            if (voice_states or coupler_states or tremolo_states or divisionals
+                    or aux_states):
                 presets[slot["number"]] = CombinationPreset(
-                    voice_states, coupler_states, tremolo_states, divisionals
+                    voice_states, coupler_states, tremolo_states, divisionals,
+                    aux_states,
                 )
         return presets
 
@@ -488,6 +527,8 @@ class CombinationManager:
                         if tremolo_records
                         else {}
                     ),
+                    **_aux_records(
+                        "aux_states", preset.aux_states if preset else {}),
                     **_divisional_records(preset.divisionals if preset else {}),
                 }
             )
@@ -524,6 +565,10 @@ class CombinationManager:
                     else False
                 )
                 for keyboard in self._ctx.state.keyboards
+            },
+            aux_states={
+                key: preset is not None and preset.aux_states.get(key, False)
+                for key in self._ctx.state.aux
             },
         )
 

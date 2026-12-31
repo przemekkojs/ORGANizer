@@ -372,6 +372,37 @@ def general_pressed_on_device(w, o, mp, _t):
     )
 
 
+def _stop_general_cell(o):
+    return (_general(o).general_id, "aux", "stop:257")
+
+
+def aux_general_cell(w, o, mp, _t):
+    general_id, kind, key = _stop_general_cell(o)
+    w._set_general_route_state(general_id, kind, key, True)
+
+
+def aux_crescendo_cell(w, o, mp, _t):
+    w._set_crescendo_route(
+        o.state.crescendo_stages[0].stage_id,
+        "aux",
+        f"couple:{_keyboard(o).object_id}",
+        int(Qt.CheckState.Checked.value),
+    )
+
+
+def aux_toggle(w, o, mp, _t):
+    w._aux_toggled(f"acc:glocken:{_keyboard(o).object_id}", True)
+
+
+def aux_pressed_on_device(w, o, mp, _t):
+    w._assignment_message_received(
+        "great",
+        [0x90, 60, 127],
+        True,
+        [midi_control_id("aux", f"acc:glocken:{_keyboard(o).object_id}")],
+    )
+
+
 def change_engine_volume(w, o, mp, _t):
     w.engine_volume.setValue(w.engine_volume.value() // 2)
 
@@ -443,6 +474,11 @@ def import_configuration(w, o, mp, tmp_path):
 
 # (action, expected panels, why)
 CASES = [
+    (aux_toggle, set(), "hand toggle: the checkboxes sync themselves"),
+    (aux_general_cell, set(), "the matrix cell already shows it"),
+    (aux_crescendo_cell, set(), "the matrix cascades in place"),
+    (aux_pressed_on_device, {V},
+     "Registers section switches follow a device press"),
     (add_keyboard, {K} | REGISTER_VIEWS,
      "keyboard card; new coupler slots and voice section on Registers, "
      "Crescendo and Generals matrices"),
@@ -518,8 +554,9 @@ CASES = [
      "active General; Registers coupler 'General' boxes"),
     (change_engine_volume, set(),
      "Engine widgets change in place; no organ data changes"),
-    (change_engine_mode, {G, E, V},
-     "Generals availability depends on whether this app plays; the Engine "
+    (change_engine_mode, {CR, G, E, V},
+     "Generals availability and the section rows of both matrices depend "
+     "on whether this app plays; the Engine "
      "tab's selectable temperaments and status; Registers show the "
      "Sampler silent markers only in Sampler mode"),
     (change_temperament, set(),

@@ -151,11 +151,12 @@ class ChangeRequestManager:
     def flush_effective_changes(self, previous: tuple[dict, ...]) -> list[str]:
         """Send effective voice/coupler differences (model already updated).
 
-        ``previous`` is ``(voices, couplers[, tremolos])``. Tremolos are
-        model-only: their differences go to the tremolo listeners
-        (assignment feedback), with or without a requester."""
+        ``previous`` is ``(voices, couplers[, tremolos[, aux]])``. Tremolos
+        and the section's switches are model-only: their differences go to
+        their listeners (assignment feedback), with or without a requester."""
         previous_voices, previous_couplers, *rest = previous
         self._ctx.host._tremolos.announce_effective(rest[0] if rest else {})
+        self._ctx.host._aux.announce_effective(rest[1] if len(rest) > 1 else {})
         if self.requester is None:
             return []
         items: list[tuple[str, int, int | None]] = []

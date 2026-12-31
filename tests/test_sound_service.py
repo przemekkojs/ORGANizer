@@ -83,13 +83,21 @@ class FakeProcess:
 class FakeDriver:
     def __init__(self):
         self.listeners = []
+        self.unison_listeners = []
 
     def add_virtual_note_listener(self, listener):
-        self.listeners.append(listener)
+        return self._add(self.listeners, listener)
+
+    def add_unison_note_listener(self, listener):
+        return self._add(self.unison_listeners, listener)
+
+    @staticmethod
+    def _add(listeners, listener):
+        listeners.append(listener)
 
         def remove():
-            if listener in self.listeners:
-                self.listeners.remove(listener)
+            if listener in listeners:
+                listeners.remove(listener)
         return remove
 
 
@@ -157,6 +165,11 @@ class Setup:
 
 
 PRINCIPAL_PRESET = (("volume_db", 2.0),)  # sent because of the voice's name
+
+
+def _user_voices(sync):
+    """Without the section's fixed voices, which every FullSync carries."""
+    return tuple(v for v in sync.voices if v.voice_id < 256)
 
 
 @pytest.fixture
@@ -247,7 +260,7 @@ def test_ready_sends_one_full_sync(setup):
     syncs = setup.process.messages(FullSync)
     assert len(syncs) == 1
     sync = syncs[0]
-    assert sync.voices == (
+    assert _user_voices(sync) == (
         VoiceAdded(setup.v1.voice_id, "Principal", "principal", "8", synth=PRINCIPAL_PRESET),
         VoiceAdded(setup.v2.voice_id, "Quint", "flute", "2 2/3", synth=(("brightness", 0.42),)),
     )
@@ -905,7 +918,7 @@ def test_full_sync_carries_width_and_placement(setup):
     setup.run()
     assert wait_for(lambda: setup.process.messages(FullSync))
     sync = setup.process.messages(FullSync)[0]
-    assert [voice.width for voice in sync.voices] == [30, 0]
+    assert [voice.width for voice in _user_voices(sync)] == [30, 0]
     assert sync.placement == PlacementChanged((
         KeyboardPlacement(setup.great.object_id, "center", "middle", "middle", False),
         KeyboardPlacement(pedal.object_id, "center", "bottom", "middle", True)))

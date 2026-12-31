@@ -10,6 +10,7 @@ from organizer.services.organ_components.helpers import required_name
 from sound.spatial import MAX_WIDTH
 from organizer.models.synth_data import clean_correction, clean_overrides
 from organizer.models.synth_fit import NEUTRAL_PARAMS, VoiceFit, applied_overrides
+from sound.section import fixed
 
 
 class VoiceManager:
@@ -184,6 +185,8 @@ class VoiceManager:
         voice = self._voice(voice_id)
         if role is not None and role not in NOISE_ROLES:
             raise ValueError(f"noise role must be one of {NOISE_ROLES} or None")
+        if role is not None and fixed(voice_id) is not None:
+            raise ValueError("A Floating Division voice cannot be a noise.")
         if voice.noise_role == role:
             return
         if role is not None and voice.synthesized:
@@ -243,10 +246,10 @@ class VoiceManager:
         return True
 
     def _voice(self, voice_id: int) -> Voice:
-        try:
-            return self._ctx.state.voices[voice_id]
-        except KeyError as exc:
-            raise ValueError(f"Voice ID {voice_id} was not found") from exc
+        voice = self._ctx.state.voice(voice_id)
+        if voice is None:
+            raise ValueError(f"Voice ID {voice_id} was not found")
+        return voice
 
     def _remove_unreferenced_voices(self, voice_ids: list[int]) -> None:
         referenced = {
@@ -261,4 +264,5 @@ class VoiceManager:
                     preset.voice_states.pop(voice_id, None)
                     for divisional in preset.divisionals.values():
                         divisional.voice_states.pop(voice_id, None)
+        self._ctx.host._drop_removed_entries()
         self._ctx.host._sync_general_routes()

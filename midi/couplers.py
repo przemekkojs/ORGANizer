@@ -6,6 +6,7 @@ from midi.constants import (
     MIN_MIDI_NOTE,
     NOTE_OFF,
     NOTE_ON,
+    RESERVED_LOGICAL_CHANNELS,
     STATUS_CHANNEL_MASK,
     STATUS_COMMAND_MASK,
 )
@@ -49,8 +50,10 @@ def set_channel_couplers(
         driver._keyboard_couplers = None
         driver._edge_couplers = []
         pending = retarget_held_notes(driver)
+        driver._collect_unison()
     for message in pending:
         driver._send_keyboard_message(message)
+    driver._flush_unison()
 
 
 def set_keyboard_couplers(driver: Any, routes: Iterable[tuple]) -> None:
@@ -75,8 +78,10 @@ def set_keyboard_couplers(driver: Any, routes: Iterable[tuple]) -> None:
         driver._edge_couplers = list(dict.fromkeys(edges))
         driver._channel_couplers = None
         pending = retarget_held_notes(driver)
+        driver._collect_unison()
     for message in pending:
         driver._send_keyboard_message(message)
+    driver._flush_unison()
 
 
 def set_input_zones(driver: Any, zones: Iterable[InputZone]) -> None:
@@ -89,8 +94,10 @@ def set_input_zones(driver: Any, zones: Iterable[InputZone]) -> None:
             return
         driver._input_zones = grouped
         pending = retarget_held_notes(driver)
+        driver._collect_unison()
     for message in pending:
         driver._send_keyboard_message(message)
+    driver._flush_unison()
 
 
 def set_transpose(driver: Any, semitones: int) -> None:
@@ -105,8 +112,10 @@ def set_transpose(driver: Any, semitones: int) -> None:
             return
         driver._transpose = semitones
         pending = retarget_held_notes(driver)
+        driver._collect_unison()
     for message in pending:
         driver._send_keyboard_message(message)
+    driver._flush_unison()
 
 
 def _coupling(driver: Any) -> bool:
@@ -200,6 +209,37 @@ def _edge_outputs(
     ]
 
 
+def unison_notes(driver: Any) -> set[tuple[int, int]]:
+    """The (keyboard channel, note) pairs held keys play at unison: their own
+    (with couplers, only through the keyboard's own unison), and those of
+    unison and bass / melody couplers without an octave. Octave couplers add
+    nothing. The caller holds the lock."""
+    notes: set[tuple[int, int]] = set()
+    for key, press in driver._note_holds.presses():
+        notes.update(_unison_targets(driver, key).intersection(press.outputs))
+    return {n for n in notes if n[0] not in RESERVED_LOGICAL_CHANNELS}
+
+
+def _unison_targets(
+    driver: Any, key: tuple[str, int, int]
+) -> set[tuple[int, int]]:
+    targets: set[tuple[int, int]] = set()
+    for channel, note in _source_notes(driver, key):
+        if not _coupling(driver):
+            targets.add((channel, note))
+            continue
+        targets.update(
+            (output, note)
+            for output, source, shift in _channel_routes(driver)
+            if source == channel and shift == 0
+        )
+        targets.update(
+            output for output in _edge_outputs(driver, key, channel, note)
+            if output[1] == note
+        )
+    return targets
+
+
 def _note_message(
     output: tuple[int, int], command: int, velocity: int
 ) -> list[int]:
@@ -226,6 +266,7 @@ def couple_message(driver: Any, device_id: str, message: list[int]) -> list[list
         if driver._sostenuto:
             messages = sostenuto.before_press(
                 driver, [channel for channel, _ in _key_notes(driver, key)])
+            driver._collect_unison()  # a new group strikes the same note again
         started = driver._note_holds.press(
             key, velocity, _held_outputs(driver, key)
         )
@@ -247,6 +288,7 @@ def couple_message(driver: Any, device_id: str, message: list[int]) -> list[list
         messages.extend(_note_message(o, command, velocity) for o in stopped)
     if driver._edge_couplers:  # another key may now be the lowest / highest
         messages.extend(retarget_held_notes(driver))
+    driver._collect_unison()
     return messages
 
 
@@ -334,5 +376,7 @@ def set_coupling(
         driver._preferences[device_id][f"couple_{direction}"] = enabled
         driver._save_configuration()
         pending = [] if _coupling(driver) else retarget_held_notes(driver)
+        driver._collect_unison()
     for message in pending:
         driver._send_keyboard_message(message)
+    driver._flush_unison()

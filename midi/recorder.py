@@ -22,25 +22,37 @@ _DATA_BYTES = {0x80: 2, 0x90: 2, 0xA0: 2, 0xB0: 2, 0xC0: 1, 0xD0: 1, 0xE0: 2}
 MAX_FILE_BYTES = 16 * 1024 * 1024
 
 Event = tuple[float, list[int]]  # (seconds from the start, message)
+# Polyphonic pressure carries a take's unison notes (the Floating Division and
+# the accessories): value 127 on, 0 off. It is never sent out.
+UNISON_EVENT = 0xA0
 
 
-def _track_notes(sounding: dict[tuple[int, int], None], message: list[int]) -> None:
-    """Follow which keyboard notes are on. Notes on the reserved channels are
-    registers: they are states, never closed."""
+def _track_notes(
+    sounding: dict[tuple[int, int, int], None], message: list[int]
+) -> None:
+    """Follow which keyboard and unison notes are on. Notes on the reserved
+    channels are registers: they are states, never closed."""
     command = message[0] & STATUS_COMMAND_MASK
-    if command not in (NOTE_ON, NOTE_OFF):
+    if command == UNISON_EVENT:
+        if message[2] not in (0, 127):
+            return
+        kind, on = UNISON_EVENT, message[2] == 127
+    elif command in (NOTE_ON, NOTE_OFF):
+        kind, on = NOTE_ON, command == NOTE_ON and message[2] > 0
+    else:
         return
     channel = message[0] & STATUS_CHANNEL_MASK
     if channel + 1 in RESERVED_LOGICAL_CHANNELS:
         return
-    if command == NOTE_ON and message[2] > 0:
-        sounding[channel, message[1]] = None
+    if on:
+        sounding[kind, channel, message[1]] = None
     else:
-        sounding.pop((channel, message[1]), None)
+        sounding.pop((kind, channel, message[1]), None)
 
 
-def _note_offs(sounding: Iterable[tuple[int, int]]) -> list[list[int]]:
-    return [[NOTE_OFF | channel, note, 0] for channel, note in sounding]
+def _note_offs(sounding: Iterable[tuple[int, int, int]]) -> list[list[int]]:
+    return [[(NOTE_OFF if kind == NOTE_ON else kind) | channel, note, 0]
+            for kind, channel, note in sounding]
 
 
 class Recorder:
@@ -76,7 +88,7 @@ class Recorder:
     def events(self) -> list[Event]:
         """The take, with Note Offs for keys still down at its end."""
         events = list(self._events)
-        sounding: dict[tuple[int, int], None] = {}
+        sounding: dict[tuple[int, int, int], None] = {}
         for _, message in events:
             _track_notes(sounding, message)
         end = self._end if self._end is not None else self._clock() - self._start
@@ -203,7 +215,7 @@ class Player:
         self._events: list[Event] = []
         self._next = 0
         self._start = 0.0
-        self._sounding: dict[tuple[int, int], None] = {}
+        self._sounding: dict[tuple[int, int, int], None] = {}
 
     @property
     def playing(self) -> bool:

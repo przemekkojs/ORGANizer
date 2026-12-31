@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QPushButton,
 )
+from organizer.ui import aux_labels
 from organizer.ui.dialogs.busy_dialog import busy
 from organizer.ui.render_scope import Panel
 from organizer.ui.dialogs.messages import ask_text
@@ -289,12 +290,25 @@ class CrescendoPanel:
             for keyboard in self.organ_service.state.keyboards
         ]
 
+    def _matrix_aux_rows(self) -> dict:
+        """The section's rows of both matrices, and which cannot be heard."""
+        organ = self.organ_service
+        sections = aux_labels.matrix_sections(organ.state.keyboards)
+        return {
+            "aux": sections,
+            "unavailable_aux": {
+                key for _title, rows in sections for key, _label in rows
+                if not organ.aux_available(key)
+            },
+        }
+
     def _crescendo_state_snapshot(
         self,
     ) -> tuple[
-        dict[int, bool], dict[tuple[str, str, int], bool], dict[str, bool]
+        dict[int, bool], dict[tuple[str, str, int], bool], dict[str, bool],
+        dict[str, bool],
     ]:
-        """Effective voice, coupler and tremolo states before a
+        """Effective voice, coupler, tremolo and switch states before a
         Crescendo/General change, for ``_sync_crescendo_outputs``."""
         state = self.organ_service.state
         return (
@@ -307,16 +321,17 @@ class CrescendoPanel:
                 keyboard_id: tremolo.is_enabled
                 for keyboard_id, tremolo in state.tremolos.items()
             },
+            {key: register.is_enabled for key, register in state.aux.items()},
         )
 
     def _sync_crescendo_outputs(self, before: tuple[dict, ...]) -> None:
         """Send Crescendo/General-driven differences and sync the widgets
-        that show them. Voice rows and the Tremolo toggles show only the
-        user's own state, so only the coupler 'Crescendo'/'General' boxes
-        need syncing (tremolo toggles are re-read in case a recall moved
+        that show them. Voice rows and the Tremolo and section toggles show
+        only the user's own state, so only the coupler 'Crescendo'/'General'
+        boxes need syncing (the others are re-read in case a recall moved
         the hand register)."""
-        previous_voices, previous_couplers, *rest = before
-        previous_tremolos = rest[0] if rest else {}
+        previous_voices, previous_couplers, previous_tremolos, previous_aux = (
+            before)
         state = self.organ_service.state
         # Crescendo-driven differences are already in the model: request them
         # as derived changes (pending duplicates are skipped by the service;
@@ -327,6 +342,7 @@ class CrescendoPanel:
                     {key: bool(value) for key, value in previous_voices.items()},
                     {key: bool(value) for key, value in previous_couplers.items()},
                     {key: bool(value) for key, value in previous_tremolos.items()},
+                    {key: bool(value) for key, value in previous_aux.items()},
                 )
             )
         )
@@ -340,12 +356,20 @@ class CrescendoPanel:
                 and previous_tremolos[keyboard_id] != tremolo.is_enabled
                 for keyboard_id, tremolo in state.tremolos.items()
             )
+            or any(
+                key in previous_aux and previous_aux[key] != register.is_enabled
+                for key, register in state.aux.items()
+            )
         ):
             self._mark_combination_modified()
         sync_tremolo = getattr(self, "_sync_tremolo_toggles", None)
         if sync_tremolo is not None:
             for keyboard_id in state.tremolos:
                 sync_tremolo(keyboard_id)
+        sync_aux = getattr(self, "_sync_aux_toggles", None)
+        if sync_aux is not None:
+            for key in state.aux:
+                sync_aux(key)
         changed_couplers = [
             coupler
             for coupler in state.couplers

@@ -104,8 +104,12 @@ class CrescendoMatrix(QWidget):
         stages: list[CrescendoStage],
         *,
         tremolos: list[tuple[str, str]] = (),
+        aux: list[tuple[str, list[tuple[str, str]]]] = (),
+        unavailable_aux: set[str] = frozenset(),
     ) -> None:
-        """``tremolos``: (keyboard id, keyboard name) of each Tremolo row."""
+        """``tremolos``: (keyboard id, keyboard name) of each Tremolo row.
+        ``aux``: (section title, [(switch key, row label)]) of the Floating
+        Division and accessory rows."""
         self._clear_layout(self._matrix_row)
         self._columns = []
         self._empty = None
@@ -135,7 +139,7 @@ class CrescendoMatrix(QWidget):
         self._matrix_content = matrix_content
         self._grid = matrix_layout
         row_specs = self._row_specs(
-            sections, unassigned_voices, couplers, tremolos
+            sections, unassigned_voices, couplers, tremolos, aux
         )
         self._row_specs_cache = row_specs
         self._locked = {
@@ -154,13 +158,17 @@ class CrescendoMatrix(QWidget):
                 divider.setFixedHeight(self._SECTION_HEIGHT)
                 matrix_layout.addWidget(divider, row, 0)
             else:
-                unavailable = route_kind == "voice" and route_id in self._locked
+                unavailable = (
+                    route_kind == "voice" and route_id in self._locked
+                    or route_kind == "aux" and route_id in unavailable_aux)
                 route_label = QLabel(
                     f"{label} (Unavailable)" if unavailable else label)
                 apply_stripe(route_label, ordinal)
                 ordinal += 1
                 route_label.setFixedHeight(self._ROUTE_HEIGHT)
                 route_label.setToolTip(
+                    ("The built-in sound engine is off." if unavailable else label)
+                    if route_kind == "aux" else
                     f"{route_kind.capitalize()} routing identifier: {route_id}"
                     + (f"; {locked_voice_reason()}." if unavailable else "")
                 )
@@ -373,6 +381,7 @@ class CrescendoMatrix(QWidget):
                 "voice": stage.voice_actions,
                 "coupler": stage.coupler_actions,
                 "tremolo": stage.tremolo_actions,
+                "aux": stage.aux_actions,
             }[route_kind].get(route_id)
             checkbox = QCheckBox(parent)
             # Theme QSS centres the indicator in the fixed-size cell.
@@ -437,6 +446,7 @@ class CrescendoMatrix(QWidget):
         unassigned_voices: list[Voice],
         couplers: list[tuple[Coupler, str]],
         tremolos: list[tuple[str, str]] = (),
+        aux: list[tuple[str, list[tuple[str, str]]]] = (),
     ) -> list[RowSpec]:
         specs = []
         for section_name, voices in sections:
@@ -463,6 +473,9 @@ class CrescendoMatrix(QWidget):
                 ("route", label, "tremolo", keyboard_id)
                 for keyboard_id, label in tremolos
             )
+        for title, rows in aux:
+            specs.append(("section", title, None, None))
+            specs.extend(("route", label, "aux", key) for key, label in rows)
         return specs
 
     def _clear_layout(self, layout: QHBoxLayout) -> None:

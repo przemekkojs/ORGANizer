@@ -11,6 +11,7 @@ from organizer.models import MAX_COMBINATIONS, OrganState, midi_control_id
 from organizer.models.engine_options import default_new_mode
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import stable_endpoint_id, required_name, string, optional_string
+from organizer.services.organ_components.pruning import prune_slots, prune_stages
 
 # Keep the original logger name so log records are unchanged.
 logger = logging.getLogger("organizer.services.organ_service")
@@ -187,58 +188,37 @@ class ProfileManager:
         self._ctx.host.flush()
         data = self._ctx.profile_store.load_profile(profile_id)
         state_data = dict(data["state"])
-        slots = data["slots"]
-        presets = self._ctx.host._combination_presets_from_slots(slots)
         config_data = data["crescendo_configs"]
         for config in config_data:
             OrganState.from_dict({"crescendo_stages": config["stages"]})
+        state_data.pop("combination_presets", None)
+        state_data["crescendo_stages"] = []
+        known = OrganState.from_dict(state_data)
+        # Profiles saved before removals cleaned every set and configuration
+        # still name what is gone: drop those entries instead of refusing.
+        voice_ids = set(known.voices)
+        coupler_keys = {item.key for item in known.couplers}
+        for config in data["combination_configs"]:
+            config["slots"] = prune_slots(config["slots"], voice_ids, coupler_keys)
+        for config in config_data:
+            config["stages"] = prune_stages(
+                config["stages"], voice_ids, coupler_keys
+            )
         active_config = next(
             item
             for item in config_data
             if item["config_id"] == data["active_crescendo_id"]
         )
-        state_data.pop("combination_presets", None)
+        active_set = next(
+            item
+            for item in data["combination_configs"]
+            if item["config_id"] == data["active_combination_id"]
+        )
         state_data["crescendo_stages"] = active_config["stages"]
         loaded_state = OrganState.from_dict(state_data)
-        loaded_state.combination_presets = presets
-        known_voice_ids = set(loaded_state.voices)
-        known_coupler_keys = {item.key for item in loaded_state.couplers}
-        for number, preset in loaded_state.combination_presets.items():
-            if not set(preset.voice_states).union(
-                *(item.voice_states for item in preset.divisionals.values())
-            ) <= known_voice_ids:
-                raise ValueError(
-                    f"Combination {number} references an unknown voice"
-                )
-            if not set(preset.coupler_states) <= known_coupler_keys:
-                raise ValueError(
-                    f"Combination {number} references an unknown coupler"
-                )
-        for config in data["combination_configs"]:
-            config_presets = self._ctx.host._combination_presets_from_slots(config["slots"])
-            if any(
-                not set(preset.voice_states) <= known_voice_ids
-                or not set(preset.coupler_states) <= known_coupler_keys
-                for preset in config_presets.values()
-            ):
-                raise ValueError(
-                    f"Combination set '{config['name']}' references an unknown voice or coupler"
-                )
-        for config in config_data:
-            config_state = OrganState.from_dict(
-                {"crescendo_stages": config["stages"]}
-            )
-            for stage in config_state.crescendo_stages:
-                if not set(stage.voice_actions) <= known_voice_ids:
-                    raise ValueError(
-                        f"Crescendo configuration '{config['name']}' "
-                        "references an unknown voice"
-                    )
-                if not set(stage.coupler_actions) <= known_coupler_keys:
-                    raise ValueError(
-                        f"Crescendo configuration '{config['name']}' "
-                        "references an unknown coupler"
-                    )
+        loaded_state.combination_presets = (
+            self._ctx.host._combination_presets_from_slots(active_set["slots"])
+        )
         loaded_device_infos = self._read_device_infos(data["midi_devices"])
         self._ctx.profile_store.set_last_used_profile(profile_id)
 
@@ -258,6 +238,24 @@ class ProfileManager:
         self._ctx.active_crescendo_id = data["active_crescendo_id"]
         self._ctx.host._profile_storage_errors = []
         self._ctx.host._startup_profile_error = None
+
+    def drop_removed_entries(self) -> None:
+        """After a removal: no set or configuration keeps naming the removed
+        voices and couplers, the inactive ones included."""
+        state = self._ctx.state
+        voice_ids = set(state.voices)
+        coupler_keys = {item.key for item in state.couplers}
+        for preset in state.combination_presets.values():
+            for key in set(preset.coupler_states) - coupler_keys:
+                del preset.coupler_states[key]
+        self._ctx.host._combination_configs = [
+            {**item, "slots": prune_slots(item["slots"], voice_ids, coupler_keys)}
+            for item in self._ctx.host._combination_configs
+        ]
+        self._ctx.host._crescendo_configs = [
+            {**item, "stages": prune_stages(item["stages"], voice_ids, coupler_keys)}
+            for item in self._ctx.host._crescendo_configs
+        ]
 
     def rename_profile(self, profile_id: str, name: str) -> None:
         name = required_name(name)

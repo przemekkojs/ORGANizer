@@ -8,6 +8,7 @@ pub mod engine;
 pub mod handles;
 pub mod limiter;
 pub mod params;
+pub mod pcm;
 pub mod pool;
 pub mod reverb;
 #[cfg(feature = "sampler")]
@@ -38,6 +39,9 @@ mod py;
 pub const MAX_POLYPHONY: u32 = compiled_limit(option_env!("ORGAN_MAX_POLYPHONY"), 16384);
 /// Most voices that can hold sources at once (`ORGAN_MAX_VOICES`).
 pub const MAX_VOICES: u32 = compiled_limit(option_env!("ORGAN_MAX_VOICES"), 256);
+/// Voice numbers of the fixed voices (`sound/section.py`): they hold no place
+/// under `MAX_VOICES`. They end with the parameter blocks.
+pub const FIXED_VOICES: std::ops::Range<u32> = 256..params::MAX_PARAM_BLOCKS as u32;
 /// Slots in the pool: room for `MAX_POLYPHONY` plus as many fading stolen ones.
 pub const SLOT_CAPACITY: usize = 32768;
 /// Entries in the `handle -> slot` map (a power of two, twice `SLOT_CAPACITY`).

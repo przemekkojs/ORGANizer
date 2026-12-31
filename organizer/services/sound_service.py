@@ -43,6 +43,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from voicelib.library import default_library_root
 from voicelib.reverbs import ReverbLibrary
 
+from organizer.models.aux_registers import accessory_key, couple_key, stop_key
 from organizer.models.engine_options import effective_engine_mode, read_temperament, read_tuning_a4
 from organizer.models.synth_fit import applied_overrides
 import edition
@@ -74,10 +75,15 @@ from sound.protocol import (
     VoiceChanged,
     VoiceRemoved,
     VoiceSample,
+    Feed,
+    SectionChanged,
+    SectionEntry,
+    UnisonNote,
     RecordStart,
     RecordStatus,
     RecordStop,
 )
+from sound.section import ACCESSORIES, STOPS, feed_range, fixed
 from sound.reverb.bank import KIND_LIBRARY, LIBRARY_PREFIX, ReverbEntry, builtin_entries
 from sound.settings import DRIVER_SHARED, DRIVER_WASAPI_EXCLUSIVE, SoundSettings, SoundSettingsStore, default_settings_path
 
@@ -287,11 +293,15 @@ class SoundService(QObject):
         self._sent_reverb: ReverbChanged | None = None
         self._sent_modulation: ModulationChanged | None = None
         self._sent_placement: PlacementChanged | None = None
+        self._sent_section: tuple[SectionEntry, ...] | None = None
         self._timer = QTimer(self)
         self._timer.setInterval(POLL_INTERVAL_MS)
         self._timer.timeout.connect(self.poll)
         self._remove_listener = midi_service.driver.add_virtual_note_listener(
             self._on_note)
+        add_unison = getattr(midi_service.driver, "add_unison_note_listener", None)
+        self._remove_unison_listener = (
+            add_unison(self._on_unison_note) if add_unison is not None else None)
         applied = getattr(midi_service, "control_state_changed", None)
         if applied is not None:
             applied.connect(lambda *_args: self.sync_drawn())
@@ -302,6 +312,10 @@ class SoundService(QObject):
         self._remove_tremolo_listener = (
             add_tremolo(lambda _control_id: self.sync_modulation())
             if add_tremolo is not None else None)
+        add_aux = getattr(organ_service, "add_aux_listener", None)
+        self._remove_aux_listener = (
+            add_aux(lambda _key: self.sync_section())
+            if add_aux is not None else None)
 
     @staticmethod
     def default_store_path(organ_service) -> Path:
@@ -424,6 +438,9 @@ class SoundService(QObject):
         self._remove_listener()
         if self._remove_tremolo_listener is not None:
             self._remove_tremolo_listener()
+        for remove in (self._remove_unison_listener, self._remove_aux_listener):
+            if remove is not None:
+                remove()
         self.stop()
 
     def apply_settings(self, settings: SoundSettings) -> None:
@@ -467,6 +484,7 @@ class SoundService(QObject):
         self._sent_reverb = None
         self._sent_modulation = None
         self._sent_placement = None
+        self._sent_section = None
         self._sent_sampler_config = None
         self._clear_sampler_status()
         if session is not None:
@@ -571,6 +589,7 @@ class SoundService(QObject):
         elif isinstance(msg, SamplerStatus):
             self._silence = dict(msg.voices)
             self._sampler_memory = (int(msg.loaded_bytes), bool(msg.locked), msg.lock_warning)
+            self._set_silent(self._silence)
             self.sampler_status_changed.emit()
         elif isinstance(msg, Stats) and self._status == RUNNING:
             self._set_limiter(bool(msg.limiter_active))
@@ -594,6 +613,12 @@ class SoundService(QObject):
         if target is not None:
             target.put(NoteEvent(channel, note, on))
 
+    def _on_unison_note(self, channel: int, note: int, on: bool) -> None:
+        """As ``_on_note``: what plays the Floating Division and accessories."""
+        target = self._note_queue
+        if target is not None:
+            target.put(UnisonNote(channel, note, on))
+
     def _snapshot(self):
         state = self._organ.state
         voices = {
@@ -606,7 +631,47 @@ class SoundService(QObject):
              tuple(i for i in keyboard.voice_ids or [] if i in voices))
             for keyboard in state.keyboards
         ))
+        voices.update(self._fixed_voices())
         return voices, keyboards
+
+    def _fixed_voices(self) -> dict[int, VoiceAdded]:
+        """The section's voices. A floating stop without a sample is
+        synthesized in both modes; an accessory only outside Sampler mode."""
+        sampler = self.engine_mode == "sampler"
+        messages = {}
+        for voice_id, voice in self._organ.state.fixed_voices.items():
+            message = _voice_message(VoiceAdded, voice)
+            synthesized = voice.synthesized or (
+                voice.sample is None
+                and (not sampler or fixed(voice_id).kind == "reed"))
+            messages[voice_id] = replace(
+                message, synthesized=synthesized,
+                percussion=voice.percussion if sampler else None)
+        return messages
+
+    def _section(self) -> tuple[SectionEntry, ...]:
+        """The switched-on fixed voices and the keys that play each."""
+        state = self._organ.state
+
+        def on(key: str) -> bool:
+            register = state.aux.get(key)
+            return register is not None and register.is_enabled
+
+        feeds: dict[int, list[Feed]] = {}
+        for stop in STOPS:
+            if on(stop_key(stop.voice_id)):
+                feeds[stop.voice_id] = [
+                    Feed(int(keyboard.channel)) for keyboard in state.keyboards
+                    if on(couple_key(keyboard.object_id))]
+        for item in ACCESSORIES:
+            feeds[item.voice_id] = [
+                Feed(int(keyboard.channel),
+                     *feed_range(item, keyboard.keyboard_type == "Pedal"))
+                for keyboard in state.keyboards
+                if on(accessory_key(item.key, keyboard.object_id))]
+        return tuple(
+            SectionEntry(voice_id, tuple(dict.fromkeys(items)))
+            for voice_id, items in feeds.items() if items)
 
     def _drawn(self) -> DrawnState:
         return DrawnState(frozenset(
@@ -675,9 +740,12 @@ class SoundService(QObject):
         voices, keyboards = self._snapshot()
         drawn, tuning, modulation = self._drawn(), self._tuning(), self._modulation()
         reverb, placement = self._reverb(), self._placement()
+        section = self._section()
         self._send(FullSync(voices=tuple(voices.values()), keyboards=keyboards,
                             drawn=drawn, tuning=tuning, modulation=modulation,
-                            mode=self.engine_mode, reverb=reverb, placement=placement))
+                            mode=self.engine_mode, reverb=reverb, placement=placement,
+                            section=section))
+        self._sent_section = section
         self._sent_voices, self._sent_keyboards, self._sent_drawn = voices, keyboards, drawn
         self._sent_tuning, self._sent_modulation = tuning, modulation
         self._sent_reverb = reverb
@@ -701,7 +769,8 @@ class SoundService(QObject):
                                         synth=added.synth, sample=added.sample,
                                         width=added.width, correction=added.correction,
                                         noise_role=added.noise_role,
-                                        synthesized=added.synthesized))
+                                        synthesized=added.synthesized,
+                                        percussion=added.percussion))
         self._sent_voices = voices
         if keyboards != self._sent_keyboards:
             self._send(keyboards)
@@ -711,8 +780,15 @@ class SoundService(QObject):
         had = bool(self._silence) or self._sampler_memory != (0, True, None)
         self._silence = {}
         self._sampler_memory = (0, True, None)
+        self._set_silent({})
         if had:
             self.sampler_status_changed.emit()
+
+    def _set_silent(self, silence: dict[int, str]) -> None:
+        """Tell the model which accessories have nothing to play."""
+        self._organ.set_silent_accessories(
+            voice_id for voice_id, reason in silence.items()
+            if fixed(voice_id) is not None and reason not in ("loading", "partial"))
 
     def sync_sampler_config(self) -> None:
         """Send ``SamplerConfig`` when the library, bits or RAM limit changed
@@ -738,10 +814,12 @@ class SoundService(QObject):
         """Why a voice cannot sound in Sampler mode, else ``None``."""
         if self.engine_mode != "sampler":
             return None
-        voice = self._organ.state.voices.get(voice_id)
-        if voice is not None and voice.synthesized:
+        voice = self._organ.state.voice(voice_id)
+        item = fixed(voice_id)
+        if voice is not None and (voice.synthesized or (
+                voice.sample is None and item is not None and item.kind == "reed")):
             return None if edition.SYNTH else "no-synth"
-        if voice is not None and voice.sample is None:
+        if voice is not None and voice.sample is None and voice.percussion is None:
             return "no-sample"
         return self._silence.get(voice_id)
 
@@ -794,6 +872,15 @@ class SoundService(QObject):
             self._send(placement)
             self._sent_placement = placement
 
+    def sync_section(self) -> None:
+        """Send ``SectionChanged`` if a switch or a coupled keyboard changed."""
+        if not self._ready:
+            return
+        section = self._section()
+        if section != self._sent_section:
+            self._send(SectionChanged(section))
+            self._sent_section = section
+
     def sync(self) -> None:
         self.sync_structure()
         self.sync_drawn()
@@ -801,6 +888,7 @@ class SoundService(QObject):
         self.sync_reverb()
         self.sync_modulation()
         self.sync_placement()
+        self.sync_section()
 
     def release_all(self) -> None:
         """Release every sounding pipe (MIDI input stopped or was lost, so

@@ -76,5 +76,7 @@ def set_sostenuto(driver: Any, channels: Iterable[int]) -> None:
         pending = [note_off(o) for o in release_holds(driver, removed)]
         if pending and driver._edge_couplers:
             pending.extend(retarget_held_notes(driver))
+        driver._collect_unison()
     for message in pending:
         driver._send_keyboard_message(message)
+    driver._flush_unison()

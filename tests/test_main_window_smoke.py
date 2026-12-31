@@ -48,7 +48,8 @@ def test_main_window_renders_populated_state(tmp_path):
         assert window.tab_widget.count() == 10  # incl. Engine and About
         for voice in voices:
             assert voice.voice_id in window._voice_toggles
-        assert window.voices_body.count() == 3  # General canceler row + 2 keyboards
+        # General canceler row + 2 keyboards + Floating Division
+        assert window.voices_body.count() == 4
         assert window.keyboard_body.count() >= 2
         assert window.findChildren(QCheckBox)
         # Second render must be idempotent.

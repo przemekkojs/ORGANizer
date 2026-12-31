@@ -37,6 +37,7 @@ class ConsolePanel:
     _console_coupler_toggles = _ViewAttribute()
     _console_canceler_toggles = _ViewAttribute()
     _console_tremolo_toggles = _ViewAttribute()
+    _console_aux_toggles = _ViewAttribute()
     _console_voice_grids = _ViewAttribute()
     _console_coupler_blocks = _ViewAttribute()
     _console_group_counts = _ViewAttribute()
