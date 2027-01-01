@@ -1,5 +1,6 @@
-\manualchapter{Installation}{ORGANizer is distributed as a ZIP archive. There is no installer, and Python or Rust are not needed.}
+\manualchapter{Installation}{ORGANizer is distributed as an archive for each system. There is no installer, and Python or Rust are not needed.}
 \section{Installing ORGANizer}
+The steps below are for Windows on an Intel or AMD processor; other systems are described in section~\ref{sec:other-systems}.
 \begin{steps}
 \item Open \url{https://github.com/przemekkojs/ORGANizer/releases} and download \file{ORGANizer-\manualversion-full-win64.zip}.
 \item Unpack it into a folder of your choice.
@@ -11,6 +12,25 @@ The application is not yet code-signed. Windows may therefore report it as comin
 \end{warning}
 
 Your settings, profiles and sample library are kept outside the program folder, see chapter~\ref{ch:data}.
+
+\section{Other systems}
+\label{sec:other-systems}
+The releases page also has the packages below. Windows on Intel and AMD is the main system; the others are new and wait for testers. On macOS and Linux only the built-in engine plays: connecting Hauptwerk or another program is not supported there.
+
+\begin{manualtable}{Packages of other systems}{KY}{System & File}
+Windows on ARM & \file{ORGANizer-\manualversion-full-win-arm64.zip}\\\rowrule
+macOS, Apple Silicon & \file{ORGANizer-\manualversion-full-macos-arm64.tar.gz}\\\rowrule
+Linux, Intel or AMD & \file{ORGANizer-\manualversion-full-linux-x86\_64.tar.gz}\\\rowrule
+Raspberry Pi 4 or 5, 64-bit & \file{ORGANizer-\manualversion-full-linux-aarch64.tar.gz}\\
+\end{manualtable}
+
+\textbf{Windows on ARM:} unpack and run \file{ORGANizer.exe}, as above.
+
+\textbf{macOS:} unpack and open \file{ORGANizer.app}. The application is not signed by Apple, so the first start is refused: close that window, open \ui{System Settings}, \ui{Privacy \& Security}, and choose \ui{Open Anyway}.
+
+\textbf{Linux and Raspberry Pi OS:} Debian 12 or newer, or a distribution of that age. Unpack with \file{tar -xzf} and run \file{ORGANizer/ORGANizer}. If it does not start, install the libraries it uses:
+
+\file{sudo apt install libasound2 libegl1 libgl1 libfontconfig1 libdbus-1-3 libglib2.0-0 libxkbcommon0}
 
 \section{Virtual MIDI ports}
 \label{sec:loopmidi}
