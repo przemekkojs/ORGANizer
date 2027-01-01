@@ -7,7 +7,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import (  # noqa: E402
+from PySide6.QtWidgets import (
+    QCheckBox,  # noqa: E402
     QApplication,
     QComboBox,
     QDoubleSpinBox,
@@ -25,6 +26,7 @@ from organizer.ui.dialogs.engine_startup_dialog import EngineStartupDialog  # no
 from organizer.ui.main_window import MainWindow  # noqa: E402
 from organizer.ui.render_scope import PANEL_TAB_KEYS, Panel  # noqa: E402
 from sound import devices  # noqa: E402
+from sound.protocol import Analysis
 from sound.settings import SoundSettings, SoundSettingsStore  # noqa: E402
 from tests.fakes import FakeRtMidi  # noqa: E402
 from tests.qt_support import dispose_window  # noqa: E402
@@ -122,7 +124,7 @@ def test_widgets_have_object_names(env):
     polyphony = _w(window, QSpinBox, "engine-polyphony")
     assert (polyphony.minimum(), polyphony.maximum()) == (8, 16384)
     volume = _w(window, QSlider, "engine-volume")
-    assert (volume.minimum(), volume.maximum()) == (0, 100)
+    assert (volume.minimum(), volume.maximum()) == (-120, 0)
     _w(window, QLabel, "engine-status")
     _w(window, QLabel, "engine-stats")
 
@@ -133,7 +135,7 @@ def test_widgets_reflect_loaded_settings(loaded):
     assert _w(window, QSpinBox, "engine-buffer").value() == 1024
     assert _w(window, QComboBox, "engine-rate").currentData() == 96000
     assert _w(window, QSpinBox, "engine-polyphony").value() == 128
-    assert _w(window, QSlider, "engine-volume").value() == 50
+    assert _w(window, QSlider, "engine-volume").value() == -12  # 0.5
 
 
 def test_bare_saved_device_shows_as_first_host_api_match(loaded, monkeypatch):
@@ -165,8 +167,8 @@ def test_widget_changes_apply_settings(env, monkeypatch):
     assert calls[-1].sample_rate == 44100
     _w(window, QSpinBox, "engine-polyphony").setValue(64)
     assert calls[-1].max_polyphony == 64
-    _w(window, QSlider, "engine-volume").setValue(25)
-    assert calls[-1].master_volume == pytest.approx(0.25)
+    _w(window, QSlider, "engine-volume").setValue(-24)
+    assert calls[-1].master_volume == pytest.approx(10 ** -0.6)
     device = _w(window, QComboBox, "engine-device")
     device.setCurrentIndex(device.findText("Speakers"))
     window._engine_flush()
@@ -206,7 +208,7 @@ def test_non_restart_changes_apply_immediately(env, monkeypatch):
     calls = _spy(window, monkeypatch)
     _w(window, QSpinBox, "engine-polyphony").stepUp()
     assert calls[-1].max_polyphony == 2049
-    _w(window, QSlider, "engine-volume").setValue(10)
+    _w(window, QSlider, "engine-volume").setValue(-40)
     assert calls[-1].master_volume == pytest.approx(0.1)
 
 
@@ -777,3 +779,108 @@ def test_library_reverbs_appear_in_the_dropdown(env, tmp_path):
     window.organ_service.set_reverb("library:cellar", 100, 35)
     window._refresh(Panel.ENGINE)
     assert combo.currentData() == "library:cellar"
+
+
+def test_pedal_slider_previews_while_dragged_and_saves_on_release(env, monkeypatch):
+    window, _ = env
+    _show_engine(window)
+    saved = _spy(window, monkeypatch)
+    previewed = []
+    monkeypatch.setattr(window.sound_service, "preview_settings", previewed.append)
+    slider = _w(window, QSlider, "engine-pedal-volume")
+    assert (slider.minimum(), slider.maximum(), slider.value()) == (-24, 24, 0)
+    slider.setSliderDown(True)
+    slider.setValue(-12)
+    assert saved == [] and previewed[-1].pedal_volume_db == -6.0
+    assert _w(window, QLabel, "engine-pedal-volume-value").text() == "-6.0 dB"
+    slider.setSliderDown(False)          # emits sliderReleased
+    assert [s.pedal_volume_db for s in saved] == [-6.0]
+
+
+def test_high_notes_slider_applies_on_release(env, monkeypatch):
+    window, _ = env
+    _show_engine(window)
+    saved = _spy(window, monkeypatch)
+    previewed = []
+    monkeypatch.setattr(window.sound_service, "preview_settings", previewed.append)
+    slider = _w(window, QSlider, "engine-high-notes")
+    assert (slider.minimum(), slider.maximum(), slider.value()) == (0, 60, 20)
+    slider.setSliderDown(True)
+    slider.setValue(35)
+    assert saved == [] and previewed == []
+    slider.setSliderDown(False)
+    assert [s.high_note_db for s in saved] == [3.5]
+
+
+def test_treble_sliders_preview_and_save_on_release(env, monkeypatch):
+    window, _ = env
+    _show_engine(window)
+    saved = _spy(window, monkeypatch)
+    previewed = []
+    monkeypatch.setattr(window.sound_service, "preview_settings", previewed.append)
+    hz = _w(window, QSlider, "engine-treble-hz")
+    cut = _w(window, QSlider, "engine-treble-cut")
+    assert (hz.minimum(), hz.maximum(), cut.minimum(), cut.maximum()) == (0, 100, 0, 36)
+    cut.setSliderDown(True)
+    cut.setValue(18)
+    assert saved == [] and previewed[-1].treble_cut_db == 9.0
+    cut.setSliderDown(False)
+    hz.setSliderDown(True)
+    hz.setValue(100)
+    assert previewed[-1].treble_hz == 10000
+    hz.setSliderDown(False)
+    assert (saved[-1].treble_cut_db, saved[-1].treble_hz) == (9.0, 10000)
+
+
+def _watches(window, monkeypatch):
+    sent = []
+    real = window.sound_service.watch_analysis
+    monkeypatch.setattr(window.sound_service, "watch_analysis",
+                        lambda on, wet: (sent.append((on, wet)), real(on, wet)))
+    return sent
+
+
+def test_analysis_is_watched_only_while_the_tab_is_visible(env, monkeypatch):
+    window, _ = env
+    window.show()
+    sent = _watches(window, monkeypatch)
+    _show_engine(window)
+    assert sent[-1] == (True, False)
+    _w(window, QCheckBox, "engine-spectrum-wet").setChecked(True)
+    assert sent[-1] == (True, True)
+    window.tab_widget.setCurrentIndex(0)
+    assert sent[-1] == (False, True)
+
+
+def test_analysis_reaches_the_view_and_the_meter(env):
+    window, _ = env
+    window.show()
+    _show_engine(window)
+    window.sound_service.analysis.emit(Analysis((-20.0,) * 96, (), 0.5, 1.0))
+    assert window.engine_spectrum.lines() == ("dry",)
+    assert window.engine_meter.levels()[1] == 0.0
+    window.sound_service.status_changed.emit("off")
+    assert window.engine_spectrum.lines() == ()
+    assert window.engine_meter.levels() == (-60.0, -60.0)
+
+
+def test_filter_curve_follows_the_sliders(env):
+    window, _ = env
+    _show_engine(window)
+    _w(window, QSlider, "engine-treble-cut").setValue(36)
+    assert window.engine_spectrum.curve()[-1] < -12
+    _w(window, QSlider, "engine-treble-cut").setValue(0)
+    assert set(window.engine_spectrum.curve()) == {0.0}
+
+
+def test_master_slider_is_in_decibels(env, monkeypatch):
+    window, _ = env
+    saved = _spy(window, monkeypatch)
+    _show_engine(window)
+    volume = _w(window, QSlider, "engine-volume")
+    assert (volume.minimum(), volume.maximum(), volume.value()) == (-120, 0, -4)  # 0.8
+    assert window.engine_volume_label.text() == "-2.0 dB"
+    assert all(s.master_volume == 0.8 for s in saved)
+    volume.setValue(-120)
+    assert saved[-1].master_volume == 0.0
+    assert window.engine_volume_label.text() == "Mute"

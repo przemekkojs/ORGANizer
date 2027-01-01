@@ -48,7 +48,14 @@ class VoicesPanel:
             self.voices_body.addWidget(QLabel("Add a keyboard to configure voices."))
             return
         voice_limit_reached = len(self.organ_service.state.voices) >= edition.MAX_VOICES
-        self.voices_body.addWidget(self._canceler_row("general", "General"))
+        general = self._canceler_row("general", "General")
+        self.voices_body.addWidget(general)
+        auto_width = QPushButton("Auto width")
+        auto_width.setObjectName("voices-auto-width")
+        auto_width.setToolTip(
+            "Set every Width slider from the stop's footage and family.")
+        auto_width.clicked.connect(lambda _checked=False: self._auto_width())
+        general.layout().addWidget(auto_width)     # after the stretch: at the right
         for keyboard in self.organ_service.state.keyboards:
             group = QGroupBox(keyboard.name)
             group.setObjectName(f"voices-group-{keyboard.object_id}")
@@ -500,6 +507,10 @@ class VoicesPanel:
         layout.addWidget(QLabel("Width"))
         layout.addWidget(slider)
         layout.addWidget(value)
+
+    def _auto_width(self) -> None:
+        if self._perform(self.organ_service.auto_width):
+            self._refresh(Panel.VOICES)
 
     def _width_changed(self, voice_id: int, width: int) -> None:
         if not self._perform(

@@ -78,6 +78,9 @@ class RecordingMixer:
     def set_master(self, value: float) -> None:
         self.master = value
 
+    def set_treble(self, hz: float, cut_db: float) -> None:
+        self.treble = (hz, cut_db)
+
     def set_reverb(self, left, right) -> None:
         self.calls.append(("set_reverb", len(left), len(right)))
 
@@ -169,6 +172,13 @@ class FakeNativeEngine:
         self._sources.add(source_id)
         return source_id
 
+    def set_tap(self, on: bool) -> None:
+        self._record("set_tap", on)
+
+    def read_tap(self, out) -> int:
+        out[:256] = 0.0
+        return 256
+
     def set_param_block(self, block: int, values, glide: bool = True) -> None:
         self._record("set_param_block", block, tuple(float(v) for v in values), glide)
 
@@ -224,6 +234,9 @@ class FakeNativeEngine:
 
     def set_master(self, value: float) -> None:
         self._record("set_master", value)
+
+    def set_treble(self, hz: float, cut_db: float) -> None:
+        self._record("set_treble", hz, cut_db)
 
     def set_max_polyphony(self, n: int) -> None:
         self._record("set_max_polyphony", n)

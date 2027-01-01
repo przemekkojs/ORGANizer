@@ -49,6 +49,8 @@ from organizer.models.synth_fit import applied_overrides
 import edition
 from sound.protocol import (
     STREAM_STOPPED,
+    Analysis,
+    AnalysisWatch,
     AudioConfigChanged,
     DrawnState,
     Failed,
@@ -168,6 +170,13 @@ class _SpawnedProcess:
                 pass
 
 
+def _settings_message(settings: SoundSettings) -> SettingsChanged:
+    return SettingsChanged(
+        int(settings.sample_rate), int(_capped(settings).max_polyphony),
+        float(settings.master_volume), float(settings.pedal_volume_db),
+        float(settings.high_note_db), int(settings.treble_hz), float(settings.treble_cut_db))
+
+
 class _Session:
     """One engine process plus its sender thread."""
 
@@ -250,6 +259,7 @@ class SoundService(QObject):
     driver_fallback = Signal(str)
     limiter_changed = Signal(bool)
     level_changed = Signal(float)
+    analysis = Signal(object)       # sound.protocol.Analysis, while watched
     load_progress = Signal(object)  # LoadProgress
     load_finished = Signal(object)  # LoadFinished
     sampler_status_changed = Signal()
@@ -282,6 +292,7 @@ class SoundService(QObject):
         self._ready = False  # the engine process sent Ready
         self._stream_open = False  # its last StreamStatus
         self._limiter_active = False
+        self._watch = (False, False)    # analysis on, reverb line
         self._active_pipes = 0
         self._level = 0.0
         self._shut_down = False
@@ -465,11 +476,18 @@ class SoundService(QObject):
             self._send_audio_config()
         if new.sample_bits != old.sample_bits:
             self.sync_sampler_config()
-        if ((new.sample_rate, new.max_polyphony, new.master_volume)
-                != (old.sample_rate, old.max_polyphony, old.master_volume)):
-            self._send(SettingsChanged(int(new.sample_rate),
-                                       int(_capped(new).max_polyphony),
-                                       float(new.master_volume)))
+        if _settings_message(new) != _settings_message(old):
+            self._send(_settings_message(new))
+
+    def watch_analysis(self, on: bool, wet: bool) -> None:
+        """Ask for the spectrum and peaks; remembered over engine restarts."""
+        self._watch = (bool(on), bool(wet))
+        if self._ready:
+            self._send(AnalysisWatch(*self._watch))
+
+    def preview_settings(self, settings: SoundSettings) -> None:
+        """Let the engine hear a value still being dragged; nothing is saved."""
+        self._send(_settings_message(settings))
 
     def _teardown(self, graceful: bool) -> None:
         session, self._session = self._session, None
@@ -580,8 +598,13 @@ class SoundService(QObject):
             if self._stream_open:
                 self._set_status(RUNNING)
             self.sync_registry()
+            if self._watch[0]:
+                self._send(AnalysisWatch(*self._watch))
             if self._session is not None:
                 self._note_queue = self._session.queue
+        elif isinstance(msg, Analysis):
+            if self._watch[0]:
+                self.analysis.emit(msg)
         elif isinstance(msg, RecordStatus):
             self._record_status(msg)
         elif isinstance(msg, Failed):

@@ -2,6 +2,7 @@
 from dataclasses import replace
 
 import edition
+from organizer.services.auto_width import auto_widths
 from organizer.models import SampleVoiceRef, Voice, VoiceType, midi_control_id, voice_sort_key
 from organizer.models.sample_ref import NOISE_ROLES
 from organizer.models.voice_types import UNSET, normalize_footage
@@ -172,6 +173,10 @@ class VoiceManager:
             return
         voice.width = width
         self._ctx.host.save_profile_deferred()
+
+    def auto_width(self) -> None:
+        for voice_id, width in auto_widths(self._ctx.state).items():
+            self.set_voice_width(voice_id, width)
 
     def set_voice_sample(self, voice_id: int, ref) -> None:
         """Model change only (no MIDI request, no save), like ``update_voice``."""

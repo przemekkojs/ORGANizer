@@ -12,11 +12,15 @@ only update widgets: they never call ``sound_service.sync*`` or ``_refresh``.
 
 from __future__ import annotations
 
+import math
+
 from dataclasses import replace
 
 import edition
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
+    QVBoxLayout,
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -46,7 +50,10 @@ from sound.settings import (
     SAMPLE_BITS,
     SAMPLE_RATES,
 )
-from organizer.ui.widgets.safe_inputs import SafeComboBox, SafeDoubleSpinBox, SafeSpinBox
+from organizer.ui.widgets.spectrum_view import SpectrumView
+from organizer.ui.widgets.stereo_meter import StereoMeter
+from organizer.ui.widgets.visibility_box import VisibilityBox
+from organizer.ui.widgets.safe_inputs import SafeComboBox, SafeDoubleSpinBox, SafeSlider, SafeSpinBox
 
 DEFAULT_DEVICE = "Default"
 _NOT_YET = "Not available yet: arrives with the new sound engine."
@@ -68,6 +75,15 @@ _STATUS_TEXT = {
     "running": "Running",
     "error": "Error",
 }
+
+
+_VOLUME_MUTE = -120     # the master slider's bottom, in half decibels
+
+
+def _volume_position(volume: float) -> int:
+    if volume <= 0:
+        return _VOLUME_MUTE
+    return max(_VOLUME_MUTE + 1, min(0, round(40 * math.log10(volume))))
 
 
 class EnginePanel:
@@ -140,12 +156,34 @@ class EnginePanel:
         volume_row = QHBoxLayout()
         self.engine_volume = QSlider(Qt.Orientation.Horizontal)
         self.engine_volume.setObjectName("engine-volume")
-        self.engine_volume.setRange(0, 100)
+        self.engine_volume.setRange(_VOLUME_MUTE, 0)      # half decibels
         self.engine_volume_label = QLabel()
-        self.engine_volume_label.setMinimumWidth(40)
+        self.engine_volume_label.setMinimumWidth(90)
         volume_row.addWidget(self.engine_volume, 1)
         volume_row.addWidget(self.engine_volume_label)
         form.addRow("Master volume:", volume_row)
+
+        self._engine_build_output(form)
+
+        self._engine_setting_sliders: list[tuple] = []
+        self.engine_pedal = self._engine_setting_slider(
+            form, "Pedal volume:", "engine-pedal-volume", (-24, 24), "pedal_volume_db",
+            to_setting=lambda position: position / 2, to_position=lambda db: round(db * 2),
+            text=lambda db: f"{db:+.1f} dB")
+        self.engine_high_notes = self._engine_setting_slider(
+            form, "High notes:", "engine-high-notes", (0, 60), "high_note_db",
+            to_setting=lambda position: position / 10, to_position=lambda db: round(db * 10),
+            text=lambda db: f"{-db:.1f} dB/oct", live=False)
+        self.engine_treble_hz = self._engine_setting_slider(
+            form, "Treble frequency:", "engine-treble-hz", (0, 100), "treble_hz",
+            to_setting=lambda position: round(1000 * 10 ** (position / 100)),
+            to_position=lambda hz: round(100 * math.log10(hz / 1000)),
+            text=lambda hz: f"{hz / 1000:.1f} kHz")
+        self.engine_treble_cut = self._engine_setting_slider(
+            form, "Treble cut:", "engine-treble-cut", (0, 36), "treble_cut_db",
+            to_setting=lambda position: position / 2, to_position=lambda db: round(db * 2),
+            text=lambda db: f"{db:.1f} dB")
+        self._engine_update_curve()
 
         self._build_engine_reverb(form)
         self._build_engine_profile_options(form)
@@ -403,6 +441,9 @@ class EnginePanel:
         service.error_occurred.connect(self._engine_error)
         service.stats_changed.connect(self._engine_stats_changed)
         service.limiter_changed.connect(self._engine_limiter_changed)
+        service.analysis.connect(self._engine_analysis)
+        service.status_changed.connect(self._engine_clear_output)
+        self._engine_watch()        # the tab may have been shown already
         service.load_progress.connect(self._sample_progress)
         service.load_finished.connect(self._sample_finished)
         service.sampler_status_changed.connect(self._sample_update)
@@ -431,11 +472,12 @@ class EnginePanel:
             index = self.engine_rate.findData(settings.sample_rate)
             self.engine_rate.setCurrentIndex(max(index, 0))
             self.engine_polyphony.setValue(settings.max_polyphony)
-            self.engine_volume.setValue(round(settings.master_volume * 100))
+            self.engine_volume.setValue(_volume_position(settings.master_volume))
         finally:
             for widget in widgets:
                 widget.blockSignals(False)
         self._engine_volume_label_update()
+        self._render_engine_setting_sliders(settings)
         self._engine_show_status(self._engine_last_status)
 
     def _engine_select_device(self, device: str | None) -> None:
@@ -524,16 +566,112 @@ class EnginePanel:
         if pending:
             self._engine_apply(**pending)
 
+    def _engine_build_output(self, form: QFormLayout) -> None:
+        """The L/R meter and the spectrum; analysed only while in view."""
+        box = VisibilityBox()
+        layout = QVBoxLayout(box)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.engine_meter = StereoMeter()
+        self.engine_meter.setObjectName("engine-meter")
+        self.engine_spectrum = SpectrumView()
+        self.engine_spectrum.setObjectName("engine-spectrum")
+        self.engine_spectrum_wet = QCheckBox("Wet (reverb)")
+        self.engine_spectrum_wet.setObjectName("engine-spectrum-wet")
+        for widget in (self.engine_meter, self.engine_spectrum, self.engine_spectrum_wet):
+            layout.addWidget(widget)
+        form.addRow("Output:", box)
+        self._engine_output_visible = False
+        box.visibility_changed.connect(self._engine_output_shown)
+        self.engine_spectrum_wet.toggled.connect(lambda _on: self._engine_watch())
+
+    def _engine_output_shown(self, visible: bool) -> None:
+        self._engine_output_visible = visible
+        self._engine_watch()
+
+    def _engine_watch(self) -> None:
+        service = getattr(self, "sound_service", None)
+        if service is not None:
+            service.watch_analysis(
+                self._engine_output_visible, self.engine_spectrum_wet.isChecked())
+
+    def _engine_analysis(self, message) -> None:
+        wet = message.wet if self.engine_spectrum_wet.isChecked() else ()
+        self.engine_spectrum.set_data(message.dry, wet)
+        self.engine_meter.set_levels(message.left, message.right)
+
+    def _engine_clear_output(self, status: str) -> None:
+        if status != "running":
+            self.engine_spectrum.clear()
+            self.engine_meter.clear()
+
+    def _engine_update_curve(self) -> None:
+        settings = self.sound_service.settings
+        cut = self.engine_treble_cut.value() / 2
+        if self.organ_service.state.engine_mode == "sampler":
+            cut = 0.0
+        self.engine_spectrum.set_filter(
+            round(1000 * 10 ** (self.engine_treble_hz.value() / 100)), cut,
+            settings.sample_rate)
+
+    def _engine_setting_slider(self, form: QFormLayout, title: str, name: str, span,
+                               field: str, *, to_setting, to_position, text, live: bool = True):
+        """A slider for one sound setting: saved on release; ``live`` is also
+        heard while dragging."""
+        row = QHBoxLayout()
+        slider = SafeSlider(Qt.Orientation.Horizontal)
+        slider.setObjectName(name)
+        slider.setRange(*span)
+        label = QLabel()
+        label.setObjectName(f"{name}-value")
+        label.setMinimumWidth(90)
+        row.addWidget(slider, 1)
+        row.addWidget(label)
+        form.addRow(title, row)
+
+        def value():
+            return to_setting(slider.value())
+
+        def changed(_position: int) -> None:
+            label.setText(text(value()))
+            if field.startswith("treble"):
+                self._engine_update_curve()
+            if not slider.isSliderDown():
+                self._engine_apply(**{field: value()})
+            elif live:
+                self.sound_service.preview_settings(
+                    replace(self.sound_service.settings, **{field: value()}))
+
+        slider.valueChanged.connect(changed)
+        slider.sliderReleased.connect(lambda: self._engine_apply(**{field: value()}))
+        self._engine_setting_sliders.append((slider, label, field, to_position, to_setting, text))
+        return slider
+
+    def _render_engine_setting_sliders(self, settings) -> None:
+        for slider, label, field, to_position, to_setting, text in self._engine_setting_sliders:
+            if slider.isSliderDown():
+                continue
+            slider.blockSignals(True)
+            slider.setValue(to_position(getattr(settings, field)))
+            slider.blockSignals(False)
+            label.setText(text(to_setting(slider.value())))
+        self._engine_update_curve()
+
+    def _engine_master(self) -> float:
+        position = self.engine_volume.value()
+        return 0.0 if position <= _VOLUME_MUTE else 10.0 ** (position / 40)
+
     def _engine_volume_changed(self, value: int) -> None:
         self._engine_volume_label_update()
         if not self.engine_volume.isSliderDown():  # drag applies on release
-            self._engine_apply(master_volume=value / 100)
+            self._engine_apply(master_volume=self._engine_master())
 
     def _engine_volume_released(self) -> None:
-        self._engine_apply(master_volume=self.engine_volume.value() / 100)
+        self._engine_apply(master_volume=self._engine_master())
 
     def _engine_volume_label_update(self) -> None:
-        self.engine_volume_label.setText(f"{self.engine_volume.value()}%")
+        position = self.engine_volume.value()
+        self.engine_volume_label.setText(
+            "Mute" if position <= _VOLUME_MUTE else f"{position / 2:.1f} dB")
 
     # ---- reverb ------------------------------------------------------------
     def _engine_reverb_labels(self) -> None:

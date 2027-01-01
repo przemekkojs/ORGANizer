@@ -55,6 +55,13 @@ pub enum Command {
     },
     ReleaseAll,
     SetMaster(f32),
+    /// Copy dry, wet and output samples into the analysis tap.
+    SetTap(bool),
+    /// The synth's treble shelf: centre and cut (0 = off).
+    SetTreble {
+        hz: f32,
+        cut_db: f32,
+    },
     /// Install a convolver (`None` = reverb off); the old one goes back
     /// through the reverb garbage ring.
     SetReverb(Option<Box<Convolver>>),

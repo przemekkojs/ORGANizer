@@ -156,6 +156,10 @@ class SettingsChanged:
     sample_rate: int
     max_polyphony: int
     master_volume: float
+    pedal_volume_db: float = 0.0
+    high_note_db: float = 2.0
+    treble_hz: int = 3000
+    treble_cut_db: float = 6.0
 
 
 @dataclass(frozen=True)
@@ -288,6 +292,23 @@ class StreamStatus:
     open: bool
     error: str | None
     driver: str
+
+
+@dataclass(frozen=True)
+class AnalysisWatch:
+    """app -> engine: send `Analysis` while ``on``; ``wet`` adds the reverb."""
+    on: bool
+    wet: bool = False
+
+
+@dataclass(frozen=True)
+class Analysis:
+    """engine -> app: band levels in dB (`sound.treble.band_frequencies`) and
+    the output's peaks since the last one."""
+    dry: tuple[float, ...]
+    wet: tuple[float, ...]  # () unless asked
+    left: float
+    right: float
 
 
 @dataclass(frozen=True)

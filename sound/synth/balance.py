@@ -13,27 +13,29 @@ from sound.synth.fit_data import FIT_KNOTS, Correction, clean_correction
 from sound.tuning import EQUAL_440
 
 LEVEL_FROM_HZ = 261.63  # c': pipes above it get softer
-LEVEL_DB_PER_OCTAVE = -4.5
-HARMONIC_FROM_HZ = 2000.0  # harmonics above it get a further cut
-HARMONIC_DB_PER_OCTAVE = -2.25
+DEFAULT_HIGH_NOTE_DB = 2.0  # per octave; the treble itself is cut live (sound.treble)
+KNEE_OCTAVES = 0.5  # how widely the corner at c' is spread
 # The lowest pipes: harmonics 2..6 get at least this much of the fundamental, then a boost.
 LOW_FROM_HZ = 130.0  # the weight is 0 here and 1 an octave lower
 LOW_FLOORS_DB = (-12.0, -16.0, -20.0, -24.0, -28.0)
 LOW_BOOST_DB = 3.0
 
 
-def _falling(f: float, start: float, db_per_octave: float) -> float:
-    return db_per_octave * math.log2(f / start) if f > start else 0.0
+_high_note_db = DEFAULT_HIGH_NOTE_DB
 
 
-def level_db(f0: float) -> float:
-    """Level of the pipe of fundamental ``f0``, 0 or less."""
-    return _falling(f0, LEVEL_FROM_HZ, LEVEL_DB_PER_OCTAVE)
+def set_high_note_db(db_per_octave: float) -> None:
+    """The slope of pipes built from now on (the sound process only)."""
+    global _high_note_db
+    _high_note_db = float(db_per_octave)
 
 
-def harmonic_db(fn: float) -> float:
-    """Further level of a harmonic at ``fn`` Hz, 0 or less."""
-    return _falling(fn, HARMONIC_FROM_HZ, HARMONIC_DB_PER_OCTAVE)
+def level_db(f0: float, slope: float | None = None) -> float:
+    """Level of the pipe of fundamental ``f0``, 0 or less, without a corner."""
+    slope = _high_note_db if slope is None else slope
+    octaves = math.log2(f0 / LEVEL_FROM_HZ)
+    knee = KNEE_OCTAVES * math.log2(1.0 + 2.0 ** (octaves / KNEE_OCTAVES))
+    return -slope * knee if slope else 0.0
 
 
 def low_weight(f0: float) -> float:
@@ -56,7 +58,7 @@ def reinforce(amps: list[float], f0: float) -> list[float]:
 def _pipe_db(f0: float, n: int) -> float:
     """What the rules above do to harmonic ``n`` of the pipe of ``f0``."""
     boost = LOW_BOOST_DB * low_weight(f0) if 2 <= n <= 1 + len(LOW_FLOORS_DB) else 0.0
-    return level_db(f0) + harmonic_db(n * f0) + boost
+    return level_db(f0, DEFAULT_HIGH_NOTE_DB) + boost
 
 
 def rebase(correction: Correction, from_footage: Fraction | None,

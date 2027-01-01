@@ -107,6 +107,9 @@ class SoundEngineCore:
         self._sample_rate = DEFAULT_SAMPLE_RATE
         self._max_polyphony = DEFAULT_MAX_POLYPHONY
         self._master = 1.0
+        self._pedal_db = 0.0
+        self._treble = (3000.0, 0.0)     # centre, cut; off until told
+        self._high_note_db: float | None = None     # None: never told
         self.tuning: Tuning = EQUAL_440
         self.mode = "synth"
         self._modulation: dict[str, KeyboardModulation] = {}
@@ -398,16 +401,37 @@ class SoundEngineCore:
     def _settings_changed(self, msg: SettingsChanged) -> None:
         self._max_polyphony = int(msg.max_polyphony)
         self._master = float(msg.master_volume)
-        if int(msg.sample_rate) == self._sample_rate:
+        self._set_pedal_volume(float(msg.pedal_volume_db))
+        self._treble = (float(msg.treble_hz), float(msg.treble_cut_db))
+        rebalanced = self._set_high_notes(float(msg.high_note_db))
+        if int(msg.sample_rate) == self._sample_rate and not rebalanced:
             self._mixer.set_max_polyphony(self._max_polyphony)
             self._mixer.set_master(self._master)
+            self._apply_treble(self._mixer)
             return
         self._sample_rate = int(msg.sample_rate)
         self._install_mixer()
         for voice in self._voices.values():
             voice.set_sample_rate(self._sample_rate)
+            if rebalanced:
+                voice.set_tuning(self.tuning)       # drops the cached pipes
         self._sync()  # restart held notes on the new mixer
         self._requeue_prewarm()
+
+    def _set_high_notes(self, db: float) -> bool:
+        """True when the synth's pipes have to be built anew."""
+        if not edition.SYNTH:
+            return False
+        from sound.synth import balance
+        before = balance.DEFAULT_HIGH_NOTE_DB if self._high_note_db is None else self._high_note_db
+        self._high_note_db = db
+        balance.set_high_note_db(db)
+        return db != before
+
+    def _apply_treble(self, mixer) -> None:
+        """Recordings are never cut: the shelf is the synthesizer's."""
+        hz, cut = self._treble
+        mixer.set_treble(hz, 0.0 if self.mode == "sampler" else cut)
 
     def _tuning_changed(self, msg: TuningChanged) -> None:
         tuning = Tuning(msg.a4, msg.temperament)
@@ -499,7 +523,21 @@ class SoundEngineCore:
         if keyboard_id == SECTION_BUS:
             return bus_cues(SECTION_PLACEMENT)
         placement = self._placement.get(keyboard_id)
-        return NEUTRAL_CUES if placement is None else bus_cues(placement)
+        if placement is None:
+            return NEUTRAL_CUES
+        cues = bus_cues(placement)
+        if placement.pedal and self._pedal_db:
+            cues = replace(cues, gain=cues.gain * 10.0 ** (self._pedal_db / 20.0))
+        return cues
+
+    def _set_pedal_volume(self, db: float) -> None:
+        if db == self._pedal_db:
+            return
+        self._pedal_db = db
+        for kb_id in self._keyboards:
+            placement = self._placement.get(kb_id)
+            if placement is not None and placement.pedal:
+                self._mixer.set_placement(kb_id, self._cues(kb_id))
 
     def _pan(self, key: Key) -> float:
         note = key[2] if key[2] >= 0 else 60  # the blower stands in the middle
@@ -552,6 +590,7 @@ class SoundEngineCore:
         self._section_changed(SectionChanged(msg.section))
 
     # -- floating division and accessories -------------------------------
+        self._apply_treble(self._mixer)
 
     def _section_changed(self, msg: SectionChanged) -> None:
         self._section.set_entries(msg.entries)
@@ -683,6 +722,7 @@ class SoundEngineCore:
     def _new_mixer(self) -> NativeMixer:
         mixer = self._mixer_factory(self._sample_rate, self._max_polyphony)
         mixer.set_master(self._master)
+        self._apply_treble(mixer)
         self._apply_reverb(mixer)
         return mixer
 

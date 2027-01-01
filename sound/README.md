@@ -81,6 +81,18 @@ audio thread, so changes are heard on held notes without a rebuild.
   buffer-descriptor allocation and an uncontended read lock, and waiting on the
   render threads yields the CPU after 20 us.
 
+## Treble filter and analysis
+
+A high shelf (RBJ, slope 0.5; centre 1-10 kHz, cut 0-18 dB, `Engine.set_treble`)
+acts on the sum of the buses and on the reverb send; `treble.response_db` is the
+same curve for the app's drawing. The synthesizer's only: Sampler mode sends a
+cut of 0. `Engine.set_tap(True)` copies dry mono (before the reverb is added,
+after the dry gain), reverb mono and the output's left and right into a
+preallocated ring that `read_tap` empties; a full ring drops. While the app
+watches, the process sends `Analysis` every 50 ms: 96 logarithmic bands
+(30 Hz - 16 kHz, 4096-point Hann window, floor -90 dB) and the L/R peaks.
+`API_VERSION` 15 (filter) and 16 (tap).
+
 ## Placement
 
 `spatial.py` (numpy-free) holds every number: `pipe_pan(note, width, offset)`
@@ -98,7 +110,8 @@ keeps the power of a centred pipe. The rest is per keyboard bus
 
 - `protocol.py`: frozen, picklable messages. App -> engine: `VoiceAdded`,
   `VoiceChanged`, `VoiceRemoved`, `KeyboardsChanged`, `DrawnState`,
-  `NoteEvent`, `SettingsChanged` (sample rate, polyphony, master),
+  `NoteEvent`, `SettingsChanged` (sample rate, polyphony, master, pedal
+  volume, high-note slope, treble filter), `AnalysisWatch`/`Analysis`,
   `AudioConfigChanged` (device, buffer size, driver), `ReleaseAll` (release
   every pipe and forget held notes; voices, keyboards and the drawn state
   stay), `TuningChanged` (A4, temperament), `ModulationChanged` (per keyboard
