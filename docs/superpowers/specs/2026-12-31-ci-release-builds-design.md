@@ -58,3 +58,28 @@ of the release workflow: it has only run on Windows and takes about 30 minutes.
 
 ## Left to the builder
 Action versions, caching, exact archive commands, release notes text.
+
+## Addition (2027-01-01): Debian, Raspberry Pi, Windows ARM64
+
+Supersedes "ARM Linux" under "Not now".
+
+### Approaches for Windows ARM64
+- **A. Native build on `windows-11-arm`.** Faster sound; `python-rtmidi` 1.5.8 has
+  no ready wheel there and is compiled in CI. **Chosen by the owner.**
+- **B. The x64 package under Windows 11 emulation.** No work, slower, untested.
+
+### Design
+- Two more builds: `windows-11-arm` (`...-win-arm64.zip`; the x64 name `win64`
+  is unchanged) and `ubuntu-22.04-arm` (`...-linux-aarch64.tar.gz`, for 64-bit
+  Raspberry Pi OS on a Pi 4 or 5). The builder's call: pip picks the newest Qt
+  that fits the runner's glibc 2.35, so nothing is pinned.
+- A check job runs both Linux packages in a clean `debian:12` container (the base
+  of Raspberry Pi OS Bookworm): unpack, install only what a tester would have to,
+  run `--self-test`. The libraries it needs go into the README.
+- A failed Windows ARM64 build does not block the draft release (the release then
+  lacks that file, and B applies). Every other build and the Debian check do.
+- If `python-rtmidi` cannot be compiled after a reasonable attempt, the ARM64
+  target is dropped and reported.
+
+### Not proven
+Sound and MIDI on real hardware, and whether a Raspberry Pi is fast enough.

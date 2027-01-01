@@ -3,10 +3,12 @@
 Mixed into MainWindow; methods operate on the window's state and
 widgets so they stay callable as ``MainWindow.<method>``."""
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -194,11 +196,21 @@ class KeyboardsPanel:
             destination = by_id[couplers[0].destination_id]
             group = QGroupBox(f"Destination: {destination.name}")
             group.setObjectName(f"coupler-group-{destination.object_id}")
-            layout = QVBoxLayout(group)
+            # One row per kind (unison, super, sub, melody, bass), one column
+            # per source keyboard.
+            layout = QGridLayout(group)
+            layout.setHorizontalSpacing(24)
+            kinds: list[tuple[int, str]] = []
+            sources: list[str] = []
+            for coupler in couplers:
+                kind = (coupler.octave_shift, coupler.mode)
+                if kind not in kinds:
+                    kinds.append(kind)
+                if coupler.source_id not in sources:
+                    sources.append(coupler.source_id)
             for coupler in couplers:
                 source = by_id[coupler.source_id]
                 shift = coupler.octave_shift
-                row = QHBoxLayout()
                 label = _coupler_label(source, destination, shift, coupler.mode)
                 user_toggle = QCheckBox(label)
                 if coupler.mode != "all":
@@ -213,9 +225,13 @@ class KeyboardsPanel:
                 user_toggle.toggled.connect(
                     lambda enabled, item=coupler: self._toggle_coupler(item, enabled)
                 )
-                row.addWidget(user_toggle)
-                row.addStretch(1)
-                layout.addLayout(row)
+                layout.addWidget(
+                    user_toggle,
+                    kinds.index((shift, coupler.mode)),
+                    sources.index(coupler.source_id),
+                    Qt.AlignmentFlag.AlignLeft,
+                )
+            layout.setColumnStretch(len(sources), 1)
             self.coupler_body.addWidget(group)
 
     def _add_keyboard(self) -> None:
