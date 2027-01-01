@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicUsize, Ordering}
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
-use rtrb::{Consumer, Producer, PushError};
+use rtrb::{Consumer, Producer, PushError, RingBuffer};
 
 use crate::bus::{Bus, BusParam, SmoothedGain};
 use crate::command::{self, Command, Controller, Garbage, COMMAND_CAPACITY};
@@ -36,8 +36,21 @@ use crate::{
     RENDER_CHUNK, STEAL_FADE_MS,
 };
 
+/// `into` = the mono of a stereo pair, sample by sample.
+fn keep_mono(into: &mut [f32], l: &[f32], r: &[f32]) {
+    for (m, (&l, &r)) in into.iter_mut().zip(l.iter().zip(r.iter())) {
+        *m = 0.5 * (l + r);
+    }
+}
+
 /// RBJ slope of the treble shelf; `sound/treble.py` draws the same curve.
 const TREBLE_SLOPE: f32 = 0.5;
+
+/// Frames the analysis tap holds (a second at 48 kHz); a full tap drops.
+const TAP_CAPACITY: usize = 48_000;
+
+/// One tapped frame: dry mono, reverb mono, output left, output right.
+pub type TapFrame = [f32; 4];
 
 #[derive(Clone, Copy, Debug)]
 pub struct EngineConfig {
@@ -137,6 +150,7 @@ impl<T> Drop for AudioGuard<'_, T> {
 pub struct Engine {
     max_polyphony: AtomicU32,
     control: Mutex<Controller>,
+    tap: Mutex<Consumer<TapFrame>>,
     audio: AudioCell<Renderer>,
     stats: Arc<SharedStats>,
 }
@@ -164,10 +178,13 @@ impl Engine {
         controller.attach_reverb_garbage(reverb_ring);
         let mut renderer = Renderer::new(&cfg, commands, garbage, Arc::clone(&stats), workers);
         renderer.reverb_garbage = Some(reverb_garbage);
+        let (tap_in, tap_out) = RingBuffer::new(TAP_CAPACITY);
+        renderer.tap = Some(tap_in);
         let max_polyphony = cfg.max_polyphony.clamp(1, MAX_POLYPHONY);
         Engine {
             max_polyphony: AtomicU32::new(max_polyphony),
             control: Mutex::new(controller),
+            tap: Mutex::new(tap_out),
             audio: AudioCell::new(renderer),
             stats,
         }
@@ -318,6 +335,30 @@ impl Engine {
         if value.is_finite() {
             self.send(Command::SetMaster(value.clamp(0.0, 1.0)));
         }
+    }
+
+    /// Start or stop the analysis tap; starting drops what was left in it.
+    pub fn set_tap(&self, on: bool) {
+        if on {
+            let mut tap = self.tap.lock().unwrap_or_else(|e| e.into_inner());
+            while tap.pop().is_ok() {}
+        }
+        self.send(Command::SetTap(on));
+    }
+
+    /// Move tapped frames into `out`, 4 values each (dry, wet, left, right);
+    /// returns how many frames were written.
+    pub fn read_tap(&self, out: &mut [f32]) -> usize {
+        let mut tap = self.tap.lock().unwrap_or_else(|e| e.into_inner());
+        let mut frames = 0;
+        for slot in out.chunks_exact_mut(4) {
+            match tap.pop() {
+                Ok(frame) => slot.copy_from_slice(&frame),
+                Err(_) => break,
+            }
+            frames += 1;
+        }
+        frames
     }
 
     /// A gentle high shelf on the summed buses and the reverb send: centre
@@ -672,6 +713,10 @@ struct Renderer {
     master: SmoothedGain,
     treble: Shelf,
     treble_send: Shelf,
+    tap: Option<Producer<TapFrame>>,
+    tapping: bool,
+    /// The dry mono of the block, kept while the reverb is added.
+    tap_dry: Box<[f32]>,
     reverb: Reverb,
     pub(crate) reverb_garbage: Option<Producer<Box<Convolver>>>,
     dry: SmoothedGain,
@@ -720,6 +765,9 @@ impl Renderer {
             master: SmoothedGain::new(1.0, sample_rate),
             treble: Shelf::with_slope(ShelfKind::High, 3000.0, TREBLE_SLOPE),
             treble_send: Shelf::with_slope(ShelfKind::High, 3000.0, TREBLE_SLOPE),
+            tap: None,
+            tapping: false,
+            tap_dry: zeros(BLOCK),
             reverb: Reverb::new(sample_rate),
             reverb_garbage: None,
             dry: SmoothedGain::new(1.0, sample_rate),
@@ -830,6 +878,9 @@ impl Renderer {
             self.reverb.process(send_l, send_r, wet_l, wet_r);
             self.room.process(wet_l, wet_r);
             self.dry.process(mix_l, mix_r);
+            if self.tapping {
+                keep_mono(&mut self.tap_dry, mix_l, mix_r);
+            }
             for ((ml, mr), (&wl, &wr)) in mix_l
                 .iter_mut()
                 .zip(mix_r.iter_mut())
@@ -843,8 +894,26 @@ impl Renderer {
             }
         } else {
             self.dry.process(mix_l, mix_r);
+            if self.tapping {
+                keep_mono(&mut self.tap_dry, mix_l, mix_r);
+            }
         }
         self.master.process(mix_l, mix_r);
+        if self.tapping {
+            if let Some(tap) = self.tap.as_mut() {
+                let wet = self.reverb.is_active();
+                for i in 0..frames {
+                    let reverb = if wet {
+                        0.5 * (self.wet_l[i] + self.wet_r[i])
+                    } else {
+                        0.0
+                    };
+                    if tap.push([self.tap_dry[i], reverb, mix_l[i], mix_r[i]]).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
         // 7. Output peak (before the limiter, so values past its threshold show
         // how hard it works), then the limiter.
         let peak = mix_l
@@ -1004,6 +1073,7 @@ impl Renderer {
                     }
                 }
                 Command::SetMaster(value) => self.master.set(value),
+                Command::SetTap(on) => self.tapping = on,
                 Command::SetTreble { hz, cut_db } => {
                     for shelf in [&mut self.treble, &mut self.treble_send] {
                         shelf.set_hz(hz);
@@ -1337,5 +1407,37 @@ mod tests {
             .iter()
             .zip(&held)
             .all(|(a, b)| a.to_bits() == b.to_bits()));
+    }
+
+    fn tapped(e: &Engine) -> Vec<TapFrame> {
+        let mut out = vec![0.0f32; 4 * 4096];
+        let n = e.read_tap(&mut out);
+        out.chunks_exact(4).take(n).map(|f| [f[0], f[1], f[2], f[3]]).collect()
+    }
+
+    #[test]
+    fn tap_follows_the_switch_and_never_blocks() {
+        let e = Engine::new(EngineConfig {
+            sample_rate: 48000,
+            max_polyphony: 16,
+            threads: 1,
+            seed: 7,
+        });
+        let mut out = vec![0.0f32; 2 * 512];
+        e.render(&mut out, 2);
+        assert!(tapped(&e).is_empty());
+        e.set_tap(true);
+        e.render(&mut out, 2);
+        let frames = tapped(&e);
+        assert_eq!(frames.len(), 512);
+        assert!(frames.iter().all(|f| f[1] == 0.0), "no reverb: nothing wet");
+        for _ in 0..200 {
+            e.render(&mut out, 2); // more than the ring holds
+        }
+        e.set_tap(false);
+        e.render(&mut out, 2);
+        while !tapped(&e).is_empty() {}
+        e.render(&mut out, 2);
+        assert!(tapped(&e).is_empty());
     }
 }

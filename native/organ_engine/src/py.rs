@@ -42,7 +42,7 @@ fn added_id(added: Result<SourceId, EngineError>) -> PyResult<u32> {
 }
 
 /// Bumped on every incompatible change; `sound/native.py` checks it.
-const API_VERSION: u32 = 15;
+const API_VERSION: u32 = 16;
 
 fn check_release_limit(ms: f32) -> PyResult<()> {
     if ms.is_finite() && ms >= 0.0 {
@@ -562,6 +562,34 @@ impl PyEngine {
 
     fn set_master(&self, value: f32) -> PyResult<()> {
         self.with(|e| e.set_master(value))
+    }
+
+    /// Start or stop the analysis tap.
+    fn set_tap(&self, on: bool) -> PyResult<()> {
+        self.with(|e| e.set_tap(on))
+    }
+
+    /// Read tapped frames into `out`, a writable float32 buffer of shape
+    /// `(frames, 4)` (dry, wet, left, right); returns how many were written.
+    fn read_tap(&self, py: Python<'_>, out: &Bound<'_, PyAny>) -> PyResult<usize> {
+        let buf = f32_buffer(out, "out")?;
+        if buf.readonly() || !buf.is_c_contiguous() || buf.dimensions() != 2 || buf.shape()[1] != 4 {
+            return Err(PyValueError::new_err(
+                "out must be a writable C-contiguous array of shape (frames, 4)",
+            ));
+        }
+        let len = buf.item_count();
+        let ptr = buf.buf_ptr() as usize;
+        let frames = py.detach(|| {
+            self.with(|e| {
+                // SAFETY: as in `render`: writable, contiguous, exported until
+                // `buf` drops after this closure.
+                let out = unsafe { std::slice::from_raw_parts_mut(ptr as *mut f32, len) };
+                e.read_tap(out)
+            })
+        });
+        drop(buf);
+        frames
     }
 
     /// The treble shelf: centre in Hz and cut in dB (0 = off).

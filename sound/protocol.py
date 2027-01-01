@@ -295,6 +295,23 @@ class StreamStatus:
 
 
 @dataclass(frozen=True)
+class AnalysisWatch:
+    """app -> engine: send `Analysis` while ``on``; ``wet`` adds the reverb."""
+    on: bool
+    wet: bool = False
+
+
+@dataclass(frozen=True)
+class Analysis:
+    """engine -> app: band levels in dB (`sound.treble.band_frequencies`) and
+    the output's peaks since the last one."""
+    dry: tuple[float, ...]
+    wet: tuple[float, ...]  # () unless asked
+    left: float
+    right: float
+
+
+@dataclass(frozen=True)
 class Stats:
     active_pipes: int
     underruns: int

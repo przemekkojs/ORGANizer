@@ -9,6 +9,7 @@ import pytest
 from sound.entry import run as entry_run
 from sound.native import NativeEngineUnavailable
 from sound.process import run_sound_process
+from sound.protocol import Analysis, AnalysisWatch
 from sound.protocol import (
     AudioConfigChanged, DrawnState, Failed, FullSync, KeyboardsChanged, LoadFinished,
     NoteEvent, Ready, SamplerConfig, SamplerStatus, SettingsChanged, Shutdown, Stage,
@@ -795,3 +796,39 @@ def test_stats_carry_the_output_peak(harness):
     h.engine.output_peak_milli = 420
     assert wait_until(lambda: recv_stats(h).peak == pytest.approx(0.42))
     h.stop()
+
+
+def recv_analysis(h, timeout=3.0):
+    while True:
+        msg = recv(h.from_engine, timeout)
+        if isinstance(msg, Analysis):
+            return msg
+
+
+def test_analysis_only_while_watched(harness):
+    h = harness()
+    h.ready()
+    time.sleep(0.2)
+    while h.from_engine.poll(0):
+        assert not isinstance(h.from_engine.recv(), Analysis)
+    h.send(AnalysisWatch(True, False))
+    first = recv_analysis(h)
+    assert len(first.dry) == 96 and first.wet == ()
+    h.send(AnalysisWatch(True, True))
+    assert wait_until(lambda: len(recv_analysis(h).wet) == 96)
+    h.send(AnalysisWatch(False, False))
+    time.sleep(0.2)
+    while h.from_engine.poll(0):
+        h.from_engine.recv()
+    time.sleep(0.2)
+    while h.from_engine.poll(0):
+        assert not isinstance(h.from_engine.recv(), Analysis)
+    assert h.engine.named("set_tap")[-1] == (False,)
+
+
+def test_no_stream_sends_the_floor(harness):
+    h = harness(FakeAudioBackend(fail_on_open=RuntimeError("no device")))
+    h.ready(StreamStatus(False, "no device", "shared"))
+    h.send(AnalysisWatch(True, False))
+    msg = recv_analysis(h)
+    assert set(msg.dry) == {-90.0} and (msg.left, msg.right) == (0.0, 0.0)

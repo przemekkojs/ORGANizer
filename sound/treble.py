@@ -9,6 +9,17 @@ import math
 
 SLOPE = 0.5
 
+# The spectrum's bands, shared with `sound.spectrum` (numpy there, not here).
+BANDS = 96
+BAND_LOW_HZ, BAND_HIGH_HZ = 30.0, 16000.0
+FLOOR_DB = -90.0
+
+
+def band_frequencies() -> tuple[float, ...]:
+    """The centre of each band, logarithmic."""
+    step = (BAND_HIGH_HZ / BAND_LOW_HZ) ** (1.0 / (BANDS - 1))
+    return tuple(BAND_LOW_HZ * step ** i for i in range(BANDS))
+
 
 def response_db(freq: float, hz: float, cut_db: float, sample_rate: int) -> float:
     """Level change at ``freq`` of a shelf centred on ``hz`` that cuts ``cut_db``."""

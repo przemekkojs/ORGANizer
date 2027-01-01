@@ -48,7 +48,9 @@ from sound.devices import (
 )
 from sound.native import create_engine
 from sound.native_mixer import NativeMixer
+from sound.spectrum import Analyzer
 from sound.protocol import (
+    Analysis, AnalysisWatch,
     STREAM_STOPPED, AudioConfigChanged, Failed, Ready, RecordStart, RecordStatus,
     RecordStop, SettingsChanged, Shutdown, Stage, Stats, StreamStatus,
 )
@@ -59,6 +61,7 @@ if TYPE_CHECKING:
     from sound.sample_loader import SampleLoader
 
 STATS_INTERVAL = 0.25
+ANALYSIS_INTERVAL = 0.05
 IDLE_PUMP_FRAMES = 256
 SWITCH_INTERVAL = 0.001  # the control thread must not hold the GIL for 5 ms
 _LOOP_INTERVAL = 0.05    # at most one main-loop turn (pump, flush) per 50 ms
@@ -204,6 +207,12 @@ class _SoundProcess:
         self._idle_buf = np.zeros((IDLE_PUMP_FRAMES, 2), np.float32)
         # Set by the control thread, read by the audio callback.
         self._recorder: WavRecorder | None = None
+        # Written by the control thread, read by the main.
+        self._watch = (False, False)        # analysis on, reverb line too
+        # Main thread only.
+        self._analyzer = None
+        self._tap = np.zeros((8192, 4), np.float32)
+        self._next_analysis = 0.0
         # Audio thread only (read by the main thread for Stats).
         self._render_errors = 0
 
@@ -286,13 +295,46 @@ class _SoundProcess:
             except (OSError, EOFError):
                 return  # the app is gone
             now = time.monotonic()
+            try:
+                self._analyse(now)
+            except (OSError, EOFError):
+                return  # the app is gone
+            except Exception:  # noqa: BLE001 - a picture is never worth a crash
+                traceback.print_exc()
             if now >= next_stats:
                 try:
                     self._send(self._stats())
                 except (OSError, EOFError):
                     return  # the app is gone
                 next_stats = max(next_stats + STATS_INTERVAL, now)
-            self._wake.wait(min(_LOOP_INTERVAL, max(0.0, next_stats - now)))
+            due = min(next_stats, self._next_analysis) if self._watch[0] else next_stats
+            self._wake.wait(min(_LOOP_INTERVAL, max(0.0, due - now)))
+
+    def _analyse(self, now: float) -> None:
+        on, wet = self._watch
+        if not on:
+            self._analyzer = None
+            return
+        if now < self._next_analysis:
+            return
+        self._next_analysis = now + ANALYSIS_INTERVAL
+        with self._lock:
+            rate = self._config.sample_rate
+        if self._analyzer is None or self._analyzer.sample_rate != rate:
+            self._analyzer = Analyzer(rate)
+        heard = 0
+        while True:
+            count = self._engine.read_tap(self._tap)
+            if self._stream_open and count:
+                self._analyzer.push(self._tap[:count])
+                heard += count
+            if count < len(self._tap):
+                break
+        if not heard:
+            self._analyzer.reset()          # no stream, or it stands still
+        left, right = self._analyzer.peaks()
+        self._send(Analysis(self._analyzer.bands(0),
+                            self._analyzer.bands(1) if wet else (), left, right))
 
     def _backend_active(self) -> bool:
         is_active = getattr(self._backend, "is_active", None)
@@ -380,6 +422,12 @@ class _SoundProcess:
                     self._request_reopen(device=msg.device,
                                          buffer_size=int(msg.buffer_size),
                                          driver=msg.driver)
+                    continue
+                if isinstance(msg, AnalysisWatch):
+                    if msg.on != self._watch[0]:
+                        self._engine.set_tap(msg.on)
+                    self._watch = (bool(msg.on), bool(msg.wet))
+                    self._wake.set()
                     continue
                 if isinstance(msg, RecordStart):
                     self._start_recording(msg.path)
