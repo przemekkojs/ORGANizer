@@ -3,11 +3,13 @@ processes (sound engine, sample-set import) and the edition, and write a JSON
 report. What the edition does not have is reported as skipped.
 
 The packaged app has no console, so nothing is printed; the exit code is 0
-only when every check passed."""
+only when every check passed. On a machine without an audio device (a CI
+runner) `ORGANIZER_SELF_TEST_NO_AUDIO=1` accepts a stream that did not open."""
 from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 import time
 from collections.abc import Iterable
@@ -17,6 +19,7 @@ from typing import Any, Callable
 import edition
 
 TIMEOUT_S = 60.0
+NO_AUDIO_ENV = "ORGANIZER_SELF_TEST_NO_AUDIO"
 _ABSENT = {"ok": True, "detail": "not in this edition"}
 
 
@@ -67,10 +70,13 @@ def _check_sound() -> str:
             if isinstance(message, protocol.Ready):
                 ready = True
             elif isinstance(message, protocol.StreamStatus):
-                if not message.open:
+                if message.open:
+                    stream = f"audio stream open ({message.driver})"
+                elif os.environ.get(NO_AUDIO_ENV) == "1":
+                    stream = f"no audio stream ({message.error})"
+                else:
                     raise RuntimeError(f"audio stream: {message.error}")
-                stream = message.driver
-        return f"engine ready, audio stream open ({stream})"
+        return f"engine ready, {stream}"
     finally:
         _finish(engine, protocol.Shutdown())
 
