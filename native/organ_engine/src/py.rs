@@ -42,7 +42,7 @@ fn added_id(added: Result<SourceId, EngineError>) -> PyResult<u32> {
 }
 
 /// Bumped on every incompatible change; `sound/native.py` checks it.
-const API_VERSION: u32 = 14;
+const API_VERSION: u32 = 15;
 
 fn check_release_limit(ms: f32) -> PyResult<()> {
     if ms.is_finite() && ms >= 0.0 {
@@ -562,6 +562,11 @@ impl PyEngine {
 
     fn set_master(&self, value: f32) -> PyResult<()> {
         self.with(|e| e.set_master(value))
+    }
+
+    /// The treble shelf: centre in Hz and cut in dB (0 = off).
+    fn set_treble(&self, hz: f32, cut_db: f32) -> PyResult<()> {
+        self.with(|e| e.set_treble(hz, cut_db))
     }
 
     /// Reverb impulse: two 1-D C-contiguous float32 buffers (pass the same one

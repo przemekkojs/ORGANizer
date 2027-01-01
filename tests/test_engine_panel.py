@@ -808,3 +808,23 @@ def test_high_notes_slider_applies_on_release(env, monkeypatch):
     assert saved == [] and previewed == []
     slider.setSliderDown(False)
     assert [s.high_note_db for s in saved] == [3.5]
+
+
+def test_treble_sliders_preview_and_save_on_release(env, monkeypatch):
+    window, _ = env
+    _show_engine(window)
+    saved = _spy(window, monkeypatch)
+    previewed = []
+    monkeypatch.setattr(window.sound_service, "preview_settings", previewed.append)
+    hz = _w(window, QSlider, "engine-treble-hz")
+    cut = _w(window, QSlider, "engine-treble-cut")
+    assert (hz.minimum(), hz.maximum(), cut.minimum(), cut.maximum()) == (0, 100, 0, 36)
+    cut.setSliderDown(True)
+    cut.setValue(18)
+    assert saved == [] and previewed[-1].treble_cut_db == 9.0
+    cut.setSliderDown(False)
+    hz.setSliderDown(True)
+    hz.setValue(100)
+    assert previewed[-1].treble_hz == 10000
+    hz.setSliderDown(False)
+    assert (saved[-1].treble_cut_db, saved[-1].treble_hz) == (9.0, 10000)

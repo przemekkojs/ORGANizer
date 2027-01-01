@@ -26,6 +26,7 @@ use crate::handles::HandleMap;
 use crate::limiter::Limiter;
 use crate::pool::{usable_cpus, WorkerPool};
 use crate::reverb::{Convolver, Reverb};
+use crate::shelf::{Shelf, ShelfKind};
 use crate::params::{ParamTable, MAX_PARAM_BLOCKS, PARAM_BLOCK_LEN};
 use crate::source::{BlockCtx, ReleaseMode, Source, SourceId, StartParams};
 use crate::stats::{SharedStats, StatsSnapshot};
@@ -34,6 +35,9 @@ use crate::{
     BLOCK, MAX_BUSES, MAX_POLYPHONY, MAX_RENDER_THREADS, MAX_SOURCES, MAX_VOICES, PARALLEL_MIN_ACTIVE,
     RENDER_CHUNK, STEAL_FADE_MS,
 };
+
+/// RBJ slope of the treble shelf; `sound/treble.py` draws the same curve.
+const TREBLE_SLOPE: f32 = 0.5;
 
 #[derive(Clone, Copy, Debug)]
 pub struct EngineConfig {
@@ -313,6 +317,17 @@ impl Engine {
     pub fn set_master(&self, value: f32) {
         if value.is_finite() {
             self.send(Command::SetMaster(value.clamp(0.0, 1.0)));
+        }
+    }
+
+    /// A gentle high shelf on the summed buses and the reverb send: centre
+    /// 1..10 kHz, cut 0..18 dB (0 = off); non-finite values are ignored.
+    pub fn set_treble(&self, hz: f32, cut_db: f32) {
+        if hz.is_finite() && cut_db.is_finite() {
+            self.send(Command::SetTreble {
+                hz: hz.clamp(1000.0, 10_000.0),
+                cut_db: cut_db.clamp(0.0, 18.0),
+            });
         }
     }
 
@@ -655,6 +670,8 @@ struct Renderer {
     buses: Box<[Bus]>,
     limiter: Limiter,
     master: SmoothedGain,
+    treble: Shelf,
+    treble_send: Shelf,
     reverb: Reverb,
     pub(crate) reverb_garbage: Option<Producer<Box<Convolver>>>,
     dry: SmoothedGain,
@@ -701,6 +718,8 @@ impl Renderer {
             buses: (0..MAX_BUSES).map(|_| Bus::new(sample_rate)).collect(),
             limiter: Limiter::new(sample_rate),
             master: SmoothedGain::new(1.0, sample_rate),
+            treble: Shelf::with_slope(ShelfKind::High, 3000.0, TREBLE_SLOPE),
+            treble_send: Shelf::with_slope(ShelfKind::High, 3000.0, TREBLE_SLOPE),
             reverb: Reverb::new(sample_rate),
             reverb_garbage: None,
             dry: SmoothedGain::new(1.0, sample_rate),
@@ -802,6 +821,9 @@ impl Renderer {
                 *mr += r;
             }
         }
+        let rate = self.sample_rate;
+        self.treble.process(mix_l, mix_r, rate);
+        self.treble_send.process(send_l, send_r, rate);
         // 6b. Reverb: wet = convolution of the bus sends; out = dry*sum + room*wet.
         if self.reverb.is_active() {
             let (wet_l, wet_r) = (&mut self.wet_l[..frames], &mut self.wet_r[..frames]);
@@ -982,6 +1004,12 @@ impl Renderer {
                     }
                 }
                 Command::SetMaster(value) => self.master.set(value),
+                Command::SetTreble { hz, cut_db } => {
+                    for shelf in [&mut self.treble, &mut self.treble_send] {
+                        shelf.set_hz(hz);
+                        shelf.set(-cut_db);
+                    }
+                }
                 Command::SetReverb(convolver) => {
                     if let Some(old) = self.reverb.swap(convolver) {
                         Self::retire_convolver(&mut self.reverb_garbage, old);

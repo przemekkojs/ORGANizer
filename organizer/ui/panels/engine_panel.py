@@ -12,6 +12,8 @@ only update widgets: they never call ``sound_service.sync*`` or ``_refresh``.
 
 from __future__ import annotations
 
+import math
+
 from dataclasses import replace
 
 import edition
@@ -156,6 +158,15 @@ class EnginePanel:
             form, "High notes:", "engine-high-notes", (0, 60), "high_note_db",
             to_setting=lambda position: position / 10, to_position=lambda db: round(db * 10),
             text=lambda db: f"{-db:.1f} dB/oct", live=False)
+        self.engine_treble_hz = self._engine_setting_slider(
+            form, "Treble frequency:", "engine-treble-hz", (0, 100), "treble_hz",
+            to_setting=lambda position: round(1000 * 10 ** (position / 100)),
+            to_position=lambda hz: round(100 * math.log10(hz / 1000)),
+            text=lambda hz: f"{hz / 1000:.1f} kHz")
+        self.engine_treble_cut = self._engine_setting_slider(
+            form, "Treble cut:", "engine-treble-cut", (0, 36), "treble_cut_db",
+            to_setting=lambda position: position / 2, to_position=lambda db: round(db * 2),
+            text=lambda db: f"{db:.1f} dB")
 
         self._build_engine_reverb(form)
         self._build_engine_profile_options(form)

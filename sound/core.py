@@ -108,6 +108,7 @@ class SoundEngineCore:
         self._max_polyphony = DEFAULT_MAX_POLYPHONY
         self._master = 1.0
         self._pedal_db = 0.0
+        self._treble = (3000.0, 0.0)     # centre, cut; off until told
         self._high_note_db: float | None = None     # None: never told
         self.tuning: Tuning = EQUAL_440
         self.mode = "synth"
@@ -401,10 +402,12 @@ class SoundEngineCore:
         self._max_polyphony = int(msg.max_polyphony)
         self._master = float(msg.master_volume)
         self._set_pedal_volume(float(msg.pedal_volume_db))
+        self._treble = (float(msg.treble_hz), float(msg.treble_cut_db))
         rebalanced = self._set_high_notes(float(msg.high_note_db))
         if int(msg.sample_rate) == self._sample_rate and not rebalanced:
             self._mixer.set_max_polyphony(self._max_polyphony)
             self._mixer.set_master(self._master)
+            self._apply_treble(self._mixer)
             return
         self._sample_rate = int(msg.sample_rate)
         self._install_mixer()
@@ -424,6 +427,11 @@ class SoundEngineCore:
         self._high_note_db = db
         balance.set_high_note_db(db)
         return db != before
+
+    def _apply_treble(self, mixer) -> None:
+        """Recordings are never cut: the shelf is the synthesizer's."""
+        hz, cut = self._treble
+        mixer.set_treble(hz, 0.0 if self.mode == "sampler" else cut)
 
     def _tuning_changed(self, msg: TuningChanged) -> None:
         tuning = Tuning(msg.a4, msg.temperament)
@@ -582,6 +590,7 @@ class SoundEngineCore:
         self._section_changed(SectionChanged(msg.section))
 
     # -- floating division and accessories -------------------------------
+        self._apply_treble(self._mixer)
 
     def _section_changed(self, msg: SectionChanged) -> None:
         self._section.set_entries(msg.entries)
@@ -713,6 +722,7 @@ class SoundEngineCore:
     def _new_mixer(self) -> NativeMixer:
         mixer = self._mixer_factory(self._sample_rate, self._max_polyphony)
         mixer.set_master(self._master)
+        self._apply_treble(mixer)
         self._apply_reverb(mixer)
         return mixer
 

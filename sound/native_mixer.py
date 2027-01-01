@@ -156,6 +156,9 @@ class NativeMixer:
     def set_master(self, value: float) -> None:
         self._engine.set_master(value)
 
+    def set_treble(self, hz: float, cut_db: float) -> None:
+        self._engine.set_treble(float(hz), float(cut_db))
+
     def set_max_polyphony(self, n: int) -> None:
         self._engine.set_max_polyphony(int(n))
 
