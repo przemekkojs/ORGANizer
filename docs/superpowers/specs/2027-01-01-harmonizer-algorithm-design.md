@@ -111,6 +111,9 @@ Borrowed chords such as A flat major in C major are a later, optional set
 The **first chord** is T, S or D, whichever holds the note, preferred in the
 order T, D, S (order is a call). A first note outside these sounds alone.
 
+A phrase ends with the root in the bass when possible, and a fifth in the bass
+is avoided everywhere (calls, after review).
+
 ## Rules
 
 Each rule is a separate object that can be added to or removed from the list
@@ -122,6 +125,7 @@ or no; a preference returns a score (owner agreed to the two kinds).
 
 - no voice above the melody;
 - no parallel fifths or octaves, melody included;
+- the seventh of a chord is never doubled (call, after review);
 - a D7 resolves correctly when the harmony leaves it. Keeping or revoicing the
   same D7 is not leaving it (call). Correct means it goes to T or VI (for a
   secondary dominant, to the chord it belongs to), the seventh steps down and
@@ -170,6 +174,7 @@ cadence is not guaranteed. The hard rules still apply.
 ## When nothing passes
 
 1. Relax the two relaxable rules, in order.
+   Then try the same with two and with one inner voice (call, after review).
 2. Keep the previous chord, removing any voice that would break a hard rule
    against the new melody note. The melody always sounds.
 

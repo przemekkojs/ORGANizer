@@ -67,6 +67,20 @@ class NotOnlyRoot(Preference):
         return 1.0 if after_root else 0.5
 
 
+class NoSixFour(Preference):
+    """The fifth in the bass sounds unsettled: only when little else will do."""
+
+    def __init__(self, table: Table, weight: float = 6.0):
+        super().__init__(weight)
+        self.table = table
+
+    def score(self, context, candidate):
+        if candidate.bass is None or candidate.function is None:
+            return 1.0
+        fifth = self.table.get(candidate.function).tones[2]
+        return 0.0 if context.key.degree(candidate.bass) == fifth else 1.0
+
+
 class SmallInnerMotion(Preference):
     def __init__(self, weight: float = 3.0):
         super().__init__(weight)
@@ -120,7 +134,7 @@ class LeadingNoteNotDoubled(Preference):
 
 
 def default_preferences(table: Table) -> list[Preference]:
-    return [Change(table), ContraryBass(), NotOnlyRoot(table), SmallInnerMotion(),
+    return [Change(table), ContraryBass(), NotOnlyRoot(table), NoSixFour(table), SmallInnerMotion(),
             UsualSuccession(table), EndsWell(table), LeadingNoteNotDoubled()]
 
 

@@ -64,6 +64,20 @@ class SeventhResolves(HardRule):
         return True
 
 
+class NoDoubledSeventh(HardRule):
+    """Two voices on the seventh cannot both step down without parallel octaves."""
+
+    def __init__(self, table: Table):
+        self.table = table
+
+    def check(self, context, candidate):
+        if candidate.function is None:
+            return True
+        seventh = self.table.get(candidate.function).seventh
+        return seventh is None or sum(
+            context.key.degree(n) == seventh for n in candidate.voices) <= 1
+
+
 class ThirdNotDoubled(HardRule):
     relax_order = 1
 
@@ -90,5 +104,5 @@ class NotAllSameDirection(HardRule):
 
 
 def default_hard_rules(table: Table) -> list[HardRule]:
-    return [NoCrossing(), NoParallels(), SeventhResolves(table),
+    return [NoCrossing(), NoParallels(), SeventhResolves(table), NoDoubledSeventh(table),
             ThirdNotDoubled(table), NotAllSameDirection()]

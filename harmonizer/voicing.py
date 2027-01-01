@@ -12,13 +12,14 @@ INNER_SPAN = 12
 
 
 @lru_cache(maxsize=4096)
-def voicings(key: Key, function: FunctionDef, melody: int) -> tuple[Chord, ...]:
+def voicings(key: Key, function: FunctionDef, melody: int,
+             max_inner: int = 3) -> tuple[Chord, ...]:
     """Chords in a fixed order; with as many inner voices as there is room for."""
     pitches = [n for n in range(INNER_LOW, melody) if key.degree(n) in function.tones]
     required = {function.root, function.third}
     if function.seventh is not None:
         required = {function.third, function.seventh}
-    for count in (3, 2, 1, 0):
+    for count in range(max_inner, -1, -1):
         found = []
         for inner in combinations(pitches, count):
             if inner and (melody - inner[-1] > INNER_GAP or inner[-1] - inner[0] > INNER_SPAN):

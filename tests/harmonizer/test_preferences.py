@@ -1,5 +1,5 @@
 from harmonizer.preferences import (Change, ContraryBass, EndsWell, LeadingNoteNotDoubled,
-                                    NotOnlyRoot, SmallInnerMotion, UsualSuccession,
+                                    NoSixFour, NotOnlyRoot, SmallInnerMotion, UsualSuccession,
                                     default_preferences)
 from harmonizer.types import Chord
 from tests.harmonizer.helpers import TABLE, ctx
@@ -28,6 +28,11 @@ def test_contrary_bass():
 
 def test_not_only_root():
     better(NotOnlyRoot(TABLE), ctx(PREV, 76),
+           Chord("T", 52, (60, 67, 72), 76), Chord("T", 55, (60, 64, 72), 76))
+
+
+def test_six_four_is_avoided():
+    better(NoSixFour(TABLE), ctx(PREV, 76),
            Chord("T", 52, (60, 67, 72), 76), Chord("T", 55, (60, 64, 72), 76))
 
 
@@ -60,4 +65,4 @@ def test_leading_note_not_doubled():
 
 
 def test_defaults():
-    assert len(default_preferences(TABLE)) == 7
+    assert len(default_preferences(TABLE)) == 8

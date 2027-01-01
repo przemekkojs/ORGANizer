@@ -9,6 +9,7 @@ from harmonizer.types import Chord, Context
 from harmonizer.voicing import voicings
 
 RELAX_LEVELS = (0, 1, 2)
+INNER_COUNTS = (3, 2, 1)       # fewer voices are tried before a chord is held
 LATE_CANDIDATES = 8
 FIRST_FUNCTIONS = {"major": ("T", "D", "S"), "minor": ("t", "D", "s")}
 
@@ -43,22 +44,30 @@ def harmonize(note: int, context: Context, table: Table, rules: Rules) -> Chord:
 
 
 def _ending(context: Context, functions, rules: Rules) -> Chord | None:
+    """Tonic, else dominant, with the root in the bass when that is possible."""
     by_name = {f.name: f for f in functions}
-    for name in FIRST_FUNCTIONS[context.key.mode][:2]:      # tonic, else dominant
+    for name in FIRST_FUNCTIONS[context.key.mode][:2]:
         if name in by_name:
-            return _choose(context, [by_name[name]], rules)
+            function = by_name[name]
+            return (_choose(context, [function], rules, bass_degree=function.root)
+                    or _choose(context, [function], rules))
     return None
 
 
-def _choose(context: Context, functions: list[FunctionDef], rules: Rules) -> Chord | None:
-    candidates = [(order, chord) for order, function in enumerate(functions)
-                  for chord in voicings(context.key, function, context.melody)]
-    for level in RELAX_LEVELS:
-        hard = [r for r in rules.hard if r.relax_order is None or r.relax_order > level]
-        passing = [(order, chord) for order, chord in candidates
-                   if all(rule.check(context, chord) for rule in hard)]
-        if passing:
-            return _best(context, passing, rules.preferences)
+def _choose(context: Context, functions: list[FunctionDef], rules: Rules,
+            bass_degree: int | None = None) -> Chord | None:
+    for inner in INNER_COUNTS:
+        candidates = [
+            (order, chord) for order, function in enumerate(functions)
+            for chord in voicings(context.key, function, context.melody, inner)
+            if bass_degree is None
+            or (chord.bass is not None and context.key.degree(chord.bass) == bass_degree)]
+        for level in RELAX_LEVELS:
+            hard = [r for r in rules.hard if r.relax_order is None or r.relax_order > level]
+            passing = [(order, chord) for order, chord in candidates
+                       if all(rule.check(context, chord) for rule in hard)]
+            if passing:
+                return _best(context, passing, rules.preferences)
     return None
 
 

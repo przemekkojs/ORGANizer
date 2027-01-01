@@ -51,4 +51,4 @@ def test_no_previous_chord_passes():
 
 
 def test_relax_orders():
-    assert [r.relax_order for r in default_hard_rules(TABLE)] == [None, None, None, 1, 2]
+    assert [r.relax_order for r in default_hard_rules(TABLE)] == [None, None, None, None, 1, 2]
