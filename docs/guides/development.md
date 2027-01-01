@@ -15,7 +15,7 @@ this checkout and needs a [Rust toolchain](https://rustup.rs) (1.80 or newer).
 Run it again after the engine sources change. Without a build the app runs, but
 the engine reports an error and makes no sound.
 
-## Build the Windows package
+## Build the package
 
 ```powershell
 python -m pip install -r requirements-dev.txt
@@ -27,6 +27,11 @@ The result is the folder `dist/ORGANizer/` and `dist/ORGANizer-<version>-win64.z
 (the version is `__version__` in `organizer/__init__.py`). The script refuses to
 package a missing or outdated sound engine, and asks you to close ORGANizer if
 the previous build is running.
+
+On macOS and Linux the same command writes
+`dist/ORGANizer-<version>-macos-arm64.tar.gz` (with `ORGANizer.app`) or
+`...-linux-x86_64.tar.gz`. Linux needs the `libportaudio2` package to build; the
+result carries its own copy.
 
 ### Editions
 
@@ -112,7 +117,20 @@ builds one edition. `-NoPush` rehearses everything without a commit, tag or push
 from any branch. `-NoSynth`, `-NoSampler`, `-NoVoiceParams`, `-NoFit`,
 `-MaxVoices` and `-MaxPolyphony` need `-NoPush`: a custom package is never
 published. `--no-test` skips the tests and also publishes nothing;
-add `--force-push` to publish an untested release anyway. Attaching the ZIP to a GitHub release stays manual.
+add `--force-push` to publish an untested release anyway. 
+
+The pushed tag starts `.github/workflows/release.yml`, which builds the `full`
+edition for Windows, macOS (Apple Silicon) and Linux, checks each package and
+attaches them to a **draft** GitHub release. Check it and press "Publish". The
+Windows ZIP made there is not signed: to release a signed one, replace it in the
+draft with the ZIP from `dist/`. A run fails when the tag is not
+`v<__version__>`.
+
+To try the packages without a release: GitHub > Actions > release > "Run
+workflow", pick a branch, and download the artifacts from the finished run. The
+button appears once the workflow is on `main`. The check on those machines runs
+without an audio device (`ORGANIZER_SELF_TEST_NO_AUDIO=1`), so sound and MIDI on
+macOS and Linux are only proven by a tester.
 
 LuaLaTeX is also needed for a release: the script rebuilds the
 [user manual](documentation.md) when the version changes.

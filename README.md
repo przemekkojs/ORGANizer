@@ -1,7 +1,7 @@
 # ORGANizer
 
 **Your organ console, on your own terms.** ORGANizer turns MIDI keyboards, a
-pedalboard, pistons and expression pedals into an organ console for Windows:
+pedalboard, pistons and expression pedals into an organ console:
 stops, couplers, Generals, combinations and Crescendo, on screen and on your
 hardware. Use it with Hauptwerk or GrandOrgue, or let its own engine make the
 sound.
@@ -32,6 +32,18 @@ every part of the application, limitations and future plans.
 Download the application from the
 [releases page](https://github.com/przemekkojs/ORGANizer/releases). Developers:
 see [docs/guides/development.md](docs/guides/development.md).
+
+## Testing on macOS and Linux
+
+Windows is the main system. The macOS and Linux packages are new and play the
+built-in engine only; connecting Hauptwerk or another program is not supported
+there yet. Reports of what works and what does not are welcome in
+[issues](https://github.com/przemekkojs/ORGANizer/issues).
+
+- **macOS (Apple Silicon only):** unpack the `macos-arm64.tar.gz` file and open
+  `ORGANizer.app`. The app is not signed by Apple, so the first start is
+  refused: go to System Settings > Privacy & Security and press "Open Anyway".
+- **Linux (x86_64):** unpack with `tar -xzf` and run `ORGANizer/ORGANizer`.
 
 ## Credits and licence
 
