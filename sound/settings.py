@@ -15,6 +15,10 @@ DRIVERS: tuple[str, ...] = (DRIVER_SHARED, DRIVER_WASAPI_EXCLUSIVE)
 MIN_POLYPHONY = 8
 MAX_POLYPHONY = 16384
 SAMPLE_BITS = (16, 24)
+PEDAL_VOLUME_DB = (-12.0, 12.0)
+HIGH_NOTE_DB = (0.0, 6.0)
+TREBLE_HZ = (1000, 10000)
+TREBLE_CUT_DB = (0.0, 18.0)
 
 
 @dataclass
@@ -26,6 +30,10 @@ class SoundSettings:
     master_volume: float = 0.8
     driver: str = DRIVER_SHARED
     sample_bits: int = 16  # sampler memory format (not used yet)
+    pedal_volume_db: float = 0.0    # the pedal keyboard, on top of its fixed boost
+    high_note_db: float = 2.0       # synth: softer above c', dB per octave
+    treble_hz: int = 3000           # synth: the treble shelf
+    treble_cut_db: float = 6.0      # synth: 0 = off
 
 
 def default_settings_path() -> Path:
@@ -107,6 +115,13 @@ class SoundSettingsStore:
             s.driver = data["driver"]
         if _is_num(data.get("sample_bits")) and data["sample_bits"] in SAMPLE_BITS:
             s.sample_bits = int(data["sample_bits"])
+        for name, (low, high) in (("pedal_volume_db", PEDAL_VOLUME_DB),
+                                  ("high_note_db", HIGH_NOTE_DB),
+                                  ("treble_cut_db", TREBLE_CUT_DB)):
+            if _is_num(data.get(name)):
+                setattr(s, name, max(low, min(high, float(data[name]))))
+        if _is_num(data.get("treble_hz")):
+            s.treble_hz = max(TREBLE_HZ[0], min(TREBLE_HZ[1], int(data["treble_hz"])))
         return s
 
     def save(self, settings: SoundSettings) -> None:

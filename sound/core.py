@@ -107,6 +107,7 @@ class SoundEngineCore:
         self._sample_rate = DEFAULT_SAMPLE_RATE
         self._max_polyphony = DEFAULT_MAX_POLYPHONY
         self._master = 1.0
+        self._pedal_db = 0.0
         self.tuning: Tuning = EQUAL_440
         self.mode = "synth"
         self._modulation: dict[str, KeyboardModulation] = {}
@@ -398,6 +399,7 @@ class SoundEngineCore:
     def _settings_changed(self, msg: SettingsChanged) -> None:
         self._max_polyphony = int(msg.max_polyphony)
         self._master = float(msg.master_volume)
+        self._set_pedal_volume(float(msg.pedal_volume_db))
         if int(msg.sample_rate) == self._sample_rate:
             self._mixer.set_max_polyphony(self._max_polyphony)
             self._mixer.set_master(self._master)
@@ -499,7 +501,21 @@ class SoundEngineCore:
         if keyboard_id == SECTION_BUS:
             return bus_cues(SECTION_PLACEMENT)
         placement = self._placement.get(keyboard_id)
-        return NEUTRAL_CUES if placement is None else bus_cues(placement)
+        if placement is None:
+            return NEUTRAL_CUES
+        cues = bus_cues(placement)
+        if placement.pedal and self._pedal_db:
+            cues = replace(cues, gain=cues.gain * 10.0 ** (self._pedal_db / 20.0))
+        return cues
+
+    def _set_pedal_volume(self, db: float) -> None:
+        if db == self._pedal_db:
+            return
+        self._pedal_db = db
+        for kb_id in self._keyboards:
+            placement = self._placement.get(kb_id)
+            if placement is not None and placement.pedal:
+                self._mixer.set_placement(kb_id, self._cues(kb_id))
 
     def _pan(self, key: Key) -> float:
         note = key[2] if key[2] >= 0 else 60  # the blower stands in the middle

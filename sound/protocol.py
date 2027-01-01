@@ -156,6 +156,10 @@ class SettingsChanged:
     sample_rate: int
     max_polyphony: int
     master_volume: float
+    pedal_volume_db: float = 0.0
+    high_note_db: float = 2.0
+    treble_hz: int = 3000
+    treble_cut_db: float = 6.0
 
 
 @dataclass(frozen=True)

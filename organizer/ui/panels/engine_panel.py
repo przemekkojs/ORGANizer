@@ -46,7 +46,7 @@ from sound.settings import (
     SAMPLE_BITS,
     SAMPLE_RATES,
 )
-from organizer.ui.widgets.safe_inputs import SafeComboBox, SafeDoubleSpinBox, SafeSpinBox
+from organizer.ui.widgets.safe_inputs import SafeComboBox, SafeDoubleSpinBox, SafeSlider, SafeSpinBox
 
 DEFAULT_DEVICE = "Default"
 _NOT_YET = "Not available yet: arrives with the new sound engine."
@@ -146,6 +146,12 @@ class EnginePanel:
         volume_row.addWidget(self.engine_volume, 1)
         volume_row.addWidget(self.engine_volume_label)
         form.addRow("Master volume:", volume_row)
+
+        self._engine_setting_sliders: list[tuple] = []
+        self.engine_pedal = self._engine_setting_slider(
+            form, "Pedal volume:", "engine-pedal-volume", (-24, 24), "pedal_volume_db",
+            to_setting=lambda position: position / 2, to_position=lambda db: round(db * 2),
+            text=lambda db: f"{db:+.1f} dB")
 
         self._build_engine_reverb(form)
         self._build_engine_profile_options(form)
@@ -436,6 +442,7 @@ class EnginePanel:
             for widget in widgets:
                 widget.blockSignals(False)
         self._engine_volume_label_update()
+        self._render_engine_setting_sliders(settings)
         self._engine_show_status(self._engine_last_status)
 
     def _engine_select_device(self, device: str | None) -> None:
@@ -523,6 +530,46 @@ class EnginePanel:
         pending, self._engine_pending = self._engine_pending, {}
         if pending:
             self._engine_apply(**pending)
+
+    def _engine_setting_slider(self, form: QFormLayout, title: str, name: str, span,
+                               field: str, *, to_setting, to_position, text, live: bool = True):
+        """A slider for one sound setting: saved on release; ``live`` is also
+        heard while dragging."""
+        row = QHBoxLayout()
+        slider = SafeSlider(Qt.Orientation.Horizontal)
+        slider.setObjectName(name)
+        slider.setRange(*span)
+        label = QLabel()
+        label.setObjectName(f"{name}-value")
+        label.setMinimumWidth(90)
+        row.addWidget(slider, 1)
+        row.addWidget(label)
+        form.addRow(title, row)
+
+        def value():
+            return to_setting(slider.value())
+
+        def changed(_position: int) -> None:
+            label.setText(text(value()))
+            if not slider.isSliderDown():
+                self._engine_apply(**{field: value()})
+            elif live:
+                self.sound_service.preview_settings(
+                    replace(self.sound_service.settings, **{field: value()}))
+
+        slider.valueChanged.connect(changed)
+        slider.sliderReleased.connect(lambda: self._engine_apply(**{field: value()}))
+        self._engine_setting_sliders.append((slider, label, field, to_position, to_setting, text))
+        return slider
+
+    def _render_engine_setting_sliders(self, settings) -> None:
+        for slider, label, field, to_position, to_setting, text in self._engine_setting_sliders:
+            if slider.isSliderDown():
+                continue
+            slider.blockSignals(True)
+            slider.setValue(to_position(getattr(settings, field)))
+            slider.blockSignals(False)
+            label.setText(text(to_setting(slider.value())))
 
     def _engine_volume_changed(self, value: int) -> None:
         self._engine_volume_label_update()

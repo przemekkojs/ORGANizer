@@ -168,6 +168,13 @@ class _SpawnedProcess:
                 pass
 
 
+def _settings_message(settings: SoundSettings) -> SettingsChanged:
+    return SettingsChanged(
+        int(settings.sample_rate), int(_capped(settings).max_polyphony),
+        float(settings.master_volume), float(settings.pedal_volume_db),
+        float(settings.high_note_db), int(settings.treble_hz), float(settings.treble_cut_db))
+
+
 class _Session:
     """One engine process plus its sender thread."""
 
@@ -465,11 +472,12 @@ class SoundService(QObject):
             self._send_audio_config()
         if new.sample_bits != old.sample_bits:
             self.sync_sampler_config()
-        if ((new.sample_rate, new.max_polyphony, new.master_volume)
-                != (old.sample_rate, old.max_polyphony, old.master_volume)):
-            self._send(SettingsChanged(int(new.sample_rate),
-                                       int(_capped(new).max_polyphony),
-                                       float(new.master_volume)))
+        if _settings_message(new) != _settings_message(old):
+            self._send(_settings_message(new))
+
+    def preview_settings(self, settings: SoundSettings) -> None:
+        """Let the engine hear a value still being dragged; nothing is saved."""
+        self._send(_settings_message(settings))
 
     def _teardown(self, graceful: bool) -> None:
         session, self._session = self._session, None

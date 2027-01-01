@@ -777,3 +777,19 @@ def test_library_reverbs_appear_in_the_dropdown(env, tmp_path):
     window.organ_service.set_reverb("library:cellar", 100, 35)
     window._refresh(Panel.ENGINE)
     assert combo.currentData() == "library:cellar"
+
+
+def test_pedal_slider_previews_while_dragged_and_saves_on_release(env, monkeypatch):
+    window, _ = env
+    _show_engine(window)
+    saved = _spy(window, monkeypatch)
+    previewed = []
+    monkeypatch.setattr(window.sound_service, "preview_settings", previewed.append)
+    slider = _w(window, QSlider, "engine-pedal-volume")
+    assert (slider.minimum(), slider.maximum(), slider.value()) == (-24, 24, 0)
+    slider.setSliderDown(True)
+    slider.setValue(-12)
+    assert saved == [] and previewed[-1].pedal_volume_db == -6.0
+    assert _w(window, QLabel, "engine-pedal-volume-value").text() == "-6.0 dB"
+    slider.setSliderDown(False)          # emits sliderReleased
+    assert [s.pedal_volume_db for s in saved] == [-6.0]

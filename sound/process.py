@@ -226,8 +226,10 @@ class _SoundProcess:
                 lambda rate, polyphony: NativeMixer(engine, rate, polyphony),
                 sampler=self._loader, report=self._report)
             # The core defaults differ from the settings.
-            self._core.handle(SettingsChanged(int(s.sample_rate), int(s.max_polyphony),
-                                              float(s.master_volume)))
+            self._core.handle(SettingsChanged(
+                int(s.sample_rate), int(s.max_polyphony), float(s.master_volume),
+                float(s.pedal_volume_db), float(s.high_note_db), int(s.treble_hz),
+                float(s.treble_cut_db)))
             self._send(Stage("Opening audio device", 0.8))
             self._open(self._config)
             self._send(Ready())

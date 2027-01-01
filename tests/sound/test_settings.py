@@ -119,3 +119,14 @@ def test_save_keeps_a_stored_legacy_enabled(tmp_path):
     store.save(SoundSettings(buffer_size=256))
     data = json.loads(p.read_text(encoding="utf-8"))
     assert data["enabled"] is False and data["buffer_size"] == 256
+
+
+def test_new_sound_settings_default_and_clamp(tmp_path):
+    p = tmp_path / "s.json"
+    p.write_text('{"master_volume": 0.5}', encoding="utf-8")
+    s = SoundSettingsStore(p).load()
+    assert (s.pedal_volume_db, s.high_note_db, s.treble_hz, s.treble_cut_db) == (0.0, 2.0, 3000, 6.0)
+    p.write_text('{"pedal_volume_db": 99, "treble_hz": "x", "treble_cut_db": NaN, "high_note_db": -3}',
+                 encoding="utf-8")
+    s = SoundSettingsStore(p).load()
+    assert (s.pedal_volume_db, s.high_note_db, s.treble_hz, s.treble_cut_db) == (12.0, 0.0, 3000, 6.0)

@@ -111,3 +111,18 @@ def test_no_placement_means_no_pedal_boost():
     core, f = make_core(placement=PlacementChanged(()))
     press(core)
     assert f.mixer.gains[("L", 1, 60)] == DEFAULT_GAIN
+
+
+def test_pedal_volume_scales_only_the_pedal_bus():
+    placement = PlacementChanged((
+        KeyboardPlacement("L", "center", "bottom", "middle", True),
+        PLACEMENT.keyboards[1]))
+    core, f = make_core(placement=placement)
+    core.handle(SettingsChanged(48000, 2048, 0.8))
+    press(core)
+    pedal, manual = f.mixer.placements["L"].gain, f.mixer.placements["R"].gain
+    f.mixer.calls.clear()
+    core.handle(SettingsChanged(48000, 2048, 0.8, pedal_volume_db=-6.0))
+    assert f.mixer.placements["L"].gain == pytest.approx(pedal * 10 ** (-6 / 20))
+    assert f.mixer.placements["R"].gain == manual
+    assert starts_and_stops(f.mixer) == []
