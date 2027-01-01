@@ -673,6 +673,9 @@ class OrganService:
     def set_voice_width(self, voice_id: int, width: int) -> None:
         return self._voices.set_voice_width(voice_id, width)
 
+    def auto_width(self) -> None:
+        return self._voices.auto_width()
+
     def set_voice_sample(self, voice_id: int, ref: SampleVoiceRef | None) -> None:
         return self._voices.set_voice_sample(voice_id, ref)
 
