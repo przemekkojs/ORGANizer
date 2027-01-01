@@ -5,6 +5,8 @@ from harmonizer.types import Chord, Context
 
 
 class Preference:
+    late = False        # True: scored only for the best candidates
+
     def __init__(self, weight: float = 1.0):
         self.weight = weight
 

@@ -1,6 +1,7 @@
 """The chord for one melody note."""
 from dataclasses import dataclass
 
+from harmonizer.lookahead import Lookahead
 from harmonizer.preferences import Preference, default_preferences
 from harmonizer.rules import HardRule, default_hard_rules, paired
 from harmonizer.table import FunctionDef, Table
@@ -8,6 +9,7 @@ from harmonizer.types import Chord, Context
 from harmonizer.voicing import voicings
 
 RELAX_LEVELS = (0, 1, 2)
+LATE_CANDIDATES = 12
 FIRST_FUNCTIONS = {"major": ("T", "D", "S"), "minor": ("t", "D", "s")}
 
 
@@ -18,7 +20,8 @@ class Rules:
 
 
 def default_rules(table: Table) -> Rules:
-    return Rules(default_hard_rules(table), default_preferences(table))
+    hard = default_hard_rules(table)
+    return Rules(hard, default_preferences(table) + [Lookahead(table, hard)])
 
 
 def harmonize(note: int, context: Context, table: Table, rules: Rules) -> Chord:
@@ -60,9 +63,19 @@ def _choose(context: Context, functions: list[FunctionDef], rules: Rules) -> Cho
 
 
 def _best(context: Context, passing, preferences: list[Preference]) -> Chord:
-    ranked = [(-_score(context, chord, preferences), order, _movement(context, chord),
-               chord.voices, chord) for order, chord in passing]
-    return min(ranked, key=lambda item: item[:4])[4]
+    early = [p for p in preferences if not p.late]
+    late = [p for p in preferences if p.late]
+
+    def key(item):
+        score, order, chord = item
+        return -score, order, _movement(context, chord), chord.voices
+
+    ranked = sorted(((_score(context, chord, early), order, chord) for order, chord in passing),
+                    key=key)
+    if late:
+        ranked = [(score + _score(context, chord, late), order, chord)
+                  for score, order, chord in ranked[:LATE_CANDIDATES]]
+    return min(ranked, key=key)[2]
 
 
 def _score(context: Context, chord: Chord, preferences: list[Preference]) -> float:
