@@ -123,6 +123,8 @@ jobs:
   # Raspberry Pi OS is built on Debian 13 (the "legacy" one on 12): both Linux
   # packages must start there with nothing but what a desktop has.
   debian:
+    # Also when another system found no runner: the Linux packages are checked.
+    if: ${{ !cancelled() }}
     needs: build
     strategy:
       fail-fast: false
