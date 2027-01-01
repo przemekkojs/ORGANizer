@@ -341,6 +341,9 @@ class MainWindow(
         self.tab_widget.addTab(scroll, title)
 
     def _build_menu(self) -> None:
+        # The window buttons and meters sit in the menu bar: keep it in the
+        # window (macOS would move it to the system's bar and hide them).
+        self.menuBar().setNativeMenuBar(False)
         file_menu = self.menuBar().addMenu("&File")
         save_action = QAction("Save configuration", self)
         save_action.triggered.connect(self._save_configuration)

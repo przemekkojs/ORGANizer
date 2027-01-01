@@ -1,4 +1,5 @@
-"""Build the Windows package: `dist/ORGANizer/` and its ZIP.
+"""Build the package of this system: `dist/ORGANizer/` and its archive (a ZIP on
+Windows; a `.tar.gz` on macOS, of `ORGANizer.app`, and on Linux).
 
     python tools/build_app.py [--sign THUMBPRINT]
     python tools/build_app.py --edition lite [--no-fit ...]
@@ -20,9 +21,11 @@ from __future__ import annotations
 
 import argparse
 import os
+import platform
 import shutil
 import subprocess
 import sys
+import tarfile
 import zipfile
 from pathlib import Path
 
@@ -43,16 +46,19 @@ TIMESTAMP_URL = "http://time.certum.pl"
 
 
 def clear_app_dir(app_dir: Path) -> None:
-    """Remove the previous build; PermissionError while the app runs from it.
+    """Remove the previous build (and the macOS bundle); PermissionError while the app runs from it.
 
     Windows lets a folder with a running program be renamed, so the check is
     opening the .exe for writing, which a running image refuses."""
-    exe = app_dir / f"{NAME}.exe"
-    if exe.exists():
+    exe = app_dir / (f"{NAME}.exe" if sys.platform == "win32" else NAME)
+    if sys.platform == "win32" and exe.exists():
         with open(exe, "r+b"):
             pass
     if app_dir.exists():
         shutil.rmtree(app_dir)
+    bundle = app_dir.with_name(f"{NAME}.app")
+    if bundle.exists():
+        shutil.rmtree(bundle)
 
 
 def find_signtool() -> str | None:
@@ -75,13 +81,29 @@ def sign(signtool: str, app_dir: Path, thumbprint: str) -> int:
             or subprocess.call([signtool, "verify", "/pa", *files]))
 
 
-def write_zip(app_dir: Path, dist: Path, version: str, label: str = "") -> Path:
-    archive = dist / f"{NAME}-{version}{f'-{label}' if label else ''}-win64.zip"
-    partial = archive.with_suffix(".tmp")
-    with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as out:
-        for path in sorted(app_dir.rglob("*")):
-            if path.is_file():
-                out.write(path, path.relative_to(app_dir.parent).as_posix())
+def platform_tag(system: str | None = None, machine: str | None = None) -> str:
+    system = system or sys.platform
+    if system == "win32":
+        return "win64"
+    machine = (machine or platform.machine()).lower()
+    return f"{'macos' if system == 'darwin' else 'linux'}-{machine}"
+
+
+def write_archive(app_dir: Path, dist: Path, version: str, label: str = "",
+                  tag: str | None = None) -> Path:
+    """A ZIP for Windows; elsewhere a `.tar.gz`, which keeps modes and symlinks."""
+    tag = tag or platform_tag()
+    suffix = ".zip" if tag == "win64" else ".tar.gz"
+    archive = dist / f"{NAME}-{version}{f'-{label}' if label else ''}-{tag}{suffix}"
+    partial = dist / f"{archive.name}.tmp"
+    if suffix == ".zip":
+        with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as out:
+            for path in sorted(app_dir.rglob("*")):
+                if path.is_file():
+                    out.write(path, path.relative_to(app_dir.parent).as_posix())
+    else:
+        with tarfile.open(partial, "w:gz") as out:
+            out.add(app_dir, arcname=app_dir.name)
     partial.replace(archive)
     return archive
 
@@ -168,7 +190,9 @@ def main(argv: list[str] | None = None) -> int:
         if code:
             print("Signing failed; no ZIP was written.")
             return code
-    print(f"Package: {write_zip(app_dir, dist, __version__, label)}")
+    if sys.platform == "darwin" and not args.nuitka:
+        app_dir = dist / f"{NAME}.app"
+    print(f"Package: {write_archive(app_dir, dist, __version__, label)}")
     return 0
 
 

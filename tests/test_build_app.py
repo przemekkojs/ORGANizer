@@ -2,6 +2,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import zipfile
 from pathlib import Path
 
@@ -28,6 +29,8 @@ def _fake_dist(monkeypatch, tmp_path, calls, fail=None):
         return 0
 
     monkeypatch.setattr(build_app.subprocess, "call", pyinstaller)
+    # The fake package has the Windows layout.
+    monkeypatch.setattr(build_app.sys, "platform", "win32")
 
 
 def test_stale_engine_stops_the_build(monkeypatch, tmp_path):
@@ -83,9 +86,9 @@ def test_own_binaries_are_signed_and_verified_before_the_zip(
     calls, zipped_after = [], []
     _fake_dist(monkeypatch, tmp_path, calls)
     monkeypatch.setattr(build_app, "find_signtool", lambda: "signtool.exe")
-    write_zip = build_app.write_zip
-    monkeypatch.setattr(build_app, "write_zip",
-                        lambda *a: zipped_after.append(len(calls)) or write_zip(*a))
+    write_archive = build_app.write_archive
+    monkeypatch.setattr(build_app, "write_archive",
+                        lambda *a: zipped_after.append(len(calls)) or write_archive(*a))
     if from_environment:
         monkeypatch.setenv("ORGANIZER_SIGN_THUMBPRINT", "ABC123")
         assert build_app.main([]) == 0
@@ -126,3 +129,43 @@ def test_signtool_comes_from_the_newest_windows_sdk(monkeypatch, tmp_path):
     monkeypatch.setattr(build_app.shutil, "which", lambda _name: None)
     monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path))
     assert "10.0.22000.0" in build_app.find_signtool()
+
+
+@pytest.mark.parametrize("system, machine, tag", [
+    ("win32", "AMD64", "win64"), ("darwin", "arm64", "macos-arm64"),
+    ("linux", "x86_64", "linux-x86_64")])
+def test_platform_tag(system, machine, tag):
+    assert build_app.platform_tag(system, machine) == tag
+
+
+def test_a_unix_archive_keeps_the_execute_bit(tmp_path):
+    app = tmp_path / "ORGANizer"
+    app.mkdir()
+    (app / "ORGANizer").write_bytes(b"x")
+    (app / "ORGANizer").chmod(0o755)
+    archive = build_app.write_archive(app, tmp_path, "1.2.3", tag="linux-x86_64")
+    assert archive.name == "ORGANizer-1.2.3-linux-x86_64.tar.gz"
+    with tarfile.open(archive) as opened:
+        member = opened.getmember("ORGANizer/ORGANizer")
+    assert member.mode & 0o111 or sys.platform == "win32"  # no bit to keep there
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_macos_archives_the_bundle(monkeypatch, tmp_path):
+    _fake_dist(monkeypatch, tmp_path, [])
+    monkeypatch.setattr(build_app.sys, "platform", "darwin")
+    monkeypatch.setattr(build_app.platform, "machine", lambda: "arm64")
+    stale = tmp_path / "ORGANizer.app"
+    (stale / "old").mkdir(parents=True)
+
+    def pyinstaller(command, **_kwargs):
+        assert not stale.exists()
+        (stale / "Contents" / "MacOS").mkdir(parents=True)
+        (stale / "Contents" / "MacOS" / "ORGANizer").write_bytes(b"x")
+        return 0
+
+    monkeypatch.setattr(build_app.subprocess, "call", pyinstaller)
+    assert build_app.main([]) == 0
+    archive = tmp_path / f"ORGANizer-{build_app.__version__}-macos-arm64.tar.gz"
+    with tarfile.open(archive) as opened:
+        assert "ORGANizer.app/Contents/MacOS/ORGANizer" in opened.getnames()

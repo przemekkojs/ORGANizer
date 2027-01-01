@@ -84,3 +84,104 @@ def test_a_long_import_that_keeps_reporting_is_not_a_timeout(monkeypatch):
             pass
 
     assert selftest._reply(BusyWorker(), "request", lambda m: m == "done") == "done"
+
+
+def _fake_engine(monkeypatch, *messages):
+    from organizer.services import sound_service
+
+    class Engine:
+        def __init__(self, _settings):
+            self.messages = list(messages)
+
+        def poll(self):
+            return bool(self.messages)
+
+        def recv(self):
+            return self.messages.pop(0)
+
+        def is_alive(self):
+            return bool(self.messages)
+
+        def send(self, message):
+            pass
+
+        def join(self, timeout):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(sound_service, "_SpawnedProcess", Engine)
+
+
+def _no_device(monkeypatch):
+    from sound import protocol
+
+    _fake_engine(monkeypatch, protocol.Ready(),
+                 protocol.StreamStatus(open=False, error="no device", driver="shared"))
+
+
+def test_closed_stream_fails_by_default(monkeypatch):
+    from organizer import selftest
+
+    monkeypatch.delenv("ORGANIZER_SELF_TEST_NO_AUDIO", raising=False)
+    _no_device(monkeypatch)
+    with pytest.raises(RuntimeError, match="no device"):
+        selftest._check_sound()
+
+
+def test_ci_switch_accepts_a_closed_stream(monkeypatch):
+    from organizer import selftest
+
+    monkeypatch.setenv(selftest.NO_AUDIO_ENV, "1")
+    _no_device(monkeypatch)
+    assert "no audio stream (no device)" in selftest._check_sound()
+
+
+def test_ci_switch_still_fails_on_a_dead_engine(monkeypatch):
+    from organizer import selftest
+    from sound import protocol
+
+    monkeypatch.setenv("ORGANIZER_SELF_TEST_NO_AUDIO", "1")
+    _fake_engine(monkeypatch, protocol.Failed(error="broken"))
+    with pytest.raises(RuntimeError, match="broken"):
+        selftest._check_sound()
+
+
+def test_ci_switch_waits_for_the_engine_after_a_closed_stream(monkeypatch):
+    from organizer import selftest
+    from sound import protocol
+
+    monkeypatch.setenv(selftest.NO_AUDIO_ENV, "1")
+    _fake_engine(monkeypatch,
+                 protocol.StreamStatus(open=False, error="no device", driver="shared"),
+                 protocol.Failed(error="broken"))
+    with pytest.raises(RuntimeError, match="broken"):
+        selftest._check_sound()
+
+
+def test_the_app_check_builds_the_window_away_from_the_users_home(monkeypatch):
+    import os
+
+    from organizer import selftest
+    from organizer.ui.main_window import MainWindow
+
+    homes, build = [], MainWindow.__init__
+
+    def recording(self, *args, **kwargs):
+        homes.append(Path.home())
+        build(self, *args, **kwargs)
+
+    monkeypatch.setattr(MainWindow, "__init__", recording)
+    before = (Path.home(), dict(os.environ))
+    assert "main window" in selftest._check_app()
+    assert homes and homes[0] != before[0]
+    assert (Path.home(), dict(os.environ)) == before
+
+
+def test_the_app_check_fails_without_the_midi_library(monkeypatch):
+    from organizer import selftest
+
+    monkeypatch.setitem(sys.modules, "rtmidi", None)
+    with pytest.raises(ImportError):
+        selftest._check_app()

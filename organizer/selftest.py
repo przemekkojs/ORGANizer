@@ -1,14 +1,17 @@
 """``--self-test REPORT SAMPLE_ROOT LIBRARY_ROOT``: check the two child
-processes (sound engine, sample-set import) and the edition, and write a JSON
+processes (sound engine, sample-set import), the app's window and the edition, and write a JSON
 report. What the edition does not have is reported as skipped.
 
 The packaged app has no console, so nothing is printed; the exit code is 0
-only when every check passed."""
+only when every check passed. On a machine without an audio device (a CI
+runner) `ORGANIZER_SELF_TEST_NO_AUDIO=1` accepts a stream that did not open."""
 from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
+import tempfile
 import time
 from collections.abc import Iterable
 from pathlib import Path
@@ -17,6 +20,7 @@ from typing import Any, Callable
 import edition
 
 TIMEOUT_S = 60.0
+NO_AUDIO_ENV = "ORGANIZER_SELF_TEST_NO_AUDIO"
 _ABSENT = {"ok": True, "detail": "not in this edition"}
 
 
@@ -67,10 +71,13 @@ def _check_sound() -> str:
             if isinstance(message, protocol.Ready):
                 ready = True
             elif isinstance(message, protocol.StreamStatus):
-                if not message.open:
+                if message.open:
+                    stream = f"audio stream open ({message.driver})"
+                elif os.environ.get(NO_AUDIO_ENV) == "1":
+                    stream = f"no audio stream ({message.error})"
+                else:
                     raise RuntimeError(f"audio stream: {message.error}")
-                stream = message.driver
-        return f"engine ready, audio stream open ({stream})"
+        return f"engine ready, {stream}"
     finally:
         _finish(engine, protocol.Shutdown())
 
@@ -104,6 +111,34 @@ def _check_import(sample_root: Path, library_root: Path) -> str:
         return f"imported {len(done.report.voices)} voices from {preview.organ}"
     finally:
         _finish(worker, wp.Shutdown())
+
+
+def _check_app() -> str:
+    """The MIDI library loads and the main window builds, without a screen and
+    in a temporary home folder: the user's settings are not touched."""
+    import rtmidi  # noqa: F401
+
+    saved = dict(os.environ)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
+        os.environ.update(HOME=home, USERPROFILE=home, LOCALAPPDATA=home,
+                          ORGANIZER_DISABLE_SOUND="1")
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        try:
+            from PySide6.QtWidgets import QApplication
+
+            from organizer.ui.main_window import MainWindow
+            from organizer.ui.theming.bootstrap import install_theme
+            from organizer.ui.theming.settings import UiSettings
+
+            application = QApplication.instance() or QApplication([])
+            settings = UiSettings()
+            install_theme(application, settings)
+            window = MainWindow(ui_settings=settings)
+            window.close()
+            return "MIDI library loaded, main window built"
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
 
 
 def _importable(name: str) -> bool:
@@ -175,6 +210,7 @@ def run(report: Path, sample_root: Path, library_root: Path) -> int:
         "sound": _outcome(_check_sound) if edition.sound() else dict(_ABSENT),
         "import": (_outcome(lambda: _check_import(sample_root, library_root))
                    if edition.library() else dict(_ABSENT)),
+        "app": _outcome(_check_app),
     }
     passed = all(result["ok"] for result in results.values())
     # PyInstaller sets sys.frozen; Nuitka defines __compiled__ in each module.
