@@ -169,3 +169,13 @@ def test_macos_archives_the_bundle(monkeypatch, tmp_path):
     archive = tmp_path / f"ORGANizer-{build_app.__version__}-macos-arm64.tar.gz"
     with tarfile.open(archive) as opened:
         assert "ORGANizer.app/Contents/MacOS/ORGANizer" in opened.getnames()
+
+
+def test_windows_on_arm_has_its_own_zip(tmp_path):
+    assert build_app.platform_tag("win32", "ARM64") == "win-arm64"
+    app = tmp_path / "ORGANizer"
+    app.mkdir()
+    (app / "ORGANizer.exe").write_bytes(b"x")
+    archive = build_app.write_archive(app, tmp_path, "1.2.3", tag="win-arm64")
+    assert archive.name == "ORGANizer-1.2.3-win-arm64.zip"
+    assert zipfile.is_zipfile(archive)

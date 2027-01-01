@@ -14,3 +14,10 @@ WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "rele
     'python-version: "3.12"'])
 def test_release_workflow_has(needed):
     assert needed in WORKFLOW.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("needed", [
+    "windows-11-arm", "ubuntu-22.04-arm", "debian:12", "needs: [build, debian]",
+    "continue-on-error: ${{ matrix.os == 'windows-11-arm' }}"])
+def test_release_workflow_covers_arm_and_debian(needed):
+    assert needed in WORKFLOW.read_text(encoding="utf-8")

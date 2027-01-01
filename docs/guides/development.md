@@ -121,7 +121,8 @@ published. `--no-test` skips the tests and also publishes nothing;
 add `--force-push` to publish an untested release anyway. 
 
 The pushed tag starts `.github/workflows/release.yml`, which builds the `full`
-edition for Windows, macOS (Apple Silicon) and Linux, checks each package and
+edition for Windows (x64, ARM64), macOS (Apple Silicon) and Linux (x86_64,
+aarch64), checks each package (the Linux ones also in Debian 12) and
 attaches them to a **draft** GitHub release. Check it and press "Publish". The
 Windows ZIP made there is not signed: to release a signed one, replace it in the
 draft with the ZIP from `dist/`. A run fails when the tag is not

@@ -33,10 +33,10 @@ Download the application from the
 [releases page](https://github.com/przemekkojs/ORGANizer/releases). Developers:
 see [docs/guides/development.md](docs/guides/development.md).
 
-## Testing on macOS and Linux
+## Testing on other systems
 
-Windows is the main system. The macOS and Linux packages are new and play the
-built-in engine only; connecting Hauptwerk or another program is not supported
+Windows on x64 is the main system. The macOS and Linux packages are new and play
+the built-in engine only; connecting Hauptwerk or another program is not supported
 there yet. Reports of what works and what does not are welcome in
 [issues](https://github.com/przemekkojs/ORGANizer/issues).
 
@@ -44,6 +44,13 @@ there yet. Reports of what works and what does not are welcome in
   `ORGANizer.app`. The app is not signed by Apple, so the first start is
   refused: go to System Settings > Privacy & Security and press "Open Anyway".
 - **Linux (x86_64):** unpack with `tar -xzf` and run `ORGANizer/ORGANizer`.
+  Debian 12 or newer and distributions of that age work.
+- **Raspberry Pi 4 or 5:** the `linux-aarch64` file, on the 64-bit Raspberry Pi
+  OS (Bookworm or newer). Whether the Pi is fast enough is not known yet.
+- **Windows on ARM:** the `win-arm64.zip` file.
+
+If the program does not start on Debian or Raspberry Pi OS:
+`sudo apt install libasound2 libegl1 libgl1 libfontconfig1 libdbus-1-3 libglib2.0-0 libxkbcommon0`
 
 ## Credits and licence
 
