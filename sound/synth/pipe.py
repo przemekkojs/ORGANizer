@@ -76,8 +76,6 @@ def _shape(voice_id: int, voice_type: str, note: int, f0: float, rank: float, ra
     power = 0.5 * sum(a * a for a in amps)
     target = TARGET_RMS * v.level * rank_gain
     scale = target / math.sqrt(power) if power > 0 else 0.0
-    # After normalising, so the cut is not made up for by the other harmonics.
-    amps = [a * 10.0 ** (balance.harmonic_db((i + 1) * f0) / 20.0) for i, a in enumerate(amps)]
     amps = balance.reinforce(amps, f0)
     return amps, phases, scale, rank_gain, rnd
 

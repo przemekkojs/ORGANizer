@@ -793,3 +793,18 @@ def test_pedal_slider_previews_while_dragged_and_saves_on_release(env, monkeypat
     assert _w(window, QLabel, "engine-pedal-volume-value").text() == "-6.0 dB"
     slider.setSliderDown(False)          # emits sliderReleased
     assert [s.pedal_volume_db for s in saved] == [-6.0]
+
+
+def test_high_notes_slider_applies_on_release(env, monkeypatch):
+    window, _ = env
+    _show_engine(window)
+    saved = _spy(window, monkeypatch)
+    previewed = []
+    monkeypatch.setattr(window.sound_service, "preview_settings", previewed.append)
+    slider = _w(window, QSlider, "engine-high-notes")
+    assert (slider.minimum(), slider.maximum(), slider.value()) == (0, 60, 20)
+    slider.setSliderDown(True)
+    slider.setValue(35)
+    assert saved == [] and previewed == []
+    slider.setSliderDown(False)
+    assert [s.high_note_db for s in saved] == [3.5]

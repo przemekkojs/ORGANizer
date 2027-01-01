@@ -664,3 +664,19 @@ def test_full_sync_carries_corrections():
                          DrawnState(frozenset({1}))))
     core.handle(NoteEvent(1, 60, True))
     assert f.mixer.sounding[("GO", 1, 60)].correction == FIT
+
+
+def test_new_high_note_slope_rebuilds_pipes():
+    from sound.synth import balance
+    core, f = make_core()
+    core.handle(SettingsChanged(48000, 2048, 0.8))
+    core.handle(NoteEvent(1, 84, True))
+    first = f.mixer
+    try:
+        core.handle(SettingsChanged(48000, 2048, 0.8, high_note_db=2.0))
+        assert f.mixer is first
+        core.handle(SettingsChanged(48000, 2048, 0.8, high_note_db=0.0))
+        assert first.closed and f.mixer is not first and f.mixer.sounding
+        assert balance.level_db(4000.0) == 0.0
+    finally:
+        balance.set_high_note_db(balance.DEFAULT_HIGH_NOTE_DB)

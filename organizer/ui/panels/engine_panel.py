@@ -152,6 +152,10 @@ class EnginePanel:
             form, "Pedal volume:", "engine-pedal-volume", (-24, 24), "pedal_volume_db",
             to_setting=lambda position: position / 2, to_position=lambda db: round(db * 2),
             text=lambda db: f"{db:+.1f} dB")
+        self.engine_high_notes = self._engine_setting_slider(
+            form, "High notes:", "engine-high-notes", (0, 60), "high_note_db",
+            to_setting=lambda position: position / 10, to_position=lambda db: round(db * 10),
+            text=lambda db: f"{-db:.1f} dB/oct", live=False)
 
         self._build_engine_reverb(form)
         self._build_engine_profile_options(form)

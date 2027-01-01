@@ -1,6 +1,5 @@
 """Pitch rules of the synthesizer's balance."""
 import math
-
 from fractions import Fraction
 
 import pytest
@@ -10,26 +9,34 @@ from sound.synth.layout import S_CHIFF_GAIN, S_NOISE_GAIN
 from sound.synth.pipe import build_pipe_data, harmonic_amplitudes
 
 
-def test_level_falls_above_middle_c():
-    assert balance.level_db(65.0) == 0.0 == balance.level_db(261.63)
-    assert balance.level_db(523.26) == pytest.approx(-4.5)
-    assert balance.level_db(2093.04) == pytest.approx(-13.5)
-    assert balance.harmonic_db(2000.0) == 0.0
-    assert balance.harmonic_db(8000.0) == pytest.approx(-4.5)
+def test_level_is_smooth():
+    assert balance.level_db(261.63) == pytest.approx(-1.0, abs=1e-3)
+    assert balance.level_db(2093.04) == pytest.approx(-6.0, abs=0.05)
+    assert balance.level_db(32.7) > -0.05
+    levels = [balance.level_db(100.0 * 2 ** (i / 12)) for i in range(65)]
+    bends = [abs(a - 2 * b + c) for a, b, c in zip(levels, levels[1:], levels[2:])]
+    assert max(bends) < 0.05
 
 
-def test_high_pipe_is_softer_with_a_softer_top(monkeypatch):
+def test_slope_setting():
+    balance.set_high_note_db(0.0)
+    try:
+        assert balance.level_db(4000.0) == 0.0
+    finally:
+        balance.set_high_note_db(balance.DEFAULT_HIGH_NOTE_DB)
+
+
+def test_high_pipe_is_softer(monkeypatch):
     args = (1, "principal", 84, 1046.52, 0, 1.0, 48000)
     amps = harmonic_amplitudes(*args)
     statics = build_pipe_data(*args).statics
+    level = balance.level_db(1046.52)
     monkeypatch.setattr(balance, "level_db", lambda f: 0.0)
-    monkeypatch.setattr(balance, "harmonic_db", lambda f: 0.0)
     flat = harmonic_amplitudes(*args)
-    assert amps[0] / flat[0] == pytest.approx(10 ** (-9 / 20), rel=1e-6)
-    top = -9 - 2.25 * math.log2(2 * 1046.52 / 2000)
-    assert amps[1] / flat[1] == pytest.approx(10 ** (top / 20), rel=1e-6)
+    for i in (0, 1, 8):
+        assert amps[i] / flat[i] == pytest.approx(10 ** (level / 20), rel=1e-6)
     for i in (S_CHIFF_GAIN, S_NOISE_GAIN):
-        assert statics[i] / build_pipe_data(*args).statics[i] == pytest.approx(10 ** (-9 / 20), rel=1e-5)
+        assert statics[i] / build_pipe_data(*args).statics[i] == pytest.approx(10 ** (level / 20), rel=1e-5)
 
 
 def test_the_highest_pipe_stays_audible():
@@ -67,17 +74,17 @@ def test_a_fit_moved_to_another_footage_sheds_the_balance_of_its_reference():
     zero = tuple((0.0,) * 32 for _ in range(6))
     moved = balance.rebase(zero, Fraction(2), Fraction(8))
     f2, f8 = 2093.0045, 523.2511  # c'' (knot 72) at 2' and 8'
-    assert moved[3][0] == pytest.approx(
-        balance.level_db(f2) - balance.level_db(f8) + balance.harmonic_db(f2), abs=1e-3)
-    assert moved[3][1] == pytest.approx(
-        balance.level_db(f2) - balance.level_db(f8)
-        + balance.harmonic_db(2 * f2) - balance.harmonic_db(2 * f8), abs=1e-3)
+    for n in (0, 1):
+        assert moved[3][n] == pytest.approx(
+            balance.level_db(f2) - balance.level_db(f8), abs=1e-3)
     assert balance.rebase(zero, Fraction(8), Fraction(8)) == zero
 
 
 def test_the_reinforcement_of_a_low_reference_is_shed_too():
     zero = tuple((0.0,) * 32 for _ in range(6))
     moved = balance.rebase(zero, Fraction(16), Fraction(8))  # knot 36: 32.7 and 65.4 Hz
-    assert moved[0][1] == pytest.approx(0.0, abs=0.05)  # both get (nearly) the full boost
+    assert moved[0][1] == pytest.approx(0.0, abs=0.1)  # both get (nearly) the full boost
     moved = balance.rebase(zero, Fraction(16), Fraction(4))  # 130.8 Hz: none
-    assert moved[0][1] == pytest.approx(3.0) and moved[0][0] == moved[0][6] == 0.0
+    shed = balance.level_db(32.7032) - balance.level_db(130.8128)
+    assert moved[0][0] == pytest.approx(shed, abs=1e-3) == moved[0][6]
+    assert moved[0][1] == pytest.approx(shed + 3.0, abs=1e-3)

@@ -108,6 +108,7 @@ class SoundEngineCore:
         self._max_polyphony = DEFAULT_MAX_POLYPHONY
         self._master = 1.0
         self._pedal_db = 0.0
+        self._high_note_db: float | None = None     # None: never told
         self.tuning: Tuning = EQUAL_440
         self.mode = "synth"
         self._modulation: dict[str, KeyboardModulation] = {}
@@ -400,7 +401,8 @@ class SoundEngineCore:
         self._max_polyphony = int(msg.max_polyphony)
         self._master = float(msg.master_volume)
         self._set_pedal_volume(float(msg.pedal_volume_db))
-        if int(msg.sample_rate) == self._sample_rate:
+        rebalanced = self._set_high_notes(float(msg.high_note_db))
+        if int(msg.sample_rate) == self._sample_rate and not rebalanced:
             self._mixer.set_max_polyphony(self._max_polyphony)
             self._mixer.set_master(self._master)
             return
@@ -408,8 +410,20 @@ class SoundEngineCore:
         self._install_mixer()
         for voice in self._voices.values():
             voice.set_sample_rate(self._sample_rate)
+            if rebalanced:
+                voice.set_tuning(self.tuning)       # drops the cached pipes
         self._sync()  # restart held notes on the new mixer
         self._requeue_prewarm()
+
+    def _set_high_notes(self, db: float) -> bool:
+        """True when the synth's pipes have to be built anew."""
+        if not edition.SYNTH:
+            return False
+        from sound.synth import balance
+        before = balance.DEFAULT_HIGH_NOTE_DB if self._high_note_db is None else self._high_note_db
+        self._high_note_db = db
+        balance.set_high_note_db(db)
+        return db != before
 
     def _tuning_changed(self, msg: TuningChanged) -> None:
         tuning = Tuning(msg.a4, msg.temperament)
