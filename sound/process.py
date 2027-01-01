@@ -62,6 +62,7 @@ if TYPE_CHECKING:
 
 STATS_INTERVAL = 0.25
 ANALYSIS_INTERVAL = 0.05
+TAP_TIMEOUT = 0.25
 IDLE_PUMP_FRAMES = 256
 SWITCH_INTERVAL = 0.001  # the control thread must not hold the GIL for 5 ms
 _LOOP_INTERVAL = 0.05    # at most one main-loop turn (pump, flush) per 50 ms
@@ -213,6 +214,7 @@ class _SoundProcess:
         self._analyzer = None
         self._tap = np.zeros((8192, 4), np.float32)
         self._next_analysis = 0.0
+        self._heard_at = 0.0
         # Audio thread only (read by the main thread for Stats).
         self._render_errors = 0
 
@@ -330,8 +332,12 @@ class _SoundProcess:
                 heard += count
             if count < len(self._tap):
                 break
-        if not heard:
-            self._analyzer.reset()          # no stream, or it stands still
+        # A large buffer leaves some ticks empty: only a lasting silence of the
+        # tap means the stream stands still.
+        if heard:
+            self._heard_at = now
+        if not self._stream_open or now - self._heard_at > TAP_TIMEOUT:
+            self._analyzer.reset()
         left, right = self._analyzer.peaks()
         self._send(Analysis(self._analyzer.bands(0),
                             self._analyzer.bands(1) if wet else (), left, right))

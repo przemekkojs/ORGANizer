@@ -832,3 +832,24 @@ def test_no_stream_sends_the_floor(harness):
     h.send(AnalysisWatch(True, False))
     msg = recv_analysis(h)
     assert set(msg.dry) == {-90.0} and (msg.left, msg.right) == (0.0, 0.0)
+
+
+class BurstyTapEngine(FakeNativeEngine):
+    """A big audio buffer: frames arrive in only one analysis tick of three."""
+
+    calls_of_tap = 0
+
+    def read_tap(self, out) -> int:
+        self.calls_of_tap += 1
+        if self.calls_of_tap % 3:
+            return 0
+        out[:4096] = 0.5 * np.sin(2 * np.pi * np.arange(4096) / 48)[:, None]  # 1 kHz
+        return 4096
+
+
+def test_spectrum_holds_between_large_buffers(harness):
+    h = harness(engine_class=BurstyTapEngine)
+    h.ready()
+    h.send(AnalysisWatch(True, False))
+    wait_until(lambda: max(recv_analysis(h).dry) > -90.0)
+    assert all(max(recv_analysis(h).dry) > -90.0 for _ in range(12))

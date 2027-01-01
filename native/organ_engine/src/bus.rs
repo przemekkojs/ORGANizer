@@ -305,7 +305,8 @@ impl Bus {
         }
         let unit = value.clamp(0.0, 1.0);
         match param {
-            BusParam::Gain => self.gain.set(value.clamp(0.0, 4.0)),
+            // Room for the pedal's boost, "near" and +12 dB of pedal volume.
+            BusParam::Gain => self.gain.set(value.clamp(0.0, 8.0)),
             BusParam::SwellGain => self.swell.gain_target = unit as f64,
             BusParam::SwellCutoff => {
                 let top = (0.49 * self.sample_rate).max(20.0);
@@ -558,6 +559,13 @@ mod tests {
         let y = run(&mut bus, &x);
         let rms = |v: &[f32]| (v.iter().map(|s| (s * s) as f64).sum::<f64>() / v.len() as f64).sqrt();
         (20.0 * (rms(&y[48000..]) / rms(&x[48000..])).log10()) as f32
+    }
+
+    #[test]
+    fn gain_has_room_for_the_loudest_pedal() {
+        // Pedal boost 4 dB + near 1.5 dB + volume 12 dB.
+        let want = 17.5f32;
+        assert!((response(BusParam::Gain, 10f32.powf(want / 20.0), 300.0) - want).abs() < 0.1);
     }
 
     #[test]
