@@ -33,6 +33,7 @@ def _button(window):
 def test_concert_button_is_on_the_console_and_checkable(win):
     button = _button(win)
     assert button is not None and button.isCheckable()
+    assert button.parentWidget().objectName() == "console-aids"
     assert button.text() == "Concert mode"
     assert win.concert_mode is False
 

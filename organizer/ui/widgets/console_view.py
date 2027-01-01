@@ -254,6 +254,7 @@ class ConsoleView(QWidget):
         fixed = []
         if not self._side:
             aids = self._window._console_build_aids()
+            self._console_add_concert_button(aids.layout())
             root.addWidget(aids)
             fixed.append(aids)
         combos = self._console_build_combinations()
@@ -314,7 +315,7 @@ class ConsoleView(QWidget):
         self._console_apply_scale()
 
     def _console_build_title(self, name: str) -> None:
-        """The instrument name and the Concert button; built once."""
+        """The instrument name; built once."""
         if self.console_profile_label is not None:
             self.console_profile_label.setText(name)
             return
@@ -324,36 +325,26 @@ class ConsoleView(QWidget):
         font = QFont(label.font())
         font.setCapitalization(QFont.Capitalization.AllUppercase)
         label.setFont(font)
-        policy = label.sizePolicy()
-        policy.setRetainSizeWhenHidden(True)  # the button stays put
-        label.setSizePolicy(policy)
         self.console_profile_label = label
-        row = QWidget()
-        layout = QHBoxLayout(row)
-        layout.setContentsMargins(0, 0, 0, 0)
-        if self._side:
-            layout.addWidget(label, 1)
-        else:
-            button = QPushButton("Concert mode")
-            button.setObjectName("concert-mode")
-            button.setCheckable(True)
-            button.setChecked(self._window.concert_mode)
-            button.setToolTip("Full screen with only the Console (Esc leaves)")
-            button.toggled.connect(self._window._set_concert_mode)
-            self.console_concert_button = button
-            # An equal-width spacer keeps the name centred on the whole page.
-            spacer = QWidget()
-            spacer.setFixedWidth(button.sizeHint().width())
-            layout.addWidget(spacer)
-            layout.addWidget(label, 1)
-            layout.addWidget(button)
-        self.layout().insertWidget(0, row)
+        self.layout().insertWidget(0, label)
         self.set_concert(self._window.concert_mode)
 
+    def _console_add_concert_button(self, row: QHBoxLayout) -> None:
+        """At the right end of the playing aids row."""
+        button = QPushButton("Concert mode")
+        button.setObjectName("concert-mode")
+        button.setCheckable(True)
+        button.setChecked(self._window.concert_mode)
+        button.setToolTip("Full screen with only the Console (Esc leaves)")
+        button.toggled.connect(self._window._set_concert_mode)
+        self.console_concert_button = button
+        row.addWidget(button)
+
     def set_concert(self, enabled: bool) -> None:
-        """Concert mode shows no instrument name."""
+        """Concert mode shows no instrument name and gives its height back."""
         if self.console_profile_label is not None:
             self.console_profile_label.setVisible(not enabled)
+            QTimer.singleShot(0, self, self._console_apply_scale)
 
     def _console_build_combinations(self) -> QWidget:
         """Digit squares | number, active and actions | step and truncate grid."""

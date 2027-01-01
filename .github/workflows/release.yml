@@ -1,4 +1,5 @@
-# Packages for Windows, macOS (Apple Silicon) and Linux. A `v*` tag drafts a
+# Packages for Windows (x64, ARM64), macOS (Apple Silicon) and Linux (x86_64,
+# aarch64 for Raspberry Pi). A `v*` tag drafts a
 # GitHub release with them; "Run workflow" builds them from any branch and keeps
 # them as artifacts of the run.
 name: release
@@ -16,8 +17,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-22.04]
+        os: [windows-latest, windows-11-arm, macos-15, ubuntu-22.04, ubuntu-22.04-arm]
     runs-on: ${{ matrix.os }}
+    # Without it the release only lacks the ARM64 file (x64 runs there emulated).
+    continue-on-error: ${{ matrix.os == 'windows-11-arm' }}
     defaults:
       run:
         shell: bash
@@ -45,8 +48,19 @@ jobs:
             libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
             libxcb-shape0 libxcb-xinerama0
 
+      # No wheel for this system, and meson would take the runner's GCC, which
+      # cannot link against this Python: build with Visual Studio.
+      - name: Compile python-rtmidi
+        if: matrix.os == 'windows-11-arm'
+        run: python -m pip install python-rtmidi==1.5.8 -Csetup-args=--vsenv
+
       - name: Install Python packages
         run: python -m pip install -r requirements-dev.txt
+
+      # ARM orders memory more weakly than x64: run the engine's own tests there.
+      - name: Test the sound engine
+        if: contains(matrix.os, 'arm')
+        run: cargo test --release --manifest-path native/organ_engine/Cargo.toml
 
       - name: Build the package
         run: python tools/build_app.py --edition full
@@ -84,6 +98,19 @@ jobs:
           cat build/release-check/report.json || true
           exit $status
 
+      # A Raspberry Pi 5 kernel has 16 KB pages: a library aligned to less
+      # would not load there.
+      - name: Check the alignment of the libraries
+        if: matrix.os == 'ubuntu-22.04-arm'
+        run: |
+          bad=0
+          while read -r file; do
+            for align in $(readelf -lW "$file" 2>/dev/null | awk '$1 == "LOAD" {print $NF}'); do
+              if (( align < 0x4000 )); then echo "$file: $align"; bad=1; fi
+            done
+          done < <(find build/release-check/unpacked -type f)
+          exit $bad
+
       - uses: actions/upload-artifact@v4
         with:
           name: package-${{ matrix.os }}
@@ -92,8 +119,61 @@ jobs:
             dist/ORGANizer-*.tar.gz
           if-no-files-found: error
 
-  release:
+  # Raspberry Pi OS is built on Debian 13 (the "legacy" one on 12): both Linux
+  # packages must start there with nothing but what a desktop has.
+  debian:
+    # Also when another system found no runner: the Linux packages are checked.
+    if: ${{ !cancelled() }}
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm]
+        image: ["debian:12", "debian:13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: package-${{ matrix.os }}
+          path: packages
+      - name: Make a sample set for the package check
+        run: python -c "from tests.voicelib.builders import make_mini_set; make_mini_set('check/set')"
+      - name: Check the package in Debian
+        run: |
+          mkdir -p check/unpacked
+          tar -xzf packages/ORGANizer-*.tar.gz -C check/unpacked
+          docker run --rm -v "$PWD/check:/check" -w /check \
+            -e ORGANIZER_SELF_TEST_NO_AUDIO=1 -e QT_QPA_PLATFORM=offscreen ${{ matrix.image }} bash -c '
+              set -e
+              apt-get update -qq
+              apt-get install -y -qq --no-install-recommends libasound2 libegl1 libgl1 \
+                libfontconfig1 libdbus-1-3 libglib2.0-0 libxkbcommon0 libwayland-client0 \
+                libwayland-cursor0 libwayland-egl1 > /dev/null
+              status=0
+              unpacked/ORGANizer/ORGANizer --self-test /check/report.json /check/set /check/lib || status=$?
+              cat /check/report.json || true
+              [ $status = 0 ] || exit $status
+              # The real window systems: every library of their Qt plugins is there.
+              plugins=$(find unpacked/ORGANizer/_internal -name libqxcb.so -o -name "libqwayland*.so")
+              [ -n "$plugins" ]
+              for plugin in $plugins; do
+                if LD_LIBRARY_PATH=unpacked/ORGANizer/_internal ldd $plugin | grep "not found"; then
+                  echo "missing for $plugin"; exit 1
+                fi
+              done
+              # Installed last, so that it does not hide a missing library above.
+              apt-get install -y -qq --no-install-recommends xvfb xauth > /dev/null
+              QT_QPA_PLATFORM=xcb xvfb-run -a unpacked/ORGANizer/ORGANizer \
+                --self-test /check/report-xcb.json /check/set /check/lib-xcb || status=$?
+              cat /check/report-xcb.json || true
+              exit $status'
+
+  release:
+    needs: [build, debian]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:

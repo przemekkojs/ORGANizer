@@ -83,9 +83,9 @@ def sign(signtool: str, app_dir: Path, thumbprint: str) -> int:
 
 def platform_tag(system: str | None = None, machine: str | None = None) -> str:
     system = system or sys.platform
-    if system == "win32":
-        return "win64"
     machine = (machine or platform.machine()).lower()
+    if system == "win32":
+        return "win-arm64" if machine == "arm64" else "win64"
     return f"{'macos' if system == 'darwin' else 'linux'}-{machine}"
 
 
@@ -93,7 +93,7 @@ def write_archive(app_dir: Path, dist: Path, version: str, label: str = "",
                   tag: str | None = None) -> Path:
     """A ZIP for Windows; elsewhere a `.tar.gz`, which keeps modes and symlinks."""
     tag = tag or platform_tag()
-    suffix = ".zip" if tag == "win64" else ".tar.gz"
+    suffix = ".zip" if tag.startswith("win") else ".tar.gz"
     archive = dist / f"{NAME}-{version}{f'-{label}' if label else ''}-{tag}{suffix}"
     partial = dist / f"{archive.name}.tmp"
     if suffix == ".zip":
