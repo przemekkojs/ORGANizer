@@ -9,7 +9,7 @@ from harmonizer.types import Chord, Context
 from harmonizer.voicing import voicings
 
 RELAX_LEVELS = (0, 1, 2)
-LATE_CANDIDATES = 12
+LATE_CANDIDATES = 8
 FIRST_FUNCTIONS = {"major": ("T", "D", "S"), "minor": ("t", "D", "s")}
 
 
