@@ -50,7 +50,7 @@ there yet. Reports of what works and what does not are welcome in
 - **Windows on ARM:** the `win-arm64.zip` file.
 
 If the program does not start on Debian or Raspberry Pi OS:
-`sudo apt install libasound2 libegl1 libgl1 libfontconfig1 libdbus-1-3 libglib2.0-0 libxkbcommon0`
+`sudo apt install libasound2 libegl1 libgl1 libfontconfig1 libdbus-1-3 libglib2.0-0 libxkbcommon0 libwayland-client0 libwayland-cursor0 libwayland-egl1`
 
 ## Credits and licence
 
