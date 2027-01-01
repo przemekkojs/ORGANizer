@@ -1,0 +1,26 @@
+{
+  "functions": {
+    "T": {"tones": [0, 4, 7]},
+    "S": {"tones": [5, 9, 0]},
+    "D": {"tones": [7, 11, 2]},
+    "D7": {"tones": [7, 11, 2, 5], "resolves_to": ["T", "VI"]},
+    "II": {"tones": [2, 5, 9]},
+    "III": {"tones": [4, 7, 11]},
+    "VI": {"tones": [9, 0, 4]},
+    "DD": {"tones": [2, 6, 9], "resolves_to": ["D", "D7"]},
+    "DD7": {"tones": [2, 6, 9, 0], "resolves_to": ["D", "D7"]},
+    "D/VI": {"tones": [4, 8, 11], "resolves_to": ["VI"]},
+    "D7/VI": {"tones": [4, 8, 11, 2], "resolves_to": ["VI"]}
+  },
+  "notes": {
+    "0": ["T", "S", "VI"],
+    "2": ["II", "D", "D7"],
+    "4": ["T", "III", "VI"],
+    "5": ["S", "II", "D7"],
+    "6": ["DD", "DD7"],
+    "7": ["T", "D", "D7", "III"],
+    "8": ["D/VI", "D7/VI"],
+    "9": ["S", "II", "VI"],
+    "11": ["D", "D7", "III"]
+  }
+}
