@@ -19,6 +19,7 @@ python -m pytest tests/test_router.py::test_name   # single test
 python -m pytest tests/sound -q              # sound engine only (Qt-free)
 python -m pytest tests/voicelib -q           # voice library only (real-set tests skip without Hauptwerk)
 python -m tools.voice_fit measure --type all   # fit the synth's voicing to real recordings in fit_samples/ (also: fit [perceptual metric by default, `--metric sc` = old], attack, report, mixture, mixture-breaks; sound/README.md "Voice fitting")
+python -m tools.dev.harmonize --key C --notes "E5 D5 C5" --midi out.mid   # harmonizer: chords for a typed melody
 python -m tools.dev.voicelib_survey              # what voicelib sees in the Hauptwerk installation (read-only)
 python -m tools.dev.sampler_import --definition NAME [--stops "A,B"]   # import stops into the voice library (read-only source)
 $env:ORGANIZER_PERF=1; python -m pytest tests/sound/test_engine_perf.py -s   # render-time budget, 2000 pipes
@@ -75,6 +76,9 @@ Four top-level packages: `organizer` (Qt app) depends on `midi` (no Qt, reusable
 - Compass extension (`voicelib/compass/`): `targets.py` (numpy-free; the app imports it for the preview column and library dialog: `missing_top_keys`, `plan_extension`, `is_extended`, `EXTENSION_KEY`) and worker-only `dsp.py` (peak-locked octave shift, cepstral envelope), `render.py` (level trend, rebuilt baked loop, `write_wav24`), `extend.py` (`extend_voice`/`remove_extension`/`regenerate`/`worker_hook`). Generated audio: `<import>/audio/generated/<voice file stem>/<note>-<hash8>.wav` (+ `-rel.wav`), the hash covers sources, `ALGORITHM_VERSION`, params and level, so a changed result has a new path; layers carry `generated=True`; the record is `VoiceFile.extra["compass_extension"]`. `VoiceRow.compass` = (first key, last key) as the importer stores it. Worker: `CompassJob`/`CompassDone`, `Recompute.extend` -> `TotalsReady.extension_ram_*`; `ImportSession.compass_job`/`compass_done`; `LibraryDialog` buttons "Extend compass..." (`CompassDialog`) / "Remove generated pipes", `MainWindow._library_voices_changed` reloads samples. `python -m tools.dev.compass_listen` renders real/generated pairs.
 - Sample sets are untrusted data and read-only: paths stay inside their package, DTDs/entities are refused.
 - A source tuning of `"unknown"` means no retuning at all. `temperaments.py` is the single temperament table.
+
+### `harmonizer/` — accompaniment algorithm
+- Standard library only, imports none of the other packages; not used by the app yet and not in `tools/stage.py` (no package ships it). Key + melody note -> `Chord`: JSON function tables, hard rules, weighted preferences, one-note lookahead; API and extension points in `harmonizer/README.md`.
 
 ### `organizer/` — application
 - `models/organ_objects.py`: dataclasses (keyboards, couplers, voices, controllers, generals/swell, combination presets, crescendo stages, MIDI control assignments). Voices and couplers are referenced by **stable IDs** (voices: global registry of up to 256; couplers: persistent per-keyboard slots, max 6 keyboards) — never by position — so combinations/crescendo configs survive renames and add/remove.
