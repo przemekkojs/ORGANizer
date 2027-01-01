@@ -14,6 +14,9 @@ ICON = str(ROOT / "organizer" / "ui" / "favicon.ico")
 datas = [(str(ROOT / "organizer" / name), f"organizer/{name}")
          for name in ("themes", "styles", "assets")]
 datas.append((ICON, "organizer/ui"))
+if sys.platform == "darwin":
+    # Only the bundle is archived there; nothing may be added to it afterwards.
+    datas.append((str(ROOT / "LICENSE"), "."))
 
 SITE = ROOT / "native" / "organ_engine" / "build" / "site"
 CAPABILITIES = runpy.run_path(str(ROOT / "edition" / "__init__.py"))
@@ -58,6 +61,10 @@ analysis = Analysis(
     hiddenimports=[name for name in HIDDEN if present(name)],
     excludes=EXCLUDES,
 )
+if sys.platform == "linux":
+    # The system's ALSA knows where this distribution keeps its sound plugins.
+    analysis.binaries = [entry for entry in analysis.binaries
+                         if Path(entry[0]).name != "libasound.so.2"]
 exe = EXE(PYZ(analysis.pure), analysis.scripts, [], exclude_binaries=True,
           name=APP, console=False, icon=ICON, upx=False)
 collected = COLLECT(exe, analysis.binaries, analysis.datas, name=APP, upx=False)

@@ -13,7 +13,11 @@ LDCONFIG = f"\t{SONAME} (libc6,x86-64) => /usr/lib/x86_64-linux-gnu/{SONAME}\n"
 
 
 class _Made:
-    pure = scripts = binaries = datas = ()
+    pure = scripts = datas = ()
+
+    def __init__(self):
+        self.binaries = [("libasound.so.2", "/usr/lib/libasound.so.2", "BINARY"),
+                         ("libportaudio.so.2", "/usr/lib/libportaudio.so.2", "BINARY")]
 
 
 def _run_spec(monkeypatch, tmp_path, platform, ldconfig=LDCONFIG):
@@ -22,7 +26,9 @@ def _run_spec(monkeypatch, tmp_path, platform, ldconfig=LDCONFIG):
     def recorder(name):
         def make(*args, **kwargs):
             calls.setdefault(name, []).append((args, kwargs))
-            return _Made()
+            made = _Made()
+            calls.setdefault(name + ".made", []).append(made)
+            return made
         return make
 
     (tmp_path / "ORGANizer").mkdir(exist_ok=True)
@@ -70,3 +76,19 @@ def test_the_hook_points_portaudio_at_the_bundled_copy(monkeypatch, tmp_path):
     runpy.run_path(str(ROOT / "packaging" / "rthook_portaudio.py"))
     assert ctypes.util.find_library("portaudio") == str(tmp_path / SONAME)
     assert ctypes.util.find_library("c") == "system-c"
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux"])
+def test_linux_uses_the_systems_alsa(monkeypatch, tmp_path, platform):
+    """A bundled libasound looks for its plugins where Ubuntu keeps them."""
+    analysis = _run_spec(monkeypatch, tmp_path, platform)["Analysis.made"][0]
+    names = [name for name, _, _ in analysis.binaries]
+    assert ("libasound.so.2" in names) is (platform == "win32")
+    assert "libportaudio.so.2" in names
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+def test_the_mac_bundle_carries_the_licence(monkeypatch, tmp_path, platform):
+    datas = _run_spec(monkeypatch, tmp_path, platform)["Analysis"][0][1]["datas"]
+    licences = [source for source, _ in datas if Path(source).name == "LICENSE"]
+    assert len(licences) == (1 if platform == "darwin" else 0)

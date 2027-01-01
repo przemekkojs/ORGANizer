@@ -158,3 +158,30 @@ def test_ci_switch_waits_for_the_engine_after_a_closed_stream(monkeypatch):
                  protocol.Failed(error="broken"))
     with pytest.raises(RuntimeError, match="broken"):
         selftest._check_sound()
+
+
+def test_the_app_check_builds_the_window_away_from_the_users_home(monkeypatch):
+    import os
+
+    from organizer import selftest
+    from organizer.ui.main_window import MainWindow
+
+    homes, build = [], MainWindow.__init__
+
+    def recording(self, *args, **kwargs):
+        homes.append(Path.home())
+        build(self, *args, **kwargs)
+
+    monkeypatch.setattr(MainWindow, "__init__", recording)
+    before = (Path.home(), dict(os.environ))
+    assert "main window" in selftest._check_app()
+    assert homes and homes[0] != before[0]
+    assert (Path.home(), dict(os.environ)) == before
+
+
+def test_the_app_check_fails_without_the_midi_library(monkeypatch):
+    from organizer import selftest
+
+    monkeypatch.setitem(sys.modules, "rtmidi", None)
+    with pytest.raises(ImportError):
+        selftest._check_app()

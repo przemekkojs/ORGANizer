@@ -90,7 +90,8 @@ Rust are not needed. loopMIDI and Hauptwerk are installed separately. Settings,
 profiles and the voice library stay in `~/.organizer`, so an update is replacing
 the program folder.
 
-To check a package (sound engine and sample-set import) without the window,
+To check a package (sound engine, sample-set import and that the window builds)
+without opening it,
 run this in PowerShell (`ORGANizer.exe` has no console, so the shell has to be
 told to wait for it):
 
