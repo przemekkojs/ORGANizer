@@ -17,7 +17,7 @@ def test_release_workflow_has(needed):
 
 
 @pytest.mark.parametrize("needed", [
-    "windows-11-arm", "ubuntu-22.04-arm", "debian:12", "needs: [build, debian]",
+    "windows-11-arm", "ubuntu-22.04-arm", "debian:12", "setup-args=--vsenv", "needs: [build, debian]",
     "continue-on-error: ${{ matrix.os == 'windows-11-arm' }}"])
 def test_release_workflow_covers_arm_and_debian(needed):
     assert needed in WORKFLOW.read_text(encoding="utf-8")

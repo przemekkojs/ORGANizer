@@ -49,6 +49,12 @@ jobs:
             libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
             libxcb-shape0 libxcb-xinerama0
 
+      # No wheel for this system, and meson would take the runner's GCC, which
+      # cannot link against this Python: build with Visual Studio.
+      - name: Compile python-rtmidi
+        if: matrix.os == 'windows-11-arm'
+        run: python -m pip install python-rtmidi==1.5.8 -Csetup-args=--vsenv
+
       - name: Install Python packages
         run: python -m pip install -r requirements-dev.txt
 
