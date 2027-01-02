@@ -5,10 +5,12 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
 from PySide6.QtCore import QCoreApplication, QEvent  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QCheckBox, QComboBox  # noqa: E402
 
 from organizer.models import OrganState  # noqa: E402
 from organizer.services.organ_service import OrganService  # noqa: E402
+from tests.fakes import wait_until  # noqa: E402
 from tests.test_cancelers_ui import _build, _close  # noqa: E402
 
 
@@ -81,6 +83,9 @@ def test_card_controls(tmp_path):
     _app, _organ, midi, window, great, *_ = _build(tmp_path)
     try:
         window._render_all()
+        # Cards are re-rendered only while their tab is shown.
+        window.tab_widget.setCurrentIndex(1)
+        assert window._current_tab_key() == "Keyboards"
         assert not _last(window, QCheckBox, "keyboard-invert").isEnabled()
         _last(window, QComboBox, "keyboard-key-low").setCurrentIndex(96 + 1)
         _last(window, QComboBox, "keyboard-key-high").setCurrentIndex(36 + 1)
@@ -96,6 +101,8 @@ def test_card_controls(tmp_path):
 def test_range_scan_in_reverse_order(tmp_path, monkeypatch):
     _app, _organ, midi, window, great, *_ = _build(tmp_path)
     try:
+        # The startup rescan must end: no scan starts while it runs.
+        assert wait_until(lambda: (QTest.qWait(10), not midi.scanning)[1])
         monkeypatch.setattr(midi, "scan_for_note", lambda: True)
         window._scan_key_range(great)
         info = type("Info", (), {"device_id": great.device_id})()
