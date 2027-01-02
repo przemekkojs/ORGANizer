@@ -70,6 +70,17 @@ else:
             pass
 
 
+if edition.HARMONIZER:
+    from organizer.ui.panels.harmonizer_panel import HarmonizerPanel
+else:
+    class HarmonizerPanel:  # no harmonizer in this edition
+        def _sync_harmonizer(self) -> None:
+            pass
+
+        def _console_build_harmonizer(self) -> None:
+            return None
+
+
 def _list_output_devices() -> list[str]:
     from organizer.ui.sound_part import list_output_devices
 
@@ -83,6 +94,7 @@ def _switch_kind(control_id: str) -> str:
 
 class MainWindow(
     ImportFlow,
+    HarmonizerPanel,
     EnginePanel,
     ProfilesPanel,
     CombinationsPanel,
@@ -310,6 +322,9 @@ class MainWindow(
         if edition.sound():
             self._build_engine_section()
             self._add_panel_tab("Engine", (self.engine_section,))
+        if edition.HARMONIZER:
+            self._build_harmonizer_section()
+            self._add_panel_tab("Harmonizer", (self.harmonizer_section,))
         self.console_page = QWidget()
         self.tab_widget.addTab(self.console_page, "Console")
         self.tab_widget.addTab(AboutPage(), "About")
@@ -593,6 +608,7 @@ class MainWindow(
         # Incremental structure + drawn state; the sound service's own poll
         # tick catches applied changes that bypass ``_refresh``.
         self.sound_service.sync()
+        self._sync_harmonizer()
         self._schedule_console_refresh()
 
     def _current_tab_key(self) -> str:

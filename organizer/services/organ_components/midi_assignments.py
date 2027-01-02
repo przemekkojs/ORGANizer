@@ -9,6 +9,7 @@ from midi.switches import (
     NRPN_LSB_CC,
     NRPN_MSB_CC,
 )
+from organizer.models.harmonizer_settings import harmonizer_controls
 from organizer.models import (
     PISTONS,
     playing_aid_controls,
@@ -252,6 +253,7 @@ class MidiAssignmentManager:
         control_ids.update(playing_aid_controls())
         control_ids.update(divisional_controls(self._ctx.state))
         control_ids.update(registration_controls(self._ctx.state))
+        control_ids.update(harmonizer_controls())
         control_ids.update(sostenuto_controls(self._ctx.state))
         return control_ids
 

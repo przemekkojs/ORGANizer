@@ -4,7 +4,11 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any
 
+import edition
+
 MODES = ("major", "minor")
+# json of ["harmonizer", "phrase"], as models.midi_control_id writes it.
+PHRASE_CONTROL_ID = 'harmonizer:["phrase"]'
 
 
 @dataclass(frozen=True)
@@ -17,6 +21,13 @@ class HarmonizerSettings:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def harmonizer_controls() -> dict[str, str]:
+    """{control_id: display name} of the harmonizer's MIDI piston."""
+    if not edition.HARMONIZER:
+        return {}
+    return {PHRASE_CONTROL_ID: "Harmonizer: End of phrase"}
 
 
 def read_harmonizer(data: Any) -> HarmonizerSettings:

@@ -45,7 +45,7 @@ def test_main_window_renders_populated_state(tmp_path):
         window._render_all()
         app.processEvents()
 
-        assert window.tab_widget.count() == 10  # incl. Engine and About
+        assert window.tab_widget.count() == 11  # incl. Engine and About
         for voice in voices:
             assert voice.voice_id in window._voice_toggles
         # General canceler row + 2 keyboards + Floating Division
@@ -55,7 +55,7 @@ def test_main_window_renders_populated_state(tmp_path):
         # Second render must be idempotent.
         window._render_all()
         app.processEvents()
-        assert window.tab_widget.count() == 10  # incl. Engine and About
+        assert window.tab_widget.count() == 11  # incl. Engine and About
     finally:
         dispose_window(window, midi)
 
@@ -128,7 +128,7 @@ def test_tab_order(tmp_path):
         tabs = [window.tab_widget.tabText(i) for i in range(window.tab_widget.count())]
         assert tabs == [
             "Instrument", "Keyboards", "Registers", "Swells", "Crescendo",
-            "Generals", "Combinations", "Engine", "Console", "About",
+            "Generals", "Combinations", "Engine", "Harmonizer", "Console", "About",
         ]
     finally:
         close(window, midi)

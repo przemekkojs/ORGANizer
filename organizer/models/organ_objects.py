@@ -1114,7 +1114,7 @@ def divisional_controls(state: "OrganState") -> dict[str, str]:
 def is_button_control(control_id: str) -> bool:
     """A one-shot button: a Combinations panel control, a divisional or
     Random Voices."""
-    return (control_id.startswith(("divisional:", "registration:"))
+    return (control_id.startswith(("divisional:", "registration:", "harmonizer:"))
             or control_id == random_control_id()
             or control_id in combination_controls())
 

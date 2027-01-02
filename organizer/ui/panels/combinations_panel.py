@@ -418,6 +418,10 @@ class CombinationsPanel:
         if control_id == COMBINATION_SET_CONTROL_ID:
             self.combination_set_checkbox.setChecked(enabled)
             return True
+        if kind == "harmonizer":
+            if enabled:
+                self.midi_service.accompaniment.end_phrase()
+            return True
         if control_id == random_control_id():
             if enabled:
                 self._random_voices()

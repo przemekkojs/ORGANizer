@@ -257,6 +257,10 @@ class ConsoleView(QWidget):
             self._console_add_concert_button(aids.layout())
             root.addWidget(aids)
             fixed.append(aids)
+            harmonizer = self._window._console_build_harmonizer()
+            if harmonizer is not None:
+                root.addWidget(harmonizer)
+                fixed.append(harmonizer)
         combos = self._console_build_combinations()
         root.addWidget(combos)
         fixed.append(combos)

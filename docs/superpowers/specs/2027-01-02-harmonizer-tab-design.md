@@ -35,7 +35,9 @@ because the algorithm needs them (call).
 - The newest Solo key is the melody; releasing the last one releases the
   accompaniment. Panic, switching off, a rescan and an unplugged device release
   it too.
-- Console: an on/off button and "End of phrase" (owner: a Console button).
+- Console: an on/off button and "End of phrase" (owner: a Console button), in a
+  row of their own shown once the three keyboards are chosen (call: the row of
+  recording buttons has no room left).
 - "End of phrase" can be assigned to a MIDI piston. On/off cannot (call).
 - The three keyboards and the key are saved in the profile; the harmonizer is
   always off after a start or a profile load.
