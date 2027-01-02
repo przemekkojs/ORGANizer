@@ -34,7 +34,7 @@ import os
 import queue
 import threading
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -43,6 +43,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from voicelib.library import default_library_root
 from voicelib.reverbs import ReverbLibrary
 
+from organizer.services.auto_volume import MEASURE_MS, chord, new_master
 from organizer.models.aux_registers import ALL_KEYBOARDS, accessory_key, couple_key, stop_key
 from organizer.models.engine_options import effective_engine_mode, read_temperament, read_tuning_a4
 from organizer.models.synth_fit import applied_overrides
@@ -251,6 +252,13 @@ def _default_sampler_preferences() -> tuple[Path, int]:
     return default_library_root(), 75
 
 
+@dataclass
+class _Measurement:
+    notes: list[tuple[int, int]]
+    peak: float = 0.0
+    stats_seen: bool = False
+
+
 class SoundService(QObject):
     status_changed = Signal(str)
     stage_changed = Signal(str, float)
@@ -264,6 +272,7 @@ class SoundService(QObject):
     load_finished = Signal(object)  # LoadFinished
     sampler_status_changed = Signal()
     recording_changed = Signal(bool)  # the output is being written to a file
+    auto_volume_finished = Signal(object)  # the new master, or None: unchanged
 
     def __init__(
         self,
@@ -308,6 +317,11 @@ class SoundService(QObject):
         self._timer = QTimer(self)
         self._timer.setInterval(POLL_INTERVAL_MS)
         self._timer.timeout.connect(self.poll)
+        self._measurement: _Measurement | None = None
+        self._measure_timer = QTimer(self)
+        self._measure_timer.setSingleShot(True)
+        self._measure_timer.setInterval(MEASURE_MS)
+        self._measure_timer.timeout.connect(self._finish_auto_volume)
         self._remove_listener = midi_service.driver.add_virtual_note_listener(
             self._on_note)
         add_unison = getattr(midi_service.driver, "add_unison_note_listener", None)
@@ -406,6 +420,65 @@ class SoundService(QObject):
     def _spawn_blocked(self) -> bool:
         return self._factory is None and bool(os.environ.get(DISABLE_ENV))
 
+    # -- auto volume ------------------------------------------------------
+
+    @property
+    def measuring_volume(self) -> bool:
+        return self._measurement is not None
+
+    def start_auto_volume(self) -> bool:
+        """Play a tutti chord for ``MEASURE_MS`` and set the master from its
+        peak. Only the engine hears it: the model and the host are untouched.
+        False when the engine is not running or a measurement is going on."""
+        if self._status != RUNNING or not self._ready or self.measuring_volume:
+            return False
+        self.sync()
+        state = self._organ.state
+        notes = chord(state.keyboards)
+        self._note_queue = None  # device keys stay out until it is over
+        self._send(ReleaseAll())  # their Note Offs would be dropped
+        self._send(DrawnState(frozenset(
+            voice_id for voice_id, voice in state.voices.items()
+            if not voice.locked and voice.noise_role is None)))
+        self._send(ModulationChanged(tuple(
+            replace(entry, swell=None, tremolo=False)
+            for entry in self._modulation().keyboards)))
+        for channel, note in notes:
+            self._send(NoteEvent(channel, note, True))
+        self._measurement = _Measurement(notes)
+        self._measure_timer.start()
+        return True
+
+    def cancel_auto_volume(self) -> None:
+        if self._end_auto_volume(restore=True) is not None:
+            self.auto_volume_finished.emit(None)
+
+    def _finish_auto_volume(self) -> None:
+        measurement = self._end_auto_volume(restore=True)
+        if measurement is None:
+            return
+        master = new_master(self._settings.master_volume, measurement.peak)
+        if master is not None:
+            self.apply_settings(replace(self._settings, master_volume=master))
+        self.auto_volume_finished.emit(master)
+
+    def _end_auto_volume(self, restore: bool) -> _Measurement | None:
+        """Lift the chord and hand the engine back; ``restore`` is off when
+        something else sends the whole state anyway."""
+        measurement, self._measurement = self._measurement, None
+        if measurement is None:
+            return None
+        self._measure_timer.stop()
+        for channel, note in measurement.notes:
+            self._send(NoteEvent(channel, note, False))
+        if self._session is not None and self._ready:
+            self._note_queue = self._session.queue
+        if restore:
+            self._sent_drawn = None
+            self._sent_modulation = None
+            self.sync()
+        return measurement
+
     # -- lifecycle (Qt thread) ------------------------------------------
 
     def start(self) -> None:
@@ -460,6 +533,8 @@ class SoundService(QObject):
 
     def apply_settings(self, settings: SoundSettings) -> None:
         old, new = self._settings, replace(settings)
+        if new.master_volume != old.master_volume:
+            self.cancel_auto_volume()  # the peak so far belongs to the old master
         self._store.save(new)
         self._settings = new
         if self._session is None:
@@ -490,6 +565,7 @@ class SoundService(QObject):
         self._send(_settings_message(settings))
 
     def _teardown(self, graceful: bool) -> None:
+        self.cancel_auto_volume()
         session, self._session = self._session, None
         self._note_queue = None
         self._ready = False
@@ -529,6 +605,7 @@ class SoundService(QObject):
             if self._ready:
                 self._set_status(RUNNING)
             return
+        self.cancel_auto_volume()
         self._active_pipes = 0
         self._set_limiter(False)
         self._set_level(0.0)
@@ -619,6 +696,12 @@ class SoundService(QObject):
             self._set_silent(self._silence)
             self.sampler_status_changed.emit()
         elif isinstance(msg, Stats) and self._status == RUNNING:
+            measurement = self._measurement
+            if measurement is not None:
+                # The first one still covers the time before the chord.
+                if measurement.stats_seen:
+                    measurement.peak = max(measurement.peak, float(msg.peak))
+                measurement.stats_seen = True
             self._set_limiter(bool(msg.limiter_active))
             self._active_pipes = int(msg.active_pipes)
             self._set_level(float(msg.peak))
@@ -761,6 +844,8 @@ class SoundService(QObject):
     def sync_registry(self) -> None:
         """The profile was replaced or its mode changed: stop, start, or send
         the whole state (clears held keys)."""
+        if self._end_auto_volume(restore=False) is not None:
+            self.auto_volume_finished.emit(None)
         if self.engine_mode != "sampler":
             self._clear_sampler_status()
         if self.engine_mode == "off":
@@ -864,7 +949,7 @@ class SoundService(QObject):
 
     def sync_drawn(self) -> None:
         """Send ``DrawnState`` if the effectively drawn voices changed."""
-        if not self._ready:
+        if not self._ready or self.measuring_volume:
             return
         drawn = self._drawn()
         if drawn != self._sent_drawn:
@@ -891,7 +976,7 @@ class SoundService(QObject):
 
     def sync_modulation(self) -> None:
         """Send ``ModulationChanged`` if a swell or tremolo changed."""
-        if not self._ready:
+        if not self._ready or self.measuring_volume:
             return
         modulation = self._modulation()
         if modulation != self._sent_modulation:
@@ -917,6 +1002,8 @@ class SoundService(QObject):
             self._sent_section = section
 
     def sync(self) -> None:
+        if self.measuring_volume:
+            return  # the engine plays the measurement; the rest follows it
         self.sync_structure()
         self.sync_drawn()
         self.sync_tuning()
@@ -928,5 +1015,6 @@ class SoundService(QObject):
     def release_all(self) -> None:
         """Release every sounding pipe (MIDI input stopped or was lost, so
         held keys' Note Offs may never come). Ordered after queued notes."""
+        self.cancel_auto_volume()
         if self._ready:
             self._send(ReleaseAll())

@@ -12,6 +12,7 @@ from PySide6.QtCore import QObject, Signal  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from organizer.models.voice_types import VoiceType  # noqa: E402
+from organizer.services.auto_volume import TARGET_PEAK  # noqa: E402
 from organizer.services.organ_service import OrganService  # noqa: E402
 from organizer.services.sound_service import SoundService  # noqa: E402
 from sound.protocol import (  # noqa: E402
@@ -972,3 +973,105 @@ def test_modulation_carries_the_keyboard_tremolo_depth(setup):
     assert wait_for(lambda: setup.process.messages(ModulationChanged))
     assert setup.process.messages(ModulationChanged)[-1] == ModulationChanged(
         (KeyboardModulation(kb, None, False, tremolo_depth_cents=30.0),))
+
+
+def _measure(setup):
+    setup.run()
+    assert wait_for(lambda: setup.process.messages(FullSync))
+    assert setup.service.start_auto_volume() is True
+    assert wait_for(lambda: any(m.on for m in setup.process.messages(NoteEvent)))
+
+
+def _stats(setup, *peaks):
+    setup.process.outbox += [Stats(1, 0, peak=peak) for peak in peaks]
+    setup.service.poll()
+
+
+def _sent_after_measurement(setup):
+    """Waits for the Note Offs, then returns every message."""
+    assert wait_for(lambda: any(not m.on for m in setup.process.messages(NoteEvent)))
+    wait_for(lambda: False, timeout=0.05)
+    return list(setup.process.sent)
+
+
+def test_auto_volume_sends_tutti_then_the_chord(setup):
+    _measure(setup)
+    sent = setup.process.sent
+    start = next(i for i, m in enumerate(sent) if isinstance(m, ReleaseAll))
+    drawn, modulation, first = sent[start + 1:start + 4]
+    assert drawn == DrawnState(frozenset({setup.v1.voice_id, setup.v2.voice_id}))
+    assert isinstance(modulation, ModulationChanged)
+    assert all(m.swell is None and not m.tremolo for m in modulation.keyboards)
+    assert isinstance(first, NoteEvent) and first.on
+    assert setup.service.start_auto_volume() is False
+
+
+def test_auto_volume_needs_a_running_engine(setup):
+    assert setup.service.start_auto_volume() is False
+
+
+def test_auto_volume_keeps_device_notes_and_state_changes_out(setup):
+    _measure(setup)
+    before = len(setup.process.messages(DrawnState))
+    setup.tap(1, 61, True)
+    setup.service.sync()
+    setup.service.sync_drawn()
+    wait_for(lambda: False, timeout=0.05)
+    assert len(setup.process.messages(DrawnState)) == before
+    assert not any(m.note == 61 for m in setup.process.messages(NoteEvent))
+
+
+def test_auto_volume_sets_the_master_from_the_loudest_stats(setup):
+    _measure(setup)
+    results = []
+    setup.service.auto_volume_finished.connect(results.append)
+    master = setup.service.settings.master_volume
+    _stats(setup, 9.0, 1.0, 2 * TARGET_PEAK)  # the first one does not count
+    setup.service._measure_timer.timeout.emit()
+    assert results == [pytest.approx(master / 2)]
+    assert setup.store.load().master_volume == pytest.approx(master / 2)
+    _sent_after_measurement(setup)
+    assert not setup.service.measuring_volume
+
+
+def test_cancelled_auto_volume_restores_the_state_and_keeps_the_master(setup):
+    _measure(setup)
+    results = []
+    setup.service.auto_volume_finished.connect(results.append)
+    master = setup.service.settings.master_volume
+    _stats(setup, 0.5, 0.5)
+    setup.service.cancel_auto_volume()
+    sent = _sent_after_measurement(setup)
+    assert [m for m in sent if isinstance(m, DrawnState)][-1] == setup.service._drawn()
+    assert results == [None]
+    assert setup.service.settings.master_volume == master
+
+
+def test_auto_volume_without_a_signal_changes_nothing(setup):
+    _measure(setup)
+    results = []
+    setup.service.auto_volume_finished.connect(results.append)
+    master = setup.service.settings.master_volume
+    _stats(setup, 0.0, 0.0)
+    setup.service._measure_timer.timeout.emit()
+    assert results == [None]
+    assert setup.service.settings.master_volume == master
+
+
+@pytest.mark.parametrize("interrupt", [
+    lambda s: s.service.sync_registry(),
+    lambda s: s.service.release_all(),
+    lambda s: s.service.stop(),
+    lambda s: s.service.shutdown(),
+    lambda s: (s.process.outbox.append(StreamStatus(False, STREAM_STOPPED, "shared")),
+               s.service.poll()),
+])
+def test_auto_volume_is_interrupted(setup, interrupt):
+    _measure(setup)
+    results = []
+    setup.service.auto_volume_finished.connect(results.append)
+    master = setup.service.settings.master_volume
+    interrupt(setup)
+    assert results == [None]
+    assert not setup.service.measuring_volume
+    assert setup.service.settings.master_volume == master
