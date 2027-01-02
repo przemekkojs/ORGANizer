@@ -215,9 +215,20 @@ def test_set_modulation_sends_swell_and_tremolo_for_the_keyboard_bus():
     start = len(engine.named("set_bus_param"))
     mixer.set_modulation("SW", 0, True, tremolo_rate_hz=6.0)
     assert engine.named("set_bus_param")[start:] == [
-        (1, 1, pytest.approx(10 ** (-24 / 20))), (1, 2, 1500.0), (1, 3, 1.0), (1, 4, 1.0),
+        (1, 1, pytest.approx(10 ** (-12 / 20))),
+        (1, 2, pytest.approx((20000 * 1500) ** 0.5)), (1, 3, 1.0), (1, 4, 1.0),
         (1, 5, 6.0), (1, 6, 10.0), (1, 7, pytest.approx(0.18)),
         (1, 8, pytest.approx(0.15))]
+
+
+def test_swell_depth_and_shape_reach_the_bus():
+    engine, mixer = make()
+    mixer.bus_for("SW")
+    start = len(engine.named("set_bus_param"))
+    mixer.set_modulation("SW", 0, False, swell_depth_db=24.0, swell_shape="linear")
+    sent = bus_params(engine.named("set_bus_param")[start:])
+    assert sent[(0, 1)] == pytest.approx(10 ** (-24 / 20))
+    assert sent[(0, 2)] == pytest.approx(1500.0)
 
 
 def test_tremolo_rate_is_sent_with_the_modulation():

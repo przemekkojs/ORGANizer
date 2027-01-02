@@ -200,6 +200,8 @@ class KeyboardModulation:
     tremolo: bool  # effective Tremolo.is_enabled
     tremolo_rate_hz: float | None = None  # None = the default rate
     tremolo_depth_cents: float | None = None  # None = the default depth
+    swell_depth_db: float | None = None  # None = the default depth
+    swell_shape: str | None = None  # None = the default shape
 
 
 @dataclass(frozen=True)
