@@ -1,5 +1,6 @@
 import re
 import uuid
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -60,6 +61,18 @@ class ProfileStore:
             except ProfileStorageError as exc:
                 self.last_errors.append(f"{path.name}: {exc}")
         return profiles
+
+    def created(self, profile_id: str) -> str | None:
+        """The day the profile was first saved (ISO), if it was recorded."""
+        try:
+            value = self._find_profile(profile_id)[1].get("created")
+        except ProfileStorageError:
+            return None
+        return value if isinstance(value, str) else None
+
+    @staticmethod
+    def _today() -> str:
+        return date.today().isoformat()
 
     def read_last_used_profile(self) -> str | None:
         path = self.directory / ".last-used.json"
@@ -446,6 +459,11 @@ class ProfileStore:
             "active_crescendo_id": active_crescendo_id,
             "midi_devices": midi_devices,
         }
+        # Set once; profiles saved before it was kept stay without.
+        created = (self._today() if old_profile is None
+                   else old_profile.get("created"))
+        if created is not None:
+            profile_data["created"] = created
         target_paths = {
             target_path,
             *(item[0] for item in combination_writes),

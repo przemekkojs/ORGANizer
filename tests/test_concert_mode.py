@@ -80,6 +80,18 @@ def test_leaving_concert_mode_restores_everything(win):
     assert not _button(win).isChecked()
 
 
+@pytest.mark.parametrize("show", ["showNormal", "showMaximized", "showFullScreen"])
+def test_leaving_concert_mode_returns_to_the_earlier_window_state(win, show):
+    getattr(win, show)()
+    QApplication.processEvents()
+    state = win.windowState()
+    _button(win).click()
+    QApplication.processEvents()
+    win._set_concert_mode(False)
+    QApplication.processEvents()
+    assert win.windowState() == state
+
+
 def test_unchecking_the_button_leaves_concert_mode(win):
     button = _button(win)
     button.click()

@@ -21,6 +21,7 @@ from organizer.models.organ_objects import (
     midi_control_id,
 )
 from organizer.services.organ_service import OrganService
+from organizer.services.profile_store import ProfileStore
 
 GOLDEN = Path(__file__).parent / "golden" / "profile_tree.json"
 
@@ -119,4 +120,5 @@ def test_organ_state_round_trip(tmp_path, deterministic_uuid):
 if __name__ == "__main__":
     counter = iter(range(1, 1_000_000))
     uuid.uuid4 = lambda: uuid.UUID(int=next(counter))
+    ProfileStore._today = staticmethod(lambda: "2027-01-02")
     print(json.dumps(_snapshot(Path(sys.argv[1]))))

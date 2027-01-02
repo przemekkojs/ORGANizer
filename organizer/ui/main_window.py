@@ -42,6 +42,7 @@ from organizer.services.sound_service import SoundService
 from organizer.services.combination_controller import CombinationController
 from organizer.ui.widgets.console_toggle import GroupSwitchTile
 from organizer.ui.about_page import AboutPage
+from organizer.ui.widgets.instrument_summary import InstrumentSummary
 from organizer.ui.render_scope import PANEL_TAB_KEYS, DirtyTracker, Panel
 from organizer.ui.dialogs.midi_assignment_dialog import MidiAssignmentDialog
 from organizer.ui.dialogs.tremolo_params_dialog import TremoloParamsDialog
@@ -166,7 +167,7 @@ class MainWindow(
         self._combination_set_mode = False
         # Concert mode: runtime only, never persisted.
         self._concert_mode = False
-        self._concert_was_maximized = False
+        self._concert_window_state = Qt.WindowState.WindowNoState
         self._concert_geometry = None
         # True while a full render waits for the Console to be left.
         self._widgets_stale = False
@@ -228,15 +229,6 @@ class MainWindow(
         self.load_profile_button.clicked.connect(self._load_selected_profile)
         profile_row.addWidget(self.load_profile_button)
         instrument_layout.addLayout(profile_row)
-        active_row = QHBoxLayout()
-        active_row.addWidget(QLabel("Active profile:"))
-        self.active_profile_label = QLabel("None")
-        active_row.addWidget(self.active_profile_label, 1)
-        instrument_layout.addLayout(active_row)
-        self.profile_locked_label = QLabel("Locked instrument")
-        self.profile_locked_label.setObjectName("profile-locked")
-        self.profile_locked_label.hide()
-        instrument_layout.addWidget(self.profile_locked_label)
         profile_actions = QHBoxLayout()
         self.create_profile_button = QPushButton("Save as New Profile")
         self.create_profile_button.clicked.connect(self._create_profile)
@@ -250,16 +242,6 @@ class MainWindow(
         self.rename_profile_button.clicked.connect(self._rename_profile)
         self.delete_profile_button = QPushButton("Delete Profile")
         self.delete_profile_button.clicked.connect(self._delete_profile)
-        for button in (
-            self.create_profile_button,
-            self.create_empty_profile_button,
-            self.save_profile_button,
-            self.rename_profile_button,
-            self.delete_profile_button,
-        ):
-            profile_actions.addWidget(button)
-        instrument_layout.addLayout(profile_actions)
-        sample_actions = QHBoxLayout()
         self.create_from_samples_button = QPushButton("Create from samples")
         self.create_from_samples_button.setObjectName("create-from-samples")
         self.import_library_button = QPushButton("Import library")
@@ -276,8 +258,6 @@ class MainWindow(
         self.import_library_button.clicked.connect(
             lambda: self._start_import("library")
         )
-        for button in (self.create_from_samples_button, self.import_library_button):
-            sample_actions.addWidget(button)
         self.create_from_samples_button.setVisible(edition.SAMPLER)
         self.import_library_button.setVisible(edition.library())
         self.create_from_template_button = QPushButton("Create from template")
@@ -286,19 +266,30 @@ class MainWindow(
             "A ready synthesizer instrument as a new profile.")
         self.create_from_template_button.clicked.connect(
             lambda _checked=False: self._create_from_template())
-        sample_actions.addWidget(self.create_from_template_button)
-        sample_actions.addStretch(1)
-        instrument_layout.addLayout(sample_actions)
+        # Creating on the left, managing the loaded profile on the right.
+        for button in (
+            self.create_from_template_button,
+            self.create_from_samples_button,
+            self.create_empty_profile_button,
+            self.create_profile_button,
+        ):
+            profile_actions.addWidget(button, 1)
+        profile_actions.addSpacing(24)
+        for button in (
+            self.save_profile_button,
+            self.rename_profile_button,
+            self.delete_profile_button,
+            self.import_library_button,
+        ):
+            profile_actions.addWidget(button, 1)
+        instrument_layout.addLayout(profile_actions)
         self.profile_error_label = QLabel()
         self.profile_error_label.setWordWrap(True)
         instrument_layout.addWidget(self.profile_error_label)
-        instrument_layout.addWidget(
-            QLabel(
-                "To migrate an existing configuration, save it as a new profile. "
-                "The original organizer.json file is retained."
-            )
-        )
-        instrument_layout.addStretch(1)
+        self.instrument_summary = InstrumentSummary()
+        self.active_profile_label = self.instrument_summary.name_label
+        self.profile_locked_label = self.instrument_summary.locked_label
+        instrument_layout.addWidget(self.instrument_summary, 1)
         self.tab_widget.insertTab(0, self.instrument_page, "Instrument")
 
         self._add_panel_tab(
@@ -437,7 +428,7 @@ class MainWindow(
         self._concert_mode = enabled
         bar = self.menuBar()
         if enabled:
-            self._concert_was_maximized = self.isMaximized()
+            self._concert_window_state = self.windowState()
             self._concert_geometry = self.normalGeometry()
             self.tab_widget.setCurrentIndex(
                 self.tab_widget.indexOf(self.console_page))
@@ -452,12 +443,11 @@ class MainWindow(
         if enabled:
             self.showFullScreen()
         else:
-            if self._concert_was_maximized:
-                self.showMaximized()
-            else:
-                self.showNormal()
-                if self._concert_geometry is not None:
-                    self.setGeometry(self._concert_geometry)
+            before = self._concert_window_state
+            self.setWindowState(before)
+            if (before == Qt.WindowState.WindowNoState
+                    and self._concert_geometry is not None):
+                self.setGeometry(self._concert_geometry)
         self._sync_concert_button()
 
     def _sync_concert_button(self) -> None:
@@ -626,6 +616,8 @@ class MainWindow(
     def _on_tab_changed(self, _index: int) -> None:
         if self._current_tab_key() == PANEL_TAB_KEYS[Panel.ENGINE]:
             self._engine_tab_shown()
+        if self._current_tab_key() == PANEL_TAB_KEYS[Panel.PROFILES]:
+            self._show_instrument_summary()
         if self._console_active():
             self._console_show()
         elif self._widgets_stale:

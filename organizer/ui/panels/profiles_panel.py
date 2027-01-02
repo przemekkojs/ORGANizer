@@ -37,10 +37,7 @@ class ProfilesPanel:
         if selected_index >= 0:
             self.profile_selector.setCurrentIndex(selected_index)
         self.profile_selector.blockSignals(False)
-        self.active_profile_label.setText(
-            self.organ_service.active_profile_name or "None"
-        )
-        self.profile_locked_label.setVisible(self.organ_service.state.locked)
+        self._show_instrument_summary()
         selected_profile = self.profile_selector.currentData() is not None
         self.load_profile_button.setEnabled(selected_profile)
         active = self.organ_service.active_profile_id is not None
@@ -50,6 +47,15 @@ class ProfilesPanel:
         self.profile_error_label.setText(
             "\n".join(self.organ_service.profile_storage_errors)
         )
+
+    def _show_instrument_summary(self) -> None:
+        organ = self.organ_service
+        names = {key: info.name for key, info in organ.device_infos.items()}
+        names.update(
+            (info.device_id, info.name) for info in self.midi_service.device_infos)
+        self.instrument_summary.show_instrument(
+            organ.state, organ.active_profile_name,
+            organ.active_profile_created(), names)
 
     def _devices_changed(self) -> None:
         # Device combos and endpoint status on every device card; Generals
@@ -63,6 +69,7 @@ class ProfilesPanel:
             Panel.GENERALS,
         )
         self._update_connection_status()
+        self._show_instrument_summary()
 
     def _manage_midi_devices(self) -> None:
         MidiDevicesDialog(self.midi_service, self).exec()

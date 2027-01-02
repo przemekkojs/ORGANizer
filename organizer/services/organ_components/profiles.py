@@ -21,6 +21,12 @@ class ProfileManager:
     def __init__(self, ctx: OrganContext) -> None:
         self._ctx = ctx
 
+    def active_profile_created(self) -> str | None:
+        profile_id = self._ctx.active_profile_id
+        if profile_id is None:
+            return None
+        return self._ctx.profile_store.created(profile_id)
+
     def list_profiles(self) -> list[dict[str, str]]:
         profiles = self._ctx.profile_store.list_profiles()
         errors = list(self._ctx.profile_store.last_errors)

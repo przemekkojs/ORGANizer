@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 
 from organizer.models.engine_options import (
     DEFAULT_TEMPERAMENT,
+    TEMPERAMENT_LABELS,
     DEFAULT_TUNING_A4,
     MAX_TUNING_A4,
     MIN_TUNING_A4,
@@ -61,14 +62,6 @@ _MODE_LABELS = (("Synthesizer", "synth"), ("Sampler", "sampler"), ("Off", "off")
 _ABSENT_MODE = {"synth": "This edition has no synthesizer.",
                 "sampler": "This edition has no sampler."}
 _SAMPLED_ONLY = "Only for sampled voices."
-_TEMPERAMENT_LABELS = (
-    ("Equal", "equal"),
-    ("Original (from samples)", "original"),
-    ("Werckmeister III", "werckmeister3"),
-    ("Kirnberger III", "kirnberger3"),
-    ("Vallotti", "vallotti"),
-    ("Quarter-comma meantone", "meantone4"),
-)
 _STATUS_TEXT = {
     "stopped": "Stopped",
     "starting": "Starting...",
@@ -285,7 +278,7 @@ class EnginePanel:
 
         self.engine_temperament = SafeComboBox()
         self.engine_temperament.setObjectName("engine-temperament")
-        for label, value in _TEMPERAMENT_LABELS:
+        for label, value in TEMPERAMENT_LABELS:
             self.engine_temperament.addItem(label, value)
         form.addRow("Temperament:", self.engine_temperament)
 

@@ -96,3 +96,14 @@ def valid_width(value) -> bool:
 def read_width(value) -> int:
     """A 0..200 whole-number reverb width; anything else is the default."""
     return int(value) if valid_width(value) else DEFAULT_REVERB_WIDTH
+
+
+# How the interface names the temperaments, in the order it lists them.
+TEMPERAMENT_LABELS = (
+    ("Equal", "equal"),
+    ("Original (from samples)", "original"),
+    ("Werckmeister III", "werckmeister3"),
+    ("Kirnberger III", "kirnberger3"),
+    ("Vallotti", "vallotti"),
+    ("Quarter-comma meantone", "meantone4"),
+)

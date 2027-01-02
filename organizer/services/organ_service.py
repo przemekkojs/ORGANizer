@@ -373,6 +373,9 @@ class OrganService:
     def list_profiles(self) -> list[dict[str, str]]:
         return self._profiles.list_profiles()
 
+    def active_profile_created(self) -> str | None:
+        return self._profiles.active_profile_created()
+
     def create_combination_config(self, name: str) -> str:
         return self._combinations.create_combination_config(name)
 

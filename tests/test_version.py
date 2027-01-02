@@ -23,3 +23,10 @@ def test_about_credits_the_assistants():
     assert AboutPage().credit_label.text() == (
         "Designed and developed by Przemysław Kojs, with the assistance of "
         "Claude Code, ChatGPT and Google Gemini.")
+
+
+def test_about_has_a_quick_start_and_the_online_manual():
+    qt_app()
+    page = AboutPage()
+    assert "Setup wizard" in page.quick_start_label.text()
+    assert "ORGANizer-Manual.pdf" in page.manual_label.text()
