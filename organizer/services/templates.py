@@ -24,6 +24,7 @@ _FILES = ("small", "medium", "large")  # the order they are offered in
 class Template:
     name: str
     keyboards: tuple[PlannedKeyboard, ...]
+    locked: bool = False
 
     @property
     def voice_count(self) -> int:
@@ -58,7 +59,8 @@ class Template:
         keyboards = tuple(
             replace(keyboard, keyboard_input=inputs.get(keyboard.name))
             for keyboard in self.keyboards)
-        return InstrumentPlan(keyboards, 440.0, "equal", (), engine_mode=default_new_mode())
+        return InstrumentPlan(keyboards, 440.0, "equal", (), engine_mode=default_new_mode(),
+                              locked=self.locked)
 
 
 def _template(data: dict) -> Template:
@@ -70,7 +72,7 @@ def _template(data: dict) -> Template:
         keyboards.append(PlannedKeyboard(
             index, keyboard["name"], keyboard["type"], voices,
             keyboard.get("swell"), keyboard.get("tremolo_rate_hz")))
-    return Template(data["name"], tuple(keyboards))
+    return Template(data["name"], tuple(keyboards), data.get("locked") is True)
 
 
 def load_templates(include_unavailable: bool = False) -> list[Template]:

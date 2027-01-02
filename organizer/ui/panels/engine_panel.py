@@ -345,6 +345,7 @@ class EnginePanel:
         finally:
             for widget in widgets:
                 widget.blockSignals(False)
+                widget.setEnabled(not state.locked)
         self._engine_reverb_labels()
 
     def _render_engine_profile_options(self, settings) -> None:

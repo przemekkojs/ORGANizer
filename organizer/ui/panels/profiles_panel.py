@@ -40,6 +40,7 @@ class ProfilesPanel:
         self.active_profile_label.setText(
             self.organ_service.active_profile_name or "None"
         )
+        self.profile_locked_label.setVisible(self.organ_service.state.locked)
         selected_profile = self.profile_selector.currentData() is not None
         self.load_profile_button.setEnabled(selected_profile)
         active = self.organ_service.active_profile_id is not None

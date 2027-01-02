@@ -500,6 +500,8 @@ class OrganState:
     reverb_width: int = DEFAULT_REVERB_WIDTH
     # The Floating Division on the Console and in the engine.
     floating_enabled: bool = True
+    # A ready instrument whose definition cannot be changed.
+    locked: bool = False
     general_reed_off: bool = False
     general_mixture_off: bool = False
     general_anches_on: bool = field(default=True, compare=False)
@@ -786,6 +788,8 @@ class OrganState:
             result["reverb_width"] = self.reverb_width
         if not self.floating_enabled:
             result["floating_enabled"] = False
+        if self.locked:
+            result["locked"] = True
         return result
 
     @classmethod
@@ -1052,6 +1056,7 @@ class OrganState:
             reverb_room=read_level(data.get("reverb_room"), DEFAULT_REVERB_ROOM),
             reverb_width=read_width(data.get("reverb_width")),
             floating_enabled=data.get("floating_enabled") is not False,
+            locked=data.get("locked") is True,
         )
         state.ensure_crescendo()
         state.ensure_tremolos()

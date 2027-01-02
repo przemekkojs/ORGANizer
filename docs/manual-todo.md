@@ -12,3 +12,4 @@ Lista rzeczy do ujęcia w `docs/manual/`, gdy właściciel poprosi o aktualizacj
 - Floating Division: przełączniki „B” i „M” ograniczają wszystkie włączone „Couple to…” do najniższej / najwyższej trzymanej nuty, liczonej osobno dla każdej klawiatury.
 - Keyboards: „Enable Floating Division” (domyślnie włączone, w profilu); wyłączona sekcja znika z konsoli, jej stopy milkną, ustawienia zostają; Accessoires bez zmian.
 - Żaluzje: suwak głębokości 0…-48 dB (domyślnie -12 dB, wcześniej -24 dB), lista kształtów (Quadratic, Linear, Square root, Logarithmic, S-curve) i wykres z bieżącą pozycją na karcie Swell.
+- Zablokowane instrumenty: etykieta „Locked instrument” na zakładce Instrument; nie można zmieniać klawiatur, głosów i brzmienia, żaluzji, pogłosu ani Floating Division (kontrolki nieaktywne); urządzenia, MIDI, Generale, kombinacje, Crescendo, rejestracje, master i strojenie działają; import konfiguracji w takim profilu jest odrzucany.

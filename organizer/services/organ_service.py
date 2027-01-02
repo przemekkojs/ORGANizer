@@ -26,6 +26,12 @@ from organizer.models.sample_ref import SampleVoiceRef
 from organizer.models.voice_types import UNSET, VoiceType
 from organizer.services.organ_components.registrations import RegistrationManager
 from organizer.services.organ_components.context import OrganContext
+from organizer.services.organ_components.locking import (
+    ProfileLockedError,
+    definition,
+    require_unlocked,
+    swell_definition,
+)
 from organizer.services.organ_components.controllers import ControllerManager
 from organizer.services.organ_components.cancelers import CancelerManager
 from organizer.services.organ_components.voices import VoiceManager
@@ -233,6 +239,7 @@ class OrganService:
     def delete_general(self, general_id: str) -> None:
         return self._generals.delete_general(general_id)
 
+    @definition
     def add_keyboard(
         self,
         name: str,
@@ -248,10 +255,12 @@ class OrganService:
     def set_tuning(self, a4: float, temperament: str) -> None:
         return self._sound_options.set_tuning(a4, temperament)
 
+    @definition
     def set_reverb(self, reverb_id: str, dry: int, room: int,
                    width: int | None = None) -> None:
         return self._sound_options.set_reverb(reverb_id, dry, room, width)
 
+    @definition
     def set_floating_enabled(self, enabled: bool) -> None:
         return self._sound_options.set_floating_enabled(enabled)
 
@@ -261,26 +270,33 @@ class OrganService:
     def move_console_keyboard(self, object_id: str, delta: int) -> None:
         return self._keyboards.move_console_keyboard(object_id, delta)
 
+    @definition
     def remove_keyboard(self, object_id: str) -> None:
         return self._keyboards.remove_keyboard(object_id)
 
+    @definition
     def set_swell_shape(self, object_id: str, *, depth_db: float | None = None,
                         shape: str | None = None) -> None:
         return self._controllers.set_swell_shape(object_id, depth_db=depth_db, shape=shape)
 
+    @definition
     def set_keyboard_swell(self, object_id: str, swell_id: str | None) -> None:
         return self._keyboards.set_keyboard_swell(object_id, swell_id)
 
+    @definition
     def rename_keyboard(self, object_id: str, name: str) -> None:
         return self._keyboards.rename_keyboard(object_id, name)
 
+    @definition
     def set_keyboard_position(self, object_id: str, axis: str, value: str) -> None:
         return self._keyboards.set_keyboard_position(object_id, axis, value)
 
+    @definition
     def set_keyboard_options(self, object_id: str, **changes) -> None:
         """Compass, short octave, no C# and inverted keys of a keyboard."""
         return self._keyboards.set_keyboard_options(object_id, **changes)
 
+    @definition
     def set_manual_rank(self, keyboard_id: str, rank: int) -> None:
         return self._keyboards.set_manual_rank(keyboard_id, rank)
 
@@ -492,6 +508,7 @@ class OrganService:
     ) -> None:
         return self._crescendo.set_crescendo_route(stage_id, route_kind, route_id, route_state)
 
+    @swell_definition
     def add_controller(
         self,
         kind: str,
@@ -506,6 +523,7 @@ class OrganService:
     ) -> GeneralSwellObject:
         return self._controllers.add_general_swell(name, device_id, cc)
 
+    @swell_definition
     def remove_controller(self, kind: str, object_id: str) -> None:
         return self._controllers.remove_controller(kind, object_id)
 
@@ -524,6 +542,8 @@ class OrganService:
         cc_min: int | None = None,
         cc_max: int | None = None,
     ) -> None:
+        if kind == "Swell" and name is not None:  # renaming
+            require_unlocked(self)
         result = self._controllers.update_controller(kind, object_id, name=name, device_id=device_id, cc=cc, value=value, active=active, inverted=inverted, host_confirms=host_confirms, cc_min=cc_min, cc_max=cc_max)
         if device_id is not None or cc is not None or host_confirms is not None:
             self._invalidate_routes()
@@ -534,6 +554,7 @@ class OrganService:
     ) -> None:
         return self._controllers.assign_general_swell(object_id, swell_id, assigned)
 
+    @definition
     def add_voice(
         self,
         keyboard_id: str,
@@ -606,9 +627,11 @@ class OrganService:
         """Model-only: applies at once; listeners send assignment feedback."""
         return self._tremolos.set_tremolo_enabled(keyboard_id, enabled)
 
+    @definition
     def set_tremolo_rate(self, keyboard_id: str, rate_hz: float | None) -> None:
         self._tremolos.set_tremolo_rate(keyboard_id, rate_hz)
 
+    @definition
     def set_tremolo_depth(self, keyboard_id: str, depth_cents: float | None) -> None:
         self._tremolos.set_tremolo_depth(keyboard_id, depth_cents)
 
@@ -630,6 +653,7 @@ class OrganService:
         """A Floating Division or accessory switch: model-only, like a Tremolo."""
         return self._aux.set_enabled(key, enabled)
 
+    @definition
     def set_accessory_sample(self, name: str,
                              ref: SampleVoiceRef | str | None) -> None:
         return self._aux.set_sample(name, ref)
@@ -648,15 +672,19 @@ class OrganService:
     def voices_for_keyboard(self, keyboard_id: str) -> list[Voice]:
         return self._voices.voices_for_keyboard(keyboard_id)
 
+    @definition
     def assign_voice(self, keyboard_id: str, voice_id: int) -> None:
         return self._voices.assign_voice(keyboard_id, voice_id)
 
+    @definition
     def remove_voice(self, keyboard_id: str, voice_id: int) -> None:
         return self._voices.remove_voice(keyboard_id, voice_id)
 
+    @definition
     def remove_voices(self, keyboard_id: str) -> None:
         return self._voices.remove_voices(keyboard_id)
 
+    @definition
     def update_voice(
         self,
         voice_id: int,
@@ -674,12 +702,15 @@ class OrganService:
             anches=anches,
         )
 
+    @definition
     def set_voice_synth(self, voice_id: int, params) -> None:
         return self._voices.set_voice_synth(voice_id, params)
 
+    @definition
     def apply_voice_fit(self, voice_id: int, correction, measured, source: str) -> None:
         return self._voices.apply_voice_fit(voice_id, correction, measured, source)
 
+    @definition
     def remove_voice_fit(self, voice_id: int) -> None:
         return self._voices.remove_voice_fit(voice_id)
 
@@ -691,18 +722,23 @@ class OrganService:
         self.state.harmonizer = settings
         self.save_profile_deferred()
 
+    @definition
     def set_voice_width(self, voice_id: int, width: int) -> None:
         return self._voices.set_voice_width(voice_id, width)
 
+    @definition
     def auto_width(self) -> None:
         return self._voices.auto_width()
 
+    @definition
     def set_voice_sample(self, voice_id: int, ref: SampleVoiceRef | None) -> None:
         return self._voices.set_voice_sample(voice_id, ref)
 
+    @definition
     def set_voice_noise_role(self, voice_id: int, role: str | None) -> None:
         return self._voices.set_voice_noise_role(voice_id, role)
 
+    @definition
     def set_voice_synthesized(self, voice_id: int, synthesized: bool) -> None:
         return self._voices.set_voice_synthesized(voice_id, synthesized)
 
@@ -874,6 +910,7 @@ class OrganService:
     def export_configuration(self, path: str | Path) -> None:
         return self._profiles.export_configuration(path)
 
+    @definition
     def import_configuration(self, path: str | Path) -> None:
         return self._profiles.import_configuration(path)
 
