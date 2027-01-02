@@ -761,7 +761,9 @@ def test_one_voice_groups_fit_their_canceler_rows_side_by_side(tmp_path):
 
     window, organ, midi = make_window(tmp_path, populate)
     try:
-        window.resize(1400, 2600)  # 5 keyboards: 55 couplers
+        # Tall enough not to scroll: with "I B" / "I M" a coupler block of five
+        # keyboards no longer fits two lines at this width.
+        window.resize(1400, 3600)
         window.show()
         show_console(window)
         QApplication.processEvents()
