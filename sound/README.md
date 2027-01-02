@@ -151,7 +151,8 @@ tools.dev.render_section` renders them.
 master: `out = dry * sum + room * convolve(sends)`, where each bus adds itself
 times its send to `sends`. `reverb/spec.py`
 (`ReverbSpec`, `BUILTIN_SPECS`), `reverb/generate.py` (`generate_impulse`:
-band-split noise with an RT60 per band, deterministic, unit energy, at most
+band-split noise with an RT60 per band plus five short mid-band side-wall
+reflections per channel at 11-79 ms, deterministic, unit energy, at most
 10 s) and `reverb/bank.py` (`ReverbEntry`, `builtin_entries`). Changing the room
 cross-fades (50 ms plus one partition). The wet signal then goes through a
 mid/side width (`Engine.set_reverb_width`, 1.0 = unchanged, 0 = mono; above 1
