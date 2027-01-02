@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from midi.constants import NOTE_ON, STATUS_CHANNEL_MASK, STATUS_COMMAND_MASK
 from midi.device import MidiDeviceInfo
+from organizer.ui import aux_labels
 from organizer.ui.render_scope import Panel
 from sound.spatial import DEPTHS, HEIGHTS, LEFT_RIGHT
 from organizer.models import effective_inputs, is_assigned
@@ -58,6 +59,12 @@ class KeyboardsPanel:
         if not self.organ_service.state.keyboards:
             self.keyboard_body.addWidget(QLabel("No keyboards configured."))
             return
+        if aux_labels.shown():
+            floating = QCheckBox("Enable Floating Division")
+            floating.setObjectName("keyboards-floating-enabled")
+            floating.setChecked(self.organ_service.state.floating_enabled)
+            floating.toggled.connect(self._set_floating_enabled)
+            self.keyboard_body.addWidget(floating)
         for keyboard in self.organ_service.state.keyboards:
             card = QGroupBox(keyboard.name)
             layout = QVBoxLayout(card)
@@ -330,6 +337,11 @@ class KeyboardsPanel:
                 shifted = note + item.transpose
                 return shifted if 0 <= shifted <= 127 else None
         return None
+
+    def _set_floating_enabled(self, enabled: bool) -> None:
+        if self._perform(lambda: self.organ_service.set_floating_enabled(enabled)):
+            self.sound_service.sync_section()
+            self._schedule_console_refresh()
 
     def _render_couplers(self) -> None:
         state = self.organ_service.state

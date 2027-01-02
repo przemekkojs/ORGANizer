@@ -26,7 +26,7 @@ def test_keyboard_add_remove_generates_and_preserves_only_relevant_couplers(
     pedal = service.add_keyboard("Pedal", "Pedal", "pedal-device")
     service.add_keyboard("Swell", "Manual", "swell-device")
 
-    assert len(service.state.couplers) == 27 + 12  # plus bass and melody
+    assert len(service.state.couplers) == 27 + 18  # plus bass and melody
     assert next(
         item for item in service.state.couplers if item.key == self_super.key
     ).enabled
@@ -70,7 +70,7 @@ def test_coupler_midi_notes_are_stable_and_fit_six_keyboard_limit(tmp_path):
     assert [
         coupler_note(0, 1, shift) for shift in (0, 12, -12)
     ] == [21, 22, 23]
-    assert len(service.state.couplers) == 108 + 60  # plus bass and melody
+    assert len(service.state.couplers) == 108 + 72  # plus bass and melody
     assert len({(item.midi_channel, item.midi_note)
                 for item in service.state.couplers}) == 168
     assert max(item.midi_note for item in service.state.couplers) <= 127

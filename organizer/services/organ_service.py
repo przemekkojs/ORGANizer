@@ -251,6 +251,9 @@ class OrganService:
                    width: int | None = None) -> None:
         return self._sound_options.set_reverb(reverb_id, dry, room, width)
 
+    def set_floating_enabled(self, enabled: bool) -> None:
+        return self._sound_options.set_floating_enabled(enabled)
+
     def console_keyboard_order(self) -> list[str]:
         return self._keyboards.console_keyboard_order()
 

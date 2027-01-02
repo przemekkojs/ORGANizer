@@ -492,6 +492,8 @@ class OrganState:
     reverb_dry: int = DEFAULT_REVERB_DRY
     reverb_room: int = DEFAULT_REVERB_ROOM
     reverb_width: int = DEFAULT_REVERB_WIDTH
+    # The Floating Division on the Console and in the engine.
+    floating_enabled: bool = True
     general_reed_off: bool = False
     general_mixture_off: bool = False
     general_anches_on: bool = field(default=True, compare=False)
@@ -774,6 +776,8 @@ class OrganState:
             result["reverb_room"] = self.reverb_room
         if self.reverb_width != DEFAULT_REVERB_WIDTH:
             result["reverb_width"] = self.reverb_width
+        if not self.floating_enabled:
+            result["floating_enabled"] = False
         return result
 
     @classmethod
@@ -1038,6 +1042,7 @@ class OrganState:
             reverb_dry=read_level(data.get("reverb_dry"), DEFAULT_REVERB_DRY),
             reverb_room=read_level(data.get("reverb_room"), DEFAULT_REVERB_ROOM),
             reverb_width=read_width(data.get("reverb_width")),
+            floating_enabled=data.get("floating_enabled") is not False,
         )
         state.ensure_crescendo()
         state.ensure_tremolos()
@@ -1054,8 +1059,6 @@ def _add_edge_couplers(
     present = {coupler.key for coupler in couplers}
     for destination in keyboards:
         for source in keyboards:
-            if source.object_id == destination.object_id:
-                continue
             for mode in EDGE_COUPLER_MODES:
                 key = (source.object_id, destination.object_id, 0, mode)
                 if key not in present:

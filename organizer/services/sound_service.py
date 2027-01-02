@@ -44,7 +44,8 @@ from voicelib.library import default_library_root
 from voicelib.reverbs import ReverbLibrary
 
 from organizer.services.auto_volume import MEASURE_MS, chord, new_master
-from organizer.models.aux_registers import ALL_KEYBOARDS, accessory_key, couple_key, stop_key
+from organizer.models.aux_registers import (
+    ALL_KEYBOARDS, FLOATING_BASS, FLOATING_MELODY, accessory_key, couple_key, stop_key)
 from organizer.models.engine_options import effective_engine_mode, read_temperament, read_tuning_a4
 from organizer.models.synth_fit import applied_overrides
 import edition
@@ -774,10 +775,11 @@ class SoundService(QObject):
             return register is not None and register.is_enabled
 
         feeds: dict[int, list[Feed]] = {}
-        for stop in STOPS:
+        for stop in STOPS if state.floating_enabled else ():
             if on(stop_key(stop.voice_id)):
                 feeds[stop.voice_id] = [
-                    Feed(int(keyboard.channel), direct=True)
+                    Feed(int(keyboard.channel), direct=True,
+                         bass=on(FLOATING_BASS), melody=on(FLOATING_MELODY))
                     for keyboard in state.keyboards
                     if on(couple_key(keyboard.object_id))
                     or on(couple_key(ALL_KEYBOARDS))]

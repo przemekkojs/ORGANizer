@@ -59,6 +59,12 @@ class SoundOptionsManager:
         state.reverb_id, state.reverb_dry, state.reverb_room, state.reverb_width = new
         self._persist()
 
+    def set_floating_enabled(self, enabled: bool) -> None:
+        if bool(enabled) == self._ctx.state.floating_enabled:
+            return
+        self._ctx.state.floating_enabled = bool(enabled)
+        self._persist()
+
     def _persist(self) -> None:
         self._ctx.host.save()
         if self._ctx.host.active_profile_id is not None:

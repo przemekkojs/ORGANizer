@@ -89,7 +89,12 @@ class OrganOutput:
                 legacy_routes.add(
                     (source.device_id, destination.device_id, coupler.octave_shift)
                 )
-            if coupler.sounds:
+            if coupler.sounds and not (
+                # Keyboards sharing a channel: such a coupler adds nothing, and
+                # the driver would take it for the keyboard's own "I B" / "I M".
+                coupler.mode != "all" and source is not destination
+                and source.channel == destination.channel
+            ):
                 route = (source.channel, destination.channel, coupler.octave_shift)
                 keyboard_couplers.append(
                     route if coupler.mode == "all" else (*route, coupler.mode)

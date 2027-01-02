@@ -35,6 +35,8 @@ def _control_name(window, key: str) -> str:
     if kind == "stop":
         item = fixed(int(rest))
         return f"{item.name} {item.footage}'"
+    if kind == "floating":
+        return f"Floating Division {'bass' if rest == 'bass' else 'melody'}"
     keyboard_id = key.rsplit(":", 1)[1]
     keyboard = next((k.name for k in window.organ_service.state.keyboards
                      if k.object_id == keyboard_id), "?")

@@ -482,8 +482,7 @@ class KeyboardManager:
         for destination in self._ctx.state.keyboards:
             for source in self._ctx.state.keyboards:
                 variants = [(0, "all"), (12, "all"), (-12, "all")]
-                if source.object_id != destination.object_id:
-                    variants += [(0, mode) for mode in EDGE_COUPLER_MODES]
+                variants += [(0, mode) for mode in EDGE_COUPLER_MODES]
                 for shift, mode in variants:
                     key = (source.object_id, destination.object_id, shift)
                     if mode != "all":
