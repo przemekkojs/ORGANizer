@@ -247,7 +247,8 @@ def _voice_message(cls, voice):
                width=voice.width,
                correction=correction,
                noise_role=voice.noise_role,
-               synthesized=voice.synthesized)
+               synthesized=voice.synthesized,
+               ranks=voice.ranks, repeats=voice.repeats)
 
 
 def _default_sampler_preferences() -> tuple[Path, int]:

@@ -30,7 +30,7 @@ from organizer.models.keyboard_inputs import (
 from organizer.models.sample_ref import SampleVoiceRef, read_sample_ref, read_noise_role
 from organizer.models.synth_data import clean_overrides
 from organizer.models.synth_fit import VoiceFit, read_voice_fit
-from organizer.models.voice_types import VoiceType
+from organizer.models.voice_types import read_ranks, VoiceType
 from sound.expression import DEFAULT_SWELL_DEPTH_DB, DEFAULT_SWELL_SHAPE
 from sound.section import ACCESSORIES, STOPS
 from sound.spatial import (DEPTHS, HEIGHTS, LEFT_RIGHT, MAX_WIDTH, Placement,
@@ -326,6 +326,10 @@ class Voice:
     noise_role: str | None = None
     # Sampler mode: the synth plays this voice instead of samples.
     synthesized: bool = False
+    # A mixture's hand-set (type, footage) ranks and breaks; () and None follow
+    # the name (sound.synth.mixture).
+    ranks: tuple[tuple[str, str], ...] = ()
+    repeats: bool | None = None
     # Accessories only: the set of WAV files played instead of a library voice
     # (voicelib.percussion); at most one of it and ``sample``.
     percussion: str | None = None
@@ -692,6 +696,8 @@ class OrganState:
                     **({"fit": voice.fit.to_dict()} if voice.fit else {}),
                     **({"noise_role": voice.noise_role} if voice.noise_role else {}),
                     **({"synthesized": True} if voice.synthesized else {}),
+                    **({"ranks": [list(r) for r in voice.ranks]} if voice.ranks else {}),
+                    **({} if voice.repeats is None else {"repeats": voice.repeats}),
                 }
                 for voice in self.voices.values()
             ],
@@ -864,6 +870,9 @@ class OrganState:
                     fit=read_voice_fit(item.get("fit")),
                     noise_role=read_noise_role(item.get("noise_role")),
                     synthesized=item.get("synthesized") is True,
+                    ranks=read_ranks(item.get("ranks")),
+                    repeats=(item["repeats"] if isinstance(item.get("repeats"), bool)
+                             else None),
                 )
 
         used_legacy_ids: set[str] = set()

@@ -50,6 +50,7 @@ CALLS = {
     "remove_voices": lambda o, k, v, s: o.remove_voices(k),
     "update_voice": lambda o, k, v, s: o.update_voice(v, name="x"),
     "set_voice_synth": lambda o, k, v, s: o.set_voice_synth(v, {}),
+    "set_voice_ranks": lambda o, k, v, s: o.set_voice_ranks(v, (), False),
     "apply_voice_fit": lambda o, k, v, s: o.apply_voice_fit(v, [0.0] * 32, {}, "x"),
     "remove_voice_fit": lambda o, k, v, s: o.remove_voice_fit(v),
     "set_voice_width": lambda o, k, v, s: o.set_voice_width(v, 10),

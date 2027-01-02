@@ -66,3 +66,30 @@ def voice_sort_key(voice) -> tuple:
         voice.name.casefold(),
         voice.voice_id,
     )
+
+
+# As sound.synth.mixture has them; an edition without the synthesizer ships no such module.
+RANK_TYPES = ("flute", "string", "principal", "reed")
+MAX_RANKS = 10
+
+
+def clean_ranks(value) -> tuple[tuple[str, str], ...]:
+    """A mixture's hand-set (type, footage) ranks; raises ``ValueError``."""
+    if len(value) > MAX_RANKS:
+        raise ValueError(f"A mixture has at most {MAX_RANKS} ranks")
+    ranks = []
+    for item in value:
+        kind, text = item
+        footage = normalize_footage(text)
+        if kind not in RANK_TYPES or footage is None or footage_value(footage) <= 0:
+            raise ValueError("A rank needs a type and a footage")
+        ranks.append((kind, footage))
+    return tuple(ranks)
+
+
+def read_ranks(value) -> tuple[tuple[str, str], ...]:
+    """Stored ranks; anything unusable follows the name."""
+    try:
+        return clean_ranks(value or ())
+    except (TypeError, ValueError, ZeroDivisionError):
+        return ()
