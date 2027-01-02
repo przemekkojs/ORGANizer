@@ -680,3 +680,13 @@ def test_new_high_note_slope_rebuilds_pipes():
         assert balance.level_db(4000.0) == 0.0
     finally:
         balance.set_high_note_db(balance.DEFAULT_HIGH_NOTE_DB)
+
+
+def test_reverb_width_reaches_the_mixer_when_it_changes():
+    from sound.protocol import ReverbChanged
+    core, factory, _ = reverb_core()
+    core.handle(ReverbChanged("builtin:small", 100, 35))
+    core.handle(ReverbChanged("builtin:small", 80, 35))
+    core.handle(ReverbChanged("builtin:small", 80, 35, 100))
+    assert [c for c in factory.mixer.calls if c[0] == "set_reverb_width"] == [
+        ("set_reverb_width", 1.4), ("set_reverb_width", 1.0)]

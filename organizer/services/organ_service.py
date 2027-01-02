@@ -247,8 +247,9 @@ class OrganService:
     def set_tuning(self, a4: float, temperament: str) -> None:
         return self._sound_options.set_tuning(a4, temperament)
 
-    def set_reverb(self, reverb_id: str, dry: int, room: int) -> None:
-        return self._sound_options.set_reverb(reverb_id, dry, room)
+    def set_reverb(self, reverb_id: str, dry: int, room: int,
+                   width: int | None = None) -> None:
+        return self._sound_options.set_reverb(reverb_id, dry, room, width)
 
     def console_keyboard_order(self) -> list[str]:
         return self._keyboards.console_keyboard_order()

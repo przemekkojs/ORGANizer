@@ -1075,3 +1075,13 @@ def test_auto_volume_is_interrupted(setup, interrupt):
     assert results == [None]
     assert not setup.service.measuring_volume
     assert setup.service.settings.master_volume == master
+
+
+def test_reverb_width_is_sent(setup):
+    from sound.protocol import ReverbChanged
+    setup.run()
+    setup.organ.set_reverb("builtin:large", 100, 35, 60)
+    setup.service.sync_reverb()
+    assert wait_for(lambda: setup.process.messages(ReverbChanged))
+    assert setup.process.messages(ReverbChanged)[-1] == ReverbChanged(
+        "builtin:large", 100, 35, 60)

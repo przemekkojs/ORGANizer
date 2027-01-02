@@ -70,6 +70,8 @@ pub enum Command {
         dry: f32,
         room: f32,
     },
+    /// Stereo width of the wet signal (0..=2, 1 = unchanged).
+    SetReverbWidth(f32),
     SetMaxPolyphony(u32),
     SetSampleRate(u32),
     SetBusParam {

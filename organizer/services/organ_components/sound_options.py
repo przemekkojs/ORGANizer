@@ -7,7 +7,7 @@ from organizer.models.engine_options import (
     ENGINE_MODES,
     MAX_TUNING_A4,
     MIN_TUNING_A4,
-    valid_level,
+    valid_level, valid_width,
     TEMPERAMENTS,
 )
 from organizer.services.organ_components.context import OrganContext
@@ -43,16 +43,20 @@ class SoundOptionsManager:
         state.temperament = temperament
         self._persist()
 
-    def set_reverb(self, reverb_id: str, dry: int, room: int) -> None:
+    def set_reverb(self, reverb_id: str, dry: int, room: int,
+                   width: int | None = None) -> None:
         if not isinstance(reverb_id, str) or not reverb_id.strip():
             raise ValueError("Reverb id must be a non-empty string")
         if not valid_level(dry) or not valid_level(room):
             raise ValueError("Dry and Room must be whole numbers from 0 to 100")
+        if width is not None and not valid_width(width):
+            raise ValueError("Width must be a whole number from 0 to 200")
         state = self._ctx.state
-        new = (reverb_id, int(dry), int(room))
-        if new == (state.reverb_id, state.reverb_dry, state.reverb_room):
+        new = (reverb_id, int(dry), int(room),
+               state.reverb_width if width is None else int(width))
+        if new == (state.reverb_id, state.reverb_dry, state.reverb_room, state.reverb_width):
             return
-        state.reverb_id, state.reverb_dry, state.reverb_room = new
+        state.reverb_id, state.reverb_dry, state.reverb_room, state.reverb_width = new
         self._persist()
 
     def _persist(self) -> None:

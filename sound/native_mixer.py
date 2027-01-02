@@ -170,6 +170,10 @@ class NativeMixer:
     def clear_reverb(self) -> None:
         self._engine.clear_reverb()
 
+    def set_reverb_width(self, width: float) -> None:
+        """0 mono, 1 unchanged, up to 2."""
+        self._engine.set_reverb_width(float(width))
+
     def set_mix(self, dry: float, room: float) -> None:
         """Linear dry and room gains."""
         self._engine.set_mix(float(dry), float(room))

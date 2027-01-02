@@ -896,3 +896,13 @@ def test_auto_volume_button_toggles_and_refreshes_the_slider(env, monkeypatch):
     service.auto_volume_finished.emit(None)
     assert button.text() == "Auto volume"
     assert "unchanged" in window.statusBar().currentMessage()
+
+
+def test_reverb_width_slider_saves(env):
+    window, _ = env
+    _show_engine(window)
+    slider = _w(window, QSlider, "engine-reverb-width")
+    assert (slider.minimum(), slider.maximum(), slider.value()) == (0, 200, 140)
+    slider.setValue(60)
+    assert window.organ_service.state.reverb_width == 60
+    assert _w(window, QLabel, "engine-reverb-width-label").text() == "60%"

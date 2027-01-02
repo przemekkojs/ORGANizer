@@ -80,3 +80,22 @@ def test_bands_add_back_to_the_noise():
 def test_spec_rejects_bad_band_count():
     with pytest.raises(ValueError):
         ReverbSpec(1.0, (1.0, 1.0), 0.0, 1.0, 1)
+
+
+def test_each_channel_has_unit_energy():
+    for channel in generate_impulse(BUILTIN_SPECS["medium"], SR):
+        assert float(np.sum(channel.astype(np.float64) ** 2)) == pytest.approx(1.0, rel=1e-5)
+
+
+def test_early_reflections_add_early_energy(monkeypatch):
+    spec = BUILTIN_SPECS["medium"]
+    start = int(spec.pre_delay_ms * 0.001 * SR)
+    early = slice(start, start + int(0.08 * SR))
+
+    def energy():
+        return [float(np.sum(c[early].astype(np.float64) ** 2))
+                for c in generate_impulse(spec, SR)]
+
+    with_reflections = energy()
+    monkeypatch.setattr("sound.reverb.generate._REFLECTION_AMPS", ())
+    assert all(a > b for a, b in zip(with_reflections, energy()))
