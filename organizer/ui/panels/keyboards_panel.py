@@ -58,6 +58,10 @@ def _key_name(note: int) -> str:
 
 class KeyboardsPanel:
     def _render_keyboards(self) -> None:
+        locked = self.organ_service.state.locked
+        add = self._add_buttons.get("Organ Keyboards")
+        if add is not None:
+            add.setEnabled(not locked)
         if not self.organ_service.state.keyboards:
             self.keyboard_body.addWidget(QLabel("No keyboards configured."))
             return
@@ -66,6 +70,7 @@ class KeyboardsPanel:
             floating.setObjectName("keyboards-floating-enabled")
             floating.setChecked(self.organ_service.state.floating_enabled)
             floating.toggled.connect(self._set_floating_enabled)
+            floating.setEnabled(not locked)
             self.keyboard_body.addWidget(floating)
         for keyboard in self.organ_service.state.keyboards:
             card = QGroupBox(keyboard.name)
@@ -105,6 +110,8 @@ class KeyboardsPanel:
             top.addWidget(inputs)
             top.addWidget(rename)
             top.addWidget(remove)
+            rename.setEnabled(not locked)
+            remove.setEnabled(not locked)
             layout.addLayout(top)
             if not is_assigned(keyboard.device_id):
                 warning = QLabel(
@@ -137,6 +144,7 @@ class KeyboardsPanel:
             swell_combo.setCurrentIndex(max(index, 0))
             row.addWidget(QLabel("Swell (Console header)"))
             row.addWidget(swell_combo, 1)
+            swell_combo.setEnabled(not locked)
             if keyboard.keyboard_type != "Pedal":
                 self._add_manual_rank(row, keyboard)
             swell_combo.currentIndexChanged.connect(
@@ -166,6 +174,7 @@ class KeyboardsPanel:
             lambda _index, item=keyboard, box=combo:
                 self._change_manual_rank(item, box.currentData())
         )
+        combo.setEnabled(not self.organ_service.state.locked)
         row.addWidget(QLabel("Manual"))
         row.addWidget(combo)
 
@@ -182,6 +191,7 @@ class KeyboardsPanel:
         placement = keyboard.placement()
         row = QHBoxLayout()
         combos = {}
+        locked = self.organ_service.state.locked
 
         def follow_depth() -> None:
             # A Positiv has no left-right or height of its own: show where it
@@ -194,7 +204,7 @@ class KeyboardsPanel:
                 box.setCurrentIndex(box.findData(
                     fixed if positiv else getattr(current, name)))
                 box.blockSignals(False)
-                box.setEnabled(not positiv)
+                box.setEnabled(not positiv and not locked)
 
         for axis, title, values in (
                 ("lr", "Left-right", LEFT_RIGHT),
@@ -214,6 +224,7 @@ class KeyboardsPanel:
             row.addWidget(combo, 1)
         combos["depth"].currentIndexChanged.connect(lambda _index: follow_depth())
         follow_depth()
+        combos["depth"].setEnabled(not locked)
         return row
 
     def _change_keyboard_position(
@@ -269,6 +280,11 @@ class KeyboardsPanel:
                 lambda on, item=keyboard, option=name:
                     self._change_key_options(item, **{option: on}))
             row.addWidget(box)
+        if self.organ_service.state.locked:
+            for index in range(row.count()):
+                widget = row.itemAt(index).widget()
+                if not isinstance(widget, QLabel):
+                    widget.setEnabled(False)
         return row
 
     def _change_key_options(self, keyboard: OrganKeyboard, **changes) -> None:
@@ -312,6 +328,9 @@ class KeyboardsPanel:
             lambda _checked=False, item=keyboard: self._scan_split_key(item))
         row.addWidget(scan)
         row.addStretch(1)
+        if self.organ_service.state.locked:
+            for widget in (box, combo, scan):
+                widget.setEnabled(False)
         return row
 
     def _change_split(self, keyboard: OrganKeyboard, **changes) -> None:

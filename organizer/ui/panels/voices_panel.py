@@ -48,6 +48,7 @@ class VoicesPanel:
             self.voices_body.addWidget(QLabel("Add a keyboard to configure voices."))
             return
         voice_limit_reached = len(self.organ_service.state.voices) >= edition.MAX_VOICES
+        locked = self.organ_service.state.locked
         general = self._canceler_row("general", "General")
         self.voices_body.addWidget(general)
         auto_width = QPushButton("Auto width")
@@ -55,6 +56,7 @@ class VoicesPanel:
         auto_width.setToolTip(
             "Set every Width slider from the stop's footage and family.")
         auto_width.clicked.connect(lambda _checked=False: self._auto_width())
+        auto_width.setEnabled(not locked)
         general.layout().addWidget(auto_width)     # after the stretch: at the right
         for keyboard in self.organ_service.state.keyboards:
             group = QGroupBox(keyboard.name)
@@ -76,13 +78,13 @@ class VoicesPanel:
                 if voice_id not in assigned_ids
             ]
             assign_existing = QPushButton("Assign Existing")
-            assign_existing.setEnabled(bool(assignable_voices))
+            assign_existing.setEnabled(bool(assignable_voices) and not locked)
             assign_existing.clicked.connect(
                 lambda checked=False, item=keyboard:
                     self._assign_existing_voice(item)
             )
             add_voice = QPushButton("Add Voice")
-            add_voice.setEnabled(not voice_limit_reached)
+            add_voice.setEnabled(not voice_limit_reached and not locked)
             add_voice.clicked.connect(
                 lambda checked=False, item=keyboard: self._add_voice(item)
             )
@@ -196,7 +198,9 @@ class VoicesPanel:
         menu = QMenu(self)
         menu.setObjectName("tremolo-menu")
         for text in self._tremolo_menu_actions(keyboard_id):
-            menu.addAction(text)
+            action = menu.addAction(text)
+            action.setEnabled(
+                text == "Assign MIDI..." or not self.organ_service.state.locked)
         chosen = menu.exec(position)
         if chosen is not None:
             self._run_tremolo_menu_action(keyboard_id, chosen.text())
@@ -332,8 +336,11 @@ class VoicesPanel:
                 if text == "Synthesized":
                     action.setCheckable(True)
                     action.setChecked(voice.synthesized)
+                action.setEnabled(
+                    text == "Assign MIDI..." or not self.organ_service.state.locked)
                 continue
             submenu = menu.addMenu(text)
+            submenu.setEnabled(not self.organ_service.state.locked)
             for role in (None, *NOISE_ROLES):
                 action = submenu.addAction(NOISE_ROLE_LABELS.get(role, "None"))
                 action.setCheckable(True)
@@ -471,6 +478,8 @@ class VoicesPanel:
         self._add_width_slider(layout, voice)
         layout.addWidget(edit)
         layout.addWidget(remove)
+        edit.setEnabled(not self.organ_service.state.locked)
+        remove.setEnabled(not self.organ_service.state.locked)
         return row
 
     def _add_range_combo(
@@ -485,7 +494,8 @@ class VoicesPanel:
         if keyboard.split_enabled:
             combo.setCurrentIndex(combo.findData(
                 keyboard.voice_ranges.get(voice.voice_id, "all")))
-        combo.setEnabled(keyboard.split_enabled)
+        combo.setEnabled(
+            keyboard.split_enabled and not self.organ_service.state.locked)
         combo.currentIndexChanged.connect(
             lambda _index, kid=keyboard.object_id, vid=voice.voice_id, box=combo:
                 self._change_voice_range(kid, vid, box.currentData()))
@@ -522,6 +532,7 @@ class VoicesPanel:
         slider.setObjectName(f"voice-width-{voice.voice_id}")
         slider.setRange(-MAX_WIDTH, MAX_WIDTH)
         slider.setValue(voice.width)
+        slider.setEnabled(not self.organ_service.state.locked)
         slider.setFixedWidth(_WIDTH_SLIDER_PX)
         slider.setToolTip("How far the pipes stand apart. Double-click: 0.")
         value = QLabel(str(voice.width))

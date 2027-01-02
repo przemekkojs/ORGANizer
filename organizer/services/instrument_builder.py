@@ -51,6 +51,7 @@ class InstrumentPlan:
     temperament: str
     notes: tuple[str, ...]
     engine_mode: str = "sampler"
+    locked: bool = False
 
 
 def _is_pedal(keyboard) -> bool:

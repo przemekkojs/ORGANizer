@@ -40,6 +40,7 @@ class InstrumentImporter:
                     organ.set_tremolo_rate(keyboard.object_id, planned.tremolo_rate_hz)
             organ.set_engine_mode(plan.engine_mode)
             organ.set_tuning(plan.tuning_a4, plan.temperament)
+            organ.state.locked = plan.locked  # last: the calls above edit it
             organ.save_profile()
             return new_id
         except BaseException:

@@ -81,6 +81,9 @@ class ControllersPanel:
     def _render_swells(self) -> None:
         """Swells tab: Swell and General Swell cards."""
         state = self.organ_service.state
+        add = self._add_buttons.get("Swell")
+        if add is not None:
+            add.setEnabled(not state.locked)
         if not state.swells:
             self.swell_body.addWidget(QLabel("No Swell objects configured."))
         for controller in state.swells:
@@ -148,12 +151,15 @@ class ControllersPanel:
         if scan is not None:
             heading.addWidget(scan)
         heading.addWidget(rename)
+        fixed = kind == "Swell" and self.organ_service.state.locked
+        rename.setEnabled(not fixed)
         if kind != "Crescendo":  # the one Crescendo always exists
             remove = QPushButton("Remove")
             remove.clicked.connect(
                 lambda checked=False, item=controller, item_kind=kind:
                     self._remove_controller(item_kind, item)
             )
+            remove.setEnabled(not fixed)
             heading.addWidget(remove)
         layout.addLayout(heading)
 
@@ -289,6 +295,8 @@ class ControllersPanel:
         row.addWidget(label)
         row.addWidget(QLabel("Curve"))
         row.addWidget(shape)
+        depth.setEnabled(not self.organ_service.state.locked)
+        shape.setEnabled(not self.organ_service.state.locked)
         return row
 
     def _set_swell_shape(

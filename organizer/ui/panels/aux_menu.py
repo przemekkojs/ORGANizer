@@ -82,7 +82,9 @@ def _show_menu(window, key: str, position) -> None:
     menu = QMenu(window)
     menu.setObjectName("aux-menu")
     for text in aux_menu_actions(window, key):
-        menu.addAction(text)
+        action = menu.addAction(text)
+        action.setEnabled(
+            text == _ASSIGN or not window.organ_service.state.locked)
     chosen = menu.exec(position)
     if chosen is None:
         return
