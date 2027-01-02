@@ -14,7 +14,9 @@ from organizer.services.organ_service import OrganService
 
 
 def is_default_on_coupler(key):
-    source_id, destination_id, octave_shift = key[:3]  # bass/melody: 4 parts
+    if len(key) != 3:  # bass and melody couplers, "I B" / "I M" too: off
+        return False
+    source_id, destination_id, octave_shift = key
     return source_id == destination_id and octave_shift == 0
 
 
@@ -27,7 +29,7 @@ def _organ(tmp_path, keyboards=("Great", "Swell")):
 
 def _unison_keys(organ):
     return {c.key for c in organ.state.couplers if c.source_id == c.destination_id
-            and c.octave_shift == 0}
+            and c.octave_shift == 0 and c.mode == "all"}
 
 
 def _every_keyboard_is_targeted(organ):

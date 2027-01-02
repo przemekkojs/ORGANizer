@@ -156,7 +156,7 @@ def test_a_switched_off_division_feeds_no_stops(setup):
     setup.run()
     _on(setup, stop_key(257), couple_key(setup.great.object_id),
         accessory_key("orage", setup.pedal.object_id))
-    assert [e.voice_id for e in _sections(setup)] == [257, 262]
+    assert [e.voice_id for e in _sections(setup, 2)] == [257, 262]
 
     def sent(expected):
         setup.service.sync_section()

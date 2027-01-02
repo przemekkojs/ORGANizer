@@ -70,7 +70,7 @@ def test_general_routes_follow_register_and_coupler_lifecycle(tmp_path):
     # Same-keyboard unisons are seeded ON (else the keyboard falls silent),
     # every other coupler OFF.
     assert all(
-        enabled is (key[0] == key[1] and key[2] == 0)
+        enabled is (len(key) == 3 and key[0] == key[1] and key[2] == 0)
         for key, enabled in general.coupler_states.items()
     )
     coupler = next(
@@ -222,6 +222,7 @@ def test_general_midi_feedback_does_not_change_manual_controls(tmp_path):
         for item in organ_service.state.couplers
         if item.source_id == keyboard.object_id
         and item.destination_id == keyboard.object_id
+        and item.mode == "all"
     }
     organ_service.set_coupler(
         couplers[0].source_id,
