@@ -30,6 +30,7 @@ from organizer.models.sample_ref import SampleVoiceRef, read_sample_ref, read_no
 from organizer.models.synth_data import clean_overrides
 from organizer.models.synth_fit import VoiceFit, read_voice_fit
 from organizer.models.voice_types import VoiceType
+from sound.expression import DEFAULT_SWELL_DEPTH_DB, DEFAULT_SWELL_SHAPE
 from sound.section import ACCESSORIES, STOPS
 from sound.spatial import (DEPTHS, HEIGHTS, LEFT_RIGHT, MAX_WIDTH, Placement,
                            default_height)
@@ -137,6 +138,9 @@ class ControllerObject:
     active: bool = True
     inverted: bool = False
     host_confirms: bool = False
+    # Swells only: attenuation when closed and the curve to open (sound.expression).
+    swell_depth_db: float = DEFAULT_SWELL_DEPTH_DB
+    swell_shape: str = DEFAULT_SWELL_SHAPE
     # Runtime only: until set, the pedal position is unknown.
     value_received: bool = field(default=False, repr=False, compare=False)
 

@@ -49,6 +49,7 @@ from organizer.models.aux_registers import (
 from organizer.models.engine_options import effective_engine_mode, read_temperament, read_tuning_a4
 from organizer.models.synth_fit import applied_overrides
 import edition
+from sound.expression import DEFAULT_SWELL_DEPTH_DB, DEFAULT_SWELL_SHAPE
 from sound.protocol import (
     STREAM_STOPPED,
     Analysis,
@@ -833,7 +834,14 @@ class SoundService(QObject):
                 tremolo_rate_hz=(tremolo.rate_hz if tremolo is not None
                                  else None),
                 tremolo_depth_cents=(tremolo.depth_cents if tremolo is not None
-                                     else None)))
+                                     else None),
+                # None = the default, so an untouched box compares as before.
+                swell_depth_db=(swell.swell_depth_db if swell is not None
+                                and swell.swell_depth_db != DEFAULT_SWELL_DEPTH_DB
+                                else None),
+                swell_shape=(swell.swell_shape if swell is not None
+                             and swell.swell_shape != DEFAULT_SWELL_SHAPE
+                             else None)))
         return ModulationChanged(keyboards=tuple(entries))
 
     def _placement(self) -> PlacementChanged:

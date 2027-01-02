@@ -13,6 +13,8 @@ import math
 from typing import Any
 
 from midi.switches import DEFAULT_TYPE
+from sound.expression import (DEFAULT_SWELL_DEPTH_DB, DEFAULT_SWELL_SHAPE,
+                              MAX_SWELL_DEPTH_DB, SWELL_SHAPES)
 from organizer.models.aux_registers import is_set_id
 from organizer.models.sample_ref import read_sample_ref
 from organizer.models.synth_data import clean_overrides
@@ -60,6 +62,10 @@ def _controller_to_dict(
         result["host_confirms"] = item.host_confirms
         if (item.cc_min, item.cc_max) != (0, 127):
             result["cc_min"], result["cc_max"] = item.cc_min, item.cc_max
+        if item.swell_depth_db != DEFAULT_SWELL_DEPTH_DB:
+            result["swell_depth_db"] = item.swell_depth_db
+        if item.swell_shape != DEFAULT_SWELL_SHAPE:
+            result["swell_shape"] = item.swell_shape
     return result
 
 
@@ -83,7 +89,16 @@ def _read_controller(
     cc_max = _integer(data, "cc_max", minimum=0, maximum=127) if "cc_max" in data else 127
     if cc_min >= cc_max:
         cc_min, cc_max = 0, 127
+    depth = data.get("swell_depth_db")
+    if (isinstance(depth, bool) or not isinstance(depth, (int, float))
+            or not 0 <= depth <= MAX_SWELL_DEPTH_DB):
+        depth = DEFAULT_SWELL_DEPTH_DB
+    shape = data.get("swell_shape")
+    if shape not in SWELL_SHAPES:
+        shape = DEFAULT_SWELL_SHAPE
     return ControllerObject(
+        swell_depth_db=float(depth),
+        swell_shape=shape,
         cc_min=cc_min,
         cc_max=cc_max,
         object_id=_required_string(data, "id"),

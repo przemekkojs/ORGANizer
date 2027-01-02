@@ -483,6 +483,16 @@ def test_inactive_swell_is_open(setup):
     assert _swell_of(setup) is None
 
 
+def test_swell_shape_reaches_the_modulation(setup):
+    swell = _swell_setup(setup)
+    setup.run()
+    setup.organ.set_swell_shape(swell.object_id, depth_db=30, shape="linear")
+    setup.service.sync_modulation()
+    assert wait_for(lambda: setup.process.messages(ModulationChanged))
+    entry = setup.process.messages(ModulationChanged)[-1].keyboards[0]
+    assert (entry.swell_depth_db, entry.swell_shape) == (30.0, "linear")
+
+
 def test_tuning_change_sends_tuning_changed_once(setup):
     setup.run()
     setup.organ.set_tuning(415.0, "meantone4")
