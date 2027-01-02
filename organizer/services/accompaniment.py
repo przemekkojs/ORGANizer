@@ -112,6 +112,8 @@ class Accompaniment:
         if self._organ.state is not self._state or self.problem() is not None:
             self._off()
         elif self._wanted() != self._installed:
+            # A newly chosen keyboard without a device has no couplers yet.
+            self._midi.sync_couplers_and_wait()
             self._install(self._wanted())
 
     def reset(self) -> None:

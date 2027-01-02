@@ -94,9 +94,15 @@ class HarmonizerPanel:
         button.clicked.connect(self._harmonizer_switched)
         layout.addWidget(button)
         layout.addWidget(self._harmonizer_phrase_button("console-harmonizer-phrase"))
+        problem = self.midi_service.accompaniment.problem()
         layout.addStretch(1)
         self._console_harmonizer_button = button
-        self._sync_harmonizer_switches()
+        button.setEnabled(problem is None)
+        button.setChecked(self.midi_service.accompaniment.enabled)
+        button.setToolTip(problem or "")
+        # Hidden only: showing a parentless row would open it as a window.
+        if problem is not None:
+            row.hide()
         return row
 
     def _harmonizer_set(self, **changes) -> None:
@@ -137,7 +143,9 @@ class HarmonizerPanel:
         console = getattr(self, "_console_harmonizer_button", None)
         if console is not None and shiboken6.isValid(console):
             switches.append(console)
-            console.parentWidget().setVisible(problem is None)
+            row = console.parentWidget()
+            if row.parentWidget() is not None:
+                row.setVisible(problem is None)
         for switch in switches:
             switch.blockSignals(True)
             switch.setEnabled(problem is None)

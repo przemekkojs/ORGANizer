@@ -120,3 +120,12 @@ def test_end_of_phrase_reaches_the_session(rig, monkeypatch):
     monkeypatch.setattr(Harmonizer, "end_phrase", lambda self: called.append(1))
     midi.accompaniment.end_phrase()
     assert called == [1]
+
+
+def test_a_bass_keyboard_chosen_while_playing_sounds_at_once(rig):
+    organ, midi, _channels = _organ(rig)
+    other = organ.add_keyboard("Other pedal", "Manual", "")
+    organ.set_harmonizer(bass=other.object_id)
+    midi.accompaniment.sync()
+    sounding = _sounding(midi, lambda: play(midi, "Keys", PRESS(76)))
+    assert any(channel == other.channel for channel, _note in sounding)

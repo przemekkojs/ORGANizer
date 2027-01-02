@@ -133,8 +133,16 @@ def test_an_edition_without_it_has_no_tab_and_no_buttons(tmp_path, monkeypatch):
         titles = [window.tab_widget.tabText(i) for i in range(window.tab_widget.count())]
         assert "Harmonizer" not in titles
         assert window.findChild(QPushButton, "console-harmonizer") is None
-        assert PHRASE not in organ.midi_control_ids()
+        assert PHRASE in organ.midi_control_ids()   # an assignment is kept
         organ.set_harmonizer(solo="kept")
         assert organ.state.to_dict()["harmonizer"]["solo"] == "kept"
     finally:
         dispose_window(window, midi)
+
+
+def test_console_row_is_never_a_window_of_its_own(env):
+    window, organ, _midi = env
+    _choose(window, organ)
+    row = window._console_build_harmonizer()
+    assert not row.isVisible()
+    row.deleteLater()

@@ -299,8 +299,9 @@ def couple_message(driver: Any, device_id: str, message: list[int]) -> list[list
         on = command == NOTE_ON and velocity > 0
         for channel, source in _key_notes(driver, key):
             if channel == driver._accompanist_channel:
-                messages.extend(
-                    accompaniment.follow(driver, source, on, velocity if on else 0))
+                # Asked once the melody is on its way (driver).
+                driver._accompaniment_pending.append(
+                    (source, on, velocity if on else 0))
     if driver._edge_couplers:  # another key may now be the lowest / highest
         messages.extend(retarget_held_notes(driver))
     driver._collect_unison()

@@ -121,6 +121,7 @@ class MidiDriver:
         self._direct_held: set[tuple[int, int]] = set()
         self._accompanist: Callable[..., Any] | None = None
         self._accompanist_channel: int | None = None
+        self._accompaniment_pending: list[tuple[int, bool, int]] = []
         self._stop_event = threading.Event()
         self._worker: threading.Thread | None = None
         self.connection_errors: dict[str, DeviceConnectionError] = {}
@@ -492,6 +493,23 @@ class MidiDriver:
     ) -> None:
         return coupler_ops.set_keyboard_couplers(self, routes)
 
+    def _follow_accompaniment(self) -> None:
+        """Ask the accompanist about the keys just sent and play its answer."""
+        if not self._accompaniment_pending:
+            return
+        with self._lock:
+            pending, self._accompaniment_pending = self._accompaniment_pending, []
+            messages: list[list[int]] = []
+            if self._accompanist is not None:
+                for note, on, velocity in pending:
+                    messages.extend(
+                        accompaniment_ops.follow(self, note, on, velocity))
+            if messages and self._edge_couplers:
+                messages.extend(coupler_ops.retarget_held_notes(self))
+            self._collect_unison()
+        for message in messages:
+            self._send_keyboard_message(message)
+
     def set_accompanist(self, channel: int | None, accompanist) -> None:
         """Add keys to those of keyboard ``channel`` (1..16): ``accompanist(note,
         on)`` is asked after each of them (the note before the transposer;
@@ -610,6 +628,7 @@ class MidiDriver:
             )
         for virtual_message in virtual_messages:
             self._send_keyboard_message(virtual_message)
+        self._follow_accompaniment()
         self._flush_unison()
         self.router.process_message(device_id, logical_message)
 

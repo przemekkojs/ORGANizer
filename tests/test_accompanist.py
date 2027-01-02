@@ -124,3 +124,18 @@ def test_a_failing_accompanist_leaves_the_melody(rig):
     _o, midi, (solo, _chords, _bass), _calls = _organ(rig, answer=boom)
     assert play(midi, "Keys", PRESS(72), LIFT(72), PRESS(74)) == [
         (solo, 72, True), (solo, 72, False), (solo, 74, True)]
+
+
+def test_the_melody_is_sent_before_the_chord_is_computed(rig):
+    heard = []
+
+    def slow(_note, _on):
+        slow.before = list(heard)
+        return set()
+
+    _o, midi, (solo, _chords, _bass), _calls = _organ(rig, answer=slow)
+    remove = midi.driver.add_virtual_note_listener(lambda *n: heard.append(n))
+    device = next(d for d in midi.driver.devices if d.device_id == "Keys")
+    midi.driver.process_device_message(device, PRESS(72))
+    remove()
+    assert slow.before == [(solo, 72, True)]

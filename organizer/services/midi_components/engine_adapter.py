@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import logging
+import edition
 from collections.abc import Callable, Iterable
 from typing import Any
 
@@ -210,7 +211,8 @@ def build_routes(
     assigned.extend(combination_controls().items())
     assigned.extend(playing_aid_controls().items())
     assigned.extend(registration_controls(state).items())
-    assigned.extend(harmonizer_controls().items())
+    if edition.HARMONIZER:
+        assigned.extend(harmonizer_controls().items())
     assigned.extend(sostenuto_controls(state).items())
     # Cancelers silence voices toward the host: their routes never include it.
     canceler_ids = set()
