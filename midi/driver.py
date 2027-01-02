@@ -639,6 +639,28 @@ class MidiDriver:
         self._flush_unison()
         self.router.process_message(device_id, logical_message)
 
+    def press_virtual_key(self, channel: int, note: int, on: bool) -> None:
+        """A key of an on-screen keyboard on logical channel 1..16: it goes the
+        way of a device key (keyboard options, transposer, sostenuto, couplers,
+        accompanist, taps, host), without input zones or the router."""
+        self._validate_channel(channel)
+        if not isinstance(note, int) or not 0 <= note <= MAX_MIDI_NOTE:
+            raise ValueError("Note must be between 0 and 127")
+        with self._lock:
+            messages = coupler_ops.virtual_key(self, channel, note, bool(on))
+        for message in messages:
+            self._send_keyboard_message(message)
+        self._follow_accompaniment()
+        self._flush_unison()
+
+    def release_virtual_keys(self) -> None:
+        """Let go of every key held by :meth:`press_virtual_key`."""
+        with self._lock:
+            keys = [key for key in self._note_holds.held_keys()
+                    if key[0] == coupler_ops.VIRTUAL]
+        for _, channel, note in keys:
+            self.press_virtual_key(channel + 1, note, False)
+
     def process_external_message(self, message: Iterable[int]) -> None:
         packet = self._normalize_message(message)
         if not packet:
