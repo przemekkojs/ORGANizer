@@ -688,5 +688,8 @@ def test_reverb_width_reaches_the_mixer_when_it_changes():
     core.handle(ReverbChanged("builtin:small", 100, 35))
     core.handle(ReverbChanged("builtin:small", 80, 35))
     core.handle(ReverbChanged("builtin:small", 80, 35, 100))
-    assert [c for c in factory.mixer.calls if c[0] == "set_reverb_width"] == [
+    # The default width goes to the first mixer, at construction: the engine
+    # keeps it when the mixer is replaced, so look at every mixer.
+    assert [c for mixer in factory.created for c in mixer.calls
+            if c[0] == "set_reverb_width"] == [
         ("set_reverb_width", 1.4), ("set_reverb_width", 1.0)]
