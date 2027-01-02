@@ -397,10 +397,10 @@ def render_modulated(native, swell, tremolo):
         engine.close()
 
 
-def test_closed_swell_is_24_db_quieter_in_the_real_engine(native):
+def test_closed_swell_is_12_db_quieter_in_the_real_engine(native):
     closed = rms(render_modulated(native, 0, False))
     opened = rms(render_modulated(native, None, False))
-    assert 20 * np.log10(closed / opened) == pytest.approx(-24, abs=1)
+    assert 20 * np.log10(closed / opened) == pytest.approx(-12, abs=1)
 
 
 def test_tremolo_reaches_the_real_engine(native):

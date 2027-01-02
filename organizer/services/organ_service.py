@@ -259,6 +259,10 @@ class OrganService:
     def remove_keyboard(self, object_id: str) -> None:
         return self._keyboards.remove_keyboard(object_id)
 
+    def set_swell_shape(self, object_id: str, *, depth_db: float | None = None,
+                        shape: str | None = None) -> None:
+        return self._controllers.set_swell_shape(object_id, depth_db=depth_db, shape=shape)
+
     def set_keyboard_swell(self, object_id: str, swell_id: str | None) -> None:
         return self._keyboards.set_keyboard_swell(object_id, swell_id)
 

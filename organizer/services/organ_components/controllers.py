@@ -5,6 +5,7 @@ from organizer.models import (
     is_assigned,
     midi_control_id,
 )
+from sound.expression import MAX_SWELL_DEPTH_DB, SWELL_SHAPES
 from organizer.services.organ_components.context import OrganContext
 from organizer.services.organ_components.helpers import new_id, required_name
 
@@ -160,6 +161,27 @@ class ControllerManager:
         if host_confirms is not None:
             controller.host_confirms = bool(host_confirms)
         self._ctx.host.save()
+
+    def set_swell_shape(
+        self, object_id: str, *, depth_db: float | None = None,
+        shape: str | None = None,
+    ) -> None:
+        """Depth clamped to 0..48 dB; the write is deferred (slider edits)."""
+        swell = next(
+            (item for item in self._ctx.state.swells if item.object_id == object_id),
+            None)
+        if swell is None:
+            raise ValueError("Swell object was not found")
+        if shape is not None and shape not in SWELL_SHAPES:
+            raise ValueError(f"Unknown swell shape: {shape}")
+        new_depth = swell.swell_depth_db
+        if depth_db is not None:
+            new_depth = float(min(MAX_SWELL_DEPTH_DB, max(0.0, depth_db)))
+        new_shape = swell.swell_shape if shape is None else shape
+        if (new_depth, new_shape) == (swell.swell_depth_db, swell.swell_shape):
+            return
+        swell.swell_depth_db, swell.swell_shape = new_depth, new_shape
+        self._ctx.host.save_profile_deferred()
 
     def assign_general_swell(
         self, object_id: str, swell_id: str, assigned: bool
