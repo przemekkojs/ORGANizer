@@ -161,6 +161,11 @@ class EnginePanel:
         self.engine_volume_label.setMinimumWidth(90)
         volume_row.addWidget(self.engine_volume, 1)
         volume_row.addWidget(self.engine_volume_label)
+        self.engine_auto_volume = QPushButton("Auto volume")
+        self.engine_auto_volume.setObjectName("engine-auto-volume")
+        self.engine_auto_volume.setToolTip(
+            "Plays a loud chord for 5 seconds and sets the master volume.")
+        volume_row.addWidget(self.engine_auto_volume)
         form.addRow("Master volume:", volume_row)
 
         self._engine_build_output(form)
@@ -215,6 +220,7 @@ class EnginePanel:
             lambda value: self._engine_apply(max_polyphony=int(value)))
         self.engine_volume.valueChanged.connect(self._engine_volume_changed)
         self.engine_volume.sliderReleased.connect(self._engine_volume_released)
+        self.engine_auto_volume.clicked.connect(self._engine_auto_volume_clicked)
         self.engine_mode.currentIndexChanged.connect(self._engine_mode_changed)
         self.engine_temperament.currentIndexChanged.connect(
             self._engine_temperament_changed)
@@ -441,6 +447,7 @@ class EnginePanel:
         service.error_occurred.connect(self._engine_error)
         service.stats_changed.connect(self._engine_stats_changed)
         service.limiter_changed.connect(self._engine_limiter_changed)
+        service.auto_volume_finished.connect(self._engine_auto_volume_finished)
         service.analysis.connect(self._engine_analysis)
         service.status_changed.connect(self._engine_clear_output)
         self._engine_watch()        # the tab may have been shown already
@@ -672,6 +679,29 @@ class EnginePanel:
         position = self.engine_volume.value()
         self.engine_volume_label.setText(
             "Mute" if position <= _VOLUME_MUTE else f"{position / 2:.1f} dB")
+
+    def _engine_auto_volume_clicked(self) -> None:
+        service = self.sound_service
+        if service.measuring_volume:
+            service.cancel_auto_volume()
+            return
+        self._engine_flush()
+        if service.start_auto_volume():
+            self.engine_auto_volume.setText("Stop measuring")
+        else:
+            self.statusBar().showMessage(
+                "Auto volume needs the built-in sound engine to be running", 5000)
+
+    def _engine_auto_volume_finished(self, master) -> None:
+        self.engine_auto_volume.setText("Auto volume")
+        self.engine_volume.blockSignals(True)
+        self.engine_volume.setValue(
+            _volume_position(self.sound_service.settings.master_volume))
+        self.engine_volume.blockSignals(False)
+        self._engine_volume_label_update()
+        self.statusBar().showMessage(
+            "Auto volume: master unchanged" if master is None
+            else f"Auto volume: master set to {self.engine_volume_label.text()}", 5000)
 
     # ---- reverb ------------------------------------------------------------
     def _engine_reverb_labels(self) -> None:

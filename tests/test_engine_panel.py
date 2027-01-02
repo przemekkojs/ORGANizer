@@ -884,3 +884,15 @@ def test_master_slider_is_in_decibels(env, monkeypatch):
     volume.setValue(-120)
     assert saved[-1].master_volume == 0.0
     assert window.engine_volume_label.text() == "Mute"
+
+
+def test_auto_volume_button_toggles_and_refreshes_the_slider(env, monkeypatch):
+    window, _lister = env
+    button = _w(window, QPushButton, "engine-auto-volume")
+    service = window.sound_service
+    monkeypatch.setattr(service, "start_auto_volume", lambda: True)
+    button.click()
+    assert button.text() == "Stop measuring"
+    service.auto_volume_finished.emit(None)
+    assert button.text() == "Auto volume"
+    assert "unchanged" in window.statusBar().currentMessage()
