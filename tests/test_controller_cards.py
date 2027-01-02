@@ -95,5 +95,7 @@ def test_swell_depth_and_shape_change_the_model_and_the_curve(env):
 
 def test_the_dot_follows_the_pedal(env):
     window, organ, _ = env
-    window._set_controller_value("Swell", organ.state.swells[0], 40)
+    # The pedal of a device without MIDI OUT applies at once; a slider move
+    # would wait for the host's confirmation.
+    window._midi_message_received("great", [0xB0, 11, 40])
     assert _last(window, QWidget, "swell-curve").value() == 40
