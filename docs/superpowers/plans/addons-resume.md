@@ -21,3 +21,6 @@ Projekt: `docs/superpowers/specs/2027-01-02-addons-design.md`. Sesje: Sonnet, ef
 - Opcje klawiatur są wspólne dla klawiatur na jednym kanale; nowy wiersz karty może być za szeroki.
 - Dwuklik na suwaku głębokości żaluzji ustawia 0 (brak tłumienia), nie 12 dB.
 - Nic z fali 1 nie zostało sprawdzone na słuch ani na oko.
+
+## Stan po fali 2 (2027-01-02)
+Fala 2 (H dzielona klawiatura, K zablokowane profile) jest w `main` (bez push), profil w wersji 19, testy zielone. Zostały: fala 3 (F), fala 4 (G, instrumenty z `D:\Downloads\Disp`, przydział w projekcie).
