@@ -28,7 +28,7 @@ def test_the_flag_is_kept_in_the_profile_only_when_set(tmp_path):
     assert service.profile_store.VERSION == 17
     path = next((tmp_path / "profiles").rglob("P.json"), None)
     if path is not None:
-        assert json.loads(path.read_text(encoding="utf-8"))["version"] == 16
+        assert json.loads(path.read_text(encoding="utf-8"))["version"] == 17
 
 
 def test_a_noise_voice_cannot_be_synthesized_and_the_other_way_round(tmp_path):
