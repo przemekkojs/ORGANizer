@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from midi.constants import (
@@ -11,6 +11,7 @@ from midi.constants import (
     STATUS_COMMAND_MASK,
 )
 from midi.device import MidiDevice
+from midi.keyboard_options import KeyOptions, map_key
 from midi import sostenuto
 from midi.zones import InputZone, targets as zone_targets
 
@@ -118,6 +119,23 @@ def set_transpose(driver: Any, semitones: int) -> None:
     driver._flush_unison()
 
 
+def set_key_options(driver: Any, options: Mapping[int, KeyOptions]) -> None:
+    """Replace the keyboard options (logical channel -> ``KeyOptions``, the
+    full set); held keys move."""
+    wanted = {c: o for c, o in options.items() if o != KeyOptions()}
+    with driver._lock:
+        for channel in wanted:
+            driver._validate_channel(channel)
+        if driver._key_options == wanted:
+            return
+        driver._key_options = wanted
+        pending = retarget_held_notes(driver)
+        driver._collect_unison()
+    for message in pending:
+        driver._send_keyboard_message(message)
+    driver._flush_unison()
+
+
 def _coupling(driver: Any) -> bool:
     return (
         driver._channel_couplers is not None
@@ -156,6 +174,27 @@ def _key_notes(
     device_id, physical_channel, note = key
     if device_id == sostenuto.HELD:  # already a keyboard note
         return [(physical_channel, note)]
+    return _apply_key_options(driver, _arriving_notes(driver, key))
+
+
+def _apply_key_options(
+    driver: Any, notes: list[tuple[int, int]]
+) -> list[tuple[int, int]]:
+    result: list[tuple[int, int]] = []
+    for channel, note in notes:
+        options = driver._key_options.get(channel)
+        if options is not None:
+            note = map_key(options, note)
+        if note is not None:
+            result.append((channel, note))
+    return result
+
+
+def _arriving_notes(
+    driver: Any, key: tuple[str, int, int]
+) -> list[tuple[int, int]]:
+    """The (keyboard channel, note) pairs a device key arrives on."""
+    device_id, physical_channel, note = key
     zones = driver._input_zones.get(device_id)
     if zones is not None:
         return zone_targets(zones, device_id, [NOTE_ON | physical_channel, note, 0])
