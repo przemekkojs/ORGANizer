@@ -18,3 +18,5 @@ Lista rzeczy do ujęcia w `docs/manual/`, gdy właściciel poprosi o aktualizacj
 - Instrumenty wbudowane (zamiast Small/Medium/Large), wszystkie zablokowane, dźwięk z syntezy: Positiv organ (6 głosów, podział od cis1, krótka oktawa), 1+P | Chapel (7), 2+P | German Baroque (26), 2+P | Symphonic (59), 3+P | German Baroque (53), 3+P | Symphonic (90, z Floating Division). Wydania z mniejszym limitem głosów pokazują większe jako niedostępne.
 
 - Instrument tab (2027-01-02): new layout with a read-only summary of the loaded instrument (screenshot needed); the creation date shows only for profiles created from now on. About tab: quick start and manual link. Concert mode returns to the earlier window state, full screen included.
+
+- Mixtures (2027-01-02): ranks from the stop name (Cornett and Sesquialtera with a tierce), rank editor in Parameters (screenshot needed), automatic breaks; the "Mixture choruses" setting is gone.
