@@ -17,6 +17,8 @@ from midi.zones import InputZone, targets as zone_targets
 
 
 MAX_TRANSPOSE = 11
+VIRTUAL = "\0virtual"  # the "device" of on-screen keys: (VIRTUAL, channel-1, note)
+_VIRTUAL_VELOCITY = 100
 
 
 def set_couple_up(driver: Any, device: MidiDevice | str, enabled: bool) -> None:
@@ -195,6 +197,8 @@ def _arriving_notes(
 ) -> list[tuple[int, int]]:
     """The (keyboard channel, note) pairs a device key arrives on."""
     device_id, physical_channel, note = key
+    if device_id == VIRTUAL:  # no input zones: the keyboard itself
+        return [(physical_channel + 1, note)]
     zones = driver._input_zones.get(device_id)
     if zones is not None:
         return zone_targets(zones, device_id, [NOTE_ON | physical_channel, note, 0])
@@ -334,6 +338,18 @@ def _note_message(
 ) -> list[int]:
     channel, note = output
     return [command | (channel - 1), note, velocity]
+
+
+def virtual_key(driver: Any, channel: int, note: int, on: bool) -> list[list[int]]:
+    """Messages for an on-screen key of keyboard ``channel`` (1..16); a press
+    of a held key and a release of a free one do nothing. Caller holds the
+    lock."""
+    key = (VIRTUAL, channel - 1, note)
+    if (key in driver._note_holds.held_keys()) == on:
+        return []
+    status = (NOTE_ON if on else NOTE_OFF) | (channel - 1)
+    return couple_message(
+        driver, VIRTUAL, [status, note, _VIRTUAL_VELOCITY if on else 0])
 
 
 def couple_message(driver: Any, device_id: str, message: list[int]) -> list[list[int]]:

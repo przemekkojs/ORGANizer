@@ -8,7 +8,6 @@ from midi import DeviceConnectionError
 from midi.keyboard_options import KeyOptions
 from organizer.models import (
     OrganState,
-    effective_inputs,
     input_zones,
     is_assigned,
 )
@@ -64,14 +63,6 @@ class OrganOutput:
 
     def _apply_couplers(self, state: OrganState) -> None:
         keyboards = {item.object_id: item for item in state.keyboards}
-        registered_ids = {item.device_id for item in self.driver.devices}
-        playable = {
-            item.object_id
-            for item in state.keyboards
-            if any(i.device_id in registered_ids for i in effective_inputs(item))
-        }
-        # The harmonizer plays these even where no device does.
-        playable |= {state.harmonizer.chords, state.harmonizer.bass} & set(keyboards)
         # (output channel, input channel, semitones)
         keyboard_couplers: list[tuple] = []
         legacy_routes: set[tuple[str, str, int]] = set()
@@ -79,8 +70,6 @@ class OrganOutput:
             source = keyboards.get(coupler.source_id)
             destination = keyboards.get(coupler.destination_id)
             if source is None or destination is None:
-                continue
-            if not {source.object_id, destination.object_id} <= playable:
                 continue
             if (
                 is_assigned(source.device_id)

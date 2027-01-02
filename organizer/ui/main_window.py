@@ -45,6 +45,7 @@ from organizer.ui.about_page import AboutPage
 from organizer.ui.render_scope import PANEL_TAB_KEYS, DirtyTracker, Panel
 from organizer.ui.dialogs.midi_assignment_dialog import MidiAssignmentDialog
 from organizer.ui.dialogs.tremolo_params_dialog import TremoloParamsDialog
+from organizer.ui.panels.virtual_keyboards_panel import VirtualKeyboardsPanel
 from organizer.ui.panels.voices_panel import VoicesPanel
 from organizer.ui.panels.console_panel import ConsolePanel
 from organizer.ui.panels.second_console import SecondConsole
@@ -106,6 +107,7 @@ class MainWindow(
     ConsolePanel,
     SecondConsole,
     RecordControls,
+    VirtualKeyboardsPanel,
     QMainWindow,
 ):
     def __init__(
@@ -613,6 +615,7 @@ class MainWindow(
         # tick catches applied changes that bypass ``_refresh``.
         self.sound_service.sync()
         self._sync_harmonizer()
+        self._sync_virtual_keyboards()
         self._schedule_console_refresh()
 
     def _current_tab_key(self) -> str:
@@ -958,6 +961,7 @@ class MainWindow(
         self._shutdown_import()
         self._shutdown_second_console()
         self._shutdown_playing_aids()
+        self._release_virtual_keys()  # the host gets the Note Offs
         self.midi_service.shutdown()
         self.sound_service.shutdown()
         # Persist a debounced Engine edit; after shutdown it cannot spawn.

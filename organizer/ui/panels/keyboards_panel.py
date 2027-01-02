@@ -58,6 +58,7 @@ def _key_name(note: int) -> str:
 
 class KeyboardsPanel:
     def _render_keyboards(self) -> None:
+        self._render_virtual_keyboards()
         locked = self.organ_service.state.locked
         add = self._add_buttons.get("Organ Keyboards")
         if add is not None:
