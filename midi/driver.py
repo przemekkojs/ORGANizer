@@ -4,7 +4,7 @@ import queue
 import threading
 import time
 from collections import defaultdict, deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +33,7 @@ from midi.exceptions import (
     InvalidChannelAssignment,
     MissingDeviceError,
 )
+from midi.keyboard_options import KeyOptions
 from midi.note_holds import NoteHoldTracker
 from midi.router import MidiRouter
 from midi.traffic import log_rx, log_tx
@@ -91,6 +92,7 @@ class MidiDriver:
         self._keyboard_couplers: list[tuple[int, int, int]] | None = None
         self._edge_couplers: list[tuple[int, int, int, str]] = []  # bass, melody
         self._transpose = 0  # semitones, every keyboard
+        self._key_options: dict[int, KeyOptions] = {}  # by logical channel
         self._keyboard_message_listeners: tuple[Callable[[list[int]], None], ...] = ()
         # device id -> its input zones; a device without any plays its channel.
         self._input_zones: dict[str, list[InputZone]] = {}
@@ -480,6 +482,11 @@ class MidiDriver:
     def set_transpose(self, semitones: int) -> None:
         """Shift every keyboard by -11..+11 semitones; held keys move."""
         return coupler_ops.set_transpose(self, semitones)
+
+    def set_key_options(self, options: Mapping[int, KeyOptions]) -> None:
+        """Compass, short octave, no C# and inversion per keyboard (logical
+        channel), the full set; held keys move."""
+        return coupler_ops.set_key_options(self, options)
 
     def set_keyboard_couplers(
         self, routes: Iterable[tuple]

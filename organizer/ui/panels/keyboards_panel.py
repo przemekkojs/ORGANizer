@@ -16,10 +16,11 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from midi.constants import NOTE_ON, STATUS_CHANNEL_MASK, STATUS_COMMAND_MASK
 from midi.device import MidiDeviceInfo
 from organizer.ui.render_scope import Panel
 from sound.spatial import DEPTHS, HEIGHTS, LEFT_RIGHT
-from organizer.models import is_assigned
+from organizer.models import effective_inputs, is_assigned
 from organizer.ui.dialogs.messages import ask_text, confirm
 from organizer.models import (
     manual_order,
@@ -37,6 +38,20 @@ from organizer.ui.widgets.safe_inputs import SafeComboBox
 
 
 _ROMAN = ("I", "II", "III", "IV", "V", "VI")  # MAX_ORGAN_KEYBOARDS
+_NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+_RANGE_PROMPTS = ("Press the first end key of the keyboard...",
+                  "Press the other end key...")
+
+
+def _key_name(note: int) -> str:
+    """Organ octave names: C (36) is the great octave, c1 middle C (60)."""
+    octave, pitch = divmod(note, 12)
+    name = _NOTE_NAMES[pitch]
+    if octave >= 4:
+        name, suffix = name.lower(), str(octave - 4) if octave > 4 else ""
+    else:
+        suffix = str(3 - octave) if octave < 3 else ""
+    return f"{name}{suffix}  ({note})"
 
 class KeyboardsPanel:
     def _render_keyboards(self) -> None:
@@ -121,6 +136,7 @@ class KeyboardsPanel:
             )
             layout.addLayout(row)
             layout.addLayout(self._position_row(keyboard))
+            layout.addLayout(self._key_options_row(keyboard))
             device_combo.currentIndexChanged.connect(
                 lambda _index, item=keyboard, combo=device_combo:
                     self._change_keyboard_device(item, combo.selected_device_id)
@@ -182,6 +198,120 @@ class KeyboardsPanel:
             )
         ):
             self.sound_service.sync()
+
+    def _key_options_row(self, keyboard: OrganKeyboard) -> QHBoxLayout:
+        """Compass and the historical options (midi.keyboard_options)."""
+        row = QHBoxLayout()
+        for name, title, object_name in (
+                ("key_low", "Lowest key", "keyboard-key-low"),
+                ("key_high", "Highest key", "keyboard-key-high")):
+            combo = SafeComboBox()
+            combo.setObjectName(object_name)
+            combo.addItem("Any", -1)
+            for note in range(128):
+                combo.addItem(_key_name(note), note)
+            value = getattr(keyboard, name)
+            combo.setCurrentIndex(0 if value is None else value + 1)
+            combo.currentIndexChanged.connect(
+                lambda _index, item=keyboard, option=name, box=combo:
+                    self._change_key_options(
+                        item, **{option: None if box.currentData() < 0
+                                 else box.currentData()})
+            )
+            row.addWidget(QLabel(title))
+            row.addWidget(combo, 1)
+        scan = QPushButton("Scan range")
+        scan.setObjectName("keyboard-range-scan")
+        scan.clicked.connect(
+            lambda _checked=False, item=keyboard: self._scan_key_range(item))
+        row.addWidget(scan)
+        for name, title, object_name in (
+                ("short_octave", "Short octave", "keyboard-short-octave"),
+                ("no_cis", "No C#", "keyboard-no-cis"),
+                ("inverted", "Inverted", "keyboard-invert")):
+            box = QCheckBox(title)
+            box.setObjectName(object_name)
+            box.setChecked(getattr(keyboard, name))
+            if name == "inverted":
+                box.setEnabled(
+                    keyboard.key_low is not None
+                    and keyboard.key_high is not None
+                    and not keyboard.short_octave and not keyboard.no_cis)
+            box.toggled.connect(
+                lambda on, item=keyboard, option=name:
+                    self._change_key_options(item, **{option: on}))
+            row.addWidget(box)
+        return row
+
+    def _change_key_options(self, keyboard: OrganKeyboard, **changes) -> None:
+        if self._perform(
+            lambda: self.organ_service.set_keyboard_options(
+                keyboard.object_id, **changes)
+        ):
+            self.midi_service.sync_couplers()
+        # Other options, and cards sharing the channel, may have changed.
+        self._refresh(Panel.KEYBOARDS)
+
+    def _scan_key_range(self, keyboard: OrganKeyboard) -> None:
+        """Two presses, in any order, become the lowest and highest key."""
+        midi = self.midi_service
+        if midi.scanning or not midi.scan_for_note():
+            return
+        presses: list[tuple[str, int]] = []  # device, keyboard note
+
+        def finish() -> None:
+            midi.scan_result.disconnect(result)
+            midi.scan_state_changed.disconnect(state_changed)
+
+        def result(kind, info, message) -> None:
+            if kind != "note scan" or message[0] & STATUS_COMMAND_MASK != NOTE_ON:
+                return
+            note = self._arriving_key(keyboard, info.device_id, message)
+            if note is not None and (
+                    not presses or presses[0][0] == info.device_id):
+                presses.append((info.device_id, note))
+            if len(presses) < len(_RANGE_PROMPTS):
+                if midi.scan_for_note():
+                    self.statusBar().showMessage(_RANGE_PROMPTS[len(presses)])
+                else:
+                    finish()
+                return
+            finish()
+            if keyboard not in self.organ_service.state.keyboards:
+                return
+            low, high = sorted(key for _, key in presses)
+            self._change_key_options(keyboard, key_low=low, key_high=high)
+            self.statusBar().showMessage(
+                f"{keyboard.name}: {_key_name(low)} to {_key_name(high)}", 5000)
+
+        def state_changed(active: bool, kind: str) -> None:
+            # Ended without a key; the next scan of the pair is already running.
+            if kind == "note scan" and not active and not midi.scanning:
+                finish()
+                self.statusBar().showMessage("Range scan cancelled", 5000)
+
+        midi.scan_result.connect(result)
+        midi.scan_state_changed.connect(state_changed)
+        self.statusBar().showMessage(_RANGE_PROMPTS[0])
+
+    @staticmethod
+    def _arriving_key(
+        keyboard: OrganKeyboard, device_id: str, message: list[int]
+    ) -> int | None:
+        """The note a scanned key arrives on the keyboard as (the input's
+        transposition applied), or None for another keyboard's device."""
+        note = message[1]
+        inputs = effective_inputs(keyboard)
+        if not any(is_assigned(i.device_id) for i in inputs):
+            return note
+        channel = (message[0] & STATUS_CHANNEL_MASK) + 1
+        for item in inputs:
+            if (item.device_id == device_id
+                    and item.channel in (None, channel)
+                    and item.low <= note <= item.high):
+                shifted = note + item.transpose
+                return shifted if 0 <= shifted <= 127 else None
+        return None
 
     def _render_couplers(self) -> None:
         state = self.organ_service.state

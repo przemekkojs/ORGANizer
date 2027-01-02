@@ -174,6 +174,57 @@ class KeyboardManager:
         if self._ctx.host.active_profile_id is not None:
             self._ctx.host._persist_active_profile()
 
+    def set_keyboard_options(self, object_id: str, **changes) -> None:
+        """``key_low``, ``key_high``, ``short_octave``, ``no_cis`` and
+        ``inverted``; keyboards sharing a channel change together."""
+        keyboard = next(
+            (k for k in self._ctx.state.keyboards if k.object_id == object_id),
+            None,
+        )
+        if keyboard is None:
+            raise ValueError(f"Unknown keyboard: {object_id}")
+        names = ("key_low", "key_high", "short_octave", "no_cis", "inverted")
+        values = {name: getattr(keyboard, name) for name in names}
+        for name, value in changes.items():  # in order: the last one wins
+            if name not in values:
+                raise ValueError(f"Unknown keyboard option: {name}")
+            if name in ("key_low", "key_high"):
+                if value is not None and (
+                        not isinstance(value, int) or isinstance(value, bool)
+                        or not 0 <= value <= 127):
+                    raise ValueError("A key must be a MIDI note 0-127")
+            else:
+                value = bool(value)
+            values[name] = value
+            if value and name in ("short_octave", "no_cis"):
+                other = "no_cis" if name == "short_octave" else "short_octave"
+                values[other] = values["inverted"] = False
+        low, high = values["key_low"], values["key_high"]
+        if low is not None and high is not None and low > high:
+            values["key_low"], values["key_high"] = high, low
+        ranged = low is not None and high is not None
+        allowed = ranged and not values["short_octave"] and not values["no_cis"]
+        if changes.get("inverted") and values["inverted"] and not allowed:
+            raise ValueError(
+                "Inverted keys need a lowest and a highest key, without the "
+                "short octave and the missing C#")
+        if not ranged:
+            values["inverted"] = False
+        changed = False
+        for item in self._ctx.state.keyboards:
+            if item.channel != keyboard.channel:
+                continue
+            for name, value in values.items():
+                if getattr(item, name) != value:
+                    setattr(item, name, value)
+                    changed = True
+        if not changed:
+            return
+        # A setting, like the position: into the active profile at once.
+        self._ctx.host.save()
+        if self._ctx.host.active_profile_id is not None:
+            self._ctx.host._persist_active_profile()
+
     def set_manual_rank(self, object_id: str, rank: int) -> None:
         """Put a manual at place ``rank`` (1 = lowest), swapping with the
         manual there."""

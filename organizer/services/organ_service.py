@@ -268,6 +268,10 @@ class OrganService:
     def set_keyboard_position(self, object_id: str, axis: str, value: str) -> None:
         return self._keyboards.set_keyboard_position(object_id, axis, value)
 
+    def set_keyboard_options(self, object_id: str, **changes) -> None:
+        """Compass, short octave, no C# and inverted keys of a keyboard."""
+        return self._keyboards.set_keyboard_options(object_id, **changes)
+
     def set_manual_rank(self, keyboard_id: str, rank: int) -> None:
         return self._keyboards.set_manual_rank(keyboard_id, rank)
 

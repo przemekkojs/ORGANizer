@@ -5,6 +5,7 @@ import threading
 from collections.abc import Callable
 
 from midi import DeviceConnectionError
+from midi.keyboard_options import KeyOptions
 from organizer.models import (
     OrganState,
     effective_inputs,
@@ -101,6 +102,13 @@ class OrganOutput:
         self._managed_routes.clear()
         self.driver.set_input_zones(input_zones(state.keyboards))
         self.driver.set_keyboard_couplers(keyboard_couplers)
+        options: dict[int, KeyOptions] = {}
+        for k in state.keyboards:
+            option = KeyOptions(k.key_low, k.key_high, k.short_octave,
+                                k.no_cis, k.inverted)
+            if option != KeyOptions():
+                options.setdefault(k.channel, option)
+        self.driver.set_key_options(options)
         self.driver.set_sostenuto(
             {k.channel for k in state.keyboards if k.sostenuto_on})
         self.driver.set_midi_through(self._manual_midi_through)
