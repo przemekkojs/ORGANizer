@@ -22,3 +22,7 @@ Stan na 2027-01-02 02:40 (komputer wyłącza się ok. 04:30).
 - B: ruszenie mastera przerywa auto-volume; na starcie `ReleaseAll`; przy dużej liczbie głosów akord może przekroczyć polifonię.
 - E: opcje klawiatur są wspólne dla klawiatur na jednym kanale; nowy wiersz karty może być za szeroki.
 - C: filtr 300 Hz pierwszego rzędu.
+
+## Stan 03:17
+- A scalona (`7b226d9`). `cargo test` zielone. pytest (bez dwóch plików z prawdziwymi zestawami): 4009 zaliczonych, 17 błędów; log `build/test-wave1-run1.log`.
+- Błędy odesłane do sesji A, C, D, E (termin 03:40). Dalej: scalić ich gałęzie do `addons-wave1`, przebudować silnik, uruchomić testy, które padły (pełny przebieg trwa 35 min).
