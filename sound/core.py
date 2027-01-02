@@ -125,6 +125,7 @@ class SoundEngineCore:
         self._voices: dict[int, Voice] = {}
         self._keyboards: dict[str, tuple[int, tuple[int, ...]]] = {}
         self._channel_kb: dict[int, str] = {}
+        self._splits: dict[str, tuple[int, dict[int, str]]] = {}  # by keyboard
         self._drawn: frozenset[int] = frozenset()
         self._noise: dict[int, str] = {}  # voice id -> role, for noise voices
         self._stop_noise_at: dict[int, float] = {}
@@ -337,6 +338,11 @@ class SoundEngineCore:
         new = {kb_id: (int(ch), tuple(ids)) for kb_id, ch, ids in msg.keyboards}
         changed = {kb_id for kb_id, spec in new.items()
                    if self._keyboards.get(kb_id) != spec}
+        splits = {kb_id: (int(key), dict(ranges))
+                  for kb_id, key, ranges in msg.splits}
+        changed |= {kb_id for kb_id in new
+                    if self._splits.get(kb_id) != splits.get(kb_id)}
+        self._splits = splits
         removed = self._keyboards.keys() - new.keys()
         added = new.keys() - self._keyboards.keys()
         # Free removed keyboards' buses before any new one asks for a bus.
@@ -388,7 +394,8 @@ class SoundEngineCore:
             held.add(msg.note)
             for voice_id in self._keyboards[kb_id][1]:
                 if (voice_id in self._drawn and voice_id in self._voices
-                        and voice_id not in self._noise):
+                        and voice_id not in self._noise
+                        and self._plays_note(kb_id, voice_id, msg.note)):
                     self._start((kb_id, voice_id, msg.note))
             self._key_noise(kb_id, msg.note, released=False)
         else:
@@ -571,6 +578,7 @@ class SoundEngineCore:
         self._pending_job = False
         self._keyboards = {}
         self._channel_kb = {}
+        self._splits = {}
         self._drawn = frozenset()
         self._noise = {}
         self._stop_noise_at = {}
@@ -833,7 +841,8 @@ class SoundEngineCore:
                 if (voice_id in self._drawn and voice_id in self._voices
                         and voice_id not in self._noise):
                     for note in sorted(notes):
-                        yield (kb_id, voice_id, note)
+                        if self._plays_note(kb_id, voice_id, note):
+                            yield (kb_id, voice_id, note)
         for voice_id, role in self._noise.items():
             if role != "blower" or voice_id not in self._drawn:
                 continue
@@ -841,6 +850,17 @@ class SoundEngineCore:
             if kb_id is not None and _plays_samples(self._voices.get(voice_id)):
                 yield (kb_id, voice_id, BLOWER_NOTE)
         yield from self._section_keys()
+
+    def _plays_note(self, keyboard_id: str, voice_id: int, note: int) -> bool:
+        """Whether a voice of a split keyboard reaches this note."""
+        split = self._splits.get(keyboard_id)
+        if split is None:
+            return True
+        key, ranges = split
+        part = ranges.get(voice_id)
+        if part == "bass":
+            return note < key
+        return part != "discant" or note >= key
 
     # -- noises -----------------------------------------------------------
 

@@ -74,6 +74,30 @@ def _read_key_options(item: dict) -> dict:
             "no_cis": no_cis, "inverted": inverted}
 
 
+DEFAULT_SPLIT_KEY = 61  # cis1
+VOICE_RANGES = ("bass", "discant")  # no entry: the voice plays every key
+
+
+def clamp_split_key(key: int, low: int | None, high: int | None) -> int:
+    """The split key (first discant note) kept inside the keyboard's compass."""
+    return max(0 if low is None else low, min(127 if high is None else high, key))
+
+
+def _read_split(item: dict, options: dict, voice_ids: list[int] | None) -> dict:
+    """Stored split keyboard settings; anything invalid is the default."""
+    enabled = item.get("split_enabled") is True
+    key = item.get("split_key")
+    if not isinstance(key, int) or isinstance(key, bool) or not 0 <= key <= 127:
+        key = DEFAULT_SPLIT_KEY if enabled else None
+    if key is not None:
+        key = clamp_split_key(key, options["key_low"], options["key_high"])
+    stored = item.get("voice_ranges")
+    stored = stored if isinstance(stored, dict) else {}
+    ranges = {voice_id: stored[str(voice_id)] for voice_id in voice_ids or []
+              if stored.get(str(voice_id)) in VOICE_RANGES}
+    return {"split_enabled": enabled, "split_key": key, "voice_ranges": ranges}
+
+
 def _width(value: object) -> int:
     """A stored width, clamped; anything else is 0."""
     if not isinstance(value, int) or isinstance(value, bool):
@@ -106,6 +130,11 @@ class OrganKeyboard:
     short_octave: bool = False
     no_cis: bool = False
     inverted: bool = False
+    # Split keyboard: split_key is the first discant note; voice_ranges holds
+    # "bass" / "discant" per voice (built-in engine only).
+    split_enabled: bool = False
+    split_key: int | None = None
+    voice_ranges: dict[int, str] = field(default_factory=dict)
     # {1..5: ticked voice ids}; the active number is runtime only.
     registrations: dict[int, list[int]] = field(default_factory=dict)
     registration: int | None = field(default=None, compare=False)
@@ -627,6 +656,13 @@ class OrganState:
                     **{key: True for key in
                        ("short_octave", "no_cis", "inverted")
                        if getattr(item, key)},
+                    **({"split_enabled": True} if item.split_enabled else {}),
+                    **({"split_key": item.split_key}
+                       if item.split_key is not None else {}),
+                    **({"voice_ranges": {
+                        str(voice_id): value for voice_id, value
+                        in sorted(item.voice_ranges.items())}}
+                       if item.voice_ranges else {}),
                     **({"registrations": {
                         str(number): list(ids)
                         for number, ids in sorted(item.registrations.items())}}
@@ -909,7 +945,8 @@ class OrganState:
                                      MAX_ORGAN_KEYBOARDS)
                         else None
                     ),
-                    **_read_key_options(item),
+                    **(options := _read_key_options(item)),
+                    **_read_split(item, options, voice_ids),
                     **{key: item[key] for key, values in _POSITION_VALUES
                        if isinstance(item.get(key), str) and item[key] in values},
                 )

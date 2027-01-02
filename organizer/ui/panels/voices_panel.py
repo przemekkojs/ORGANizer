@@ -36,7 +36,7 @@ from organizer.ui.panels import aux_menu
 from organizer.ui.dialogs.voice_dialog import VoiceDialog
 from organizer.ui.widgets.console_toggle import SWITCHES
 from organizer.models.sample_ref import NOISE_ROLE_LABELS, NOISE_ROLES
-from organizer.ui.widgets.safe_inputs import SafeSlider
+from organizer.ui.widgets.safe_inputs import SafeComboBox, SafeSlider
 from sound.section import fixed
 
 _WIDTH_SLIDER_PX = 140
@@ -463,6 +463,7 @@ class VoicesPanel:
                 self._remove_voice(keyboard_item, voice_item)
         )
         layout.addWidget(user_toggle, 1)
+        self._add_range_combo(layout, keyboard, voice)
         self._add_registration_ticks(layout, keyboard, voice)
         marker = self._silent_marker(voice)
         if marker is not None:
@@ -471,6 +472,30 @@ class VoicesPanel:
         layout.addWidget(edit)
         layout.addWidget(remove)
         return row
+
+    def _add_range_combo(
+            self, layout: QHBoxLayout, keyboard: OrganKeyboard, voice: Voice) -> None:
+        """All / bass / discant part of a split keyboard."""
+        combo = SafeComboBox()
+        combo.setObjectName(f"voice-range-{keyboard.object_id}-{voice.voice_id}")
+        for text, value in (("A", "all"), ("B", "bass"), ("D", "discant")):
+            combo.addItem(text, value)
+        combo.setToolTip("All keys, bass or discant of a split keyboard")
+        # Not split: shows A; the stored choice stays.
+        if keyboard.split_enabled:
+            combo.setCurrentIndex(combo.findData(
+                keyboard.voice_ranges.get(voice.voice_id, "all")))
+        combo.setEnabled(keyboard.split_enabled)
+        combo.currentIndexChanged.connect(
+            lambda _index, kid=keyboard.object_id, vid=voice.voice_id, box=combo:
+                self._change_voice_range(kid, vid, box.currentData()))
+        layout.addWidget(combo)
+
+    def _change_voice_range(
+            self, keyboard_id: str, voice_id: int, value: str) -> None:
+        if self._perform(lambda: self.organ_service.set_voice_range(
+                keyboard_id, voice_id, value)):
+            self.sound_service.sync()
 
     def _add_registration_ticks(
             self, layout: QHBoxLayout, keyboard: OrganKeyboard, voice: Voice) -> None:

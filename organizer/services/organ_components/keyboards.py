@@ -2,6 +2,11 @@
 from dataclasses import replace
 
 from midi.constants import DEVICE_LOGICAL_CHANNELS, RESERVED_LOGICAL_CHANNELS
+from organizer.models.organ_objects import (
+    DEFAULT_SPLIT_KEY,
+    VOICE_RANGES,
+    clamp_split_key,
+)
 from organizer.models import (
     manual_order,
     Coupler,
@@ -218,9 +223,53 @@ class KeyboardManager:
                 if getattr(item, name) != value:
                     setattr(item, name, value)
                     changed = True
+            if item.split_key is not None:  # stays inside the new compass
+                item.split_key = clamp_split_key(
+                    item.split_key, item.key_low, item.key_high)
         if not changed:
             return
         # A setting, like the position: into the active profile at once.
+        self._ctx.host.save()
+        if self._ctx.host.active_profile_id is not None:
+            self._ctx.host._persist_active_profile()
+
+    def set_keyboard_split(self, object_id: str, *, enabled: bool | None = None,
+                           key: int | None = None) -> None:
+        """Split the keyboard at ``key``, the first discant note."""
+        keyboard = self._keyboard(object_id)
+        if key is not None and (not isinstance(key, int) or isinstance(key, bool)
+                                or not 0 <= key <= 127):
+            raise ValueError("A key must be a MIDI note 0-127")
+        before = (keyboard.split_enabled, keyboard.split_key)
+        on = keyboard.split_enabled if enabled is None else bool(enabled)
+        if key is None:
+            key = keyboard.split_key
+        if key is None and on:
+            key = DEFAULT_SPLIT_KEY
+        if key is not None:
+            key = clamp_split_key(key, keyboard.key_low, keyboard.key_high)
+        if (on, key) == before:
+            return
+        keyboard.split_enabled, keyboard.split_key = on, key
+        self._save_setting()
+
+    def set_voice_range(self, object_id: str, voice_id: int, value: str) -> None:
+        """Which part of a split keyboard the voice plays."""
+        keyboard = self._keyboard(object_id)
+        if value != "all" and value not in VOICE_RANGES:
+            raise ValueError(f"Invalid voice range: {value}")
+        if voice_id not in (keyboard.voice_ids or []):
+            raise ValueError(f"Voice ID {voice_id} is not on this keyboard")
+        if keyboard.voice_ranges.get(voice_id, "all") == value:
+            return
+        if value == "all":
+            del keyboard.voice_ranges[voice_id]
+        else:
+            keyboard.voice_ranges[voice_id] = value
+        self._save_setting()
+
+    def _save_setting(self) -> None:
+        """Into the active profile at once, like the position."""
         self._ctx.host.save()
         if self._ctx.host.active_profile_id is not None:
             self._ctx.host._persist_active_profile()

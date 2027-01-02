@@ -101,8 +101,11 @@ class VoiceRemoved:
 
 @dataclass(frozen=True)
 class KeyboardsChanged:
-    """Every keyboard as ``(keyboard_id, logical channel, voice_ids)``."""
+    """Every keyboard as ``(keyboard_id, logical channel, voice_ids)``.
+    ``splits``: the split keyboards only, as ``(keyboard_id, split key,
+    ((voice_id, "bass" | "discant"), ...))``; the key is the first discant note."""
     keyboards: tuple[tuple[str, int, tuple[int, ...]], ...]
+    splits: tuple[tuple[str, int, tuple[tuple[int, str], ...]], ...] = ()
 
 
 @dataclass(frozen=True)

@@ -748,6 +748,11 @@ class SoundService(QObject):
             (keyboard.object_id, int(keyboard.channel),
              tuple(i for i in keyboard.voice_ids or [] if i in voices))
             for keyboard in state.keyboards
+        ), tuple(
+            (keyboard.object_id, int(keyboard.split_key),
+             tuple(sorted(keyboard.voice_ranges.items())))
+            for keyboard in state.keyboards
+            if keyboard.split_enabled and keyboard.split_key is not None
         ))
         voices.update(self._fixed_voices())
         return voices, keyboards
