@@ -1,9 +1,10 @@
 import math
 
 import pytest
+from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import QApplication
 
-from organizer.ui.widgets.spectrum_view import SpectrumView
+from organizer.ui.widgets.spectrum_view import SpectrumView, smooth_path
 from organizer.ui.widgets.stereo_meter import StereoMeter
 from sound.treble import BANDS, FLOOR_DB
 
@@ -47,3 +48,20 @@ def test_meter_floor_and_levels(app):
     meter.clear()
     assert meter.levels() == (-60.0, -60.0)
     assert FLOOR_DB == -90.0
+
+
+def test_smooth_path_stays_in_the_plot_and_ends_on_the_last_point(app):
+    points = [QPointF(0, 100), QPointF(10, 0), QPointF(20, 0), QPointF(30, 100)]
+    path = smooth_path(points, 0.0, 100.0)
+    bounds = path.controlPointRect()
+    assert bounds.top() >= 0.0 and bounds.bottom() <= 100.0
+    assert path.currentPosition() == points[-1]
+    assert smooth_path([], 0.0, 1.0).isEmpty()
+
+
+def test_paints_dry_and_wet_of_uneven_levels(app):
+    view = SpectrumView()
+    values = tuple(0.0 if i % 2 else FLOOR_DB for i in range(BANDS))
+    view.set_data(values, values[::-1])
+    view.resize(400, 160)
+    assert not view.grab().isNull()

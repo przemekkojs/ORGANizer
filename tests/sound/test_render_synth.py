@@ -61,7 +61,7 @@ def test_swell_and_tremolo_options_reach_the_engine(native, tmp_path):
     run(closed, "--notes", "60", "--swell", "0")
     _, a = read(next(open_dir.glob("*.wav")))
     _, b = read(next(closed.glob("*.wav")))
-    assert 20 * np.log10(rms(b) / rms(a)) < -20
+    assert 20 * np.log10(rms(b) / rms(a)) == pytest.approx(-12, abs=1)  # default depth
     assert run(tmp_path / "trem", "--notes", "60", "--tremolo") == 0
 
 

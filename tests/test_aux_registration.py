@@ -153,7 +153,7 @@ def test_a_saved_profile_keeps_the_switches_and_the_fixed_voices(tmp_path):
     organ.save_combination(1)
     organ.set_aux_enabled(keys[1], False)
     profile_id = _saved(organ)
-    assert ProfileStore.VERSION == 17
+    assert ProfileStore.VERSION == 18
     assert [v["id"] for v in organ.state.to_dict()["fixed_voices"]] == [257, 258]
     organ.create_empty_profile("Other")
     assert "aux" not in organ.state.to_dict()

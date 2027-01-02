@@ -116,8 +116,8 @@ def test_midi_service_ignores_unassigned_devices(tmp_path):
 
 
 def test_profile_version_and_older_versions_load(tmp_path):
-    assert ProfileStore.VERSION == 17
-    assert ProfileStore.SUPPORTED_VERSIONS == (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17)
+    assert ProfileStore.VERSION == 18
+    assert ProfileStore.SUPPORTED_VERSIONS == (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18)
 
 
 def test_migration_accepts_v5_and_never_downgrades(tmp_path):

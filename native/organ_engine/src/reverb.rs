@@ -234,6 +234,125 @@ impl Reverb {
     }
 }
 
+/// Corner of the high-pass that feeds the extra side signal above 100 %.
+const WIDTH_HIGHPASS_HZ: f32 = 300.0;
+
+/// Stereo width of the wet signal (M/S): 0 = mono, 1 = unchanged, up to 2.
+/// Above 1 only the side signal above `WIDTH_HIGHPASS_HZ` is boosted. Changes
+/// are ramped; nothing allocates.
+pub struct Width {
+    width: f32,
+    target: f32,
+    step: f32,
+    sample_rate: f32,
+    coeff: f32,
+    low: f32,
+}
+
+impl Width {
+    pub fn new(sample_rate: f32) -> Width {
+        let mut width = Width {
+            width: 1.0,
+            target: 1.0,
+            step: 0.0,
+            sample_rate: 1.0,
+            coeff: 0.0,
+            low: 0.0,
+        };
+        width.set_sample_rate(sample_rate);
+        width
+    }
+
+    pub fn set_sample_rate(&mut self, sample_rate: f32) {
+        let rate = sample_rate.max(1.0);
+        self.step *= self.sample_rate / rate;
+        self.sample_rate = rate;
+        self.coeff = 1.0 - (-2.0 * std::f32::consts::PI * WIDTH_HIGHPASS_HZ / rate).exp();
+    }
+
+    /// Ramp to `target` (0..=2); non-finite values are ignored.
+    pub fn set(&mut self, target: f32) {
+        if !target.is_finite() {
+            return;
+        }
+        self.target = target.clamp(0.0, 2.0);
+        let frames = (crate::bus::GAIN_RAMP_MS * 0.001 * self.sample_rate).max(1.0);
+        self.step = (self.target - self.width) / frames;
+    }
+
+    pub fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
+        if self.step == 0.0 && self.width == 1.0 {
+            self.low = 0.0;
+            return;
+        }
+        for (a, b) in l.iter_mut().zip(r.iter_mut()) {
+            if self.step != 0.0 {
+                self.width += self.step;
+                if (self.target - self.width) * self.step.signum() <= 0.5 * self.step.abs() {
+                    self.width = self.target;
+                    self.step = 0.0;
+                }
+            }
+            let mid = 0.5 * (*a + *b);
+            let mut side = 0.5 * (*a - *b);
+            self.low += self.coeff * (side - self.low);
+            if self.width <= 1.0 {
+                side *= self.width;
+            } else {
+                side += (self.width - 1.0) * (side - self.low);
+            }
+            *a = mid + side;
+            *b = mid - side;
+        }
+    }
+}
+
+#[cfg(test)]
+mod width_tests {
+    use super::Width;
+
+    fn signal() -> (Vec<f32>, Vec<f32>) {
+        let l = (0..4000).map(|i| (i as f32 * 0.31).sin()).collect();
+        let r = (0..4000).map(|i| (i as f32 * 0.17).cos()).collect();
+        (l, r)
+    }
+
+    #[test]
+    fn zero_is_mono() {
+        let mut width = Width::new(48000.0);
+        width.set(0.0);
+        let (mut l, mut r) = signal();
+        width.process(&mut l, &mut r);
+        // After the ramp (10 ms).
+        assert!(l[1000..].iter().zip(&r[1000..]).all(|(a, b)| a == b));
+    }
+
+    #[test]
+    fn one_changes_nothing() {
+        let mut width = Width::new(48000.0);
+        width.set(1.0);
+        let (mut l, mut r) = signal();
+        width.process(&mut l, &mut r);
+        assert_eq!((l, r), signal());
+    }
+
+    #[test]
+    fn two_widens_and_keeps_the_mid() {
+        let mut width = Width::new(48000.0);
+        width.set(2.0);
+        let (mut l, mut r) = signal();
+        width.process(&mut l, &mut r);
+        let (l0, r0) = signal();
+        let side = |l: &[f32], r: &[f32]| -> f32 {
+            l[1000..].iter().zip(&r[1000..]).map(|(a, b)| (a - b) * (a - b)).sum()
+        };
+        assert!(side(&l, &r) > 2.0 * side(&l0, &r0));
+        for i in 1000..4000 {
+            assert!((l[i] + r[i] - l0[i] - r0[i]).abs() < 1e-5);
+        }
+    }
+}
+
 fn fade_frames(sample_rate: f32) -> usize {
     ((FADE_MS * 0.001 * sample_rate.max(1.0)) as usize).max(1)
 }

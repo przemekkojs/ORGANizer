@@ -15,10 +15,11 @@ from organizer.models.engine_options import (
     DEFAULT_REVERB_DRY,
     DEFAULT_REVERB_ID,
     DEFAULT_REVERB_ROOM,
+    DEFAULT_REVERB_WIDTH,
     DEFAULT_TEMPERAMENT,
     DEFAULT_TUNING_A4,
     read_engine_mode,
-    read_level,
+    read_level, read_width,
     read_reverb_id,
     read_temperament,
     read_tuning_a4,
@@ -30,6 +31,7 @@ from organizer.models.sample_ref import SampleVoiceRef, read_sample_ref, read_no
 from organizer.models.synth_data import clean_overrides
 from organizer.models.synth_fit import VoiceFit, read_voice_fit
 from organizer.models.voice_types import VoiceType
+from sound.expression import DEFAULT_SWELL_DEPTH_DB, DEFAULT_SWELL_SHAPE
 from sound.section import ACCESSORIES, STOPS
 from sound.spatial import (DEPTHS, HEIGHTS, LEFT_RIGHT, MAX_WIDTH, Placement,
                            default_height)
@@ -53,6 +55,23 @@ _COUPLER_SHIFT_NOTE_OFFSETS = {0: 0, 12: 1, -12: 2}
 
 _POSITION_VALUES = (("position_lr", LEFT_RIGHT), ("position_height", HEIGHTS),
                     ("position_depth", DEPTHS))
+
+
+def _read_key_options(item: dict) -> dict:
+    """Stored keyboard options; anything invalid is the default."""
+    low, high = (
+        value if isinstance(value, int) and not isinstance(value, bool)
+        and 0 <= value <= 127 else None
+        for value in (item.get("key_low"), item.get("key_high"))
+    )
+    if low is not None and high is not None and low > high:
+        low, high = high, low
+    short_octave = item.get("short_octave") is True
+    no_cis = item.get("no_cis") is True and not short_octave
+    inverted = (item.get("inverted") is True and not short_octave
+                and not no_cis and low is not None and high is not None)
+    return {"key_low": low, "key_high": high, "short_octave": short_octave,
+            "no_cis": no_cis, "inverted": inverted}
 
 
 def _width(value: object) -> int:
@@ -81,6 +100,12 @@ class OrganKeyboard:
     position_depth: str | None = None
     # Place in the manual hierarchy, 1 = lowest (models.manual_order).
     manual_rank: int | None = None
+    # Historical options of the keyboard's own keys (midi.keyboard_options).
+    key_low: int | None = None
+    key_high: int | None = None
+    short_octave: bool = False
+    no_cis: bool = False
+    inverted: bool = False
     # {1..5: ticked voice ids}; the active number is runtime only.
     registrations: dict[int, list[int]] = field(default_factory=dict)
     registration: int | None = field(default=None, compare=False)
@@ -114,6 +139,9 @@ class ControllerObject:
     active: bool = True
     inverted: bool = False
     host_confirms: bool = False
+    # Swells only: attenuation when closed and the curve to open (sound.expression).
+    swell_depth_db: float = DEFAULT_SWELL_DEPTH_DB
+    swell_shape: str = DEFAULT_SWELL_SHAPE
     # Runtime only: until set, the pedal position is unknown.
     value_received: bool = field(default=False, repr=False, compare=False)
 
@@ -469,6 +497,9 @@ class OrganState:
     reverb_id: str = DEFAULT_REVERB_ID
     reverb_dry: int = DEFAULT_REVERB_DRY
     reverb_room: int = DEFAULT_REVERB_ROOM
+    reverb_width: int = DEFAULT_REVERB_WIDTH
+    # The Floating Division on the Console and in the engine.
+    floating_enabled: bool = True
     general_reed_off: bool = False
     general_mixture_off: bool = False
     general_anches_on: bool = field(default=True, compare=False)
@@ -590,6 +621,12 @@ class OrganState:
                     **({"swell_id": item.swell_id} if item.swell_id else {}),
                     **({"manual_rank": item.manual_rank}
                        if item.manual_rank else {}),
+                    **{key: getattr(item, key) for key in
+                       ("key_low", "key_high")
+                       if getattr(item, key) is not None},
+                    **{key: True for key in
+                       ("short_octave", "no_cis", "inverted")
+                       if getattr(item, key)},
                     **({"registrations": {
                         str(number): list(ids)
                         for number, ids in sorted(item.registrations.items())}}
@@ -745,6 +782,10 @@ class OrganState:
             result["reverb_dry"] = self.reverb_dry
         if self.reverb_room != DEFAULT_REVERB_ROOM:
             result["reverb_room"] = self.reverb_room
+        if self.reverb_width != DEFAULT_REVERB_WIDTH:
+            result["reverb_width"] = self.reverb_width
+        if not self.floating_enabled:
+            result["floating_enabled"] = False
         return result
 
     @classmethod
@@ -868,6 +909,7 @@ class OrganState:
                                      MAX_ORGAN_KEYBOARDS)
                         else None
                     ),
+                    **_read_key_options(item),
                     **{key: item[key] for key, values in _POSITION_VALUES
                        if isinstance(item.get(key), str) and item[key] in values},
                 )
@@ -1008,6 +1050,8 @@ class OrganState:
             reverb_id=read_reverb_id(data.get("reverb_id")),
             reverb_dry=read_level(data.get("reverb_dry"), DEFAULT_REVERB_DRY),
             reverb_room=read_level(data.get("reverb_room"), DEFAULT_REVERB_ROOM),
+            reverb_width=read_width(data.get("reverb_width")),
+            floating_enabled=data.get("floating_enabled") is not False,
         )
         state.ensure_crescendo()
         state.ensure_tremolos()
@@ -1024,8 +1068,6 @@ def _add_edge_couplers(
     present = {coupler.key for coupler in couplers}
     for destination in keyboards:
         for source in keyboards:
-            if source.object_id == destination.object_id:
-                continue
             for mode in EDGE_COUPLER_MODES:
                 key = (source.object_id, destination.object_id, 0, mode)
                 if key not in present:

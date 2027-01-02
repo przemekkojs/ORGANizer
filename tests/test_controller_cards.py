@@ -4,7 +4,9 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QSpinBox  # noqa: E402
+from PySide6.QtWidgets import (  # noqa: E402
+    QApplication, QCheckBox, QComboBox, QSlider, QSpinBox, QWidget,
+)
 
 from tests.test_console_tab import close, make_window  # noqa: E402
 
@@ -68,3 +70,32 @@ def test_each_option_updates_the_controller(env, name, field):
     _last(window, QCheckBox, name).setChecked(not before)
     QApplication.processEvents()
     assert getattr(organ.state.swells[0], field) is (not before)
+
+
+def test_swell_card_shows_the_curve_beside_the_settings(env):
+    window, _, _ = env
+    curve = _last(window, QWidget, "swell-curve")
+    device = _last(window, QComboBox, "controller-device")
+    left = lambda w: w.mapTo(window, w.rect().topLeft()).x()  # noqa: E731
+    assert left(curve) > left(device)
+    assert curve.curve() == (12.0, "quadratic")
+    assert curve.value() is None
+    assert not curve.grab().isNull()
+
+
+def test_swell_depth_and_shape_change_the_model_and_the_curve(env):
+    window, organ, _ = env
+    shape = _last(window, QComboBox, "swell-shape")
+    shape.setCurrentIndex(shape.findData("linear"))
+    _last(window, QSlider, "swell-depth").setValue(30)
+    swell = organ.state.swells[0]
+    assert (swell.swell_depth_db, swell.swell_shape) == (30.0, "linear")
+    assert _last(window, QWidget, "swell-curve").curve() == (30.0, "linear")
+
+
+def test_the_dot_follows_the_pedal(env):
+    window, organ, _ = env
+    # The pedal of a device without MIDI OUT applies at once; a slider move
+    # would wait for the host's confirmation.
+    window._midi_message_received("great", [0xB0, 11, 40])
+    assert _last(window, QWidget, "swell-curve").value() == 40

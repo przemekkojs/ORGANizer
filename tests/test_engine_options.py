@@ -114,7 +114,7 @@ def test_set_tuning_validates_and_persists(tmp_path):
 
 def test_default_reverb_is_not_written():
     data = OrganState().to_dict()
-    assert not {"reverb_id", "reverb_dry", "reverb_room"} & set(data)
+    assert not {"reverb_id", "reverb_dry", "reverb_room", "reverb_width"} & set(data)
 
 
 def test_reverb_round_trip():
@@ -169,7 +169,7 @@ def test_profile_version_is_6(tmp_path):
     paths = list(directory.glob("*.json")) + [directory / ".last-used.json"]
     assert len(paths) >= 4
     for path in paths:
-        assert json.loads(path.read_text(encoding="utf-8"))["version"] == 17
+        assert json.loads(path.read_text(encoding="utf-8"))["version"] == 18
     for version in (1, 2, 3):
         for path in set(paths):
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -177,3 +177,14 @@ def test_profile_version_is_6(tmp_path):
             path.write_text(json.dumps(data), encoding="utf-8")
         reloaded = OrganService(tmp_path / "organizer.json")
         assert reloaded.active_profile_id == profile_id
+
+
+def test_reverb_width_round_trips_and_defaults():
+    assert OrganState().reverb_width == 140
+    assert "reverb_width" not in OrganState(reverb_width=140).to_dict()
+    data = OrganState(reverb_width=60).to_dict()
+    assert data["reverb_width"] == 60
+    assert OrganState.from_dict(data).reverb_width == 60
+    for bad in (201, -1, True, "x", 50.5):
+        data["reverb_width"] = bad
+        assert OrganState.from_dict(data).reverb_width == 140

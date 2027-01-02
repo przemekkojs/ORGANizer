@@ -25,7 +25,7 @@ use crate::denormal::FtzGuard;
 use crate::handles::HandleMap;
 use crate::limiter::Limiter;
 use crate::pool::{usable_cpus, WorkerPool};
-use crate::reverb::{Convolver, Reverb};
+use crate::reverb::{Convolver, Reverb, Width};
 use crate::shelf::{Shelf, ShelfKind};
 use crate::params::{ParamTable, MAX_PARAM_BLOCKS, PARAM_BLOCK_LEN};
 use crate::source::{BlockCtx, ReleaseMode, Source, SourceId, StartParams};
@@ -386,6 +386,14 @@ impl Engine {
         self.send(Command::SetReverb(None));
     }
 
+    /// Stereo width of the reverb signal, clamped to 0..=2 (1 = unchanged);
+    /// non-finite values are ignored. Ramped over 10 ms.
+    pub fn set_reverb_width(&self, width: f32) {
+        if width.is_finite() {
+            self.send(Command::SetReverbWidth(width.clamp(0.0, 2.0)));
+        }
+    }
+
     /// Dry and room (reverb) gains, each clamped to 0..=1.5; non-finite
     /// values are ignored. Ramped over 10 ms.
     pub fn set_mix(&self, dry: f32, room: f32) {
@@ -718,6 +726,7 @@ struct Renderer {
     /// The dry mono of the block, kept while the reverb is added.
     tap_dry: Box<[f32]>,
     reverb: Reverb,
+    width: Width,
     pub(crate) reverb_garbage: Option<Producer<Box<Convolver>>>,
     dry: SmoothedGain,
     room: SmoothedGain,
@@ -769,6 +778,7 @@ impl Renderer {
             tapping: false,
             tap_dry: zeros(BLOCK),
             reverb: Reverb::new(sample_rate),
+            width: Width::new(sample_rate),
             reverb_garbage: None,
             dry: SmoothedGain::new(1.0, sample_rate),
             room: SmoothedGain::new(0.0, sample_rate),
@@ -877,6 +887,7 @@ impl Renderer {
             let (wet_l, wet_r) = (&mut self.wet_l[..frames], &mut self.wet_r[..frames]);
             self.reverb.process(send_l, send_r, wet_l, wet_r);
             self.room.process(wet_l, wet_r);
+            self.width.process(wet_l, wet_r);
             self.dry.process(mix_l, mix_r);
             if self.tapping {
                 keep_mono(&mut self.tap_dry, mix_l, mix_r);
@@ -1085,6 +1096,7 @@ impl Renderer {
                         Self::retire_convolver(&mut self.reverb_garbage, old);
                     }
                 }
+                Command::SetReverbWidth(width) => self.width.set(width),
                 Command::SetMix { dry, room } => {
                     self.dry.set(dry);
                     self.room.set(room);
@@ -1322,6 +1334,7 @@ impl Renderer {
         self.dry.set_sample_rate(rate);
         self.room.set_sample_rate(rate);
         self.reverb.set_sample_rate(rate);
+        self.width.set_sample_rate(rate);
         self.limiter.set_sample_rate(rate);
         self.sample_rate = rate;
     }

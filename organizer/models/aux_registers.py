@@ -29,6 +29,11 @@ def couple_key(keyboard_id: str) -> str:
 ALL_KEYBOARDS = "all"  # couple:all, the floating stops on every keyboard
 
 
+# The floating couplers take only the lowest / highest held key of a keyboard.
+FLOATING_BASS = "floating:bass"
+FLOATING_MELODY = "floating:melody"
+
+
 def accessory_key(name: str, keyboard_id: str) -> str:
     return f"acc:{name}:{keyboard_id}"
 
@@ -42,6 +47,7 @@ def keys_for(keyboards) -> list[str]:
         keys.extend(accessory_key(item.key, keyboard.object_id) for item in ACCESSORIES
                     if (item.pedal if pedal else item.manuals))
     keys.append(couple_key(ALL_KEYBOARDS))
+    keys.extend((FLOATING_BASS, FLOATING_MELODY))
     return keys
 
 

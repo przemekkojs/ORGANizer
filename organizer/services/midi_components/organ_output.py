@@ -5,6 +5,7 @@ import threading
 from collections.abc import Callable
 
 from midi import DeviceConnectionError
+from midi.keyboard_options import KeyOptions
 from organizer.models import (
     OrganState,
     effective_inputs,
@@ -90,7 +91,12 @@ class OrganOutput:
                 legacy_routes.add(
                     (source.device_id, destination.device_id, coupler.octave_shift)
                 )
-            if coupler.sounds:
+            if coupler.sounds and not (
+                # Keyboards sharing a channel: such a coupler adds nothing, and
+                # the driver would take it for the keyboard's own "I B" / "I M".
+                coupler.mode != "all" and source is not destination
+                and source.channel == destination.channel
+            ):
                 route = (source.channel, destination.channel, coupler.octave_shift)
                 keyboard_couplers.append(
                     route if coupler.mode == "all" else (*route, coupler.mode)
@@ -103,6 +109,13 @@ class OrganOutput:
         self._managed_routes.clear()
         self.driver.set_input_zones(input_zones(state.keyboards))
         self.driver.set_keyboard_couplers(keyboard_couplers)
+        options: dict[int, KeyOptions] = {}
+        for k in state.keyboards:
+            option = KeyOptions(k.key_low, k.key_high, k.short_octave,
+                                k.no_cis, k.inverted)
+            if option != KeyOptions():
+                options.setdefault(k.channel, option)
+        self.driver.set_key_options(options)
         self.driver.set_sostenuto(
             {k.channel for k in state.keyboards if k.sostenuto_on})
         self.driver.set_midi_through(self._manual_midi_through)

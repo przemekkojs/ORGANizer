@@ -22,7 +22,8 @@ from midi.constants import (
 )
 from midi.recorder import UNISON_EVENT, Player, Recorder, load
 from organizer.models import EDGE_COUPLER_LOGICAL_CHANNEL, midi_control_id
-from organizer.models.aux_registers import ALL_KEYBOARDS, accessory_key, couple_key, stop_key
+from organizer.models.aux_registers import (
+    ALL_KEYBOARDS, FLOATING_BASS, FLOATING_MELODY, accessory_key, couple_key, stop_key)
 from sound.section import ACCESSORIES, STOPS
 
 # Tremolos have no protocol note: in a take they follow the bass and melody
@@ -50,6 +51,8 @@ def _aux_notes(state: Any) -> dict[str, int]:
         first = _KEYBOARD_NOTE + keyboard.coupler_slot * _NOTES_PER_KEYBOARD
         notes.update({key: first + index for index, key in enumerate(keys)})
     notes[couple_key(ALL_KEYBOARDS)] = _ALL_NOTE
+    notes[FLOATING_BASS] = _ALL_NOTE + 1
+    notes[FLOATING_MELODY] = _ALL_NOTE + 2
     return notes
 
 

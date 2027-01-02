@@ -93,7 +93,11 @@ class Section:
             return list(info.drone_notes)
         wanted = set()
         for feed in feeds:
-            for note in self._held.get((feed.channel, feed.direct), ()):
+            held = self._held.get((feed.channel, feed.direct), ())
+            if (feed.bass or feed.melody) and held:
+                held = ([min(held)] if feed.bass else []) + (
+                    [max(held)] if feed.melody else [])
+            for note in held:
                 if feed.low <= note <= feed.high:
                     wanted.add(info.fold if info.fold is not None else note + feed.shift)
         return sorted(p for p in wanted if 0 <= p <= 127)
