@@ -24,3 +24,6 @@ Projekt: `docs/superpowers/specs/2027-01-02-addons-design.md`. Sesje: Sonnet, ef
 
 ## Stan po fali 2 (2027-01-02)
 Fala 2 (H dzielona klawiatura, K zablokowane profile) jest w `main` (bez push), profil w wersji 19, testy zielone. Zostały: fala 3 (F), fala 4 (G, instrumenty z `D:\Downloads\Disp`, przydział w projekcie).
+
+## Stan po fali 3 (2027-01-02)
+Fala 3 (F1 wirtualne klawiatury, F2 fasada) jest w `main` (`ba22da7`, bez push); pytest 4144 zaliczonych, 8 pominiętych. Wyglądu nikt nie oglądał. Została fala 4 (G: instrumenty).
