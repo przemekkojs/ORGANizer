@@ -110,18 +110,19 @@ def test_template_too_big_for_the_edition_is_shown_but_disabled(tmp_path, monkey
     QApplication.instance() or QApplication([])
     monkeypatch.setattr(edition, "MAX_VOICES", 32)
     every = templates.load_templates(include_unavailable=True)
-    assert [t.name for t in every] == ["Small", "Medium", "Large"]
+    assert len(every) == 6
     reasons = [t.unavailable_reason for t in every]
-    assert reasons[:2] == [None, None]
-    assert reasons[2] == "needs 36 stops; this edition holds 32"
-    assert [t.name for t in templates.load_templates()] == ["Small", "Medium"]
+    assert reasons[:3] == [None, None, None]
+    assert reasons[3] == "needs 59 stops; this edition holds 32"
+    assert [t.name for t in templates.load_templates()] == [
+        "Positiv organ", "1+P | Chapel", "2+P | German Baroque"]
 
-    dialog = InputDialog("t", "l", None, items=[t.label for t in every], disabled=(2,))
+    dialog = InputDialog("t", "l", None, items=[t.label for t in every], disabled=(3,))
     model = dialog.input.model()
-    assert model.item(1).isEnabled() and not model.item(2).isEnabled()
+    assert model.item(2).isEnabled() and not model.item(3).isEnabled()
     dialog.deleteLater()
     midi = MidiService(OrganService(tmp_path / "organizer.json"), rtmidi_module=FakeRtMidi())
     wizard = SetupWizard(midi, every)
-    assert not wizard.template_combo.model().item(2).isEnabled()
-    assert wizard.template_combo.currentData().name == "Small"
+    assert not wizard.template_combo.model().item(3).isEnabled()
+    assert wizard.template_combo.currentData().name == "Positiv organ"
     wizard.deleteLater()

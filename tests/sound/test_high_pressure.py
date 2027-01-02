@@ -19,7 +19,7 @@ RATE = 48000
 CHORD = (60, 64, 67)
 # Low enough that the limiter never acts, so the level is the one before it.
 QUIET = 0.02
-LARGE = Path(__file__).resolve().parents[2] / "organizer/assets/instruments/large.json"
+LARGE = Path(__file__).resolve().parent / "data/large.json"
 STOP = {voice.key: voice for voice in STOPS}
 
 

@@ -11,6 +11,13 @@ from tests.fakes import FakeRtMidi, qt_app, wait_until
 
 HOST_PORTS = ["ORGANizer-Input", "ORGANizer-Output"]
 
+SMALL = templates._template({"name": "Small", "keyboards": [
+    {"name": "Pedal", "type": "Pedal", "voices": [["Subbass", "flute", "16"]]},
+    {"name": "Great", "type": "Manual", "voices": [["Principal", "principal", "8"]]},
+    {"name": "Swell", "type": "Manual", "swell": "Swell",
+     "voices": [["Gedackt", "flute", "8"]]},
+]})
+
 
 class Rig:
     def __init__(self, tmp_path, ports=("Keys", "Pedals")):
@@ -26,7 +33,7 @@ class Rig:
         self.scans_ended += not active
 
     def open(self):
-        self.wizard = SetupWizard(self.midi, templates.load_templates())
+        self.wizard = SetupWizard(self.midi, [SMALL])
         return self.wizard
 
     def listening(self, port):
@@ -180,6 +187,7 @@ def _window(tmp_path, rig):
 
 def test_window_creates_the_profile_from_the_wizard(tmp_path, monkeypatch, rig):
     window = _window(tmp_path, rig)
+    monkeypatch.setattr(templates, "load_templates", lambda *a, **k: [SMALL])
 
     def play(wizard):
         rig.wizard = wizard
@@ -253,3 +261,14 @@ def test_wizard_is_not_offered_with_a_profile(tmp_path, monkeypatch, rig):
         assert asked == []
     finally:
         window.close()
+
+
+@pytest.mark.parametrize("name", ["Positiv organ", "1+P | Chapel"])
+def test_steps_follow_the_keyboards_of_the_instrument(rig, name):
+    template = {t.name: t for t in templates.load_templates()}[name]
+    rig.wizard = wizard = SetupWizard(rig.midi, [template])
+    wizard.next_button.click()
+    for _ in template.keyboards:
+        wizard.skip_button.click()
+    assert wizard.create_button.isVisibleTo(wizard)
+    assert ("Pedal" in wizard.prompt.text()) == (len(template.keyboards) > 1)

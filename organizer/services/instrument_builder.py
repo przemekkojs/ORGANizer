@@ -31,6 +31,7 @@ class PlannedVoice:
     library_voice_id: str = ""  # empty: a synthesizer voice
     rel_path: str = ""
     noise_role: str | None = None
+    key_range: str = "all"  # "bass" / "discant" on a split keyboard
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,14 @@ class PlannedKeyboard:
     swell_name: str | None
     tremolo_rate_hz: float | None
     keyboard_input: KeyboardInput | None = None
+    manual_rank: int | None = None
+    position: tuple[tuple[str, str], ...] = ()  # (axis, value)
+    key_low: int | None = None
+    key_high: int | None = None
+    short_octave: bool = False
+    no_cis: bool = False
+    split_key: int | None = None  # the keyboard is split there
+    swell_depth_db: float | None = None
 
 
 @dataclass(frozen=True)
@@ -52,6 +61,9 @@ class InstrumentPlan:
     notes: tuple[str, ...]
     engine_mode: str = "sampler"
     locked: bool = False
+    reverb: tuple[str, int, int] | None = None  # id, dry, room
+    floating_enabled: bool = True
+    auto_width: bool = False
 
 
 def _is_pedal(keyboard) -> bool:
