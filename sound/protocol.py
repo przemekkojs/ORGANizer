@@ -127,6 +127,9 @@ class Feed:
     high: int = 127
     shift: int = 0
     direct: bool = False
+    # Only the lowest / highest of the channel's held keys (both: either).
+    bass: bool = False
+    melody: bool = False
 
 
 @dataclass(frozen=True)

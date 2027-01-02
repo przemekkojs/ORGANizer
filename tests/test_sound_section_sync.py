@@ -139,3 +139,14 @@ def test_availability_follows_the_engine(setup, monkeypatch):
     assert not setup.organ.aux_available(key)
     with pytest.raises(ValueError):
         setup.organ.aux_available("acc:glocken:nope")
+
+
+def test_the_floating_bass_and_melody_mark_the_stops_feeds_only(setup):
+    setup.run()
+    _on(setup, stop_key(257), couple_key(setup.great.object_id),
+        accessory_key("bells", setup.great.object_id), "floating:bass", "floating:melody")
+    expected = (
+        SectionEntry(257, (Feed(setup.great.channel, direct=True, bass=True, melody=True),)),
+        SectionEntry(267, (Feed(setup.great.channel, 48, 79, 0),)))
+    assert wait_for(lambda: setup.process.messages(SectionChanged)[-1:]
+                    and setup.process.messages(SectionChanged)[-1].entries == expected)

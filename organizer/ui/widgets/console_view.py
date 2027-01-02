@@ -703,7 +703,13 @@ class ConsoleView(QWidget):
         couples.append(self._console_aux_tile(
             couple_key(ALL_KEYBOARDS), aux_labels.ALL_LABEL,
             "console-couple-all", len(generals), "coupler"))
-        add_block(couples, [len(couples)])
+        edges = [
+            self._console_aux_tile(
+                key, label, f"console-floating-{label.lower()}", len(generals),
+                "coupler")
+            for key, label in aux_labels.EDGE_SWITCHES
+        ]
+        add_block(couples + edges, [len(couples), len(edges)])
         return panel, caption.sizeHint().height() + GAP
 
     def _console_canceler_row(

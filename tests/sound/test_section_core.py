@@ -194,3 +194,25 @@ def test_a_removed_pedal_keyboard_gets_no_new_orage():
     calls = f.mixer.calls
     released = calls.index(("release_bus", "Ped"))
     assert not [c for c in calls[released:] if c[0] == "on" and c[1][0] == "Ped"]
+
+
+def _sounding(core, feeds, notes):
+    core._section.set_entries((SectionEntry(257, feeds),))
+    for channel, note in notes:
+        core._section.note(UnisonNote(channel, note, True, True))
+    return core._section.pitches(257)
+
+
+def test_a_melody_feed_takes_the_highest_key():
+    core, _ = make_core()
+    notes = [(1, 60), (1, 64), (1, 67)]
+    assert _sounding(core, (Feed(1, direct=True, melody=True),), notes) == [67]
+    assert _sounding(core, (Feed(1, direct=True, bass=True),), notes) == [60]
+    assert _sounding(core, (Feed(1, direct=True, bass=True, melody=True),), notes) == [60, 67]
+
+
+def test_each_channel_has_its_own_outer_key():
+    core, _ = make_core()
+    notes = [(1, 60), (1, 67), (2, 40), (2, 45)]
+    feeds = (Feed(1, direct=True, melody=True), Feed(2, direct=True, melody=True))
+    assert _sounding(core, feeds, notes) == [45, 67]

@@ -181,6 +181,8 @@ class VoicesPanel:
                 couple_key(keyboard.object_id), keyboard.name))
         layout.addWidget(self._aux_checkbox(
             couple_key(ALL_KEYBOARDS), aux_labels.ALL_LABEL))
+        for key, label in aux_labels.EDGE_SWITCHES:
+            layout.addWidget(self._aux_checkbox(key, label))
         return card
 
     def _tremolo_menu_actions(self, keyboard_id: str) -> list[str]:
