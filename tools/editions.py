@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 EDITIONS_FILE = ROOT / "packaging" / "editions.toml"
 SOURCE_PACKAGE = ROOT / "edition" / "__init__.py"
 
-FEATURES = ("synth", "sampler", "voice_params", "fit")
+FEATURES = ("synth", "sampler", "voice_params", "fit", "harmonizer")
 LIMITS = {"max_voices": 256, "max_polyphony": 16384}
 # feature -> the feature it cannot work without (in cascade order)
 REQUIRES = {"voice_params": "synth", "fit": "voice_params"}
@@ -24,6 +24,7 @@ class Edition:
     sampler: bool
     voice_params: bool
     fit: bool
+    harmonizer: bool
     max_voices: int
     max_polyphony: int
     custom: bool = False
@@ -60,11 +61,13 @@ def load(path: Path = EDITIONS_FILE) -> dict[str, Edition]:
 
 def override(base: Edition, *, no_synth: bool = False, no_sampler: bool = False,
              no_voice_params: bool = False, no_fit: bool = False,
+             no_harmonizer: bool = False,
              max_voices: int | None = None, max_polyphony: int | None = None) -> Edition:
     """`base` with features switched off (and what needs them) or other limits;
     `custom` when anything changed."""
     off = {"synth": no_synth, "sampler": no_sampler,
-           "voice_params": no_voice_params, "fit": no_fit}
+           "voice_params": no_voice_params, "fit": no_fit,
+           "harmonizer": no_harmonizer}
     changes: dict = {feature: False for feature, wanted in off.items() if wanted}
     for feature, needed in REQUIRES.items():
         if not changes.get(needed, getattr(base, needed)):

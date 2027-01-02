@@ -81,6 +81,8 @@ class HarmonizerPanel:
 
     def _console_build_harmonizer(self) -> QWidget:
         """A row of its own (the aids row is full), shown once it is set up."""
+        if getattr(self, "harmonizer_section", None) is None:
+            return None
         row = QWidget()
         row.setObjectName("console-harmonizer-row")
         layout = QHBoxLayout(row)
@@ -108,6 +110,8 @@ class HarmonizerPanel:
 
     def _sync_harmonizer(self) -> None:
         """Keyboards, settings and switches, as the profile has them now."""
+        if getattr(self, "harmonizer_section", None) is None:
+            return
         self.midi_service.accompaniment.sync()
         state = self.organ_service.state
         settings = state.harmonizer

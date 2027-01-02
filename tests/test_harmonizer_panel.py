@@ -116,3 +116,25 @@ def test_console_row_shows_only_when_set_up(env):
     _choose(window, organ)
     window.tab_widget.setCurrentWidget(window.console_page)
     assert _w(window, QWidget, "console-harmonizer-row").isVisible()
+
+
+def test_an_edition_without_it_has_no_tab_and_no_buttons(tmp_path, monkeypatch):
+    import edition
+
+    monkeypatch.setattr(edition, "HARMONIZER", False)
+    qt_app()
+    organ = OrganService(tmp_path / "organizer.json")
+    midi = MidiService(organ, rtmidi_module=FakeRtMidi(["Keys"]))
+    organ.create_empty_profile("T")
+    window = MainWindow(organ, midi)
+    try:
+        window._render_all()
+        window.tab_widget.setCurrentWidget(window.console_page)
+        titles = [window.tab_widget.tabText(i) for i in range(window.tab_widget.count())]
+        assert "Harmonizer" not in titles
+        assert window.findChild(QPushButton, "console-harmonizer") is None
+        assert PHRASE not in organ.midi_control_ids()
+        organ.set_harmonizer(solo="kept")
+        assert organ.state.to_dict()["harmonizer"]["solo"] == "kept"
+    finally:
+        dispose_window(window, midi)

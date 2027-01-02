@@ -30,15 +30,17 @@ def test_file_holds_the_three_editions():
     defs = load()
     assert list(defs) == ["lite", "standard", "full"]
     assert defs["lite"] == Edition("lite", synth=True, sampler=False, voice_params=False,
-                                   fit=False, max_voices=32, max_polyphony=256)
+                                   fit=False, harmonizer=False, max_voices=32, max_polyphony=256)
     assert defs["standard"] == Edition("standard", synth=True, sampler=True, voice_params=True,
-                                       fit=False, max_voices=128, max_polyphony=2048)
+                                       fit=False, harmonizer=False, max_voices=128,
+                                       max_polyphony=2048)
     assert defs["full"] == Edition("full", synth=True, sampler=True, voice_params=True,
-                                   fit=True, max_voices=256, max_polyphony=16384)
+                                   fit=True, harmonizer=True, max_voices=256,
+                                   max_polyphony=16384)
 
 
 def _toml(tmp_path, **values):
-    table = dict(synth=True, sampler=True, voice_params=True, fit=True,
+    table = dict(synth=True, sampler=True, voice_params=True, fit=True, harmonizer=True,
                  max_voices=256, max_polyphony=16384)
     table.update(values)
     lines = ["[full]"] + [f"{key} = {str(value).lower() if isinstance(value, bool) else value}"

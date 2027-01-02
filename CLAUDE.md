@@ -79,7 +79,9 @@ Four top-level packages: `organizer` (Qt app) depends on `midi` (no Qt, reusable
 - A source tuning of `"unknown"` means no retuning at all. `temperaments.py` is the single temperament table.
 
 ### `harmonizer/` — accompaniment algorithm
-- Standard library only, imports none of the other packages; not used by the app yet and not in `tools/stage.py` (no package ships it). Key + melody note -> `Chord`: JSON function tables, hard rules, weighted preferences, one-note lookahead; API and extension points in `harmonizer/README.md`.
+- Standard library only, imports none of the other packages; shipped with the `harmonizer` edition feature (`edition.HARMONIZER`, full only).
+- App (design `docs/superpowers/specs/2027-01-02-harmonizer-tab-design.md`): `OrganState.harmonizer` (`models/harmonizer_settings.py`, profile `VERSION` 17, saved only when set), `services/accompaniment.py` `Accompaniment` (`MidiService.accompaniment`; runtime on/off, needs three keyboards on three channels) installs `MidiDriver.set_accompanist` (`midi/accompaniment.py`: extra held keys, asked on the input thread under the driver lock), `ui/panels/harmonizer_panel.py` (tab, Console row shown once set up, MIDI piston `harmonizer:["phrase"]`).
+- Key + melody note -> `Chord`: JSON function tables, hard rules, weighted preferences, one-note lookahead; API and extension points in `harmonizer/README.md`.
 
 ### `organizer/` — application
 - `models/organ_objects.py`: dataclasses (keyboards, couplers, voices, controllers, generals/swell, combination presets, crescendo stages, MIDI control assignments). Voices and couplers are referenced by **stable IDs** (voices: global registry of up to 256; couplers: persistent per-keyboard slots, max 6 keyboards) — never by position — so combinations/crescendo configs survive renames and add/remove.

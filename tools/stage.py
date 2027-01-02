@@ -15,7 +15,8 @@ from tools.editions import Edition
 
 ROOT = Path(__file__).resolve().parent.parent
 STAGE = ROOT / "build" / "stage"
-COPIED = ("edition", "midi", "organizer", "sound", "voicelib", "native", "packaging",
+COPIED = ("edition", "midi", "organizer", "sound", "voicelib", "harmonizer", "native",
+          "packaging",
           "main.py", "LICENSE")
 # Build output and caches; `build` and `target` only inside the engine crate.
 _CACHES = ("__pycache__", "*.pyc")
@@ -41,6 +42,7 @@ _FIT = ("sound/fit", "sound/synth/correction.py", f"{_DIALOGS}/fit_dialog.py",
         f"{_DIALOGS}/match_character_dialog.py",
         "organizer/services/fit_session.py", "organizer/services/character_match.py")
 _NO_SOUND = ("organizer/ui/sound_part.py", "native")
+_HARMONIZER = ("harmonizer", "organizer/ui/panels/harmonizer_panel.py")
 
 
 def _relative(path: Path) -> str:
@@ -115,6 +117,8 @@ def excluded(edition: Edition) -> list[str]:
         out += _VOICE_PARAMS
     if not edition.fit:
         out += _FIT
+    if not edition.harmonizer:
+        out += _HARMONIZER
     if not (edition.synth or edition.sampler):
         out += _NO_SOUND
         gone = [ROOT / path for path in out]

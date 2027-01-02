@@ -1,7 +1,8 @@
 # harmonizer
 
 Live accompaniment for a melody: a key and a note in, a five-voice chord out.
-Standard library only; imports no other package of the application. Design:
+Standard library only; imports no other package of the application. The app plays
+it live from the Harmonizer tab (`organizer/services/accompaniment.py`). Design:
 `docs/superpowers/specs/2027-01-01-harmonizer-algorithm-design.md`.
 
 ```python

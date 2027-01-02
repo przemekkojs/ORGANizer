@@ -11,7 +11,7 @@ import pytest
 from tools import build_app, build_engine, editions, stage
 
 ROOT = Path(__file__).resolve().parent.parent
-PACKAGES = ("edition", "midi", "organizer", "sound", "voicelib")
+PACKAGES = ("edition", "midi", "organizer", "sound", "voicelib", "harmonizer")
 EDITIONS = editions.load()
 FULL = EDITIONS["full"]
 COMBINATIONS = {
@@ -212,3 +212,14 @@ def test_about_shows_the_edition_of_a_build_only(monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(edition, "NAME", "lite")
     assert AboutPage().version_label.text().endswith(", lite edition")
+
+
+def test_the_harmonizer_ships_with_full_only(tmp_path):
+    for name in ("lite", "standard"):
+        copy = stage.stage(EDITIONS[name], tmp_path / name)
+        assert not (copy / "harmonizer").exists()
+        assert not (copy / "organizer" / "ui" / "panels" / "harmonizer_panel.py").exists()
+    full = stage.stage(FULL, tmp_path / "full")
+    for table in ("major.json", "minor.json"):
+        assert (full / "harmonizer" / "tables" / table).is_file()
+    assert '"harmonizer"' in (ROOT / "packaging" / "organizer.spec").read_text("utf-8")

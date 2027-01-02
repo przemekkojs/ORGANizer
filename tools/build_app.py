@@ -111,7 +111,7 @@ def write_archive(app_dir: Path, dist: Path, version: str, label: str = "",
 def chosen_edition(args) -> editions.Edition | None:
     """The edition asked for; None for the plain build of the sources as they are."""
     switches = {key: getattr(args, key) for key in
-                ("no_synth", "no_sampler", "no_voice_params", "no_fit",
+                ("no_synth", "no_sampler", "no_voice_params", "no_fit", "no_harmonizer",
                  "max_voices", "max_polyphony")}
     if args.edition is None and all(value is None or value is False
                                     for value in switches.values()):
@@ -140,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
                         default=os.environ.get("ORGANIZER_SIGN_THUMBPRINT"),
                         help="SHA-1 thumbprint of the code signing certificate")
     parser.add_argument("--edition", help="an edition of packaging/editions.toml")
-    for feature in ("synth", "sampler", "voice-params", "fit"):
+    for feature in ("synth", "sampler", "voice-params", "fit", "harmonizer"):
         parser.add_argument(f"--no-{feature}", action="store_true",
                             help=f"leave {feature} out")
     parser.add_argument("--max-voices", type=int)

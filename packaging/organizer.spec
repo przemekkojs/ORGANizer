@@ -14,6 +14,9 @@ ICON = str(ROOT / "organizer" / "ui" / "favicon.ico")
 datas = [(str(ROOT / "organizer" / name), f"organizer/{name}")
          for name in ("themes", "styles", "assets")]
 datas.append((ICON, "organizer/ui"))
+TABLES = ROOT / "harmonizer" / "tables"
+if TABLES.is_dir():     # only an edition with the harmonizer has it
+    datas.append((str(TABLES), "harmonizer/tables"))
 if sys.platform == "darwin":
     # Only the bundle is archived there; nothing may be added to it afterwards.
     datas.append((str(ROOT / "LICENSE"), "."))
@@ -32,7 +35,7 @@ def present(module):
 
 # Imported by name or only inside a child process.
 HIDDEN = ["organ_engine", "sound.process", "voicelib.worker_session",
-          "voicelib.compass.extend", "sound.fit.fitter"]
+          "voicelib.compass.extend", "sound.fit.fitter", "harmonizer.session"]
 EXCLUDES = ["pytest", "optuna", "matplotlib", "librosa", "scipy", "tkinter"]
 if not CAPABILITIES["sound"]():
     EXCLUDES += ["numpy", "sounddevice", "organ_engine"]
