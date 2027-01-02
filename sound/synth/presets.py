@@ -31,10 +31,14 @@ _FLOTE = r"fl(?:o|oe|u)t"   # flote, floete, flute (accents are folded first)
 # Specific names before the general ones they contain; patterns start at a word.
 _FAMILIES = (
     _family("Mixtur", r"\bmixtur", choruses=4),
+    _family("Sesquialtera", r"\bsesquialt", choruses=2),
+    _family("Rauschpfeife", r"\brausch ?pfeife", br=0.06, choruses=2),
+    _family("Fourniture", r"\bfourniture", choruses=3),
+    _family("Harmonia", r"\bharmoni(?:ka\b|a ae?th)", choruses=4),
     _family("Scharf", r"\bscharff?\b", br=0.08, choruses=3),
     _family("Cymbel", r"\b(?:cymbel|zimbel)", vol=-1, br=0.12, choruses=3),
     _family("Cornett", r"\bcornett?\b", choruses=3),
-    _family("Vox Celeste", r"\b(?:celeste|c(?:o|oe|a|ae)?elestis)\b", vol=-9, br=-0.12, ag=-0.15, detune_cents=7),
+    _family("Vox Celeste", r"\b(?:celeste|c(?:o|oe|a|ae)?elestis|unda maris)\b", vol=-9, br=-0.12, ag=-0.15, detune_cents=7),
     _family("Vox Humana", r"\bvo(?:x|ix) huma(?:na|ine)\b", vol=-7, nasal=1.0, detune_cents=7),
     # High-pressure reeds (the Floating Division): their loudness is the stop's
     # gain (sound.section_core); here only the character.
@@ -57,7 +61,7 @@ _FAMILIES = (
     _family("Gedackt", r"\bged(?:ackt|akt|act)"),
     _family("Flöte", rf"\b{_FLOTE}(?:e|en)?(?:bass)?\b", vol=1, br=0.05, ag=0.05),
     _family("Quintade", r"\bquintat|\bquintade", vol=-3, quint=0.6),
-    _family("Quint", r"\bquint(?:e|bass)?\b", br=-0.08),
+    _family("Quint", r"\bquint(?:a|e|bass)?\b", br=-0.08),
     _family("Untersatz", r"\buntersatz", vol=3),
     _family("Subbass", r"\bsub ?bass?\b|\bsubbass", vol=2),
     _family("Echobass", r"\b(?:echo|zart) ?bass", vol=-6, br=-0.08, ag=-0.10),

@@ -1,0 +1,71 @@
+{
+  "name": "3+P | German Baroque",
+  "locked": true,
+  "auto_width": true,
+  "temperament": "werckmeister3",
+  "reverb": {"id": "builtin:medium", "dry": 100, "room": 45},
+  "floating_enabled": false,
+  "keyboards": [
+    {"name": "Pedal", "type": "Pedal", "key_low": 36, "key_high": 62, "no_cis": true, "voices": [
+      ["Principal Baß", "principal", "16"],
+      ["Violon Baß", "string", "16"],
+      ["Sub Baß", "flute", "16"],
+      ["Octav Baß", "principal", "8"],
+      ["Violon Baß", "string", "8"],
+      ["Octav Baß", "principal", "4"],
+      ["Octave", "principal", "2"],
+      ["Mixtur Baß 7 fach", "mixture", "2"],
+      ["Posaunen Baß", "reed", "32"],
+      ["Posaunen Baß", "reed", "16"],
+      ["Trompette Baß", "reed", "8"],
+      ["Clairon Baß", "reed", "4"]
+    ]},
+    {"name": "Rückpositiv", "type": "Manual", "key_low": 36, "key_high": 84, "manual_rank": 1, "position": {"depth": "positiv"}, "no_cis": true, "tremolo_rate_hz": 4.5, "voices": [
+      ["Principal", "principal", "8"],
+      ["Gambe", "string", "8"],
+      ["Octave", "principal", "4"],
+      ["Quintade", "flute", "8"],
+      ["Rohr Flöte", "flute", "8"],
+      ["Vagara", "string", "4"],
+      ["Rohr Flöte", "flute", "4"],
+      ["Quinte", "principal", "2 2/3"],
+      ["Octave", "principal", "2"],
+      ["Rausch Pfeife 2 fach", "mixture", "1"],
+      ["Mixtur 5 fach", "mixture", "2"],
+      ["Fagott", "reed", "16"]
+    ]},
+    {"name": "Hauptwerk", "type": "Manual", "key_low": 36, "key_high": 84, "manual_rank": 2, "no_cis": true, "tremolo_rate_hz": 4.5, "voices": [
+      ["Principal", "principal", "16"],
+      ["Quintade", "flute", "16"],
+      ["Octave", "principal", "8"],
+      ["Spitz Flöte", "flute", "8"],
+      ["Octave", "principal", "4"],
+      ["Cornett 4 fach", "mixture", "2 2/3"],
+      ["Gedackt", "flute", "8"],
+      ["Spitz Flöte", "flute", "4"],
+      ["Sesquialtera 2 fach", "mixture", "2 2/3"],
+      ["Octave", "principal", "2"],
+      ["Quinte", "principal", "2 2/3"],
+      ["Weit Flöte", "flute", "2"],
+      ["Mixtur 8 fach", "mixture", "2"],
+      ["Bombarde", "reed", "16"],
+      ["Trompette", "reed", "8"]
+    ]},
+    {"name": "Oberwerk", "type": "Manual", "key_low": 36, "key_high": 84, "manual_rank": 3, "no_cis": true, "tremolo_rate_hz": 4.5, "position": {"height": "top"}, "voices": [
+      ["Bordun", "flute", "16"],
+      ["Principal", "principal", "8"],
+      ["Hohl Flöte", "flute", "8"],
+      ["Unda Maris", "string", "8"],
+      ["Octave", "principal", "4"],
+      ["Gemshorn", "flute", "4"],
+      ["Quinte", "principal", "2 2/3"],
+      ["Octave", "principal", "2"],
+      ["Wald Flöte", "flute", "2"],
+      ["Terz", "principal", "1 3/5"],
+      ["Quinte", "principal", "1 1/3"],
+      ["Sif Flöte", "flute", "1"],
+      ["Scharff 5 fach", "mixture", "1"],
+      ["Vox Humana", "reed", "8"]
+    ]}
+  ]
+}

@@ -19,6 +19,8 @@ from sound.synth.presets import effective_params, suggest
     ("Trompete", "Trompette"), ("Clairon", "Clairon"), ("Cromorne", "Krummhorn"), ("Hautbois", "Oboe"),
     ("Clarinette", "Clarinet"), ("Fagot", "Fagott"), ("Rankett", "Dulzian"), ("Regał", "Regal"),
     ("Vox Humana", "Vox Humana"),
+    ("Unda Maris", "Vox Celeste"), ("Sesquialtera 2 x", "Sesquialtera"), ("Rausch Pfeife", "Rauschpfeife"),
+    ("Fourniture", "Fourniture"), ("Harmonika 4 x", "Harmonia"), ("Harmonia aethera", "Harmonia"),
 ])
 def test_family(name, family):
     assert suggest(name, "principal", None).family == family

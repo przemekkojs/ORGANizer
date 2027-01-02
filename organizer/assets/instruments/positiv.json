@@ -1,0 +1,18 @@
+{
+  "name": "Positiv organ",
+  "locked": true,
+  "auto_width": true,
+  "temperament": "meantone4",
+  "reverb": {"id": "builtin:small", "dry": 100, "room": 30},
+  "floating_enabled": false,
+  "keyboards": [
+    {"name": "Manual", "type": "Manual", "key_low": 36, "key_high": 84, "short_octave": true, "split_key": 61, "tremolo_rate_hz": 4.5, "voices": [
+      ["Gedackt B", "flute", "8", "bass"],
+      ["Gedackt M", "flute", "8", "discant"],
+      ["Flute B", "flute", "4", "bass"],
+      ["Flute M", "flute", "4", "discant"],
+      ["Octave B", "principal", "2", "bass"],
+      ["Octave M", "principal", "2", "discant"]
+    ]}
+  ]
+}

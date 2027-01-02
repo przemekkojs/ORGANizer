@@ -112,10 +112,10 @@ def test_the_key_is_written_only_when_locked():
     assert OrganState.from_dict({"locked": "yes"}).locked is False
 
 
-def test_template_reads_locked_and_shipped_ones_are_not():
+def test_template_reads_locked_and_shipped_ones_are_too():
     data = {"name": "T", "keyboards": [], "locked": True}
     assert templates._template(data).plan().locked
-    assert not any(t.plan().locked for t in templates.load_templates())
+    assert all(t.plan().locked for t in templates.load_templates())
 
 
 def _newest(window, kind, name):

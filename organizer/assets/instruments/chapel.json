@@ -1,0 +1,21 @@
+{
+  "name": "1+P | Chapel",
+  "locked": true,
+  "auto_width": true,
+  "temperament": "equal",
+  "reverb": {"id": "builtin:small", "dry": 100, "room": 35},
+  "floating_enabled": false,
+  "keyboards": [
+    {"name": "Pedal", "type": "Pedal", "key_low": 36, "key_high": 62, "voices": [
+      ["Subbass", "flute", "16"]
+    ]},
+    {"name": "Manual", "type": "Manual", "key_low": 36, "key_high": 84, "tremolo_rate_hz": 5.0, "voices": [
+      ["Gedackt", "flute", "8"],
+      ["Octave", "principal", "4"],
+      ["Flute", "flute", "4"],
+      ["Octave", "principal", "2"],
+      ["Quinta", "principal", "1 1/3"],
+      ["Mixture 3-4 fach", "mixture", "1"]
+    ]}
+  ]
+}
