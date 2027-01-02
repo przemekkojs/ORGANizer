@@ -331,3 +331,7 @@ reverb of a recording becomes part of the timbre, and release, chiff and the irr
 pipe to pipe are not fitted. A mixture keeps its Noise, because its ranks fall between the
 key's harmonics. Noise and Attack often end at a slider limit: recordings carry more wind and
 room than the synth's noise gives, and speak more slowly.
+
+## Mixture ranks
+
+The engine plays `mixture.sounding(note, ranks, repeats)`: a stop's ranks (hand set, or `default_ranks` from its name), each with its own type and footage, broken so that no pipe is higher than 2' on key c4. The `BREAKS` table and `MIX_TOP_HZ` described under voice fitting no longer change what is played.

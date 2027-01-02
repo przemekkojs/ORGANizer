@@ -147,7 +147,9 @@ class SynthPipe:
     def __init__(self, voice_id: int, voice_type: str, footage: Fraction | None, note: int,
                  tuning: Tuning, sample_rate: int, choruses: int,
                  params: Mapping[str, float] | None = None,
-                 correction: Correction | None = None) -> None:
+                 correction: Correction | None = None,
+                 ranks: tuple[tuple[str, str], ...] | None = None,
+                 repeats: bool = True) -> None:
         self.correction = correction
         self.voice_id = voice_id
         self.voice_type = voice_type
@@ -157,15 +159,26 @@ class SynthPipe:
         self.quint, self.nasal = float(params.get("quint", 0.0)), float(params.get("nasal", 0.0))
         detune = 2.0 ** (float(params.get("detune_cents", 0.0)) / 1200.0)
         if voice_type == "mixture":
-            harmonics = mixture.composition(note, footage, choruses)
+            if ranks is None:
+                ranks = mixture.default_ranks("", footage, choruses)
+            played = mixture.sounding(note, ranks, repeats)
+            # A principal rank uses the voicing fitted to a recorded mixture.
+            kinds = tuple("mixture" if kind == "principal" else kind for kind, _f in played)
+            harmonics = tuple(float(8 / sum(Fraction(p) for p in text.split()))
+                              for _kind, text in played)
             gains = mixture.rank_gains(harmonics)
             key = tuning.key_frequency(note)
             self.ranks = tuple((h, key * h, g) for h, g in zip(harmonics, gains))
         else:
+            kinds = (voice_type,)
             self.ranks = ((0, tuning.pipe_frequency(note, footage), 1.0),)
         self.ranks = tuple((h, f * detune, g) for h, f, g in self.ranks)
-        self._audible = tuple(r for r in self.ranks
-                              if harmonic_weight(1, r[1], sample_rate) > 0.0)
+        # (layer key, voicing, harmonic, frequency, gain); a mixture keys by place, as
+        # two of its ranks may be alike.
+        self._audible = tuple(
+            (i if voice_type == "mixture" else 0, kinds[i], h, f, g)
+            for i, (h, f, g) in enumerate(self.ranks)
+            if harmonic_weight(1, f, sample_rate) > 0.0)
         self.audible = bool(self._audible)
 
     @property
@@ -175,11 +188,11 @@ class SynthPipe:
 
     def layers(self) -> tuple[Layer, ...]:
         out = []
-        for h, freq, gain in self._audible:
-            def build(h=h, freq=freq, gain=gain):
-                return build_pipe_data(self.voice_id, self.voice_type, self.note, freq, h,
+        for place, kind, h, freq, gain in self._audible:
+            def build(kind=kind, h=h, freq=freq, gain=gain):
+                return build_pipe_data(self.voice_id, kind, self.note, freq, h,
                                        gain, self.sample_rate, self.quint, self.nasal,
                                        self.correction)
-            out.append(Layer(("synth", self.voice_id, self.note, h), build,
+            out.append(Layer(("synth", self.voice_id, self.note, place), build,
                              freq / self.sample_rate, 1.0))
         return tuple(out)

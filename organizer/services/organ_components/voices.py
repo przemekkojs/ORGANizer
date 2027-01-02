@@ -2,6 +2,7 @@
 from dataclasses import replace
 
 import edition
+from organizer.models.voice_types import clean_ranks
 from organizer.services.auto_width import auto_widths
 from organizer.models import SampleVoiceRef, Voice, VoiceType, midi_control_id, voice_sort_key
 from organizer.models.sample_ref import NOISE_ROLES
@@ -201,6 +202,15 @@ class VoiceManager:
             raise ValueError("A synthesized voice cannot be a noise.")
         voice.noise_role = role
         self._ctx.host.save_profile_deferred()
+
+    def set_voice_ranks(self, voice_id: int, ranks, repeats: bool | None) -> None:
+        """A mixture's ranks and breaks; ``()`` and ``None`` follow the name."""
+        voice = self._voice(voice_id)
+        ranks = clean_ranks(ranks)
+        if (voice.ranks, voice.repeats) == (ranks, repeats):
+            return
+        voice.ranks, voice.repeats = ranks, repeats
+        self._ctx.host.save_deferred()
 
     def set_voice_synthesized(self, voice_id: int, synthesized: bool) -> None:
         """Sampler mode: the synth plays the voice; its sample stays stored."""

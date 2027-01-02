@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from fractions import Fraction
 
+from sound.synth import mixture
 from sound.synth.fit_data import Correction
 from sound.synth.params import BUILT_PARAMS, choruses_for, clean_params
 from sound.synth.pipe import SynthPipe
@@ -27,7 +28,24 @@ class Voice:
         self.tuning = tuning
         self.synth: dict[str, float] = clean_params(synth or {})
         self.choruses = choruses_for(footage, self.synth)
+        self.ranks: tuple = ()  # hand set; () = from the name
+        self.repeats: bool | None = None
         self._cache: dict[int, SynthPipe] = {}
+
+    def _mixture(self) -> tuple:
+        """(ranks, repeats) a mixture plays."""
+        count = int(self.synth.get("choruses", 0) or 0) or None
+        return (tuple(self.ranks) or mixture.default_ranks(self.name, self.footage, count),
+                mixture.default_repeats(self.name) if self.repeats is None else self.repeats)
+
+    def set_ranks(self, name: str, ranks, repeats: bool | None) -> bool:
+        """``True`` when a mixture's pipes must be rebuilt."""
+        before = self._mixture()
+        self.name, self.ranks, self.repeats = name, tuple(ranks), repeats
+        if self.voice_type != "mixture" or self._mixture() == before:
+            return False
+        self._cache.clear()
+        return True
 
     def make_pipes(self, notes: range = range(0, 128)) -> dict[int, SynthPipe]:
         return {n: self.pipe(n) for n in notes}
@@ -35,9 +53,12 @@ class Voice:
     def pipe(self, note: int) -> SynthPipe:
         p = self._cache.get(note)
         if p is None:
+            ranks, repeats = (self._mixture() if self.voice_type == "mixture"
+                              else (None, True))
             p = self._cache[note] = SynthPipe(
                 self.voice_id, self.voice_type, self.footage, note, self.tuning,
-                self.sample_rate, self.choruses, self.synth, self.correction)
+                self.sample_rate, self.choruses, self.synth, self.correction,
+                ranks, repeats)
         return p
 
     def update(self, name=_UNSET, voice_type=_UNSET, footage=_UNSET) -> None:
@@ -54,13 +75,14 @@ class Voice:
         """Store the parameters; ``True`` when the pipes must be rebuilt (a built-in
         parameter or a mixture's chorus count changed). The others are live."""
         built = [self.synth.get(k) for k in BUILT_PARAMS]
+        before = self._mixture()
         self.synth = clean_params(params or {})
         retimbred = built != [self.synth.get(k) for k in BUILT_PARAMS]
         choruses = choruses_for(self.footage, self.synth)
-        rebuild = retimbred or (choruses != self.choruses and self.voice_type == "mixture")
-        if retimbred or choruses != self.choruses:
-            self._cache.clear()
         self.choruses = choruses
+        rebuild = retimbred or (self.voice_type == "mixture" and self._mixture() != before)
+        if rebuild:
+            self._cache.clear()
         return rebuild
 
     def set_correction(self, correction: Correction | None) -> bool:

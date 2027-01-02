@@ -103,3 +103,75 @@ def test_recorded_mixture_breaks_to_a_fifth_and_a_third_rank_in_the_treble(monke
     assert composition(78, Fraction(2), 4) == (1.5, 2, 3, 4)
     assert composition(83, Fraction(2), 4) == (1.5, 2, 3, 4)
     assert composition(84, Fraction(2), 4) == (1, 1.5, 2, 3)
+
+
+def _feet(note, ranks, repeats=True):
+    from sound.synth import mixture
+    return [f for _t, f in mixture.sounding(note, ranks, repeats)]
+
+
+def test_default_ranks_climb_the_ladder_from_the_stop_footage():
+    from sound.synth import mixture
+    ranks = mixture.default_ranks("Mixtur 4 fach", Fraction(2), 4)
+    assert [f for _t, f in ranks] == ["2", "1 1/3", "1", "2/3"]
+    assert {t for t, _f in ranks} == {"principal"}
+    assert len(mixture.default_ranks("Mixtur 8 fach", Fraction(1, 2), 8)) == 8
+
+
+def test_cornett_and_sesquialtera_have_a_tierce():
+    from sound.synth import mixture
+    cornett = mixture.default_ranks("Cornett", Fraction(8, 3), None)
+    assert cornett == (("flute", "8"), ("principal", "4"), ("flute", "2 2/3"),
+                       ("flute", "2"), ("flute", "1 3/5"))
+    assert mixture.default_ranks("Cornett 3 fach", None, 3) == cornett[2:]
+    assert mixture.default_ranks("Sesquialtera 2 fach", Fraction(8, 3), 2) == (
+        ("principal", "2 2/3"), ("principal", "1 3/5"))
+    assert not mixture.default_repeats("Cornett 4 fach")
+    assert mixture.default_repeats("Mixtur")
+
+
+def test_breaks_keep_every_pipe_within_the_limit():
+    from sound.synth import mixture
+    ranks = mixture.default_ranks("Mixtur", Fraction(2), 4)
+    assert _feet(76, ranks) == ["2", "1 1/3", "1", "2/3"]
+    assert _feet(77, ranks) == ["2 2/3", "2", "1 1/3", "1"]
+    assert _feet(85, ranks) == ["4", "2 2/3", "2", "1 1/3"]
+    assert _feet(89, ranks) == ["5 1/3", "4", "2 2/3", "2"]
+    assert _feet(96, ranks, False) == ["2", "1 1/3", "1", "2/3"]
+
+
+def test_a_tierce_drops_an_octave_alone():
+    got = _feet(96, (("principal", "2 2/3"), ("principal", "1 3/5")))
+    assert got == ["3 1/5", "2 2/3"]
+
+
+def test_the_highest_ranks_terminate():
+    got = _feet(96, (("principal", "1/4"),) * 2)
+    assert got == ["2 2/3", "2"]
+
+
+def test_a_cornett_pipe_has_five_ranks_with_a_tierce():
+    from sound.synth import mixture
+    from sound.synth.pipe import SynthPipe
+    from sound.tuning import EQUAL_440
+    ranks = mixture.default_ranks("Cornett", None, None)
+    pipe = SynthPipe(5, "mixture", None, 60, EQUAL_440, 48000, 4,
+                     ranks=ranks, repeats=False)
+    key = EQUAL_440.key_frequency(60)
+    assert len(pipe.layers()) == 5
+    assert pipe.ranks[-1][1] == pytest.approx(key * 5)
+    twice = SynthPipe(5, "mixture", None, 60, EQUAL_440, 48000, 4,
+                      ranks=(("flute", "2"), ("flute", "2")))
+    assert len({layer.source_key for layer in twice.layers()}) == 2
+
+
+def test_voice_rebuilds_for_new_ranks_and_follows_its_name():
+    from sound.voice import Voice
+    voice = Voice(1, "Mixtur 3 fach", "mixture", Fraction(2), 48000, synth={"choruses": 3})
+    assert len(voice.pipe(48).ranks) == 3
+    assert voice.set_ranks("Cornett", (), None)
+    assert len(voice.pipe(48).ranks) == 3  # the voice still asks for three
+    assert voice.set_ranks("Cornett", (("flute", "2"),), None)
+    assert len(voice.pipe(48).ranks) == 1
+    flute = Voice(2, "Flute", "flute", Fraction(8), 48000)
+    assert not flute.set_ranks("Flute", (("flute", "2"),), True)

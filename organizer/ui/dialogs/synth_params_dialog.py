@@ -7,7 +7,6 @@ from collections.abc import Callable
 import edition
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QComboBox,
     QGridLayout,
     QLabel,
     QPushButton,
@@ -16,11 +15,12 @@ from PySide6.QtWidgets import (
 )
 
 from organizer.models.synth_fit import applied_overrides
-from organizer.models.voice_types import voice_label
+from organizer.models.voice_types import footage_value, voice_label
 from organizer.ui.dialogs.base_dialog import BaseDialog
+from sound.synth import mixture
 from sound.synth.params import PARAM_SPECS, resolved
 from sound.synth.presets import effective_params, suggest
-from organizer.ui.widgets.safe_inputs import SafeComboBox
+from organizer.ui.widgets.rank_editor import RankEditor
 
 # name -> (minimum, maximum, slider value -> parameter, parameter -> slider value, label text)
 _SLIDERS: dict[str, tuple[int, int, Callable[[int], float], Callable[[float], int],
@@ -53,7 +53,7 @@ class SynthParamsDialog(BaseDialog):
         self._opening = dict(applied_overrides(voice))
         self._sliders: dict[str, QSlider] = {}
         self._labels: dict[str, QLabel] = {}
-        self.choruses: QComboBox | None = None
+        self.ranks: RankEditor | None = None
 
         found = suggest(voice.name, voice.voice_type.value, None)
         self.from_name = QLabel()
@@ -74,6 +74,16 @@ class SynthParamsDialog(BaseDialog):
             self._add_slider(grid, row, name)
             row += 1
 
+        if voice.voice_type.value == "mixture":
+            self.ranks = RankEditor()
+            self.ranks.setEnabled(not organ_service.state.locked)
+            self.ranks.ranks_edited.connect(
+                lambda ranks: self._set_ranks(ranks, self._current().repeats))
+            self.ranks.repeats_edited.connect(
+                lambda repeats: self._set_ranks(self._current().ranks, repeats))
+            self.ranks.reset_requested.connect(lambda: self._set_ranks((), None))
+            self.content_layout.addWidget(self.ranks)
+
         self.advanced_toggle = QPushButton("Advanced")
         self.advanced_toggle.setObjectName("synth-advanced")
         self.advanced_toggle.setCheckable(True)
@@ -87,15 +97,6 @@ class SynthParamsDialog(BaseDialog):
         for name in _ADVANCED:
             self._add_slider(advanced_grid, row, name)
             row += 1
-        if voice.voice_type.value == "mixture":
-            advanced_grid.addWidget(QLabel(PARAM_SPECS["choruses"].label), row, 0)
-            self.choruses = SafeComboBox()
-            self.choruses.setObjectName("synth-choruses")
-            self.choruses.addItem("Auto", 0)
-            for count in range(2, 7):
-                self.choruses.addItem(str(count), count)
-            self.choruses.currentIndexChanged.connect(lambda _i: self._changed("choruses"))
-            advanced_grid.addWidget(self.choruses, row, 1, 1, 2)
         self.advanced.setVisible(False)
         self.content_layout.addWidget(self.advanced)
         self.advanced_toggle.toggled.connect(self.advanced.setVisible)
@@ -137,8 +138,6 @@ class SynthParamsDialog(BaseDialog):
 
     # -- values ----------------------------------------------------------
     def _value(self, name: str) -> float:
-        if name == "choruses":
-            return float(self.choruses.currentData())
         return _SLIDERS[name][2](self._sliders[name].value())
 
     def _current(self):
@@ -153,11 +152,26 @@ class SynthParamsDialog(BaseDialog):
             slider.blockSignals(True)
             slider.setValue(_SLIDERS[name][3](full[name]))
             slider.blockSignals(False)
-        if self.choruses is not None:
-            self.choruses.blockSignals(True)
-            self.choruses.setCurrentIndex(max(0, self.choruses.findData(int(full["choruses"]))))
-            self.choruses.blockSignals(False)
+        self._show_ranks()
         self._update_labels()
+
+    def _show_ranks(self) -> None:
+        """The ranks as they are played: hand set, or the ones the name gives."""
+        if self.ranks is None:
+            return
+        voice = self._current()
+        params = effective_params(voice.name, "mixture", None, applied_overrides(voice))
+        ranks = voice.ranks or mixture.default_ranks(
+            voice.name, footage_value(voice.footage),
+            int(params.get("choruses", 0)) or None)
+        repeats = (mixture.default_repeats(voice.name) if voice.repeats is None
+                   else voice.repeats)
+        self.ranks.set_ranks(ranks, repeats)
+
+    def _set_ranks(self, ranks, repeats) -> None:
+        self._organ.set_voice_ranks(self.voice_id, ranks, repeats)
+        self._sound.sync_structure()
+        self._show_ranks()
 
     def _update_labels(self) -> None:
         for name, slider in self._sliders.items():

@@ -721,6 +721,10 @@ class OrganService:
         return self._voices.set_voice_synth(voice_id, params)
 
     @definition
+    def set_voice_ranks(self, voice_id: int, ranks, repeats: bool | None) -> None:
+        return self._voices.set_voice_ranks(voice_id, ranks, repeats)
+
+    @definition
     def apply_voice_fit(self, voice_id: int, correction, measured, source: str) -> None:
         return self._voices.apply_voice_fit(voice_id, correction, measured, source)
 

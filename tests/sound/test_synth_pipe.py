@@ -74,15 +74,13 @@ def test_inaudible_pipe_has_no_layers():
     assert harmonic_weight(1, 30000.0, 44100) == 0.0
 
 
-def test_mixture_pipe_has_one_layer_per_rank(monkeypatch):
-    from sound.synth import mixture
-    monkeypatch.setattr(mixture, "BREAKS", {})
+def test_mixture_pipe_has_one_layer_per_rank():
     pipe = SynthPipe(5, "mixture", Fraction(2), 36, EQUAL_440, 48000, 4)
     layers = pipe.layers()
     assert len(layers) == 4
     key = EQUAL_440.key_frequency(36)
     assert [l.rate for l in layers] == pytest.approx([key * h / 48000 for h in (4, 6, 8, 12)])
-    assert [l.source_key for l in layers] == [("synth", 5, 36, h) for h in (4, 6, 8, 12)]
+    assert [l.source_key for l in layers] == [("synth", 5, 36, place) for place in range(4)]
     assert all(l.gain == 1.0 for l in layers)
     assert [r[0] for r in pipe.ranks] == [4, 6, 8, 12]
 
@@ -117,8 +115,8 @@ def test_jitter_zero_changes_tables(monkeypatch):
 
 
 def test_mixture_pipe_builds_a_non_integer_rank():
-    pipe = Voice(1, "M", "mixture", Fraction(2), 48000).pipe(80)
-    assert [r[0] for r in pipe.ranks] == [1.5, 2, 3, 4]
+    pipe = Voice(1, "M", "mixture", Fraction(2), 48000).pipe(90)
+    assert [r[0] for r in pipe.ranks] == [1.5, 2, 3, 4]  # broken back to 5 1/3'
     assert len([layer.build() for layer in pipe.layers()]) == 4
 
 

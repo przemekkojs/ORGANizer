@@ -247,7 +247,8 @@ def _voice_message(cls, voice):
                width=voice.width,
                correction=correction,
                noise_role=voice.noise_role,
-               synthesized=voice.synthesized)
+               synthesized=voice.synthesized,
+               ranks=voice.ranks, repeats=voice.repeats)
 
 
 def _default_sampler_preferences() -> tuple[Path, int]:
@@ -906,7 +907,8 @@ class SoundService(QObject):
                                         width=added.width, correction=added.correction,
                                         noise_role=added.noise_role,
                                         synthesized=added.synthesized,
-                                        percussion=added.percussion))
+                                        percussion=added.percussion,
+                                        ranks=added.ranks, repeats=added.repeats))
         self._sent_voices = voices
         if keyboards != self._sent_keyboards:
             self._send(keyboards)

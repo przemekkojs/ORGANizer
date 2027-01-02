@@ -31,6 +31,8 @@ class VoiceAdded:
     noise_role: str | None = None  # "blower" | "stop" | "key": a noise, not a pipe
     synthesized: bool = False  # sampler mode: the synth plays it
     percussion: str | None = None  # sampler mode: an accessory's set of WAV files
+    ranks: tuple[tuple[str, str], ...] = ()  # a mixture's (type, footage); () = from the name
+    repeats: bool | None = None  # a mixture's breaks; None = from the name
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,8 @@ class VoiceChanged:
     noise_role: str | None = None  # "blower" | "stop" | "key": a noise, not a pipe
     synthesized: bool = False  # sampler mode: the synth plays it
     percussion: str | None = None  # sampler mode: an accessory's set of WAV files
+    ranks: tuple[tuple[str, str], ...] = ()  # a mixture's (type, footage); () = from the name
+    repeats: bool | None = None  # a mixture's breaks; None = from the name
 
 
 @dataclass(frozen=True)

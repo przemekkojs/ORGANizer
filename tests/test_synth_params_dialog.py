@@ -5,7 +5,8 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QPushButton, QSlider  # noqa: E402
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QLabel, QLineEdit,  # noqa: E402
+                               QPushButton, QSlider)  # noqa: E402
 
 from organizer.models.voice_types import VoiceType  # noqa: E402
 from organizer.services.midi_service import MidiService  # noqa: E402
@@ -84,14 +85,31 @@ def test_revert_restores_the_opening_values(env):
     assert voice.synth == {"width": 0.2}
 
 
-def test_choruses_only_for_mixtures(env):
+def test_ranks_only_for_mixtures(env):
     window, organ, voice, mixture, sends = env
     plain = SynthParamsDialog(voice, organ, window.sound_service, window)
-    assert plain.findChild(QComboBox, "synth-choruses") is None
-    mix = SynthParamsDialog(mixture, organ, window.sound_service, window)
-    combo = mix.findChild(QComboBox, "synth-choruses")
-    combo.setCurrentIndex(combo.findData(5))
-    assert mixture.synth == {"choruses": 5.0}
+    assert plain.findChild(QComboBox, "rank-type-0") is None
+    organ.update_voice(mixture.voice_id, name="Cornett")
+    dialog = SynthParamsDialog(mixture, organ, window.sound_service, window)
+
+    def rows():
+        return [(dialog.findChild(QComboBox, f"rank-type-{i}").currentData(),
+                 dialog.findChild(QLineEdit, f"rank-footage-{i}").text())
+                for i in range(10)
+                if dialog.findChild(QComboBox, f"rank-type-{i}") is not None]
+
+    assert len(rows()) == 5 and mixture.ranks == ()
+    assert not dialog.findChild(QCheckBox, "rank-repeats").isChecked()
+    dialog.findChild(QPushButton, "rank-remove-0").click()
+    assert len(mixture.ranks) == 4 and rows() == list(mixture.ranks)
+    footage = dialog.findChild(QLineEdit, "rank-footage-0")
+    footage.setText("abc")
+    footage.editingFinished.emit()
+    assert footage.text() == "4" and mixture.ranks[0] == ("principal", "4")
+    dialog.findChild(QCheckBox, "rank-repeats").setChecked(True)
+    assert mixture.repeats is True
+    dialog.findChild(QPushButton, "rank-reset").click()
+    assert mixture.ranks == () and mixture.repeats is None and len(rows()) == 5
 
 
 def test_advanced_section_is_hidden_until_toggled(env):

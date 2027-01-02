@@ -204,6 +204,8 @@ class SoundEngineCore:
                 msg.voice_id, msg.name, msg.voice_type, parse_footage(msg.footage),
                 self._sample_rate, tuning=self.tuning, synth=dict(msg.synth),
                 **({"correction": msg.correction} if msg.correction else {}))
+            if hasattr(voice, "set_ranks"):  # not a percussion voice
+                voice.set_ranks(msg.name, msg.ranks, msg.repeats)
             self._send_block(voice, glide=False)
         self._sync()
         self._requeue_prewarm()
@@ -214,7 +216,7 @@ class SoundEngineCore:
             self._voice_added(VoiceAdded(msg.voice_id, msg.name, msg.voice_type,
                                          msg.footage, msg.sample, msg.synth, msg.width,
                                          msg.correction, msg.noise_role, msg.synthesized,
-                                         msg.percussion))
+                                         msg.percussion, msg.ranks, msg.repeats))
             return
         if self.mode == "sampler" and msg.percussion != self._percussion.get(msg.voice_id):
             self._drop_voice_sound(msg.voice_id)  # another source altogether
@@ -223,7 +225,7 @@ class SoundEngineCore:
             self._voice_added(VoiceAdded(
                 msg.voice_id, msg.name, msg.voice_type, msg.footage, msg.sample,
                 msg.synth, msg.width, msg.correction, msg.noise_role, msg.synthesized,
-                msg.percussion))
+                msg.percussion, msg.ranks, msg.repeats))
             return
         if msg.synthesized != (msg.voice_id in self._synthesized):
             if self.mode == "sampler":  # another kind of voice: build it anew
@@ -233,7 +235,8 @@ class SoundEngineCore:
                     self._pending_job = True  # its samples are freed or loaded
                 self._voice_added(VoiceAdded(
                     msg.voice_id, msg.name, msg.voice_type, msg.footage, msg.sample,
-                    msg.synth, msg.width, msg.correction, msg.noise_role, msg.synthesized))
+                    msg.synth, msg.width, msg.correction, msg.noise_role, msg.synthesized,
+                    ranks=msg.ranks, repeats=msg.repeats))
                 return
             self._synthesized ^= {msg.voice_id}
         if msg.width != self._width.get(msg.voice_id, 0):
@@ -262,15 +265,16 @@ class SoundEngineCore:
             voice.set_synth(synth)
             voice.set_correction(correction)
             voice.update(name=msg.name, voice_type=msg.voice_type, footage=footage)
+            voice.set_ranks(msg.name, msg.ranks, msg.repeats)
             self._send_block(voice, glide=False)
             self._sync()  # restarts held keys on the new pipes
             self._requeue_prewarm()
             return
-        voice.name = msg.name
+        reranked = voice.set_ranks(msg.name, msg.ranks, msg.repeats)
         refitted = voice.set_correction(correction)
-        if synth == voice.synth and not refitted:
+        if synth == voice.synth and not refitted and not reranked:
             return
-        if voice.set_synth(synth) or refitted:  # new pipes: chorus count or fit
+        if voice.set_synth(synth) or refitted or reranked:  # new pipes
             self._drop_voice_sound(msg.voice_id)
             self._send_block(voice, glide=False)
             self._sync()
