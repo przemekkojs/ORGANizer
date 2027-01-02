@@ -150,3 +150,21 @@ def test_the_floating_bass_and_melody_mark_the_stops_feeds_only(setup):
         SectionEntry(267, (Feed(setup.great.channel, 48, 79, 0),)))
     assert wait_for(lambda: setup.process.messages(SectionChanged)[-1:]
                     and setup.process.messages(SectionChanged)[-1].entries == expected)
+
+
+def test_a_switched_off_division_feeds_no_stops(setup):
+    setup.run()
+    _on(setup, stop_key(257), couple_key(setup.great.object_id),
+        accessory_key("orage", setup.pedal.object_id))
+    assert [e.voice_id for e in _sections(setup)] == [257, 262]
+
+    def sent(expected):
+        setup.service.sync_section()
+        return wait_for(lambda: [
+            e.voice_id for e in setup.process.messages(SectionChanged)[-1].entries
+        ] == expected)
+
+    setup.organ.set_floating_enabled(False)
+    assert sent([262])
+    setup.organ.set_floating_enabled(True)
+    assert sent([257, 262])

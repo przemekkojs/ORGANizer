@@ -692,7 +692,7 @@ class SoundService(QObject):
             return register is not None and register.is_enabled
 
         feeds: dict[int, list[Feed]] = {}
-        for stop in STOPS:
+        for stop in STOPS if state.floating_enabled else ():
             if on(stop_key(stop.voice_id)):
                 feeds[stop.voice_id] = [
                     Feed(int(keyboard.channel), direct=True,

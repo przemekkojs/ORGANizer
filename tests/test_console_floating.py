@@ -177,3 +177,32 @@ def test_the_console_still_fits_at_1280x720(env):
     widths = {t.width() for t in window._console_view.findChildren(ConsoleToggle)
               if t.objectName().startswith(("console-stop-", "console-acc-"))}
     assert widths == {plan.toggle_w}
+
+
+def test_the_division_can_be_switched_off(env):
+    from PySide6.QtWidgets import QCheckBox
+
+    window, organ, _ = env
+    window.tab_widget.setCurrentIndex(1)  # Keyboards
+    box = window.findChild(QCheckBox, "keyboards-floating-enabled")
+    assert box.isChecked()
+    box.setChecked(False)
+    assert not organ.state.floating_enabled
+    window.tab_widget.setCurrentWidget(window.console_page)
+    assert window._console_view.findChild(QWidget, "console-floating") is None
+    organ.set_floating_enabled(True)
+    window._console_refresh()
+    assert window._console_view.findChild(QWidget, "console-floating") is not None
+
+
+def test_the_switch_is_saved_only_when_off(env):
+    from organizer.models import OrganState
+
+    _, organ, _ = env
+    assert "floating_enabled" not in organ.state.to_dict()
+    organ.set_floating_enabled(False)
+    data = organ.state.to_dict()
+    assert data["floating_enabled"] is False
+    assert not OrganState.from_dict(data).floating_enabled
+    data["floating_enabled"] = "no"
+    assert OrganState.from_dict(data).floating_enabled

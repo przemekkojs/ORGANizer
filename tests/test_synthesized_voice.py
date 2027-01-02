@@ -25,7 +25,7 @@ def test_the_flag_is_kept_in_the_profile_only_when_set(tmp_path):
     service.save_profile()
     service.load_profile(profile_id)
     assert service.state.voices[voice.voice_id].synthesized is True
-    assert service.profile_store.VERSION == 16
+    assert service.profile_store.VERSION == 17
     path = next((tmp_path / "profiles").rglob("P.json"), None)
     if path is not None:
         assert json.loads(path.read_text(encoding="utf-8"))["version"] == 16
