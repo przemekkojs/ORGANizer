@@ -14,6 +14,7 @@ class Panel(Enum):
     COMBINATIONS = auto()
     PROFILES = auto()
     ENGINE = auto()  # sound engine settings/status ("Engine" tab)
+    HARMONIZER = auto()
 
 
 # Tab titles as constructed in MainWindow (``MainWindow._build_ui``); every
@@ -28,6 +29,7 @@ PANEL_TAB_KEYS: dict[Panel, str] = {
     Panel.COMBINATIONS: "Combinations",
     Panel.PROFILES: "Instrument",
     Panel.ENGINE: "Engine",
+    Panel.HARMONIZER: "Harmonizer",
 }
 
 

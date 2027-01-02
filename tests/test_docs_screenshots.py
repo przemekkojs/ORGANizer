@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TABS = ("instrument", "keyboards", "registers", "swells", "crescendo", "generals",
-        "combinations", "engine", "console", "about", "concert",
+        "combinations", "engine", "harmonizer", "console", "about", "concert",
         "registers-voices", "voice-parameters", "second-console")
 
 

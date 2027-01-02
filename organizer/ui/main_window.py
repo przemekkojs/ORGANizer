@@ -686,6 +686,7 @@ class MainWindow(
             Panel.COMBINATIONS: (self.combinations_body,),
             Panel.PROFILES: (),
             Panel.ENGINE: (),  # widgets built once; a render syncs them
+            Panel.HARMONIZER: (),
         }[panel]
 
     def _panel_sections(self, panel: Panel) -> tuple[QWidget, ...]:
@@ -716,6 +717,7 @@ class MainWindow(
             Panel.COMBINATIONS: (self._render_combinations_device,),
             Panel.PROFILES: (self._render_instrument_profiles,),
             Panel.ENGINE: (self._render_engine,),
+            Panel.HARMONIZER: (self._sync_harmonizer,),
         }[panel]
 
     def _drop_controller_views(self, sections: tuple[QWidget, ...]) -> None:
