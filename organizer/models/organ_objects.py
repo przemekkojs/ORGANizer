@@ -1019,8 +1019,6 @@ def _add_edge_couplers(
     present = {coupler.key for coupler in couplers}
     for destination in keyboards:
         for source in keyboards:
-            if source.object_id == destination.object_id:
-                continue
             for mode in EDGE_COUPLER_MODES:
                 key = (source.object_id, destination.object_id, 0, mode)
                 if key not in present:

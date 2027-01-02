@@ -38,6 +38,7 @@ def test_every_ordered_pair_has_bass_and_melody(organ):
     for mode in ("bass", "melody"):
         pairs = {(names[c.source_id], names[c.destination_id]) for c in edge(organ, mode)}
         assert pairs == {
+            ("I", "I"), ("II", "II"), ("P", "P"),
             ("II", "I"), ("I", "II"), ("I", "P"), ("II", "P"), ("P", "I"), ("P", "II")}
     assert not any(c.enabled for c in organ.state.couplers if c.mode != "all")
 
@@ -132,6 +133,83 @@ def test_engaging_and_releasing_while_held(driver):
     assert sounding(events) == {(1, 60), (1, 64)}
 
 
+# -- "I B" / "I M": a keyboard's own bass / melody ----------------------------
+
+
+def listen(driver, routes):
+    events = []
+    driver.add_virtual_note_listener(lambda c, n, on: events.append((c, n, on)))
+    driver.set_keyboard_couplers(routes)
+    return events
+
+
+def test_own_melody_narrows_the_keyboard(driver):
+    events = listen(driver, [(1, 1, 0), (1, 1, 0, "melody")])
+    for note in (60, 64, 67):
+        play(driver, note)
+    assert sounding(events) == {(1, 67)}
+    play(driver, 67, on=False)
+    assert sounding(events) == {(1, 64)}
+    play(driver, 64, on=False)
+    play(driver, 60, on=False)
+    assert sounding(events) == set()
+
+
+def test_own_melody_leaves_other_couplers(driver):
+    events = listen(driver, [(1, 1, 0), (2, 1, 0), (1, 1, 0, "melody")])
+    for note in (60, 64, 67):
+        play(driver, note)
+    assert sounding(events) == {(1, 67), (2, 60), (2, 64), (2, 67)}
+    assert driver._note_holds.count((1, 60)) == 0
+
+
+def test_own_bass_and_melody_play_the_outer_keys(driver):
+    events = listen(driver, [(1, 1, 0), (1, 1, 0, "bass"), (1, 1, 0, "melody")])
+    for note in (64, 60, 67):
+        play(driver, note)
+    assert sounding(events) == {(1, 60), (1, 67)}
+
+
+def test_own_melody_toggled_while_keys_are_held(driver):
+    events = listen(driver, [(1, 1, 0)])
+    for note in (60, 64, 67):
+        play(driver, note)
+    before = len(events)
+    driver.set_keyboard_couplers([(1, 1, 0), (1, 1, 0, "melody")])
+    assert sorted(events[before:]) == [(1, 60, False), (1, 64, False)]
+    before = len(events)
+    driver.set_keyboard_couplers([(1, 1, 0)])
+    assert sorted(events[before:]) == [(1, 60, True), (1, 64, True)]
+    driver.set_keyboard_couplers([(1, 1, 0), (1, 1, 0, "melody")])
+    for note in (60, 64, 67):
+        play(driver, note, on=False)
+    assert sounding(events) == set()
+
+
+def test_own_melody_does_not_narrow_the_direct_notes(driver):
+    events = []
+    driver.add_direct_note_listener(lambda c, n, on: events.append((c, n, on)))
+    driver.set_keyboard_couplers([(1, 1, 0), (1, 1, 0, "melody")])
+    play(driver, 60)
+    play(driver, 67)
+    assert sounding(events) == {(1, 60), (1, 67)}
+
+
+def test_own_couplers_label_switch_and_general(organ):
+    from organizer.ui.labels import coupler_label
+
+    keyboard = next(k for k in organ.state.keyboards if k.name == "I")
+    assert coupler_label(keyboard, keyboard, 0, "melody") == "I M"
+    assert coupler_label(keyboard, keyboard, 0, "bass") == "I B"
+    own = find(organ, "I", "I", "melody")
+    assert own.switch_kind is None
+    organ.set_coupler(*own.route, True, "melody")
+    general = organ.create_general("G")
+    organ.set_general_coupler_state(general.general_id, own.key, True)
+    restored = OrganState.from_dict(organ.state.to_dict())
+    assert restored.generals[0].coupler_states[own.key] is True
+
+
 # -- UI ----------------------------------------------------------------------
 
 
@@ -164,6 +242,7 @@ def test_registers_and_console_show_them_in_their_own_colours(tmp_path):
         boxes = {b.text(): b for b in window.coupler_body.parentWidget().findChildren(QCheckBox)}
         assert boxes["II/I B"].property("couplerMode") == "bass"
         assert boxes["II/I M"].property("couplerMode") == "melody"
+        assert boxes["I M"].property("couplerMode") == "melody"
         window.tab_widget.setCurrentWidget(window.console_page)
         window._console_build()
         bass = next(c for c in organ.state.couplers if c.mode == "bass")
@@ -200,5 +279,5 @@ def test_an_older_profile_gets_them_on_load(organ):
 
     restored = OrganState.from_dict(data)
 
-    assert sum(c.mode != "all" for c in restored.couplers) == 12
+    assert sum(c.mode != "all" for c in restored.couplers) == 18
     assert restored.generals[0].coupler_states[bass.key] is False
