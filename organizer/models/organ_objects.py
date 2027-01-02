@@ -54,6 +54,23 @@ _POSITION_VALUES = (("position_lr", LEFT_RIGHT), ("position_height", HEIGHTS),
                     ("position_depth", DEPTHS))
 
 
+def _read_key_options(item: dict) -> dict:
+    """Stored keyboard options; anything invalid is the default."""
+    low, high = (
+        value if isinstance(value, int) and not isinstance(value, bool)
+        and 0 <= value <= 127 else None
+        for value in (item.get("key_low"), item.get("key_high"))
+    )
+    if low is not None and high is not None and low > high:
+        low, high = high, low
+    short_octave = item.get("short_octave") is True
+    no_cis = item.get("no_cis") is True and not short_octave
+    inverted = (item.get("inverted") is True and not short_octave
+                and not no_cis and low is not None and high is not None)
+    return {"key_low": low, "key_high": high, "short_octave": short_octave,
+            "no_cis": no_cis, "inverted": inverted}
+
+
 def _width(value: object) -> int:
     """A stored width, clamped; anything else is 0."""
     if not isinstance(value, int) or isinstance(value, bool):
@@ -80,6 +97,12 @@ class OrganKeyboard:
     position_depth: str | None = None
     # Place in the manual hierarchy, 1 = lowest (models.manual_order).
     manual_rank: int | None = None
+    # Historical options of the keyboard's own keys (midi.keyboard_options).
+    key_low: int | None = None
+    key_high: int | None = None
+    short_octave: bool = False
+    no_cis: bool = False
+    inverted: bool = False
     # {1..5: ticked voice ids}; the active number is runtime only.
     registrations: dict[int, list[int]] = field(default_factory=dict)
     registration: int | None = field(default=None, compare=False)
@@ -588,6 +611,12 @@ class OrganState:
                     **({"swell_id": item.swell_id} if item.swell_id else {}),
                     **({"manual_rank": item.manual_rank}
                        if item.manual_rank else {}),
+                    **{key: getattr(item, key) for key in
+                       ("key_low", "key_high")
+                       if getattr(item, key) is not None},
+                    **{key: True for key in
+                       ("short_octave", "no_cis", "inverted")
+                       if getattr(item, key)},
                     **({"registrations": {
                         str(number): list(ids)
                         for number, ids in sorted(item.registrations.items())}}
@@ -864,6 +893,7 @@ class OrganState:
                                      MAX_ORGAN_KEYBOARDS)
                         else None
                     ),
+                    **_read_key_options(item),
                     **{key: item[key] for key, values in _POSITION_VALUES
                        if isinstance(item.get(key), str) and item[key] in values},
                 )
