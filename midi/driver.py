@@ -34,6 +34,7 @@ from midi.exceptions import (
     MissingDeviceError,
 )
 from midi.note_holds import NoteHoldTracker
+from midi import accompaniment as accompaniment_ops
 from midi.router import MidiRouter
 from midi.traffic import log_rx, log_tx
 from midi.zones import InputZone
@@ -118,6 +119,8 @@ class MidiDriver:
         # The same for a keyboard's own keys (couplers.direct_notes).
         self._direct_note_listeners: tuple[Callable[[int, int, bool], None], ...] = ()
         self._direct_held: set[tuple[int, int]] = set()
+        self._accompanist: Callable[..., Any] | None = None
+        self._accompanist_channel: int | None = None
         self._stop_event = threading.Event()
         self._worker: threading.Thread | None = None
         self.connection_errors: dict[str, DeviceConnectionError] = {}
@@ -383,9 +386,12 @@ class MidiDriver:
             gone = () if channel in targeted else (channel,)
             stopped = sostenuto_ops.release_holds(self, gone)
             stopped += self._note_holds.drop_device(device_id, gone)
+            accompaniment = accompaniment_ops.drop(self)
             self._collect_unison()
             self.connection_errors.pop(device_id, None)
             self._save_configuration()
+        for message in accompaniment:
+            self._send_keyboard_message(message)
         # Keys held on the device would otherwise sound for ever.
         for output_channel, note in stopped:
             self._send_keyboard_message(
@@ -486,6 +492,21 @@ class MidiDriver:
     ) -> None:
         return coupler_ops.set_keyboard_couplers(self, routes)
 
+    def set_accompanist(self, channel: int | None, accompanist) -> None:
+        """Add keys to those of keyboard ``channel`` (1..16): ``accompanist(note,
+        on)`` is asked after each of them (the note before the transposer;
+        ``(None, False)``: they are all gone) and returns the whole set of
+        (channel, note) to hold, or None to leave it. Runs on the input thread
+        under the driver lock. ``(None, None)`` releases everything."""
+        with self._lock:
+            messages = accompaniment_ops.apply(self, (), 0)
+            self._accompanist_channel = channel
+            self._accompanist = accompanist
+            self._collect_unison()
+        for message in messages:
+            self._send_keyboard_message(message)
+        self._flush_unison()
+
     def set_input_zones(self, zones: Iterable[InputZone]) -> None:
         return coupler_ops.set_input_zones(self, zones)
 
@@ -534,6 +555,7 @@ class MidiDriver:
         worker.join()
         with self._lock:
             self._worker = None
+            accompaniment = accompaniment_ops.drop(self)
             self._note_holds.clear()
             self._collect_unison()
             virtual_input = self._virtual_input
@@ -541,6 +563,8 @@ class MidiDriver:
             self._virtual_input_available = False
             self._virtual_output_available = False
             devices = tuple(self._devices.values())
+        for message in accompaniment:
+            self._send_keyboard_message(message)
         with self._virtual_output_lock:
             virtual_output = self._virtual_output
             self._virtual_output = None

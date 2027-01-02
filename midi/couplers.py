@@ -11,7 +11,7 @@ from midi.constants import (
     STATUS_COMMAND_MASK,
 )
 from midi.device import MidiDevice
-from midi import sostenuto
+from midi import accompaniment, sostenuto
 from midi.zones import InputZone, targets as zone_targets
 
 
@@ -154,7 +154,7 @@ def _key_notes(
     driver: Any, key: tuple[str, int, int]
 ) -> list[tuple[int, int]]:
     device_id, physical_channel, note = key
-    if device_id == sostenuto.HELD:  # already a keyboard note
+    if device_id in (sostenuto.HELD, accompaniment.KEY):  # keyboard notes
         return [(physical_channel, note)]
     zones = driver._input_zones.get(device_id)
     if zones is not None:
@@ -295,6 +295,12 @@ def couple_message(driver: Any, device_id: str, message: list[int]) -> list[list
         else:  # Note Off for a key we never saw pressed
             stopped = _held_outputs(driver, key)
         messages.extend(_note_message(o, command, velocity) for o in stopped)
+    if driver._accompanist is not None:
+        on = command == NOTE_ON and velocity > 0
+        for channel, source in _key_notes(driver, key):
+            if channel == driver._accompanist_channel:
+                messages.extend(
+                    accompaniment.follow(driver, source, on, velocity if on else 0))
     if driver._edge_couplers:  # another key may now be the lowest / highest
         messages.extend(retarget_held_notes(driver))
     driver._collect_unison()
