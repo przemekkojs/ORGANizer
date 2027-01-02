@@ -90,6 +90,7 @@ class VoiceManager:
         if keyboard.voice_ids is not None and voice_id in keyboard.voice_ids:
             def detach() -> None:
                 keyboard.voice_ids.remove(voice_id)
+                keyboard.voice_ranges.pop(voice_id, None)
                 self._remove_unreferenced_voices([voice_id])
 
             self._ctx.host._cancelers.transition(detach)
@@ -100,6 +101,7 @@ class VoiceManager:
 
         def detach() -> None:
             keyboard.voice_ids = None
+            keyboard.voice_ranges.clear()
             self._remove_unreferenced_voices(removed)
 
         self._ctx.host._cancelers.transition(detach)

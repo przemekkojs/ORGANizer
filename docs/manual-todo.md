@@ -2,7 +2,7 @@
 
 Lista rzeczy do ujęcia w `docs/manual/`, gdy właściciel poprosi o aktualizację dokumentacji.
 
-- Dzielona klawiatura (bas/dyszkant, A/B/D przy głosach) działa tylko we wbudowanym silniku, nie z Hauptwerkiem.
+- Dzielona klawiatura (bas/dyszkant, A/B/D przy głosach) działa tylko we wbudowanym silniku, nie z Hauptwerkiem. Keyboards: „Split keyboard”, „Discant starts at” (lista lub skan pierwszego klawisza, w zakresie klawiatury; domyślnie cis1). Registers: A/B/D przy głosie (na niedzielonej klawiaturze wyszarzone, pokazuje A, wybór zostaje). Liczy się nuta po couplerach; szumy i stałe głosy bez zmian.
 - Engine: przycisk „Auto volume” (5 s głośnego akordu na wszystkich głosach, ustawia głośność główną; można przerwać; tylko wbudowany silnik, puszcza trzymane klawisze) oraz wykres widma: Dry i Reverb z legendą.
 - Opcje klawiatur (karta w zakładce Keyboards): zakres (listy i skan dwóch klawiszy), krótka oktawa C/E, Bez Cis, inwerter (wymaga zakresu, wyklucza dwie poprzednie). Działają na klawisze klawiatury przed couplerami, także z Hauptwerkiem.
 - Pozycja "Positiv" (Rückpositiv) na liście Depth: pozostałe dwie listy nieaktywne (Center, Bottom), dla manuałów i pedału.

@@ -18,10 +18,12 @@ from PySide6.QtWidgets import (
 
 from midi.constants import NOTE_ON, STATUS_CHANNEL_MASK, STATUS_COMMAND_MASK
 from midi.device import MidiDeviceInfo
+from midi.keyboard_options import KeyOptions, map_key
 from organizer.ui import aux_labels
 from organizer.ui.render_scope import Panel
 from sound.spatial import DEPTHS, HEIGHTS, LEFT_RIGHT
 from organizer.models import effective_inputs, is_assigned
+from organizer.models.organ_objects import DEFAULT_SPLIT_KEY, clamp_split_key
 from organizer.ui.dialogs.messages import ask_text, confirm
 from organizer.models import (
     manual_order,
@@ -144,6 +146,7 @@ class KeyboardsPanel:
             layout.addLayout(row)
             layout.addLayout(self._position_row(keyboard))
             layout.addLayout(self._key_options_row(keyboard))
+            layout.addLayout(self._split_row(keyboard))
             device_combo.currentIndexChanged.connect(
                 lambda _index, item=keyboard, combo=device_combo:
                     self._change_keyboard_device(item, combo.selected_device_id)
@@ -276,6 +279,85 @@ class KeyboardsPanel:
             self.midi_service.sync_couplers()
         # Other options, and cards sharing the channel, may have changed.
         self._refresh(Panel.KEYBOARDS)
+
+    def _split_row(self, keyboard: OrganKeyboard) -> QHBoxLayout:
+        """Bass and discant parts of one keyboard (built-in engine)."""
+        row = QHBoxLayout()
+        box = QCheckBox("Split keyboard")
+        box.setObjectName("keyboard-split")
+        box.setChecked(keyboard.split_enabled)
+        box.toggled.connect(
+            lambda on, item=keyboard: self._change_split(item, enabled=on))
+        row.addWidget(box)
+        combo = SafeComboBox()
+        combo.setObjectName("keyboard-split-key")
+        low, high = keyboard.key_low, keyboard.key_high
+        for note in range(0 if low is None else low,
+                          (127 if high is None else high) + 1):
+            combo.addItem(_key_name(note), note)
+        key = keyboard.split_key
+        if key is None:
+            key = clamp_split_key(DEFAULT_SPLIT_KEY, low, high)
+        combo.setCurrentIndex(combo.findData(key))
+        combo.setEnabled(keyboard.split_enabled)
+        combo.currentIndexChanged.connect(
+            lambda _index, item=keyboard, source=combo:
+                self._change_split(item, key=source.currentData()))
+        row.addWidget(QLabel("Discant starts at"))
+        row.addWidget(combo, 1)
+        scan = QPushButton("Scan split key")
+        scan.setObjectName("keyboard-split-scan")
+        scan.setEnabled(keyboard.split_enabled)
+        scan.clicked.connect(
+            lambda _checked=False, item=keyboard: self._scan_split_key(item))
+        row.addWidget(scan)
+        row.addStretch(1)
+        return row
+
+    def _change_split(self, keyboard: OrganKeyboard, **changes) -> None:
+        self._perform(lambda: self.organ_service.set_keyboard_split(
+            keyboard.object_id, **changes))
+        # Registers enables its A/B/D pickers with the split.
+        self._refresh(Panel.KEYBOARDS, Panel.VOICES)
+
+    def _scan_split_key(self, keyboard: OrganKeyboard) -> None:
+        """The first key pressed becomes the split key."""
+        midi = self.midi_service
+        if midi.scanning or not midi.scan_for_note():
+            return
+
+        def finish() -> None:
+            midi.scan_result.disconnect(result)
+            midi.scan_state_changed.disconnect(state_changed)
+
+        def result(kind, info, message) -> None:
+            if kind != "note scan" or message[0] & STATUS_COMMAND_MASK != NOTE_ON:
+                return
+            finish()
+            if keyboard not in self.organ_service.state.keyboards:
+                return
+            note = self._arriving_key(keyboard, info.device_id, message)
+            if note is not None:
+                # The split works on the note the keyboard's options produce.
+                note = map_key(KeyOptions(
+                    keyboard.key_low, keyboard.key_high, keyboard.short_octave,
+                    keyboard.no_cis, keyboard.inverted), note)
+            if note is None:
+                self.statusBar().showMessage(
+                    f"{keyboard.name}: that key is outside the keyboard", 5000)
+                return
+            self._change_split(keyboard, key=note)
+            self.statusBar().showMessage(
+                f"{keyboard.name}: discant from {_key_name(note)}", 5000)
+
+        def state_changed(active: bool, kind: str) -> None:
+            if kind == "note scan" and not active:
+                finish()
+                self.statusBar().showMessage("Split key scan cancelled", 5000)
+
+        midi.scan_result.connect(result)
+        midi.scan_state_changed.connect(state_changed)
+        self.statusBar().showMessage("Press the first discant key...")
 
     def _scan_key_range(self, keyboard: OrganKeyboard) -> None:
         """Two presses, in any order, become the lowest and highest key."""

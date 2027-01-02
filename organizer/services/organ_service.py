@@ -281,6 +281,15 @@ class OrganService:
         """Compass, short octave, no C# and inverted keys of a keyboard."""
         return self._keyboards.set_keyboard_options(object_id, **changes)
 
+    def set_keyboard_split(self, object_id: str, *, enabled: bool | None = None,
+                           key: int | None = None) -> None:
+        return self._keyboards.set_keyboard_split(
+            object_id, enabled=enabled, key=key)
+
+    def set_voice_range(self, keyboard_id: str, voice_id: int, value: str) -> None:
+        """``"all"``, ``"bass"`` or ``"discant"`` on a split keyboard."""
+        return self._keyboards.set_voice_range(keyboard_id, voice_id, value)
+
     def set_manual_rank(self, keyboard_id: str, rank: int) -> None:
         return self._keyboards.set_manual_rank(keyboard_id, rank)
 
