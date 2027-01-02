@@ -84,7 +84,9 @@ def test_couplers_apply_to_the_accompaniment(rig):
     organ, midi, (solo, chords, bass), calls = _organ(rig)
     keyboards = {k.channel: k.object_id for k in organ.state.keyboards}
     # Chords is coupled down to the pedal.
-    organ.set_coupler(keyboards[bass], keyboards[chords], 0, True)
+    coupler = next(c for c in organ.state.couplers if c.key[:3] == (
+        keyboards[bass], keyboards[chords], 0))
+    coupler.enabled = True
     midi.sync_couplers_and_wait()
     assert (bass, 67, True) in play(midi, "Keys", PRESS(72))
     assert calls == [(72, True)]
