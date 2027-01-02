@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from midi.constants import (
@@ -11,6 +11,7 @@ from midi.constants import (
     STATUS_COMMAND_MASK,
 )
 from midi.device import MidiDevice
+from midi.keyboard_options import KeyOptions, map_key
 from midi import sostenuto
 from midi.zones import InputZone, targets as zone_targets
 
@@ -118,6 +119,23 @@ def set_transpose(driver: Any, semitones: int) -> None:
     driver._flush_unison()
 
 
+def set_key_options(driver: Any, options: Mapping[int, KeyOptions]) -> None:
+    """Replace the keyboard options (logical channel -> ``KeyOptions``, the
+    full set); held keys move."""
+    wanted = {c: o for c, o in options.items() if o != KeyOptions()}
+    with driver._lock:
+        for channel in wanted:
+            driver._validate_channel(channel)
+        if driver._key_options == wanted:
+            return
+        driver._key_options = wanted
+        pending = retarget_held_notes(driver)
+        driver._collect_unison()
+    for message in pending:
+        driver._send_keyboard_message(message)
+    driver._flush_unison()
+
+
 def _coupling(driver: Any) -> bool:
     return (
         driver._channel_couplers is not None
@@ -156,6 +174,27 @@ def _key_notes(
     device_id, physical_channel, note = key
     if device_id == sostenuto.HELD:  # already a keyboard note
         return [(physical_channel, note)]
+    return _apply_key_options(driver, _arriving_notes(driver, key))
+
+
+def _apply_key_options(
+    driver: Any, notes: list[tuple[int, int]]
+) -> list[tuple[int, int]]:
+    result: list[tuple[int, int]] = []
+    for channel, note in notes:
+        options = driver._key_options.get(channel)
+        if options is not None:
+            note = map_key(options, note)
+        if note is not None:
+            result.append((channel, note))
+    return result
+
+
+def _arriving_notes(
+    driver: Any, key: tuple[str, int, int]
+) -> list[tuple[int, int]]:
+    """The (keyboard channel, note) pairs a device key arrives on."""
+    device_id, physical_channel, note = key
     zones = driver._input_zones.get(device_id)
     if zones is not None:
         return zone_targets(zones, device_id, [NOTE_ON | physical_channel, note, 0])
@@ -181,10 +220,46 @@ def _held_outputs(driver: Any, key: tuple[str, int, int]) -> list[tuple[int, int
             for output, source, shift in _channel_routes(driver)
             if source == channel
         ]
-        if routes:
-            outputs.extend(driver._channel_coupler_outputs(channel, note, routes))
+        own = (driver._channel_coupler_outputs(channel, note, routes)
+               if routes else [])
+        extreme = _own_edge(driver, key, channel, note)
+        if extreme is not None:  # "I B" / "I M" narrow the keyboard's own playing
+            own = [o for o in own if o != (channel, note)]
+            if extreme:
+                own.append((channel, note))
+        outputs.extend(own)
         outputs.extend(_edge_outputs(driver, key, channel, note))
     return list(dict.fromkeys(outputs))
+
+
+def _held_on(
+    driver: Any, key: tuple[str, int, int], channel: int
+) -> list[int]:
+    """The notes held on ``channel`` (``key`` counts even before it is
+    recorded)."""
+    return [
+        note
+        for other in {key, *driver._note_holds.held_keys()}
+        for other_channel, note in _source_notes(driver, other)
+        if other_channel == channel
+    ]
+
+
+def _is_edge(note: int, held: list[int], mode: str) -> bool:
+    return note == (min(held) if mode == "bass" else max(held))
+
+
+def _own_edge(
+    driver: Any, key: tuple[str, int, int], channel: int, note: int
+) -> bool | None:
+    """With a bass / melody coupler of ``channel`` onto itself: whether ``note``
+    is a key it lets through. None without one."""
+    modes = [mode for output, source, _, mode in driver._edge_couplers
+             if output == source == channel]
+    if not modes:
+        return None
+    held = _held_on(driver, key, channel)
+    return any(_is_edge(note, held, mode) for mode in modes)
 
 
 def _edge_outputs(
@@ -192,19 +267,14 @@ def _edge_outputs(
 ) -> list[tuple[int, int]]:
     """Bass / melody outputs of ``note`` when it is the lowest / highest key
     held on ``channel`` (``key`` counts even before it is recorded)."""
-    routes = [r for r in driver._edge_couplers if r[1] == channel]
+    routes = [r for r in driver._edge_couplers if r[1] == channel != r[0]]
     if not routes:
         return []
-    held = [
-        other_note
-        for other in {key, *driver._note_holds.held_keys()}
-        for other_channel, other_note in _source_notes(driver, other)
-        if other_channel == channel
-    ]
+    held = _held_on(driver, key, channel)
     return [
         (output, note + shift)
         for output, _, shift, mode in routes
-        if note == (min(held) if mode == "bass" else max(held))
+        if _is_edge(note, held, mode)
         and MIN_MIDI_NOTE <= note + shift <= MAX_MIDI_NOTE
     ]
 
@@ -222,10 +292,14 @@ def unison_notes(driver: Any) -> set[tuple[int, int]]:
 
 def direct_notes(driver: Any) -> set[tuple[int, int]]:
     """The (keyboard channel, note) pairs held keys play on their own keyboard,
-    couplers left out. The caller holds the lock."""
+    couplers left out, "I B" / "I M" too. The caller holds the lock."""
+    narrowed = {source for output, source, _, _ in driver._edge_couplers
+                if output == source}
     notes: set[tuple[int, int]] = set()
     for key, press in driver._note_holds.presses():
-        notes.update(set(_source_notes(driver, key)).intersection(press.outputs))
+        notes.update(
+            (channel, note) for channel, note in _source_notes(driver, key)
+            if channel in narrowed or (channel, note) in press.outputs)
     return {n for n in notes if n[0] not in RESERVED_LOGICAL_CHANNELS}
 
 
@@ -237,11 +311,17 @@ def _unison_targets(
         if not _coupling(driver):
             targets.add((channel, note))
             continue
-        targets.update(
+        unison = {
             (output, note)
             for output, source, shift in _channel_routes(driver)
             if source == channel and shift == 0
-        )
+        }
+        extreme = _own_edge(driver, key, channel, note)
+        if extreme is not None:
+            unison.discard((channel, note))
+            if extreme:
+                unison.add((channel, note))
+        targets.update(unison)
         targets.update(
             output for output in _edge_outputs(driver, key, channel, note)
             if output[1] == note

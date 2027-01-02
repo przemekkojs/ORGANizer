@@ -247,8 +247,12 @@ class OrganService:
     def set_tuning(self, a4: float, temperament: str) -> None:
         return self._sound_options.set_tuning(a4, temperament)
 
-    def set_reverb(self, reverb_id: str, dry: int, room: int) -> None:
-        return self._sound_options.set_reverb(reverb_id, dry, room)
+    def set_reverb(self, reverb_id: str, dry: int, room: int,
+                   width: int | None = None) -> None:
+        return self._sound_options.set_reverb(reverb_id, dry, room, width)
+
+    def set_floating_enabled(self, enabled: bool) -> None:
+        return self._sound_options.set_floating_enabled(enabled)
 
     def console_keyboard_order(self) -> list[str]:
         return self._keyboards.console_keyboard_order()
@@ -259,6 +263,10 @@ class OrganService:
     def remove_keyboard(self, object_id: str) -> None:
         return self._keyboards.remove_keyboard(object_id)
 
+    def set_swell_shape(self, object_id: str, *, depth_db: float | None = None,
+                        shape: str | None = None) -> None:
+        return self._controllers.set_swell_shape(object_id, depth_db=depth_db, shape=shape)
+
     def set_keyboard_swell(self, object_id: str, swell_id: str | None) -> None:
         return self._keyboards.set_keyboard_swell(object_id, swell_id)
 
@@ -267,6 +275,10 @@ class OrganService:
 
     def set_keyboard_position(self, object_id: str, axis: str, value: str) -> None:
         return self._keyboards.set_keyboard_position(object_id, axis, value)
+
+    def set_keyboard_options(self, object_id: str, **changes) -> None:
+        """Compass, short octave, no C# and inverted keys of a keyboard."""
+        return self._keyboards.set_keyboard_options(object_id, **changes)
 
     def set_manual_rank(self, keyboard_id: str, rank: int) -> None:
         return self._keyboards.set_manual_rank(keyboard_id, rank)

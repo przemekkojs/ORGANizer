@@ -8,7 +8,10 @@ def coupler_label(
     mode: str = "all",
 ) -> str:
     if mode != "all":
-        return f"{source.name}/{destination.name} {'B' if mode == 'bass' else 'M'}"
+        letter = "B" if mode == "bass" else "M"
+        if source.object_id == destination.object_id:
+            return f"{source.name} {letter}"
+        return f"{source.name}/{destination.name} {letter}"
     if source.object_id == destination.object_id:
         if octave_shift == -12:
             return f"{source.name}-Sub"

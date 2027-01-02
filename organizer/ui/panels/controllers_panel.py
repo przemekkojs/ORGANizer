@@ -30,7 +30,15 @@ from organizer.ui.dialogs.add_controller_dialog import AddControllerDialog
 from organizer.ui.dialogs.confirm_delete_dialog import confirm_delete
 from organizer.ui.widgets.device_combo import DeviceComboBox
 from organizer.ui.widgets.crescendo_matrix import CrescendoMatrix
-from organizer.ui.widgets.safe_inputs import SafeSpinBox
+from organizer.ui.widgets.safe_inputs import SafeComboBox, SafeSlider, SafeSpinBox
+from organizer.ui.widgets.swell_curve_view import SwellCurveView
+from sound.expression import MAX_SWELL_DEPTH_DB
+
+
+_SWELL_SHAPE_LABELS = (
+    ("quadratic", "Quadratic"), ("linear", "Linear"), ("sqrt", "Square root"),
+    ("log", "Logarithmic"), ("scurve", "S-curve"),
+)
 
 
 class ControllersPanel:
@@ -108,7 +116,18 @@ class ControllersPanel:
         with_slider: bool,
     ) -> QGroupBox:
         card = QGroupBox(controller.name)
-        layout = QVBoxLayout(card)
+        curve = None
+        if kind == "Swell":
+            # Settings in two thirds of the card, the curve in the rest.
+            columns = QHBoxLayout(card)
+            layout = QVBoxLayout()
+            columns.addLayout(layout, 2)
+            curve = SwellCurveView()
+            curve.set_curve(controller.swell_depth_db, controller.swell_shape)
+            curve.set_value(controller.value if controller.value_received else None)
+            columns.addWidget(curve, 1)
+        else:
+            layout = QVBoxLayout(card)
         heading = QHBoxLayout()
         heading.addWidget(
             QLabel(self._endpoint_status_text(controller.device_id))
@@ -225,6 +244,11 @@ class ControllersPanel:
             range_row.addWidget(self._cc_limit(kind, controller, "cc_max", "CC max"))
             layout.addLayout(range_row)
             self._controller_views[controller.object_id] = (slider, value_label)
+            if curve is not None:
+                slider.curve_view = curve  # follows the pedal with the slider
+
+        if curve is not None:
+            layout.addLayout(self._swell_shape_row(controller, curve))
 
         if isinstance(controller, GeneralSwellObject):
             assigned = set(controller.swell_ids)
@@ -237,6 +261,46 @@ class ControllersPanel:
                 )
                 layout.addWidget(checkbox)
         return card
+
+    def _swell_shape_row(
+        self, swell: ControllerObject, curve: SwellCurveView
+    ) -> QHBoxLayout:
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Depth"))
+        depth = SafeSlider(Qt.Orientation.Horizontal)
+        depth.setObjectName("swell-depth")
+        depth.setRange(0, int(MAX_SWELL_DEPTH_DB))
+        depth.setValue(round(swell.swell_depth_db))
+        label = QLabel(f"-{depth.value()} dB")
+        shape = SafeComboBox()
+        shape.setObjectName("swell-shape")
+        for key, text in _SWELL_SHAPE_LABELS:
+            shape.addItem(text, key)
+        shape.setCurrentIndex(shape.findData(swell.swell_shape))
+        depth.valueChanged.connect(
+            lambda value, item=swell:
+                self._set_swell_shape(item, curve, label, depth_db=value)
+        )
+        shape.currentIndexChanged.connect(
+            lambda _index, item=swell:
+                self._set_swell_shape(item, curve, label, shape=shape.currentData())
+        )
+        row.addWidget(depth, 1)
+        row.addWidget(label)
+        row.addWidget(QLabel("Curve"))
+        row.addWidget(shape)
+        return row
+
+    def _set_swell_shape(
+        self, swell: ControllerObject, curve: SwellCurveView, label: QLabel, **changes
+    ) -> None:
+        if not self._perform(
+            lambda: self.organ_service.set_swell_shape(swell.object_id, **changes)
+        ):
+            return
+        label.setText(f"-{round(swell.swell_depth_db)} dB")
+        curve.set_curve(swell.swell_depth_db, swell.swell_shape)
+        self.sound_service.sync_modulation()
 
     def _cc_limit(
         self, kind: str, controller: ControllerObject, attribute: str, text: str
@@ -493,6 +557,9 @@ class ControllersPanel:
             label.setText(
                 self._controller_value_text(self._controller_kind(item), item)
             )
+            curve = getattr(slider, "curve_view", None)
+            if curve is not None:
+                curve.set_value(item.value if item.value_received else None)
         self.sound_service.sync_modulation()  # swells drive the engine
         self._schedule_console_refresh()
 

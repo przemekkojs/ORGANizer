@@ -120,6 +120,7 @@ class SoundEngineCore:
         self._reverb_cache: tuple[tuple[str, int, str], object] | None = None
         self._reverb_loaded: tuple[str, int, str] | None = None  # in the engine now
         self._mix_sent = (1.0, 0.0)  # the engine's default
+        self._width_sent = 1.0  # the engine's default
         self._mixer = self._new_mixer()
         self._voices: dict[int, Voice] = {}
         self._keyboards: dict[str, tuple[int, tuple[int, ...]]] = {}
@@ -482,6 +483,10 @@ class SoundEngineCore:
         if mix != self._mix_sent:
             mixer.set_mix(*mix)
             self._mix_sent = mix
+        width = max(0, min(200, reverb.width)) / 100.0
+        if width != self._width_sent:
+            mixer.set_reverb_width(width)
+            self._width_sent = width
 
     def _modulation_changed(self, msg: ModulationChanged) -> None:
         old = self._modulation
@@ -751,7 +756,9 @@ class SoundEngineCore:
     def _apply_modulation(self, entry: KeyboardModulation) -> None:
         self._mixer.set_modulation(entry.keyboard_id, entry.swell, entry.tremolo,
                                    tremolo_rate_hz=entry.tremolo_rate_hz,
-                                   tremolo_depth_cents=entry.tremolo_depth_cents)
+                                   tremolo_depth_cents=entry.tremolo_depth_cents,
+                                   swell_depth_db=entry.swell_depth_db,
+                                   swell_shape=entry.swell_shape)
 
     def _drop_voice_sound(self, voice_id: int) -> None:
         """Stop the voice's keys and free its sources."""

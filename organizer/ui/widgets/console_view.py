@@ -217,6 +217,7 @@ class ConsoleView(QWidget):
             len(state.general_swells),
             len(state.crescendo_stages),
             self._window.second_console is not None,
+            state.floating_enabled,
             # The section's switches: which exist and which can be heard.
             tuple(
                 (key, organ.aux_available(key)) for key in sorted(state.aux)
@@ -274,7 +275,8 @@ class ConsoleView(QWidget):
             self._console_coupler_blocks = []
         # The Floating Division is the main window's alone.
         floating_height = 0
-        if not self._side and aux_labels.shown() and state.keyboards:
+        if (not self._side and state.floating_enabled and aux_labels.shown()
+                and state.keyboards):
             floating, caption_height = self._console_build_floating(generals)
             root.addWidget(floating, 0)
             floating_height = PANEL_EXTRA_HEIGHT + caption_height + GAP * 4
@@ -703,7 +705,13 @@ class ConsoleView(QWidget):
         couples.append(self._console_aux_tile(
             couple_key(ALL_KEYBOARDS), aux_labels.ALL_LABEL,
             "console-couple-all", len(generals), "coupler"))
-        add_block(couples, [len(couples)])
+        edges = [
+            self._console_aux_tile(
+                key, label, f"console-floating-{label.lower()}", len(generals),
+                "coupler")
+            for key, label in aux_labels.EDGE_SWITCHES
+        ]
+        add_block(couples + edges, [len(couples), len(edges)])
         return panel, caption.sizeHint().height() + GAP
 
     def _console_canceler_row(

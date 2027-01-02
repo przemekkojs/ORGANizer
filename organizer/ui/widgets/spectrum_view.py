@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QPainter, QPen, QPolygonF
+from PySide6.QtGui import QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from organizer.ui.theming.manager import current_theme_manager
@@ -13,6 +13,27 @@ from sound.treble import BAND_HIGH_HZ, BAND_LOW_HZ, FLOOR_DB, band_frequencies, 
 _MARKS = ((100.0, "100"), (1000.0, "1k"), (10000.0, "10k"))
 _GRID_DB = (0, -30, -60)
 _CURVE_ZERO_DB = -15.0      # where the filter's 0 dB is drawn on the level scale
+_FILL_ALPHA = 70
+_LINES = (("dry", "accent", "Dry"), ("wet", "success", "Reverb"))
+
+
+def smooth_path(points, top: float, bottom: float) -> QPainterPath:
+    """A Catmull-Rom curve through ``points`` as cubics, kept between ``top``
+    and ``bottom`` (the control points are clamped, so the curve cannot leave)."""
+    path = QPainterPath()
+    if not points:
+        return path
+    path.moveTo(points[0])
+    last = len(points) - 1
+    for i in range(last):
+        p0, p1 = points[max(i - 1, 0)], points[i]
+        p2, p3 = points[i + 1], points[min(i + 2, last)]
+        c1 = p1 + (p2 - p0) / 6
+        c2 = p2 - (p3 - p1) / 6
+        c1.setY(min(bottom, max(top, c1.y())))
+        c2.setY(min(bottom, max(top, c2.y())))
+        path.cubicTo(c1, c2, p2)
+    return path
 
 
 class SpectrumView(QWidget):
@@ -75,12 +96,31 @@ class SpectrumView(QWidget):
             painter.drawText(QPointF(x_of(freq) - 10, area.bottom() - 3), label)
 
         frequencies = band_frequencies()
-        for name, role in (("wet", "info"), ("dry", "accent")):
-            if name in self._data:
-                painter.setPen(QPen(colors.color(role), 1.5))
-                painter.drawPolyline(QPolygonF(
-                    [QPointF(x_of(f), y_of(db)) for f, db in zip(frequencies, self._data[name])]))
-        painter.setPen(QPen(colors.color("warning"), 2, Qt.PenStyle.DashLine))
-        painter.drawPolyline(QPolygonF(
-            [QPointF(x_of(f), y_of(_CURVE_ZERO_DB + db))
-             for f, db in zip(frequencies, self._curve)]))
+
+        def line(values) -> QPainterPath:
+            return smooth_path([QPointF(x_of(f), y_of(db)) for f, db in zip(frequencies, values)],
+                               plot.top(), plot.bottom())
+
+        for name, role, _label in reversed(_LINES):     # dry on top
+            if name not in self._data:
+                continue
+            outline = line(self._data[name])
+            area_path = QPainterPath(outline)
+            end = outline.currentPosition().x()
+            area_path.lineTo(end, plot.bottom())
+            area_path.lineTo(x_of(frequencies[0]), plot.bottom())
+            area_path.closeSubpath()
+            fill = colors.color(role)
+            fill.setAlpha(_FILL_ALPHA)
+            painter.fillPath(area_path, fill)
+            painter.strokePath(outline, QPen(colors.color(role), 2))
+        painter.strokePath(
+            line([_CURVE_ZERO_DB + db for db in self._curve]),
+            QPen(colors.color("warning"), 2, Qt.PenStyle.DashLine))
+        metrics = painter.fontMetrics()
+        x = plot.right() - 4
+        for name, role, label in reversed(_LINES):
+            x -= metrics.horizontalAdvance(label)
+            painter.setPen(colors.color(role))
+            painter.drawText(QPointF(x, plot.top() + text_height), label)
+            x -= 10

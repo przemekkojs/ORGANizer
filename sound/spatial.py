@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 LEFT_RIGHT = ("left", "center", "right")
 HEIGHTS = ("bottom", "middle", "top")
-DEPTHS = ("near", "middle", "far")
+DEPTHS = ("near", "middle", "far", "positiv")
 
 # Pan scale: -100 (left) .. 100 (right).
 MAX_PAN = 100.0
@@ -22,7 +22,9 @@ _HEIGHT = {"bottom": (0.0, 1.0, -1.5, 0.0),
 # (gain dB, high shelf dB, delay ms, reverb send)
 _DEPTH = {"near": (1.5, 1.5, 0.0, 0.7),
           "middle": (0.0, 0.0, 4.0, 1.0),
-          "far": (-2.5, -4.0, 8.0, 1.5)}
+          "far": (-2.5, -4.0, 8.0, 1.5),
+          # Rückpositiv: in front, low on the gallery rail; ignores height and lr.
+          "positiv": (2.0, 3.0, 0.0, 0.45)}
 PEDAL_GAIN_DB = 4.0
 PEDAL_LOW_DB = 4.0
 PEDAL_SYNTH_GAIN_DB = 3.0  # synth pipes only: recordings keep their own balance
@@ -54,12 +56,15 @@ NEUTRAL_CUES = BusCues(1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
 
 
 def bus_cues(placement: Placement) -> BusCues:
-    h_gain, h_low, h_high, h_delay = _HEIGHT[placement.height]
+    positiv = placement.depth == "positiv"
+    h_gain, h_low, h_high, h_delay = (
+        (0.0, 0.0, 0.0, 0.0) if positiv else _HEIGHT[placement.height])
     d_gain, d_high, d_delay, send = _DEPTH[placement.depth]
     gain_db = h_gain + d_gain + (PEDAL_GAIN_DB if placement.pedal else 0.0)
     low_db = h_low + (PEDAL_LOW_DB if placement.pedal else 0.0)
     return BusCues(10.0 ** (gain_db / 20.0), low_db, h_high + d_high,
-                   h_delay + d_delay, send, _LR_OFFSET[placement.lr])
+                   h_delay + d_delay, send,
+                   0.0 if positiv else _LR_OFFSET[placement.lr])
 
 
 def pipe_pan(note: int, width: int, offset: float) -> float:

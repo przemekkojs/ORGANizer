@@ -127,6 +127,9 @@ class Feed:
     high: int = 127
     shift: int = 0
     direct: bool = False
+    # Only the lowest / highest of the channel's held keys (both: either).
+    bass: bool = False
+    melody: bool = False
 
 
 @dataclass(frozen=True)
@@ -187,10 +190,12 @@ class TuningChanged:
 @dataclass(frozen=True)
 class ReverbChanged:
     """The room (a bank id: ``none``, ``builtin:<size>``, ``library:<id>``) and
-    the dry/room levels, each 0..100."""
+    the dry/room levels, each 0..100, and the stereo width of the room, 0..200
+    percent (100 = as recorded)."""
     reverb_id: str
     dry: int
     room: int
+    width: int = 140
 
 
 @dataclass(frozen=True)
@@ -200,6 +205,8 @@ class KeyboardModulation:
     tremolo: bool  # effective Tremolo.is_enabled
     tremolo_rate_hz: float | None = None  # None = the default rate
     tremolo_depth_cents: float | None = None  # None = the default depth
+    swell_depth_db: float | None = None  # None = the default depth
+    swell_shape: str | None = None  # None = the default shape
 
 
 @dataclass(frozen=True)

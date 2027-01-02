@@ -161,6 +161,11 @@ class EnginePanel:
         self.engine_volume_label.setMinimumWidth(90)
         volume_row.addWidget(self.engine_volume, 1)
         volume_row.addWidget(self.engine_volume_label)
+        self.engine_auto_volume = QPushButton("Auto volume")
+        self.engine_auto_volume.setObjectName("engine-auto-volume")
+        self.engine_auto_volume.setToolTip(
+            "Plays a loud chord for 5 seconds and sets the master volume.")
+        volume_row.addWidget(self.engine_auto_volume)
         form.addRow("Master volume:", volume_row)
 
         self._engine_build_output(form)
@@ -215,6 +220,7 @@ class EnginePanel:
             lambda value: self._engine_apply(max_polyphony=int(value)))
         self.engine_volume.valueChanged.connect(self._engine_volume_changed)
         self.engine_volume.sliderReleased.connect(self._engine_volume_released)
+        self.engine_auto_volume.clicked.connect(self._engine_auto_volume_clicked)
         self.engine_mode.currentIndexChanged.connect(self._engine_mode_changed)
         self.engine_temperament.currentIndexChanged.connect(
             self._engine_temperament_changed)
@@ -229,17 +235,21 @@ class EnginePanel:
             form, "Dry:", "engine-reverb-dry")
         self.engine_reverb_room, self.engine_reverb_room_label = self._engine_level_slider(
             form, "Room:", "engine-reverb-room")
+        self.engine_reverb_width, self.engine_reverb_width_label = self._engine_level_slider(
+            form, "Width:", "engine-reverb-width", 200)
         self._engine_fill_reverb()
         self.engine_reverb.currentIndexChanged.connect(self._engine_reverb_changed)
-        for slider in (self.engine_reverb_dry, self.engine_reverb_room):
+        for slider in (self.engine_reverb_dry, self.engine_reverb_room,
+                       self.engine_reverb_width):
             slider.valueChanged.connect(self._engine_reverb_slider_moved)
             slider.sliderReleased.connect(self._engine_reverb_apply)
 
-    def _engine_level_slider(self, form: QFormLayout, title: str, name: str):
+    def _engine_level_slider(self, form: QFormLayout, title: str, name: str,
+                             maximum: int = 100):
         row = QHBoxLayout()
         slider = QSlider(Qt.Orientation.Horizontal)
         slider.setObjectName(name)
-        slider.setRange(0, 100)
+        slider.setRange(0, maximum)
         label = QLabel("0%")
         label.setObjectName(f"{name}-label")
         label.setMinimumWidth(40)
@@ -317,7 +327,8 @@ class EnginePanel:
         """Sync the room and levels from the profile; a room the bank no
         longer has shows as None (the stored id is kept) with a message."""
         state = self.organ_service.state
-        widgets = (self.engine_reverb, self.engine_reverb_dry, self.engine_reverb_room)
+        widgets = (self.engine_reverb, self.engine_reverb_dry, self.engine_reverb_room,
+                   self.engine_reverb_width)
         for widget in widgets:
             widget.blockSignals(True)
         try:
@@ -330,6 +341,7 @@ class EnginePanel:
             self.engine_reverb.setCurrentIndex(max(index, 0))
             self.engine_reverb_dry.setValue(state.reverb_dry)
             self.engine_reverb_room.setValue(state.reverb_room)
+            self.engine_reverb_width.setValue(state.reverb_width)
         finally:
             for widget in widgets:
                 widget.blockSignals(False)
@@ -441,6 +453,7 @@ class EnginePanel:
         service.error_occurred.connect(self._engine_error)
         service.stats_changed.connect(self._engine_stats_changed)
         service.limiter_changed.connect(self._engine_limiter_changed)
+        service.auto_volume_finished.connect(self._engine_auto_volume_finished)
         service.analysis.connect(self._engine_analysis)
         service.status_changed.connect(self._engine_clear_output)
         self._engine_watch()        # the tab may have been shown already
@@ -673,10 +686,34 @@ class EnginePanel:
         self.engine_volume_label.setText(
             "Mute" if position <= _VOLUME_MUTE else f"{position / 2:.1f} dB")
 
+    def _engine_auto_volume_clicked(self) -> None:
+        service = self.sound_service
+        if service.measuring_volume:
+            service.cancel_auto_volume()
+            return
+        self._engine_flush()
+        if service.start_auto_volume():
+            self.engine_auto_volume.setText("Stop measuring")
+        else:
+            self.statusBar().showMessage(
+                "Auto volume needs the built-in sound engine to be running", 5000)
+
+    def _engine_auto_volume_finished(self, master) -> None:
+        self.engine_auto_volume.setText("Auto volume")
+        self.engine_volume.blockSignals(True)
+        self.engine_volume.setValue(
+            _volume_position(self.sound_service.settings.master_volume))
+        self.engine_volume.blockSignals(False)
+        self._engine_volume_label_update()
+        self.statusBar().showMessage(
+            "Auto volume: master unchanged" if master is None
+            else f"Auto volume: master set to {self.engine_volume_label.text()}", 5000)
+
     # ---- reverb ------------------------------------------------------------
     def _engine_reverb_labels(self) -> None:
         self.engine_reverb_dry_label.setText(f"{self.engine_reverb_dry.value()}%")
         self.engine_reverb_room_label.setText(f"{self.engine_reverb_room.value()}%")
+        self.engine_reverb_width_label.setText(f"{self.engine_reverb_width.value()}%")
 
     def _engine_reverb_changed(self, _index: int) -> None:
         self._engine_reverb_apply()
@@ -684,13 +721,15 @@ class EnginePanel:
     def _engine_reverb_slider_moved(self, _value: int) -> None:
         self._engine_reverb_labels()
         if not (self.engine_reverb_dry.isSliderDown()
-                or self.engine_reverb_room.isSliderDown()):  # drag applies on release
+                or self.engine_reverb_room.isSliderDown()
+                or self.engine_reverb_width.isSliderDown()):  # drag applies on release
             self._engine_reverb_apply()
 
     def _engine_reverb_apply(self) -> None:
         reverb_id = self.engine_reverb.currentData() or "none"
         dry, room = self.engine_reverb_dry.value(), self.engine_reverb_room.value()
-        self._perform(lambda: self.organ_service.set_reverb(reverb_id, dry, room))
+        width = self.engine_reverb_width.value()
+        self._perform(lambda: self.organ_service.set_reverb(reverb_id, dry, room, width))
         self.sound_service.sync_reverb()
 
     # ---- widget -> profile -----------------------------------------------
