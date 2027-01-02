@@ -25,6 +25,7 @@ from organizer.models import (
     is_assigned,
     midi_control_id,
 )
+from organizer.services.accompaniment import Accompaniment
 from organizer.services.midi_components.assignments import (
     HOST,
     AssignmentFeedback,
@@ -136,6 +137,7 @@ class MidiService(QObject):
             clock=lambda: self._feedback._clock(),
         )
         self._feedback.switch_pressed = self._switch_output.pressed
+        self.accompaniment = Accompaniment(organ_service, self)
         self._output = OrganOutput(
             self._ctx,
             send_cc=lambda device_id, cc, value: self._send_cc(
@@ -696,6 +698,7 @@ class MidiService(QObject):
             self.control_state_changed.emit(control_id, 0, False)
 
     def _reset_note_inputs(self) -> None:
+        self.accompaniment.reset()
         self._release_sostenuto()
         self.note_inputs_reset.emit()
 
@@ -708,6 +711,7 @@ class MidiService(QObject):
                 adapter.panic_registers_off()
             except Exception:
                 logger.exception("Panic (registers) could not reach the engine")
+        self.accompaniment.reset()
         self._release_sostenuto()  # before the model forgets who held
         self.organ_service.panic_reset_registers()
         state = self.organ_service.state

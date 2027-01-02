@@ -69,6 +69,8 @@ class OrganOutput:
             for item in state.keyboards
             if any(i.device_id in registered_ids for i in effective_inputs(item))
         }
+        # The harmonizer plays these even where no device does.
+        playable |= {state.harmonizer.chords, state.harmonizer.bass} & set(keyboards)
         # (output channel, input channel, semitones)
         keyboard_couplers: list[tuple] = []
         legacy_routes: set[tuple[str, str, int]] = set()

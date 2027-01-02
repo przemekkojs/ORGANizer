@@ -6,6 +6,7 @@ from typing import Any
 
 from midi.config import ConfigStore
 from midi.device import MidiDeviceInfo
+from organizer.models.harmonizer_settings import read_harmonizer
 from organizer.models import (
     piston_id,
     piston_name,
@@ -669,6 +670,14 @@ class OrganService:
 
     def remove_voice_fit(self, voice_id: int) -> None:
         return self._voices.remove_voice_fit(voice_id)
+
+    def set_harmonizer(self, **changes) -> None:
+        """Model only; the write is deferred (combo edits)."""
+        settings = read_harmonizer({**self.state.harmonizer.to_dict(), **changes})
+        if settings == self.state.harmonizer:
+            return
+        self.state.harmonizer = settings
+        self.save_profile_deferred()
 
     def set_voice_width(self, voice_id: int, width: int) -> None:
         return self._voices.set_voice_width(voice_id, width)

@@ -1,6 +1,7 @@
 import logging
 import json
 import uuid
+from organizer.models.harmonizer_settings import HarmonizerSettings, read_harmonizer
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -461,6 +462,7 @@ class OrganState:
     generals: list[RegisterGeneral] = field(default_factory=list)
     midi_assignments: dict[str, MidiControlAssignment] = field(default_factory=dict)
     console_keyboard_order: list[str] = field(default_factory=list)
+    harmonizer: HarmonizerSettings = field(default_factory=HarmonizerSettings)
     engine_mode: str = DEFAULT_ENGINE_MODE
     tuning_a4: float = DEFAULT_TUNING_A4
     temperament: str = DEFAULT_TEMPERAMENT
@@ -728,6 +730,8 @@ class OrganState:
             result["general_mixture_off"] = True
         if self.console_keyboard_order:
             result["console_keyboard_order"] = list(self.console_keyboard_order)
+        if self.harmonizer != HarmonizerSettings():
+            result["harmonizer"] = self.harmonizer.to_dict()
         # Additive: only non-default sound options are written.
         if self.engine_mode != DEFAULT_ENGINE_MODE:
             result["engine_mode"] = self.engine_mode
@@ -992,6 +996,7 @@ class OrganState:
             console_keyboard_order=_string_list(
                 data.get("console_keyboard_order", []), "console_keyboard_order"
             ),
+            harmonizer=read_harmonizer(data.get("harmonizer")),
             general_reed_off=_boolean(data, "general_reed_off", False),
             general_mixture_off=_boolean(data, "general_mixture_off", False),
             tremolos=_read_tremolos(
