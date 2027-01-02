@@ -884,3 +884,13 @@ def test_master_slider_is_in_decibels(env, monkeypatch):
     volume.setValue(-120)
     assert saved[-1].master_volume == 0.0
     assert window.engine_volume_label.text() == "Mute"
+
+
+def test_reverb_width_slider_saves(env):
+    window, _ = env
+    _show_engine(window)
+    slider = _w(window, QSlider, "engine-reverb-width")
+    assert (slider.minimum(), slider.maximum(), slider.value()) == (0, 200, 140)
+    slider.setValue(60)
+    assert window.organ_service.state.reverb_width == 60
+    assert _w(window, QLabel, "engine-reverb-width-label").text() == "60%"

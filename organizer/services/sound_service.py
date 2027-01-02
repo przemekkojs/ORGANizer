@@ -721,7 +721,8 @@ class SoundService(QObject):
 
     def _reverb(self) -> ReverbChanged:
         state = self._organ.state
-        return ReverbChanged(state.reverb_id, state.reverb_dry, state.reverb_room)
+        return ReverbChanged(state.reverb_id, state.reverb_dry, state.reverb_room,
+                             state.reverb_width)
 
     def reverb_entries(self) -> tuple[ReverbEntry, ...]:
         """The rooms the Engine tab offers after "None"."""

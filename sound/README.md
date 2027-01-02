@@ -117,8 +117,8 @@ keeps the power of a centred pipe. The rest is per keyboard bus
   stay), `TuningChanged` (A4, temperament), `ModulationChanged` (per keyboard
   `KeyboardModulation`: swell, `None` = open; tremolo), `PlacementChanged` (per
   keyboard `KeyboardPlacement`; voices carry their `width`), `Shutdown`, `FullSync`
-  (also `tuning`, `modulation`, `mode`, `reverb`, `placement`), `ReverbChanged(reverb_id, dry, room)`
-  (bank id `none` / `builtin:<size>` / `library:<id>`, levels 0..100). Engine -> app: `Stage`, `Ready`, `Failed`
+  (also `tuning`, `modulation`, `mode`, `reverb`, `placement`), `ReverbChanged(reverb_id, dry, room, width)`
+  (bank id `none` / `builtin:<size>` / `library:<id>`, levels 0..100, width 0..200). Engine -> app: `Stage`, `Ready`, `Failed`
   (fatal), `StreamStatus(open, error, driver)`,
   `Stats(active_pipes, underruns, limiter_active)`.
 - `core.py`: `SoundEngineCore(mixer_factory)` with `handle(message)`; what
@@ -153,7 +153,9 @@ times its send to `sends`. `reverb/spec.py`
 (`ReverbSpec`, `BUILTIN_SPECS`), `reverb/generate.py` (`generate_impulse`:
 band-split noise with an RT60 per band, deterministic, unit energy, at most
 10 s) and `reverb/bank.py` (`ReverbEntry`, `builtin_entries`). Changing the room
-cross-fades (50 ms plus one partition).
+cross-fades (50 ms plus one partition). The wet signal then goes through a
+mid/side width (`Engine.set_reverb_width`, 1.0 = unchanged, 0 = mono; above 1
+only the side signal above 300 Hz is boosted).
 
 ## Process
 

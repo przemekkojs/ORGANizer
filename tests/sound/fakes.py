@@ -87,6 +87,9 @@ class RecordingMixer:
     def clear_reverb(self) -> None:
         self.calls.append(("clear_reverb",))
 
+    def set_reverb_width(self, width: float) -> None:
+        self.calls.append(("set_reverb_width", width))
+
     def set_mix(self, dry: float, room: float) -> None:
         self.calls.append(("set_mix", dry, room))
 
@@ -247,6 +250,9 @@ class FakeNativeEngine:
 
     def clear_reverb(self) -> None:
         self._record("clear_reverb")
+
+    def set_reverb_width(self, width: float) -> None:
+        self._record("set_reverb_width", width)
 
     def set_mix(self, dry: float, room: float) -> None:
         self._record("set_mix", dry, room)

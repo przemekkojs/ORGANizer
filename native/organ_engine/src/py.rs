@@ -42,7 +42,7 @@ fn added_id(added: Result<SourceId, EngineError>) -> PyResult<u32> {
 }
 
 /// Bumped on every incompatible change; `sound/native.py` checks it.
-const API_VERSION: u32 = 16;
+const API_VERSION: u32 = 17;
 
 fn check_release_limit(ms: f32) -> PyResult<()> {
     if ms.is_finite() && ms >= 0.0 {
@@ -624,6 +624,11 @@ impl PyEngine {
 
     fn clear_reverb(&self) -> PyResult<()> {
         self.with(|e| e.clear_reverb())
+    }
+
+    /// Stereo width of the reverb signal (0..=2, 1 = unchanged).
+    fn set_reverb_width(&self, width: f32) -> PyResult<()> {
+        self.with(|e| e.set_reverb_width(width))
     }
 
     /// Dry and room gains (linear, each 0..=1.5).

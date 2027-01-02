@@ -187,10 +187,12 @@ class TuningChanged:
 @dataclass(frozen=True)
 class ReverbChanged:
     """The room (a bank id: ``none``, ``builtin:<size>``, ``library:<id>``) and
-    the dry/room levels, each 0..100."""
+    the dry/room levels, each 0..100, and the stereo width of the room, 0..200
+    percent (100 = as recorded)."""
     reverb_id: str
     dry: int
     room: int
+    width: int = 140
 
 
 @dataclass(frozen=True)

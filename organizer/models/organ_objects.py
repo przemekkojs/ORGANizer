@@ -14,10 +14,11 @@ from organizer.models.engine_options import (
     DEFAULT_REVERB_DRY,
     DEFAULT_REVERB_ID,
     DEFAULT_REVERB_ROOM,
+    DEFAULT_REVERB_WIDTH,
     DEFAULT_TEMPERAMENT,
     DEFAULT_TUNING_A4,
     read_engine_mode,
-    read_level,
+    read_level, read_width,
     read_reverb_id,
     read_temperament,
     read_tuning_a4,
@@ -467,6 +468,7 @@ class OrganState:
     reverb_id: str = DEFAULT_REVERB_ID
     reverb_dry: int = DEFAULT_REVERB_DRY
     reverb_room: int = DEFAULT_REVERB_ROOM
+    reverb_width: int = DEFAULT_REVERB_WIDTH
     general_reed_off: bool = False
     general_mixture_off: bool = False
     general_anches_on: bool = field(default=True, compare=False)
@@ -741,6 +743,8 @@ class OrganState:
             result["reverb_dry"] = self.reverb_dry
         if self.reverb_room != DEFAULT_REVERB_ROOM:
             result["reverb_room"] = self.reverb_room
+        if self.reverb_width != DEFAULT_REVERB_WIDTH:
+            result["reverb_width"] = self.reverb_width
         return result
 
     @classmethod
@@ -1003,6 +1007,7 @@ class OrganState:
             reverb_id=read_reverb_id(data.get("reverb_id")),
             reverb_dry=read_level(data.get("reverb_dry"), DEFAULT_REVERB_DRY),
             reverb_room=read_level(data.get("reverb_room"), DEFAULT_REVERB_ROOM),
+            reverb_width=read_width(data.get("reverb_width")),
         )
         state.ensure_crescendo()
         state.ensure_tremolos()

@@ -972,3 +972,13 @@ def test_modulation_carries_the_keyboard_tremolo_depth(setup):
     assert wait_for(lambda: setup.process.messages(ModulationChanged))
     assert setup.process.messages(ModulationChanged)[-1] == ModulationChanged(
         (KeyboardModulation(kb, None, False, tremolo_depth_cents=30.0),))
+
+
+def test_reverb_width_is_sent(setup):
+    from sound.protocol import ReverbChanged
+    setup.run()
+    setup.organ.set_reverb("builtin:large", 100, 35, 60)
+    setup.service.sync_reverb()
+    assert wait_for(lambda: setup.process.messages(ReverbChanged))
+    assert setup.process.messages(ReverbChanged)[-1] == ReverbChanged(
+        "builtin:large", 100, 35, 60)

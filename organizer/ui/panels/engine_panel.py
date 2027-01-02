@@ -229,17 +229,21 @@ class EnginePanel:
             form, "Dry:", "engine-reverb-dry")
         self.engine_reverb_room, self.engine_reverb_room_label = self._engine_level_slider(
             form, "Room:", "engine-reverb-room")
+        self.engine_reverb_width, self.engine_reverb_width_label = self._engine_level_slider(
+            form, "Width:", "engine-reverb-width", 200)
         self._engine_fill_reverb()
         self.engine_reverb.currentIndexChanged.connect(self._engine_reverb_changed)
-        for slider in (self.engine_reverb_dry, self.engine_reverb_room):
+        for slider in (self.engine_reverb_dry, self.engine_reverb_room,
+                       self.engine_reverb_width):
             slider.valueChanged.connect(self._engine_reverb_slider_moved)
             slider.sliderReleased.connect(self._engine_reverb_apply)
 
-    def _engine_level_slider(self, form: QFormLayout, title: str, name: str):
+    def _engine_level_slider(self, form: QFormLayout, title: str, name: str,
+                             maximum: int = 100):
         row = QHBoxLayout()
         slider = QSlider(Qt.Orientation.Horizontal)
         slider.setObjectName(name)
-        slider.setRange(0, 100)
+        slider.setRange(0, maximum)
         label = QLabel("0%")
         label.setObjectName(f"{name}-label")
         label.setMinimumWidth(40)
@@ -317,7 +321,8 @@ class EnginePanel:
         """Sync the room and levels from the profile; a room the bank no
         longer has shows as None (the stored id is kept) with a message."""
         state = self.organ_service.state
-        widgets = (self.engine_reverb, self.engine_reverb_dry, self.engine_reverb_room)
+        widgets = (self.engine_reverb, self.engine_reverb_dry, self.engine_reverb_room,
+                   self.engine_reverb_width)
         for widget in widgets:
             widget.blockSignals(True)
         try:
@@ -330,6 +335,7 @@ class EnginePanel:
             self.engine_reverb.setCurrentIndex(max(index, 0))
             self.engine_reverb_dry.setValue(state.reverb_dry)
             self.engine_reverb_room.setValue(state.reverb_room)
+            self.engine_reverb_width.setValue(state.reverb_width)
         finally:
             for widget in widgets:
                 widget.blockSignals(False)
@@ -677,6 +683,7 @@ class EnginePanel:
     def _engine_reverb_labels(self) -> None:
         self.engine_reverb_dry_label.setText(f"{self.engine_reverb_dry.value()}%")
         self.engine_reverb_room_label.setText(f"{self.engine_reverb_room.value()}%")
+        self.engine_reverb_width_label.setText(f"{self.engine_reverb_width.value()}%")
 
     def _engine_reverb_changed(self, _index: int) -> None:
         self._engine_reverb_apply()
@@ -684,13 +691,15 @@ class EnginePanel:
     def _engine_reverb_slider_moved(self, _value: int) -> None:
         self._engine_reverb_labels()
         if not (self.engine_reverb_dry.isSliderDown()
-                or self.engine_reverb_room.isSliderDown()):  # drag applies on release
+                or self.engine_reverb_room.isSliderDown()
+                or self.engine_reverb_width.isSliderDown()):  # drag applies on release
             self._engine_reverb_apply()
 
     def _engine_reverb_apply(self) -> None:
         reverb_id = self.engine_reverb.currentData() or "none"
         dry, room = self.engine_reverb_dry.value(), self.engine_reverb_room.value()
-        self._perform(lambda: self.organ_service.set_reverb(reverb_id, dry, room))
+        width = self.engine_reverb_width.value()
+        self._perform(lambda: self.organ_service.set_reverb(reverb_id, dry, room, width))
         self.sound_service.sync_reverb()
 
     # ---- widget -> profile -----------------------------------------------

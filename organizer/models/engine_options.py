@@ -21,6 +21,8 @@ DEFAULT_TUNING_A4 = 440.0
 DEFAULT_REVERB_ID = "none"
 DEFAULT_REVERB_DRY = 100
 DEFAULT_REVERB_ROOM = 35
+DEFAULT_REVERB_WIDTH = 140  # percent; 100 = the room as it is
+MAX_REVERB_WIDTH = 200
 MAX_LEVEL = 100
 MIN_TUNING_A4 = 380.0
 MAX_TUNING_A4 = 480.0
@@ -79,3 +81,18 @@ def valid_level(value) -> bool:
 def read_level(value, default: int) -> int:
     """A 0..100 whole-number level; anything else is ``default``."""
     return int(value) if valid_level(value) else default
+
+
+def valid_width(value) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and value == value  # not NaN
+        and float(value).is_integer()
+        and 0 <= value <= MAX_REVERB_WIDTH
+    )
+
+
+def read_width(value) -> int:
+    """A 0..200 whole-number reverb width; anything else is the default."""
+    return int(value) if valid_width(value) else DEFAULT_REVERB_WIDTH
