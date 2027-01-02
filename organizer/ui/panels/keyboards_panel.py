@@ -155,6 +155,21 @@ class KeyboardsPanel:
         """Where the keyboard stands (sound.spatial)."""
         placement = keyboard.placement()
         row = QHBoxLayout()
+        combos = {}
+
+        def follow_depth() -> None:
+            # A Positiv has no left-right or height of its own: show where it
+            # stands, keep the stored values for the other depths.
+            positiv = combos["depth"].currentData() == "positiv"
+            current = keyboard.placement()
+            for name, fixed in (("lr", "center"), ("height", "bottom")):
+                box = combos[name]
+                box.blockSignals(True)
+                box.setCurrentIndex(box.findData(
+                    fixed if positiv else getattr(current, name)))
+                box.blockSignals(False)
+                box.setEnabled(not positiv)
+
         for axis, title, values in (
                 ("lr", "Left-right", LEFT_RIGHT),
                 ("height", "Height", HEIGHTS),
@@ -168,8 +183,11 @@ class KeyboardsPanel:
                 lambda _index, item=keyboard, axis_item=axis, box=combo:
                     self._change_keyboard_position(item, axis_item, box.currentData())
             )
+            combos[axis] = combo
             row.addWidget(QLabel(title))
             row.addWidget(combo, 1)
+        combos["depth"].currentIndexChanged.connect(lambda _index: follow_depth())
+        follow_depth()
         return row
 
     def _change_keyboard_position(

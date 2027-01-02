@@ -40,3 +40,14 @@ def test_far_top_right():
 
 def test_neutral_cues_change_nothing():
     assert NEUTRAL_CUES == BusCues(1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+
+
+def test_positiv_ignores_left_right_and_height():
+    cues = bus_cues(Placement("left", "top", "positiv"))
+    assert cues == bus_cues(Placement("right", "bottom", "positiv"))
+    assert cues.delay_ms == 0
+    assert cues.send == 0.45
+    assert cues.high_db == 3.0
+    assert cues.low_db == 0.0
+    assert cues.pan_offset == 0.0
+    assert cues.gain == pytest.approx(10 ** (2.0 / 20))
