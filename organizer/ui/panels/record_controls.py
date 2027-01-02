@@ -168,6 +168,7 @@ class RecordControls:
 
     def _reset_playing_aids(self) -> None:
         """Panic and another profile: nothing stays transposed or playing."""
+        self._release_virtual_keys()
         self.midi_recording.stop_playback()
         self._sync_record_buttons()
         self.midi_service.set_transpose(0)

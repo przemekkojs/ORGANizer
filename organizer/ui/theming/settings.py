@@ -49,6 +49,7 @@ class UiSettings:
         self.wizard_offered = False
         # The second Console window: open, geometry, maximized, fullscreen.
         self.second_console: dict = {}
+        self.virtual_keyboards_shown = False
         self._load()
 
     def _load(self) -> None:
@@ -81,6 +82,7 @@ class UiSettings:
             self.use_external_host = external
         self.wizard_offered = data.get("wizard_offered") is True
         self.second_console = _second_console(data.get("second_console"))
+        self.virtual_keyboards_shown = data.get("virtual_keyboards_shown") is True
         try:
             self.register_button_size = ButtonSize(data.get("register_button_size"))
         except ValueError:
@@ -97,6 +99,7 @@ class UiSettings:
             "use_external_host": self.use_external_host,
             "wizard_offered": self.wizard_offered,
             "second_console": self.second_console,
+            "virtual_keyboards_shown": self.virtual_keyboards_shown,
         }
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -119,6 +122,10 @@ class UiSettings:
 
     def save_second_console(self, state: dict) -> None:
         self.second_console = _second_console(state)
+        self._save()
+
+    def save_virtual_keyboards_shown(self, shown: bool) -> None:
+        self.virtual_keyboards_shown = bool(shown)
         self._save()
 
     def save_wizard_offered(self) -> None:
