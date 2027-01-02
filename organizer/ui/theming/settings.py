@@ -47,6 +47,7 @@ class UiSettings:
         # Hauptwerk/GrandOrgue ports; None until decided at the first start.
         self.use_external_host: bool | None = None
         self.wizard_offered = False
+        self.facade_collapsed = False  # the drawing on the Keyboards tab
         # The second Console window: open, geometry, maximized, fullscreen.
         self.second_console: dict = {}
         self.virtual_keyboards_shown = False
@@ -81,6 +82,7 @@ class UiSettings:
         if isinstance(external, bool):
             self.use_external_host = external
         self.wizard_offered = data.get("wizard_offered") is True
+        self.facade_collapsed = data.get("facade_collapsed") is True
         self.second_console = _second_console(data.get("second_console"))
         self.virtual_keyboards_shown = data.get("virtual_keyboards_shown") is True
         try:
@@ -100,6 +102,7 @@ class UiSettings:
             "wizard_offered": self.wizard_offered,
             "second_console": self.second_console,
             "virtual_keyboards_shown": self.virtual_keyboards_shown,
+            "facade_collapsed": self.facade_collapsed,
         }
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -126,6 +129,10 @@ class UiSettings:
 
     def save_virtual_keyboards_shown(self, shown: bool) -> None:
         self.virtual_keyboards_shown = bool(shown)
+        self._save()
+
+    def save_facade_collapsed(self, collapsed: bool) -> None:
+        self.facade_collapsed = bool(collapsed)
         self._save()
 
     def save_wizard_offered(self) -> None:

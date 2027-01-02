@@ -50,6 +50,7 @@ from organizer.ui.panels.voices_panel import VoicesPanel
 from organizer.ui.panels.console_panel import ConsolePanel
 from organizer.ui.panels.second_console import SecondConsole
 from organizer.ui.panels.generals_panel import GeneralsPanel
+from organizer.ui.panels.facade_panel import FacadePanel
 from organizer.ui.panels.keyboards_panel import KeyboardsPanel
 from organizer.ui.panels.controllers_panel import ControllersPanel
 from organizer.ui.panels.crescendo_panel import CrescendoPanel
@@ -101,6 +102,7 @@ class MainWindow(
     CombinationsPanel,
     CrescendoPanel,
     ControllersPanel,
+    FacadePanel,
     KeyboardsPanel,
     GeneralsPanel,
     VoicesPanel,
