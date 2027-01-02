@@ -82,3 +82,9 @@ Po każdej fali sesja główna scala gałęzie, uruchamia testy i odsyła błęd
 
 ## Zostawione wykonawcom
 Nazwy klas i komunikatów, układ szczegółów UI, dokładne liczby strojone na słuch.
+
+## Uzupełnienie: zablokowane instrumenty i przydział dyspozycji
+- Wbudowane instrumenty to zwykłe pliki JSON w aplikacji (bez szyfrowania — decyzja właściciela).
+- Profil z nich utworzony jest zablokowany: nie zmienia się głosów i brzmienia, width, klawiatur, zakresów, podziału, położeń, żaluzji, pogłosu, Floating Division; nie ma edytowalnej kopii. Zmieniać można urządzenia i przypisania MIDI, Generale, kombinacje, Crescendo, rejestracje, master, strojenie i temperację.
+- Pliki właściciela (`D:\Downloads\Disp`): Positiv → "Positiv organ" (dyszkant od cis1 — dobór roboczy); Chapel → "1+P | Chapel"; 2+P-Ger-Bar → "2+P | German Baroque"; 2+P-Sym → "2+P | Symphonic"; 3+P-Ger-Bar → "3+P | German Baroque" (dyspozycja z https://pipeorganmap.com/organ/naumburg-st-wenzel, nazwy spójne z 2+P; Rückpositiv = Positiv); 3+P-Sym → "3+P | Symphonic" (z Floating Division).
+- Kolejność: fala 2 (H dzielona klawiatura, K blokada), fala 3 (F), fala 4 (G instrumenty).
