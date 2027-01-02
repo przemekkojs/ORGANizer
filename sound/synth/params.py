@@ -30,7 +30,7 @@ PARAM_SPECS: dict[str, ParamSpec] = {
     "attack": ParamSpec(0.25, 4.0, 1.0, "Attack time", advanced=True),
     "release": ParamSpec(0.25, 4.0, 1.0, "Release time", advanced=True),
     "progression": ParamSpec(-1.0, 1.0, 0.0, "Bass-treble progression", advanced=True),
-    "choruses": ParamSpec(0, 6, 0, "Mixture choruses (0 = auto)", advanced=True, integer=True),
+    "choruses": ParamSpec(0, 10, 0, "Mixture choruses (0 = auto)", advanced=True, integer=True),
     "detune_cents": ParamSpec(-30.0, 30.0, 0.0, "Detune", advanced=True),
     "quint": ParamSpec(0.0, 1.0, 0.0, "Quint", advanced=True),
     "nasal": ParamSpec(0.0, 1.0, 0.0, "Nasal", advanced=True),

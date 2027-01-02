@@ -37,7 +37,7 @@ _FAMILIES = (
     _family("Harmonia", r"\bharmoni(?:ka\b|a ae?th)", choruses=4),
     _family("Scharf", r"\bscharff?\b", br=0.08, choruses=3),
     _family("Cymbel", r"\b(?:cymbel|zimbel)", vol=-1, br=0.12, choruses=3),
-    _family("Cornett", r"\bcornett?\b", choruses=3),
+    _family("Cornett", r"\bcornett?\b"),
     _family("Vox Celeste", r"\b(?:celeste|c(?:o|oe|a|ae)?elestis|unda maris)\b", vol=-9, br=-0.12, ag=-0.15, detune_cents=7),
     _family("Vox Humana", r"\bvo(?:x|ix) huma(?:na|ine)\b", vol=-7, nasal=1.0, detune_cents=7),
     # High-pressure reeds (the Floating Division): their loudness is the stop's
@@ -135,7 +135,7 @@ def suggest(name: str, voice_type: str, footage: Fraction | None) -> Suggestion 
     if voice_type == "mixture":
         chorus = _rank_count(text) or chorus
         if chorus:
-            params["choruses"] = float(min(6, max(2, chorus)))
+            params["choruses"] = float(min(10, max(2, chorus)))
     return Suggestion(family, suffix, params)
 
 

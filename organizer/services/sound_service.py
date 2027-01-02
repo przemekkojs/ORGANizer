@@ -906,7 +906,8 @@ class SoundService(QObject):
                                         width=added.width, correction=added.correction,
                                         noise_role=added.noise_role,
                                         synthesized=added.synthesized,
-                                        percussion=added.percussion))
+                                        percussion=added.percussion,
+                                        ranks=added.ranks, repeats=added.repeats))
         self._sent_voices = voices
         if keyboards != self._sent_keyboards:
             self._send(keyboards)

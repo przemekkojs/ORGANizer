@@ -46,7 +46,7 @@ def test_values_and_one_suffix():
 
 
 @pytest.mark.parametrize("name,count", [("Mixtur", 4), ("Mixtur 5x", 5), ("Mixtur 6 fach", 6),
-                                        ("Scharf 4 f", 4), ("Cymbel", 3), ("Cornett", 3)])
+                                        ("Scharf 4 f", 4), ("Cymbel", 3)])
 def test_rank_count(name, count):
     assert suggest(name, "mixture", Fraction(2)).params["choruses"] == count
 
@@ -65,7 +65,7 @@ def test_stopped_diapason_spellings_are_not_principals(name):
 
 @pytest.mark.parametrize("name,count", [
     ("Cornet V", 5), ("Scharf IV", 4), ("Mixtur VI", 6), ("II. Mixtur IV 2'", 4), ("Mixtur 5-fach", 5),
-    ("Mixtur 12 fach", 6), ("Mixtur 10x", 6), ("Mixtur", 4)])
+    ("Mixtur 12 fach", 10), ("Mixtur 10x", 10), ("Mixtur", 4)])
 def test_rank_count_notations(name, count):
     assert suggest(name, "mixture", Fraction(2)).params["choruses"] == count
 

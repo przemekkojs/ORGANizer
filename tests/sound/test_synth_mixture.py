@@ -148,3 +148,30 @@ def test_a_tierce_drops_an_octave_alone():
 def test_the_highest_ranks_terminate():
     got = _feet(96, (("principal", "1/4"),) * 2)
     assert got == ["2 2/3", "2"]
+
+
+def test_a_cornett_pipe_has_five_ranks_with_a_tierce():
+    from sound.synth import mixture
+    from sound.synth.pipe import SynthPipe
+    from sound.tuning import EQUAL_440
+    ranks = mixture.default_ranks("Cornett", None, None)
+    pipe = SynthPipe(5, "mixture", None, 60, EQUAL_440, 48000, 4,
+                     ranks=ranks, repeats=False)
+    key = EQUAL_440.key_frequency(60)
+    assert len(pipe.layers()) == 5
+    assert pipe.ranks[-1][1] == pytest.approx(key * 5)
+    twice = SynthPipe(5, "mixture", None, 60, EQUAL_440, 48000, 4,
+                      ranks=(("flute", "2"), ("flute", "2")))
+    assert len({layer.source_key for layer in twice.layers()}) == 2
+
+
+def test_voice_rebuilds_for_new_ranks_and_follows_its_name():
+    from sound.voice import Voice
+    voice = Voice(1, "Mixtur 3 fach", "mixture", Fraction(2), 48000, synth={"choruses": 3})
+    assert len(voice.pipe(48).ranks) == 3
+    assert voice.set_ranks("Cornett", (), None)
+    assert len(voice.pipe(48).ranks) == 3  # the voice still asks for three
+    assert voice.set_ranks("Cornett", (("flute", "2"),), None)
+    assert len(voice.pipe(48).ranks) == 1
+    flute = Voice(2, "Flute", "flute", Fraction(8), 48000)
+    assert not flute.set_ranks("Flute", (("flute", "2"),), True)
