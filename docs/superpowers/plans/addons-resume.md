@@ -27,3 +27,6 @@ Fala 2 (H dzielona klawiatura, K zablokowane profile) jest w `main` (bez push), 
 
 ## Stan po fali 3 (2027-01-02)
 Fala 3 (F1 wirtualne klawiatury, F2 fasada) jest w `main` (`ba22da7`, bez push); pytest 4144 zaliczonych, 8 pominiętych. Wyglądu nikt nie oglądał. Została fala 4 (G: instrumenty).
+
+## Stan po fali 4 (2027-01-02) — pakiet skończony
+Fala 4 (instrumenty) jest w `main` (`8e7424d`, bez push); pytest 4157 zaliczonych, 8 pominiętych. Zostają: obejrzenie i odsłuch przez właściciela, przydział instrumentów do wydań, porządki (gałęzie, worktree, `.git/info/attributes`).
